@@ -6,7 +6,7 @@ branch demonstrates it. Nothing is closed automatically because a branch contain
 
 | # | Title | State at campaign start | Disposition | Evidence / note |
 |---|---|---|---|---|
-| 64 | worker local-rig contract | open | in progress | The contract itself was verified in October (lifecycle probe 25/25, local browser suite green). Still open because the rig contract hard-codes port 8787 and the browser suite cannot start from a clean checkout. A1 (configurable port, fail-closed Playwright) and F1 (virtual PC/SC in-repo) close the remaining gap. |
+| 64 | worker local-rig contract | open | in progress | The contract itself was verified in October (lifecycle probe 25/25, local browser suite green). Still open because the rig contract hard-codes port 8787 and the browser suite cannot start from a clean checkout. A1 landed on the integration branch (Playwright server port follows the target, suite fails closed without one, `npm run dev` + `npm run test:e2e:local`); F1 (virtual PC/SC in-repo) closes the remaining gap. |
 | 65 | boltcard vertical test rig — local offline verification lane (cross-link) | open | in progress | Round-trip acceptance PASS on 2026-10-18 (emulated card → pcscd → bolty-rs verify → local Worker 200 / tamper 403). The rig lives outside the repository (`boltcard-rig`); F1 brings it in so it is reproducible from a clean checkout. |
 | 69 | Known-good stamp main@4565f3b | open | superseded | Superseded by `BASELINE.md` at f6c4cbe (2637 vitest + 129 browser tests green). Propose closing with a pointer to the new stamp once the integration branch is green. |
 | 52 | proxy.psbt.me — revive or retire | open | owner decision | Parked by the campaign. A migration/retirement options note is prepared without touching live infrastructure. |

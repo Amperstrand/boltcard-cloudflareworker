@@ -35,3 +35,31 @@ representative data set, Worker bundle size, static asset weight.
 | Host memory available during the campaign | 2.5–5.7 GB of 31.9 GB | shared host; swap full; limits lane concurrency |
 | Browser suite, rough memory delta | ~0.8 GB | host "available" before/after the baseline run |
 | Peak RSS per test tier | not measured | lane A2 captures `/usr/bin/time -v` |
+
+## After unit A1 (integration 6fd6ba1) — developer feedback loop
+
+Measured by lane A1 with `/usr/bin/time -v` on this host (`docs/engineering-campaign/evidence/A/benchmark.md`,
+raw data in the campaign evidence directory). Single runs on a shared host: differences under ~10 % are noise.
+
+| Measurement | Before (hand-assembled) | After (`scripts/dev`) |
+|---|---|---|
+| Cold start to healthy (fresh storage) | 2.19 s | 1.82 s |
+| Warm start to healthy | 1.59 s | 1.44 s |
+| Worker process tree at healthy | 659,884 KB over 8 processes | 568,576 KB over 5 processes |
+| One targeted spec (15 tests) | 9.3 s | 10.61 s |
+| Full browser suite (129 pass / 15 skip) | 124.8 s | 124.60 s via `npm run test:e2e:local` (133.56 s against a `npm run dev` Worker) |
+| Steps a developer must get right | 5 hand-assembled (port conflict workaround included) | 1 + 1 |
+
+## Integration gate on 6fd6ba1 (2026-12-10T23:20Z–23:23Z)
+
+| Step | Wall clock | Largest single process RSS |
+|---|---|---|
+| typecheck | 0.6 s | 262 MB |
+| lint (after stamp sync) | 0.5 s | 62 MB |
+| unit tier (2342 tests, 104 files, `--maxWorkers=4`) | 8.7 s | 248 MB |
+| DO tier (250 tests) | 18.9 s | 497 MB |
+| integration tier (91 tests) | 11.5 s | 611 MB |
+| vectors check | 0.6 s | 114 MB |
+| browser suite via `test:e2e:local` (128 pass first time, 1 flaky, 15 skipped) | 124.0 s | 256 MB (wrapper process; browser children not summed) |
+
+Whole gate: 2 min 48 s wall clock. One flaky test was observed under host load (FLAKY-1 in `TASKS.md`).
