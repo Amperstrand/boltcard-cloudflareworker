@@ -4,7 +4,8 @@
     "Single source of truth for the cross-language fixture producers (tests/conformance/generators/) and the vitest consumers.",
     "Everything here is synthetic: issuer keys 0000..0001 / 0000..0002 are the documented public dev keys, UIDs 04b2.. are the lane-B virtual-card UIDs, and 04de5f1eacc040 / 04958caa5c5e80 / 04a39493cc8680 are the UIDs printed in the published AN12196 and DETERMINISTIC.md examples.",
     "counters are integers; the on-card encoding (PICCData[8..10] little-endian, SV2[13..15] the same bytes verbatim) is what every producer must agree on.",
-    "expected_verdicts: what a correct implementation of each producer's own feature set returns for the tap. Every producer that supports the layout must accept; the Worker column is the conformance assertion."
+    "expected_verdicts: what a correct implementation of each producer's own feature set returns for the tap. Every producer that supports the layout must accept; the Worker column is the conformance assertion.",
+    "presentations: the same well-formed tap with the hex letters of p / c changed in case (upper, mixed). They add a verdict row each and are otherwise identical to their base tap. Producers that implement no MAC window reject a windowed c whatever its case."
   ],
   "issuer_key": "00000000000000000000000000000001",
   "cmacs": [
@@ -356,6 +357,41 @@
       "id": "neg-windowed-c-empty-window",
       "base": "tap-laneB-windowed",
       "mutation": "the windowed c presented on a URL whose derived window differs (counter byte changed in p only)"
+    },
+    {
+      "id": "neg-windowed-p-upper",
+      "base": "tap-laneB-windowed",
+      "mutation": "windowed SUN with p presented in upper case: the MAC window the Worker derives from the request URL then contains the upper-case p, which the c value was not computed over"
+    }
+  ],
+  "presentations": [
+    {
+      "id": "pres-laneB-ctr1-upper",
+      "base": "tap-laneB-ctr1",
+      "p": "upper",
+      "c": "upper",
+      "note": "the same tap with every letter of p and c in upper case. Hex digits are case-insensitive, so a correct verifier accepts."
+    },
+    {
+      "id": "pres-laneB-ctr1-mixed",
+      "base": "tap-laneB-ctr1",
+      "p": "mixed",
+      "c": "mixed",
+      "note": "the same tap with upper and lower case letters alternating inside p and inside c."
+    },
+    {
+      "id": "pres-laneB-windowed-c-upper",
+      "base": "tap-laneB-windowed",
+      "p": "lower",
+      "c": "upper",
+      "note": "a windowed SUN with c in upper case. The MAC window is everything before the c value, so it is unchanged. The Go reference and bolty-rs implement no MAC window.",
+      "expected_verdicts": {
+        "worker": true,
+        "go": false,
+        "bolty": false,
+        "sunpy": true,
+        "python": true
+      }
     }
   ]
 }

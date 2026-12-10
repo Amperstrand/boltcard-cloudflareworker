@@ -1,0 +1,19 @@
+# Template — NOT buildable in place. regenerate.py materialises it in a scratch
+# directory with @BOLTY_CORE_DIR@ replaced by the absolute path of the
+# read-only bolty-rs checkout (crates/bolty-core), so no host path is committed.
+#
+# bolty-core is GPL-3.0-or-later. This producer exists only to generate
+# tests/conformance/fixtures/cross-language.json on a development machine; it
+# is never built by `npm test` or by a deploy and no bolty-rs source is
+# committed here.
+[package]
+name = "bcw-conformance-bolty-producer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+bolty-core = { path = "@BOLTY_CORE_DIR@" }
+aes = { version = "=0.9.1", default-features = false }
+
+[workspace]
