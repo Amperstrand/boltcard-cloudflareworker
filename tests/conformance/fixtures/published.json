@@ -1,0 +1,101 @@
+{
+  "schema": "bcw-published/1",
+  "notes": [
+    "Constants lifted from primary published sources. Nothing here was produced by running an implementation.",
+    "rfc4493: fetched 2026-12-10 from https://www.rfc-editor.org/rfc/rfc4493.txt, section 4 'Test Vectors'.",
+    "an12196: NXP AN12196 'NTAG 424 DNA and NTAG 424 DNA TagTamper features and hints', Rev. 1.8, 17 November 2020, COMPANY PUBLIC 507218; read from the pinned copy bolty-rs/spec/docs/AN12196.pdf (sha256 3af81fc25fd1310184030aac689439a2e6099ac8e6d6351942cdc064f60dfb38). Table numbers are those of Rev. 1.8; the vendored ntag424-vectors file cites the same material under the numbering of an older revision (3.3 Table 1 / 3.4.2.1 Table 2 / 3.4.4.2.1 Table 4).",
+    "deterministic_md: fetched 2026-12-10 from https://raw.githubusercontent.com/boltcard/boltcard/main/docs/DETERMINISTIC.md, section 'Test vectors'.",
+    "All hex is lower case; the NXP document prints upper case."
+  ],
+  "rfc4493": {
+    "key": "2b7e151628aed2a6abf7158809cf4f3c",
+    "aes_of_zero": "7df76b0c1ab899b33e42f047b91b546f",
+    "subkey_k1": "fbeed618357133667c85e08f7236a8de",
+    "subkey_k2": "f7ddac306ae266ccf90bc11ee46d513b",
+    "examples": [
+      {
+        "len": 0,
+        "message": "",
+        "cmac": "bb1d6929e95937287fa37d129b756746"
+      },
+      {
+        "len": 16,
+        "message": "6bc1bee22e409f96e93d7e117393172a",
+        "cmac": "070a16b46b4d4144f79bdd9dd04a287c"
+      },
+      {
+        "len": 40,
+        "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411",
+        "cmac": "dfa66747de9ae63030ca32611497c827"
+      },
+      {
+        "len": 64,
+        "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710",
+        "cmac": "51f0bebf7e3b9d92fc49741779363cfe"
+      }
+    ]
+  },
+  "an12196": {
+    "table2_sdm_session_keys": {
+      "uid": "04c767f2066180",
+      "sdm_read_ctr": "010000",
+      "k_sdm_file_read": "5ace7e50ab65d5d51fd5bf5a16b8205b",
+      "sv1": "c33c0001008004c767f2066180010000",
+      "sv2": "3cc30001008004c767f2066180010000",
+      "kses_sdm_file_read_enc": "66da61797e23deca5d8eca13bbadf7a9",
+      "kses_sdm_file_read_mac": "3a3e8110e05311f7a3fcf0d969bf2b48"
+    },
+    "table3_picc_decrypt": {
+      "picc_enc_data": "ef963ff7828658a599f3041510671e88",
+      "sdm_meta_read_key": "00000000000000000000000000000000",
+      "picc_data": "c704de5f1eacc0403d0000da5cf60941",
+      "picc_data_tag": "c7",
+      "uid": "04de5f1eacc040",
+      "sdm_read_ctr": "3d0000",
+      "random_padding": "da5cf60941"
+    },
+    "table4_picc_decrypt": {
+      "sdm_enc_file_data": "94592fde69fa06e8e3b6ca686a22842b",
+      "sdm_file_read_key": "00000000000000000000000000000000",
+      "picc_enc_data": "fde4afa99b5c820a2c1bb0f1c792d0eb",
+      "picc_data": "c704958caa5c5e80010000851ecb67d4",
+      "picc_data_tag": "c7",
+      "uid": "04958caa5c5e80",
+      "sdm_read_ctr": "010000",
+      "random_padding": "851ecb67d4"
+    },
+    "table5_sun_mac": {
+      "k_sdm_file_read_mac": "00000000000000000000000000000000",
+      "sv2": "3cc30001008004de5f1eacc0403d0000",
+      "kses_sdm_file_read_mac": "3fb5f6e3a807a03d5e3570ace393776f",
+      "sdm_mac": "94eed9ee65337086",
+      "note": "NXP publishes only the truncated SDMMAC. The untruncated CMAC over KSesSDMFileReadMAC is not an AN12196 value and is never asserted as one."
+    },
+    "table6_windowed_mac": {
+      "sdm_mac_offset": "6a0000",
+      "sdm_mac_input_offset": "440000",
+      "uid": "04958caa5c5e80",
+      "sdm_read_ctr": "080000",
+      "picc_enc_data": "fd91ec264309878be6345cbe53badf40",
+      "picc_data": "c704958caa5c5e80080000a243c86dfc",
+      "sv2": "3cc30001008004958caa5c5e80080000",
+      "kses_sdm_file_read_mac": "3ed0920e5e6a0320d823d5987feafbb1",
+      "mac_window_ascii": "CEE9A53E3E463EF1F459635736738962&cmac=",
+      "mac_window_hex": "434545394135334533453436334546314634353936333537333637333839363226636d61633d",
+      "sdm_mac_full": "81ec45c175e72ff6fac61bc7ab3baef6",
+      "sdm_mac": "ecc1e7f6c6c73bf6"
+    }
+  },
+  "deterministic_md": {
+    "uid": "04a39493cc8680",
+    "issuer_key": "00000000000000000000000000000001",
+    "version": 1,
+    "k0": "a29119fcb48e737d1591d3489557e49b",
+    "k1": "55da174c9608993dc27bb3f30a4a7314",
+    "k2": "f4b404be700ab285e333e32348fa3d3b",
+    "k3": "73610ba4afe45b55319691cb9489142f",
+    "k4": "addd03e52964369be7f2967736b7bdb5",
+    "id": "e07ce1279d980ecb892a81924b67bf18",
+    "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9"
+  }
+}

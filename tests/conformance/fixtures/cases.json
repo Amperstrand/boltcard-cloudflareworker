@@ -1,0 +1,361 @@
+{
+  "schema": "bcw-conformance-cases/1",
+  "notes": [
+    "Single source of truth for the cross-language fixture producers (tests/conformance/generators/) and the vitest consumers.",
+    "Everything here is synthetic: issuer keys 0000..0001 / 0000..0002 are the documented public dev keys, UIDs 04b2.. are the lane-B virtual-card UIDs, and 04de5f1eacc040 / 04958caa5c5e80 / 04a39493cc8680 are the UIDs printed in the published AN12196 and DETERMINISTIC.md examples.",
+    "counters are integers; the on-card encoding (PICCData[8..10] little-endian, SV2[13..15] the same bytes verbatim) is what every producer must agree on.",
+    "expected_verdicts: what a correct implementation of each producer's own feature set returns for the tap. Every producer that supports the layout must accept; the Worker column is the conformance assertion."
+  ],
+  "issuer_key": "00000000000000000000000000000001",
+  "cmacs": [
+    {
+      "id": "rfc4493-subkey-L",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "purpose": "subkeys"
+    },
+    {
+      "id": "rfc4493-ex1-len0",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": ""
+    },
+    {
+      "id": "rfc4493-ex2-len16",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "6bc1bee22e409f96e93d7e117393172a"
+    },
+    {
+      "id": "rfc4493-ex3-len40",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411"
+    },
+    {
+      "id": "rfc4493-ex4-len64",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"
+    },
+    {
+      "id": "an12196-t2-sv1-session-enc-key",
+      "key": "5ace7e50ab65d5d51fd5bf5a16b8205b",
+      "message": "c33c0001008004c767f2066180010000"
+    },
+    {
+      "id": "an12196-t2-sv2-session-mac-key",
+      "key": "5ace7e50ab65d5d51fd5bf5a16b8205b",
+      "message": "3cc30001008004c767f2066180010000"
+    },
+    {
+      "id": "an12196-t5-sv2-session-mac-key",
+      "key": "00000000000000000000000000000000",
+      "message": "3cc30001008004de5f1eacc0403d0000"
+    },
+    {
+      "id": "an12196-t6-sv2-session-mac-key",
+      "key": "00000000000000000000000000000000",
+      "message": "3cc30001008004958caa5c5e80080000"
+    },
+    {
+      "id": "an12196-t6-windowed-mac",
+      "key": "3ed0920e5e6a0320d823d5987feafbb1",
+      "message": "434545394135334533453436334546314634353936333537333637333839363226636d61633d"
+    }
+  ],
+  "derivations": [
+    {
+      "id": "det-deterministic-md",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04a39493cc8680",
+      "version": 1
+    },
+    {
+      "id": "det-laneB-v0",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 0
+    },
+    {
+      "id": "det-laneB-v1",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 1
+    },
+    {
+      "id": "det-laneB-v2",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 2
+    },
+    {
+      "id": "det-laneB-v255",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 255
+    },
+    {
+      "id": "det-laneB-v256",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 256
+    },
+    {
+      "id": "det-laneB-v65536",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 65536
+    },
+    {
+      "id": "det-laneB-v0x01020304",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 16909060
+    },
+    {
+      "id": "det-issuer2-v3",
+      "issuer_key": "00000000000000000000000000000002",
+      "uid": "04b20000000002",
+      "version": 3
+    },
+    {
+      "id": "det-an12196-uid-v1",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04de5f1eacc040",
+      "version": 1
+    },
+    {
+      "id": "det-spec-uid-v2",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04a39493cc8680",
+      "version": 2
+    },
+    {
+      "id": "det-spec-uid-v0",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04a39493cc8680",
+      "version": 0
+    }
+  ],
+  "taps": [
+    {
+      "id": "tap-an12196-t5",
+      "uid": "04de5f1eacc040",
+      "counter": 61,
+      "k1": "00000000000000000000000000000000",
+      "k2": "00000000000000000000000000000000",
+      "note": "AN12196 Rev 1.8 Table 5: UID 04DE5F1EACC040, SDMReadCtr 3D0000, zero keys. The published p encrypts random padding DA5CF60941; every producer here pads with zeros, so only c is comparable to the published value."
+    },
+    {
+      "id": "tap-an12196-t6",
+      "uid": "04958caa5c5e80",
+      "counter": 8,
+      "k1": "00000000000000000000000000000000",
+      "k2": "00000000000000000000000000000000",
+      "window_hex": "434545394135334533453436334546314634353936333537333637333839363226636d61633d",
+      "note": "AN12196 Rev 1.8 Table 6 (CMACInputOffset != CMACOffset): MAC over the 44-byte ASCII window. c here is the WINDOWED MAC.",
+      "expected_verdicts": {
+        "worker": true,
+        "go": false,
+        "bolty": false,
+        "sunpy": true,
+        "python": true
+      }
+    },
+    {
+      "id": "tap-laneB-windowed",
+      "uid": "04b20000000001",
+      "counter": 9,
+      "window": "worker-url",
+      "note": "c computed over the exact MAC window the Worker derives from the tap URL (ASCII 'example.com/?p=<p>&c=', AN12196 Table 6 layout). Accepted by the Worker only through its window fallback; the Go reference and bolty-rs implement no MAC window.",
+      "expected_verdicts": {
+        "worker": true,
+        "go": false,
+        "bolty": false,
+        "sunpy": true,
+        "python": true
+      }
+    },
+    {
+      "id": "tap-laneB-ctr0",
+      "uid": "04b20000000001",
+      "counter": 0
+    },
+    {
+      "id": "tap-laneB-ctr1",
+      "uid": "04b20000000001",
+      "counter": 1
+    },
+    {
+      "id": "tap-laneB-ctr-0x0100",
+      "uid": "04b20000000001",
+      "counter": 256
+    },
+    {
+      "id": "tap-laneB-ctr-0x010000",
+      "uid": "04b20000000001",
+      "counter": 65536,
+      "note": "endianness discriminator: PICC bytes 00 00 01 (a big-endian reader would call this 1)"
+    },
+    {
+      "id": "tap-laneB-ctr-0x123456",
+      "uid": "04b20000000001",
+      "counter": 1193046
+    },
+    {
+      "id": "tap-laneB-ctr-max",
+      "uid": "04b20000000001",
+      "counter": 16777215
+    },
+    {
+      "id": "tap-laneB-v2-ctr7",
+      "uid": "04b20000000001",
+      "counter": 7,
+      "version": 2
+    },
+    {
+      "id": "tap-spec-uid-ctr78",
+      "uid": "04a39493cc8680",
+      "counter": 78
+    },
+    {
+      "id": "tap-null-picc",
+      "uid": "00000000000000",
+      "counter": 0,
+      "note": "all-zero UID with counter 0: a well-formed SUN that @ntag424/crypto decryptP refuses (null-PICC guard) while the Go reference accepts. Characterised, not invented.",
+      "expected_verdicts": {
+        "worker": false,
+        "go": true,
+        "bolty": true,
+        "sunpy": true,
+        "python": true
+      }
+    },
+    {
+      "id": "tap-uid00-ctr1",
+      "uid": "00000000000000",
+      "counter": 1
+    }
+  ],
+  "no_uid_taps": [
+    {
+      "id": "nouid-0x40-ctr5",
+      "k1": "11111111111111111111111111111111",
+      "k2": "22222222222222222222222222222222",
+      "counter": 5,
+      "note": "bolty-rs PICC_FORMAT_BOLTCARD_NO_UID (0x40) layout, SV2 without UID. Not a Worker-supported SUN layout: the Worker must reject it. Only bolty-rs defines this layout (no published vector), so it is the sole producer of c and the only producer expected to accept it.",
+      "expected_verdicts": {
+        "worker": false,
+        "go": false,
+        "bolty": true,
+        "sunpy": false,
+        "python": null
+      }
+    }
+  ],
+  "negatives": [
+    {
+      "id": "neg-wrong-k2-k3",
+      "base": "tap-laneB-ctr1",
+      "mutation": "verify with K3 (the neighbouring derived key) instead of K2",
+      "k2_from": "k3"
+    },
+    {
+      "id": "neg-wrong-k2-zero",
+      "base": "tap-laneB-ctr1",
+      "mutation": "verify with the all-zero key instead of K2",
+      "k2_literal": "00000000000000000000000000000000"
+    },
+    {
+      "id": "neg-c-bit0",
+      "base": "tap-laneB-ctr1",
+      "mutation": "flip bit 0 of c"
+    },
+    {
+      "id": "neg-c-bit63",
+      "base": "tap-laneB-ctr1",
+      "mutation": "flip bit 63 (last bit) of c"
+    },
+    {
+      "id": "neg-c-even-bytes",
+      "base": "tap-laneB-ctr1",
+      "mutation": "c built from the EVEN-index bytes of the full CMAC instead of the odd-index bytes"
+    },
+    {
+      "id": "neg-p-bit0",
+      "base": "tap-laneB-ctr1",
+      "mutation": "flip bit 0 of the encrypted p (last block bit): plaintext tag survives, payload garbled"
+    },
+    {
+      "id": "neg-p-bit127",
+      "base": "tap-laneB-ctr1",
+      "mutation": "flip bit 127 of the encrypted p (tag byte garbled)"
+    },
+    {
+      "id": "neg-p-other-uid",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p re-encrypted under the same K1 for a different UID, original c kept (p is bound to c through UID+counter)"
+    },
+    {
+      "id": "neg-p-other-counter",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p re-encrypted under the same K1 for counter 2, original c (counter 1) kept: counter mismatch between p and c"
+    },
+    {
+      "id": "neg-p-tag-c6",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p encrypts a plaintext whose first byte is 0xC6 instead of 0xC7"
+    },
+    {
+      "id": "neg-p-issuer2-k1",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p encrypted with issuer ...02 K1 (key confusion across issuers), c and K2 of issuer ...01"
+    },
+    {
+      "id": "neg-p-short-31",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p truncated to 31 hex chars"
+    },
+    {
+      "id": "neg-p-long-33",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p extended to 33 hex chars"
+    },
+    {
+      "id": "neg-p-nonhex",
+      "base": "tap-laneB-ctr1",
+      "mutation": "p with a non-hex character"
+    },
+    {
+      "id": "neg-c-short-15",
+      "base": "tap-laneB-ctr1",
+      "mutation": "c truncated to 15 hex chars (odd length)"
+    },
+    {
+      "id": "neg-c-valid-with-suffix",
+      "base": "tap-laneB-ctr1",
+      "mutation": "the valid c with two extra hex characters appended (18 characters): a tag must not be accepted by its first 16 characters"
+    },
+    {
+      "id": "neg-c-long-17",
+      "base": "tap-laneB-ctr1",
+      "mutation": "c extended to 17 hex chars"
+    },
+    {
+      "id": "neg-c-nonhex",
+      "base": "tap-laneB-ctr1",
+      "mutation": "c with a non-hex character"
+    },
+    {
+      "id": "neg-c-mixed-mac-window",
+      "base": "tap-laneB-ctr1",
+      "mutation": "c computed over a non-empty MAC window although the tap URL has none"
+    },
+    {
+      "id": "neg-p-c-swapped-ctr-endian",
+      "base": "tap-laneB-ctr-0x010000",
+      "mutation": "p carries counter bytes 00 00 01, c computed for the byte-reversed counter 01 00 00"
+    },
+    {
+      "id": "neg-windowed-c-empty-window",
+      "base": "tap-laneB-windowed",
+      "mutation": "the windowed c presented on a URL whose derived window differs (counter byte changed in p only)"
+    }
+  ]
+}
