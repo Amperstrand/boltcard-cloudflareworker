@@ -566,8 +566,11 @@ async function cmdStop() {
       console.log(`dev: DEV_ENV "${envName}" is not running.`);
       return 0;
     case "stopped":
+      const storage = result.state.ephemeral
+        ? "ephemeral storage removed"
+        : `persistent storage kept in ${result.state.persist_dir}`;
       console.log(
-        `dev: stopped DEV_ENV "${envName}" (pid ${result.state.pid}, port ${result.state.port}, ${result.signalled} process(es) signalled; ephemeral storage removed).`
+        `dev: stopped DEV_ENV "${envName}" (pid ${result.state.pid}, port ${result.state.port}, ${result.signalled} process(es) signalled; ${storage}).`
       );
       return 0;
     case "stale-cleared":
