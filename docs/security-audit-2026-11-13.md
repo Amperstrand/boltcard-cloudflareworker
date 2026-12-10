@@ -48,7 +48,7 @@ flips the wrangler binding when the posture decision is made.
 | 10 | Replay rejection disabled by design at step 1 (validateCardTap.ts logs-and-ignores the verdict; machinery is race-free and correct). SPEC.md:39 "must only accept an increasing counter value". | Documented AGENTS posture for the demo; the per-counter claim (now exactly-once for both paths) contains double-spend, but per-tap analytics/notification surfaces still see replays as fresh. | `REPLAY_ENFORCE` (wave 2) — 409 at the three log-and-continue sites (step 1, LNURL-pay callback, operator taps); claim machinery unaffected either way |
 | 19 | Distinguishable failure taxonomy (400/403/404/409 + reason text + per-class timing incl. full version-scan for unknown UIDs) vs Go's uniform ERROR/bad-request — CARD_PRIVACY.md "should not be possible … to identify the card any further". | Better operator UX is a legitimate tradeoff; conscious accept recommended. | — (conscious accept; no flag needed) |
 | 18 | No host pinning: callback origin reflected from request (`url.origin`); Go rejects `req.Host != HOST_DOMAIN`. | Bounded by Cloudflare account host binding. | `ALLOWED_HOSTS` (wave 2) — comma list; mismatch → 400 on the card/LNURL surface |
-| 13 | k1 carries zero entropy (`k1 = c`) and never expires; Go uses 16 random bytes + timeout. | The known boltcard-POS convention (HIL depends on it); security rests on CMAC + claim. Document-only. | `K1_FRESH` (wave 2) — random server-stored challenge (per-card DO), single-use, TTL (Go default 60s, `K1_FRESH_TTL_SECONDS`) |
+| 13 | k1 carries zero entropy (`k1 = c`) and never expires; Go uses 16 random bytes + timeout. | The known boltcard-POS convention (HIL depends on it); security rests on CMAC + claim. Document-only. | `K1_FRESH` (wave 2) — random server-stored challenge (per-card DO), single-use, TTL (Go default 60s, `K1_FRESH_TTL_SECONDS`). **Scope: fakewallet/clnrest cards** — cashu cards are outside this finding; see the division note under the table |
 | 4 | Multi-K1 candidate selection uses 0xC7 heuristic without per-candidate CMAC on the tap path (admin path does it properly). | Contained: wrong-K1 false positive fails downstream K2 CMAC (UID-bound). | — (contained; no flag needed) |
 
 > **LIVE VERIFICATION 2026-11-18 (wave-2 flags armed on staging, ops#26):**
@@ -82,6 +82,23 @@ flips the wrangler binding when the posture decision is made.
 > still route, e.g. the port variant); a sibling-zone `Host:` override
 > is routed by the edge to that host's worker (observed: staging-SNI +
 > prod-Host served by production, callback reflecting the prod host).
+
+> **Division of responsibility for k1 freshness (amperstrand-ops#75, 2026-12-10).**
+> Row #13 describes the fakewallet/clnrest flow only. A cashu card never
+> had the finding: `routeByPaymentMethod` (`handlers/lnurlwHandler.ts`)
+> returns `handleProxy(...)` on the proxy and cashu branches before it
+> reaches the `K1_FRESH` code, so boltcard issues no k1 for a cashu card
+> and never verifies one — lnforward's `withdrawRequest` passes through
+> and the wallet calls lnforward's callback directly. lnforward is
+> **already fresh-by-default**: a fresh random 32-hex k1 per request since
+> its first boltcard commit (`d521ff0`, 2026-06-07), D1-backed and
+> single-use since `7f3052f` (2026-06-08, migration 0010). **No `K1_FRESH`
+> flag is needed on lnforward** — it never had a legacy static-k1 mode for
+> a flag to preserve. Decision on a consumed k1 presented again: lnforward
+> keeps its idempotent 200 `{"status":"OK"}` (no second melt); the 400
+> refusal above is unchanged here. A deliberate divergence, recorded in
+> the "Withdraw k1 nonce" section of lnforward's AGENTS.md. Sources: the
+> amperstrand-ops#69 decision memo; lnforward side in lnforward#29.
 
 ## Confirmed clean
 
