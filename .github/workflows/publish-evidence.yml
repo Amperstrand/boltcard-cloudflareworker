@@ -59,6 +59,12 @@ jobs:
       - name: Run E2E tests
         continue-on-error: true
         id: e2e
+        # The Playwright config fails closed without an explicit target (it used to
+        # default to production). This workflow is the one place that intentionally
+        # runs the suite against the production deployment, so it names both.
+        env:
+          PLAYWRIGHT_BASE_URL: https://boltcardpoc.psbt.me
+          PLAYWRIGHT_ALLOW_REMOTE: "1"
         run: npx playwright test --retries=1 --timeout=60000
 
       - name: Render dashboard
