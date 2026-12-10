@@ -473,7 +473,13 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
   const paths = envPaths(repoRoot, envName);
   const state = readStateFile(paths.stateFile);
   if (!state) {
-    return { running: false, health: "down", reason: "not started: no state file. Start it with `npm run dev`." };
+    return {
+      running: false,
+      health: "down",
+      reason: existsSync(paths.stateFile)
+        ? `not running: ${paths.stateFile} exists but is not a readable state file. It can be deleted by hand.`
+        : "not started: no state file. Start it with `npm run dev`.",
+    };
   }
   const commandLine = cmdline(state.pid);
   const alive = pidAlive(state.pid);
