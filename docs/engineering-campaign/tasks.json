@@ -6,7 +6,8 @@
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
-    {"id": "A1", "lane": "A", "title": "dev-env: one-command local environment, fail-closed Playwright, test:e2e:local", "status": "integrated", "commit": "a9dfd26", "review": "in progress", "port": 8890},
+    {"id": "A1", "lane": "A", "title": "dev-env: one-command local environment, fail-closed Playwright, test:e2e:local", "status": "integrated", "commit": "a9dfd26", "review": "REQUEST CHANGES (11 findings, 1 high); see evidence/REVIEWS.md", "port": 8890},
+    {"id": "A1b", "lane": "A", "title": "Fix-up for the independent review of A1", "status": "queued"},
     {"id": "A2", "lane": "A", "title": "createTestHarness pilot and parallel Playwright shards on isolated Workers", "status": "todo"},
     {"id": "A3", "lane": "A", "title": "Coverage via @vitest/coverage-istanbul and ratchet; evaluate migration to @cloudflare/vitest-plugin", "status": "todo"},
     {"id": "A4", "lane": "A", "title": "Local evidence manifests and dashboard", "status": "todo"},
