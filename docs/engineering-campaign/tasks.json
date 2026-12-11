@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "75a6d1a", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 118 pass + 1 explicit skip / 11 files, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — carries the independent ledger model and the withdrawal-lifecycle fixes (ledger F2, F3); the independent C2 review is still running", "evidence": "evidence/integ-75a6d1a" },
+  "known_good": { "branch": "campaign/integration", "commit": "75a6d1a", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 118 pass + 1 explicit skip / 11 files, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky). Carries two open items from the C2 review: a recorded callback settles again after the operator activation form (C2R-1, pre-existing) and stale claims can block a card reprovisioned through the dashboard or batch path (C2R-2, introduced by the F3 fix). Both are fix unit C2c; do not deploy this branch.", "evidence": "evidence/integ-75a6d1a" },
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
@@ -20,7 +20,7 @@
     {"id": "B4", "lane": "B", "title": "Cross-language parity and vector drift job", "status": "todo"},
     {"id": "B5", "lane": "B", "title": "Vectors LOCK provenance correction", "status": "todo"},
     {"id": "C1", "lane": "C", "title": "Independent reference ledger and model-based tests", "status": "integrated", "branch": "campaign/C-ledger-model", "port": 8893, "commit": "1e63ea2 (rode in with the C2 merge)", "review": "the suite itself is test code; its seven findings are tracked individually: F2 and F3 fixed by C2, F5-F8 and the F3 residual by C2b, F1 is an owner decision"},
-    {"id": "C2", "lane": "C", "title": "C1 finding documents; make the ledger model seed-robust; fix F2 (withdrawal lifecycle) and F3 (claims deleted on terminate); further findings in C2b", "status": "review", "port": 8893, "commit": "1e63ea2 + orchestrator test updates d428bac, 75a6d1a", "review": "independent review running (settlement and lifecycle paths). Lane-reported: ledger model green on seeds 424242, 987654321 and 20261211 with 200 runs; strict mode F2 and F3 pass, F1 F5 F6 F7 F8 fail"},
+    {"id": "C2", "lane": "C", "title": "C1 finding documents; make the ledger model seed-robust; fix F2 (withdrawal lifecycle) and F3 (claims deleted on terminate); further findings in C2b", "status": "reviewed", "port": 8893, "commit": "1e63ea2 + orchestrator test updates d428bac, 75a6d1a", "review": "APPROVE WITH FOLLOW-UPS (independent; ledger re-run on three seeds at the unit tip; two injections: restoring the terminate DELETEs is caught by the DO, integration and ledger tiers, removing requireState is caught by integration, state-machine and ledger). Follow-ups = unit C2c: C2R-1 (activation form clears the claims, double settlement reproduced), C2R-2 (stale claims block a reprogrammed card), C2R-3 (deny-list gates), missing same-keys reactivation test, evidence recorded before the fixes, design-document Q4."},
     {"id": "C3", "lane": "C", "title": "Fault-injection harness", "status": "integrated", "commit": "dfef199", "review": "harness only (tests and docs); findings are lane-assessed, orchestrator confirmed FINDING-5 by code reading; fixes in C3b, C4, C2, C2b"},
     {"id": "C4", "lane": "C", "title": "Event simulation with independent reconciliation", "status": "todo"},
     {"id": "C5", "lane": "C", "title": "Issue #35 accounting audit export", "status": "todo"},
@@ -51,6 +51,7 @@
     {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
     {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "queued", "port": 8893},
     {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "queued", "port": 8893},
-    {"id": "E1b", "lane": "E", "status": "queued", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "required (deploy script and CI step)"}
+    {"id": "E1b", "lane": "E", "status": "queued", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "required (deploy script and CI step)"},
+    {"id": "C2c", "lane": "C", "status": "queued", "port": 8893, "title": "Close the C2 review follow-ups: replay claims across activation and reprovisioning (C2R-1, C2R-2, C2R-3)", "review": "required (settlement path)"}
   ]
 }
