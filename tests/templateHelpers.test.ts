@@ -234,10 +234,15 @@ describe("staticScript content-addressed cache busting", () => {
       initDeployInfo("deadbeef", prevFp ? prevFp.split(",") : []);
       expect(staticScript("helpers.js").html).toBe(beforeTag);
       expect(getStaticScriptCacheKey("helpers.js")).toBe(getStaticJsHash("helpers.js"));
-      expect(getStaticScriptCacheKey("unknown-asset.js")).toBe("deadbeef");
     } finally {
       initDeployInfo(prevRev, prevFp ? prevFp.split(",") : []);
     }
+  });
+
+  test("staticScript and getStaticScriptCacheKey throw for unregistered asset names", () => {
+    expect(() => getStaticScriptCacheKey("unknown-asset.js")).toThrow(/Unregistered static JS asset: unknown-asset\.js/);
+    expect(() => staticScript("unknown-asset.js")).toThrow(/Unregistered static JS asset: unknown-asset\.js/);
+    expect(() => staticScript("constructor")).toThrow(/Unregistered static JS asset: constructor/);
   });
 
   test("pageShell emits content hashes for tailwind.css, client-error.js, and csrf.js without defer", async () => {
