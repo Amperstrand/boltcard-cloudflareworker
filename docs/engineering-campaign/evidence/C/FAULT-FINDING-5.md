@@ -1,9 +1,9 @@
 # FAULT-FINDING-5 - Every healthy Cashu card tap returns 500 and never reaches the Cashu backend
 
-- **Status:** open (verified by run, unit C3)
+- **Status:** fixed in `c10425b` (unit C3b; red tests in `f59dd7c`; regression test moved onto the shared integration helper in `cea97e2`)
 - **Severity:** High - the Cashu payment method does not work at the tap entry point
 - **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-5"`
-- **Strict:** `FAULT_STRICT=1` with the same command fails while the issue is open
+- **Regression test:** `npx vitest run --config vitest.integration.config.js tests/integration/cashuRouting.test.ts`
 - **Scenario:** `fault-5` (seed 4501) - `tests/fault/fault-5-cashu-tap-crash.fault.ts`
 
 ## Fault injected
@@ -19,7 +19,7 @@ A healthy Cashu card tap (`GET /?p=...&c=...`) proxies to
 1 call to the Cashu backend, and leaves the DO balance at 0 with 0 DO
 transactions.
 
-## Actual (pinned by the default run)
+## Actual before the fix (pinned by the default run until unit C3b)
 
 | Quantity | Observed |
 |---|---|
@@ -51,15 +51,66 @@ at line 197 is therefore unreachable for a card configured with
   - which makes the breakage easy to miss when only the balance check is
   exercised.
 
-## Suggested direction for unit C2 (not applied here)
+## Fix applied (unit C3b, commit `c10425b`)
 
-Route on the payment method (or pass the two relay flags separately) and
-select `config.cashu` on the Cashu branch. The observed pin in `fault-5` will
-fail as soon as the behaviour changes in any way, so the fix will surface here.
+`handleLnurlw()` (`handlers/lnurlwHandler.ts:326`) now passes
+`cmacResult.proxyRelayMode!` and `cmacResult.cashuRelayMode!` as two separate
+arguments to `routeByPaymentMethod()` (`handlers/lnurlwHandler.ts:187-204`).
+`if (proxyRelayMode)` serves `payment_method === "proxy"` cards via
+`config.proxy!.baseurl` byte-for-byte identically; `if (cashuRelayMode)` serves
+`payment_method === "cashu"` cards via `config.cashu!.backend_url` (even if a
+stale `proxy` key is also present in `card_config`).
+
+## Test gap that let the defect through
+
+Before unit C3, **no** test anywhere in `tests/` exercised
+`payment_method: "cashu"` on the step-1 tap (`GET /?p=...&c=...`) and expected
+it to work:
+
+- `tests/lnurlwHandler.test.ts` covered `fakewallet`, `clnrest`, `lnurlpay`
+  and `proxy` only - no Cashu case at all.
+- `tests/integration/` had no Cashu suite.
+- The one other Cashu scenario, `F-EXT-08`
+  (`tests/fault/external-faults.fault.ts`), covers `/api/balance-check`,
+  which reads `config.cashu.backend_url` directly and never enters
+  `routeByPaymentMethod()`.
+- `fault-5` did reach the broken route, but default mode pinned the failure as
+  a known finding, so the suite stayed green.
+
+So the unit tier passed while the route was broken, and the only test that
+touched the route was registered as "expected to fail".
+
+The regression suite `tests/integration/cashuRouting.test.ts` (added in
+`f59dd7c`, moved onto the shared `apiFetch` helper in `cea97e2`) now drives the
+full Worker pipeline (`exports.default.fetch` -> real router -> `handleLnurlw`
+-> real SQLite DO -> fake upstream) for Cashu cards (with K2, without stored
+K2, and with a stale `proxy` key) alongside a `proxy` card control.
+
+## Before / after evidence
+
+Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/C/`:
+- Before (handler at `f59dd7c`, red): `c3b-finding5-fault-red.log`, `c3b-finding5-integration-red.log`
+- After (handler at `c10425b`, green): `c3b-finding5-fault-green.log`, `c3b-finding5-integration-green.log`
+
+The two integration logs were produced with the final revision of
+`tests/integration/cashuRouting.test.ts` (`cea97e2`): red with the pre-fix
+handler checked out over the fix (3 failed, 1 passed), then green with the fix
+restored (4 passed).
+
+| Test | Before (`f59dd7c`) | After (`c10425b`) |
+|---|---|---|
+| `fault-5` (`tests/fault/fault-5-cashu-tap-crash.fault.ts`) | **500** (`Cannot read properties of undefined (reading 'baseurl')`), 0 Cashu calls (FAIL) | **200** `withdrawRequest`, 1 Cashu call, DO balance `0` / `0` txns (PASS) |
+| `cashuRouting.test.ts` healthy Cashu tap | **500** (FAIL) | **200**, proxied to `cashu.backend_url` with `p`, `c`, `X-BoltCard-*` headers (PASS) |
+| `cashuRouting.test.ts` Cashu without stored K2 | **500** (FAIL) | **200**, proxied to `cashu.backend_url` (PASS) |
+| `cashuRouting.test.ts` Cashu with stale `proxy` key | **200** misrouted to `proxy.example.com` (FAIL) | **200**, routed to `cashu.example.com` (PASS) |
+| `cashuRouting.test.ts` `proxy` card control | **200** to `proxy.example.com` (PASS) | **200** to `proxy.example.com` (PASS) |
 
 ## Verified / not verified
 
-- Verified: in-process workerd run (twice, deterministic) and by code reading.
-- Not verified: against the deployed Worker; whether any production Cashu card
-  configuration also carries a `proxy` key (which would take the proxy branch
-  instead and is a different defect).
+- Verified: in-process workerd fault suite (`fault-5`, default and `FAULT_STRICT=1`) and full-pipeline integration suite (`tests/integration/cashuRouting.test.ts`, 4/4 pass).
+- Full tiers at `cea97e2`: unit 2718 pass / 1 skipped, DO 250 pass, integration 95 pass, fault suite 63/63 (default). Logs: `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`, `c3b-fault-default.log`.
+- Not verified: against the deployed Worker or a live lnforward Cashu backend.
+- Unchanged and not covered by a scenario (code reading only): a Cashu card
+  with no `cashu.backend_url` is refused before any counter advance - 400
+  `Unsupported payment method: cashu` when it has a K2, 500 `K2 key not
+  available for local CMAC validation` when it has none.

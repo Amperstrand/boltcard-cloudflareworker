@@ -184,7 +184,7 @@ function validateCmac(uidHex: string, ctr: string, cHex: string, config: CardCon
   return { cmac_validated, proxyRelayMode, cashuRelayMode };
 }
 
-async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, pHex: string, cHex: string, ctr: string, counterValue: number, config: CardConfig, cmac_validated: boolean, proxyRelayMode: boolean): Promise<Response> {
+async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, pHex: string, cHex: string, ctr: string, counterValue: number, config: CardConfig, cmac_validated: boolean, proxyRelayMode: boolean, cashuRelayMode: boolean): Promise<Response> {
   if (proxyRelayMode) {
     const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request);
     if (!replay.ok) return replay.response!;
@@ -194,10 +194,10 @@ async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, 
     });
   }
 
-  if (config.payment_method === PAYMENT_METHOD.CASHU && config.cashu?.backend_url) {
+  if (cashuRelayMode) {
     const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request);
     if (!replay.ok) return replay.response!;
-    return handleProxy(request, uidHex, pHex, cHex, config.cashu.backend_url, {
+    return handleProxy(request, uidHex, pHex, cHex, config.cashu!.backend_url, {
       cmacValidated: cmac_validated,
       validationDeferred: !config.K2,
     });
@@ -326,7 +326,7 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
   const cmacResult = validateCmac(uidHex, ctr, cHex, config, env, request.url);
   if (cmacResult.error) return cmacResult.error;
 
-  return await routeByPaymentMethod(request, env, uidHex, pHex, cHex, ctr, counterValue, config, cmacResult.cmac_validated!, cmacResult.proxyRelayMode! || cmacResult.cashuRelayMode!);
+  return await routeByPaymentMethod(request, env, uidHex, pHex, cHex, ctr, counterValue, config, cmacResult.cmac_validated!, cmacResult.proxyRelayMode!, cmacResult.cashuRelayMode!);
 
   } catch (err: unknown) {
     logger.error("Unhandled error in handleLnurlw", { action: "card_tap", error: getErrorMessage(err) });

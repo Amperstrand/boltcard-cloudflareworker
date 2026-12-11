@@ -1,10 +1,9 @@
 # FAULT-FINDING-1 - A failed DO config read silently turns a card into a fakewallet card
 
-- **Status:** open (verified by run, unit C3)
+- **Status:** fixed in `95d3cfd` (unit C3b; red test flipped in `7338c14`)
 - **Severity:** High - wrong financial state on a healthy ledger
-- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-1-a"` (and `-t "fault-1-b"`)
-- **Strict:** `FAULT_STRICT=1` with the same command fails while the issue is open
-- **Scenarios:** `fault-1-a` (seed 4101), `fault-1-b` (seed 4102) - `tests/fault/fault-1-config-read-failover.fault.ts`
+- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-1"`
+- **Scenarios:** `fault-1-a` (seed 4101), `fault-1-b` (seed 4102), `fault-1-c` (seed 4103) - `tests/fault/fault-1-config-read-failover.fault.ts`
 
 ## Fault injected
 
@@ -18,7 +17,7 @@ with 400). A CLN REST card settles at the CLN node, not from a DO balance. While
 the config read fails both operations must **fail closed** (5xx), touch no DO
 balance, contact no external service, and consume no tap.
 
-## Actual (pinned by the default run)
+## Actual before the fix (pinned by the default run until unit C3b)
 
 | Scenario | Operation | Result while `/get-config` is down |
 |---|---|---|
@@ -47,14 +46,45 @@ A transient DO error changes *which payment backend settles a card*. In
 where it cannot be spent. In `fault-1-b` a cardholder with funds at the node is
 refused and then locked out of that tap.
 
-## Suggested direction for unit C2 (not applied here)
+## Fix applied (unit C3b, commit `95d3cfd`)
 
-Fail closed when the config read throws: return 5xx for any operation that
-needs the payment method, and keep the deterministic-key fallback only for the
-case "no DO row exists" (a non-throwing result), not for "the DO errored".
+1. `getUidConfig()` (`getUidConfig.ts`) now calls `doGet(getCardStub(env, normalizedUid), "/get-config")` directly instead of `getCardConfig()`/`doSafeGet()` (which collapsed non-OK HTTP responses to `null`).
+   - Legitimate non-throwing misses — no `CARD_REPLAY` binding, HTTP `404` (legacy DO), or HTTP `200` with `null` (no `card_config` row) — keep the deterministic-key fallback unchanged.
+   - Any DO error — thrown RPC (`unavailable`, `dropResponse`), non-404 HTTP error (e.g. HTTP `500`), or unreadable JSON — logs and rethrows.
+2. `validateCardTap()` (`utils/validateCardTap.ts`) catches `getUidConfig()` errors and returns `{ ok: false, status: 503, error: "Card configuration unavailable" }` before CMAC verification or counter advancement.
+3. Every caller of `getUidConfig()` now fails closed on a DO config error (no caller still substitutes the deterministic fallback):
+
+| Call site | Used by | Result while `/get-config` errors |
+|---|---|---|
+| `utils/validateCardTap.ts` | `withCardTap()` (POS charge, top-up, refund), `voidHandler`, `balanceCheckHandler` | `503 Card configuration unavailable`, before CMAC check and counter advance |
+| `utils/cardAuth.ts` `resolveCardIdentity()` | `lnurlHandler` (LNURL callback settlement), `lnurlPayHandler`, `twoFactorHandler`, `credentialHandler`, `identityHandler`, `nostrPairingHandler`, `cardDashboardHandler` | `500 Card configuration unavailable` (pre-existing catch) |
+| `handlers/lnurlwHandler.ts:309` `handleLnurlw()` | step-1 tap | `500 Internal error`, before `routeByPaymentMethod()` |
+| `handlers/fetchBoltCardKeys.ts:195` | wipe-key retrieval | `500 Internal error`; no wipe keys issued and no wipe requested (pre-existing catch) |
+| `handlers/loginHandler.ts:98`, `:186` | NFC and UID-only login | `500 Internal error` (pre-existing catch) |
+| `handlers/identifyCardHandler.ts:59` | identify-card diagnostic | already caught; the deterministic scan continues and its result is returned (pre-existing, diagnostic only) |
+
+Behaviour change to note for review: before the fix a DO config error during
+wipe-key retrieval or NFC login silently used the deterministic fallback. Those
+paths now answer 5xx as well.
+
+## Before / after evidence
+
+Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/C/`:
+- Before (`7338c14`, red): `c3b-finding1-red.log`
+- After (`95d3cfd`, green): `c3b-finding1-green.log`
+
+| Scenario | Operation & fault | Before (`7338c14`) | After (`95d3cfd`) |
+|---|---|---|---|
+| `fault-1-a` | Cashu top-up 1000, `/get-config` `unavailable` | **200**, DO balance `1000`, 1 txn (FAIL) | **503**, DO balance `0`, 0 txns, counter unchanged; post-recovery **400** (PASS) |
+| `fault-1-b` | CLN REST LNURL callback, `/get-config` `unavailable` | **402** fakewallet, tap burned `failed`, retry **409** (FAIL) | **500**, 0 CLN calls, no tap row created; post-recovery retry **200**, 1 CLN settlement (PASS) |
+| `fault-1-c` | CLN REST step-1 tap + top-up, `/get-config` HTTP `500` | **200** fakewallet withdrawRequest, counter advanced (FAIL) | **500** step-1 + **503** top-up, `lastCounter` stays `1`, balance `0` (PASS) |
 
 ## Verified / not verified
 
-- Verified: in-process workerd run (twice, deterministic) and by code reading.
+- Verified: in-process workerd fault suite (`fault-1-a`, `fault-1-b`, `fault-1-c`, default and `FAULT_STRICT=1`) and unit tests (`tests/getUidConfig.test.ts`, `tests/validateCardTap.test.ts`).
+- Full tiers at `cea97e2`: unit 2718 pass / 1 skipped, DO 250 pass, integration 95 pass, fault suite 63/63 (default). Logs: `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`, `c3b-fault-default.log`.
+- Residual ordering, outside this unit's ownership: on step 1, `handleLnurlw()` calls `resolveCardVersion()` (`handlers/lnurlwHandler.ts:110-146`) before the config read at `:309`. For a `keys_delivered`, `pending`, `new` or `legacy` card that call can already have activated the card or persisted a discovered K2 when the config read then fails. The tap still answers 500 with no counter advance and no tap row, but that lifecycle write is not rolled back. `fault-1-c` covers an `active` card only.
+- Not covered by a scenario: the `fetchBoltCardKeys`, login and `resolveCardIdentity()` call sites above (the table is from code reading plus the unit tests named above).
 - Not verified: against the deployed Worker; behaviour when `/get-config` is
   merely slow rather than failing.
+- Left as is (not payment routing): `getCardConfig()` in `card/config.ts` still returns `null` on a DO error. It feeds `getCardProgrammingEndpoint()` (`handlers/loginActions.ts:21`) and the `paymentMethod` label of `/card/info` (`handlers/cardDashboardHandler.ts:110`) - display only.

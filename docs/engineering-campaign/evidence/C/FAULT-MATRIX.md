@@ -6,15 +6,27 @@ summaries, rate limits), the four outbound payment adapters (CLN REST, proxy,
 Cashu, LNURL-pay) - and recovery after the process hosting the Worker and its
 Durable Objects goes away.
 
-Suite: `tests/fault/**` (15 files, **62 tests**). Base of the lane:
-`ba48f25` (`campaign/integration`). Raw logs:
-`/root/handoffs/boltcard-campaign-2026-12/evidence/C/` (`fault-run-1.log`,
-`fault-run-2.log`, `fault-strict.log`, `test-do.log`, `test-integration.log`).
+Suite: `tests/fault/**` (15 files, **63 tests** after adding `fault-1-c` in unit C3b).
+Unit C3 base: `ba48f25` (`campaign/integration`). Unit C3b updates: FINDING-1 (`95d3cfd`),
+FINDING-5 (`c10425b`), DIV-1 (`48fc7de`), DIV-2 decision (`0935a96`); full-pipeline
+regression for FINDING-5: `tests/integration/cashuRouting.test.ts` (`f59dd7c`, `cea97e2`).
+Raw logs: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/` (`c3b-fault-default.log`,
+`c3b-fault-strict.log`, `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`,
+`c3b-div1-red.log`, `c3b-div1-green.log`,
+`c3b-finding1-red.log`, `c3b-finding1-green.log`, `c3b-finding5-fault-red.log`,
+`c3b-finding5-fault-green.log`, `c3b-finding5-integration-red.log`,
+`c3b-finding5-integration-green.log`).
 
 | Mode | Command | Result |
 |---|---|---|
-| default | `npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2` | **62 / 62 pass**, twice, identical per-file results, ~23 s |
-| strict | `FAULT_STRICT=1` + same, on the 7 finding files | **14 fail / 5 pass** - exactly the 12 finding repros and 2 divergences |
+| default | `npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2` | **63 / 63 pass** (FINDING-1, FINDING-5, DIV-1 now asserted as fixed behaviour), ~24 s |
+| strict | `FAULT_STRICT=1 npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2` | **10 fail / 53 pass** - only open findings (2, 3, 4, 6) and accepted DIV-2 (`F-KV-08`) |
+| unit | `npm test -- --maxWorkers=2` | **2718 pass / 1 skipped** (121 files pass, 1 skipped) |
+| DO | `npm run test:do -- --maxWorkers=2` | **250 / 250 pass** |
+| integration | `npm run test:integration -- --maxWorkers=2` | **95 / 95 pass** (10 files; includes the 4 `cashuRouting.test.ts` tests) |
+
+All five rows were produced at commit `cea97e2`, the last code change of unit
+C3b; later commits on the branch touch documentation only.
 
 Status words: **green** = the expected durable outcome holds under the fault.
 **FINDING-n** = wrong financial or durable outcome; the default run pins the
@@ -102,11 +114,11 @@ and the retry consequence is pinned in `fault-2`.
 |---|---|---|---|
 | `F-KV-01` | 3001 | KV completely unavailable does not block DO financial ops or lifecycle transitions | green |
 | `F-KV-02` | 3002 | KV write failure leaves a stale card index; /operator/cards/repair restores parity with DO | green |
-| `F-KV-03` | 3003 | requestWipe leaves the KV card index at its previous state | **DIV-1** |
+| `F-KV-03` | 3003 | requestWipe refreshes the KV card index to wipe_requested | **green (DIV-1 fixed in `48fc7de`)** |
 | `F-KV-04` | 3004 | a stale KV index entry never overrides DO balance or replay truth | green |
 | `F-KV-06` | 3006 | KV delayed writes and dropped put responses leave the DO ledger whole and the KV write landed | green |
 | `F-KV-07` | 3007 | RATE_LIMITS KV unavailable: request refused before any DO access (fail closed) | green |
-| `F-KV-08` | 3008 | a card first provisioned while KV is unavailable is durable in DO but never enters the card index | **DIV-2** |
+| `F-KV-08` | 3008 | a card first provisioned while KV is unavailable is durable in DO but never enters the card index | **DIV-2 (accepted — [DECISION-REINDEX.md](DECISION-REINDEX.md))** |
 
 ### External payment boundary (`external-faults.fault.ts`)
 
@@ -154,52 +166,55 @@ and the retry consequence is pinned in `fault-2`.
 
 | ID | Seed | Fault -> durable outcome | Status |
 |---|---|---|---|
-| `fault-1-a` | 4101 | operator top-up on a Cashu card succeeds and creates a DO balance while /get-config is unavailable | **FINDING-1** |
-| `fault-1-b` | 4102 | LNURL callback on a CLN REST card is answered with a fakewallet 402 and the tap is burned while /get-config is unavailable | **FINDING-1** |
+| `fault-1-a` | 4101 | operator top-up on a Cashu card fails closed (5xx) without crediting DO or advancing counter while /get-config is unavailable | **green (FINDING-1 fixed in `95d3cfd`)** |
+| `fault-1-b` | 4102 | LNURL callback on a CLN REST card fails closed (5xx) without burning the tap while /get-config is unavailable | **green (FINDING-1 fixed in `95d3cfd`)** |
+| `fault-1-c` | 4103 | DO /get-config HTTP 500 also fails closed on step-1 tap and top-up without advancing the counter | **green (FINDING-1 fixed in `95d3cfd`)** |
 | `fault-2-a` | 4201 | top-up committed but response lost, operator retries the same request: card is credited twice | **FINDING-2** |
 | `fault-2-b` | 4202 | POS charge committed but response lost, operator retries the same request: cardholder is debited twice | **FINDING-2** |
 | `fault-3-a` | 4301 | node paid the invoice but the response was lost: tap recorded failed, reply identical to 'never sent' | **FINDING-3** |
 | `fault-3-b` | 4302 | node paid the invoice but returned an unreadable body: tap recorded failed | **FINDING-3** |
 | `fault-3-c` | 4303 | node accepted the payment but it is still pending: outcome unknown is recorded as a terminal failed | **FINDING-3** |
 | `fault-4` | 4401 | second top-up reads a shift summary older than the first top-up's write | **FINDING-4** |
-| `fault-5` | 4501 | Cashu card tap hits proxyRelayMode branch, crashes with 500 on undefined config.proxy.baseurl, and never calls Cashu backend | **FINDING-5** |
+| `fault-5` | 4501 | Cashu card tap proxies to config.cashu.backend_url and returns 200 withdrawRequest with zero DO ledger | **green (FINDING-5 fixed in `c10425b`)** |
 | `fault-6-a` | 4601 | TOCTOU: POS charge passes /card-state, card is terminated before /debit runs: charge still debits terminated card | **FINDING-6** |
 | `fault-6-b` | 4602 | sequential bypass: after terminate (which wipes taps/replay_state), LNURL callback drains terminated card even using an already-spent tap | **FINDING-6** |
 | `fault-6-c` | 4603 | sequential bypass: /lnurlp/cb ignores terminated card state and resolves a fresh invoice | **FINDING-6** |
 
 ## 4. Findings
 
-| ID | One line | Severity | Repro file |
-|---|---|---|---|
-| [FINDING-1](FAULT-FINDING-1.md) | a failed DO config read silently turns a card into a fakewallet card | High | `fault-1-config-read-failover.fault.ts` |
-| [FINDING-2](FAULT-FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | `fault-2-ambiguous-retry.fault.ts` |
-| [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | `fault-3-external-outcome-unknown.fault.ts` |
-| [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | `fault-4-shift-summary-lost-update.fault.ts` |
-| [FINDING-5](FAULT-FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | `fault-5-cashu-tap-crash.fault.ts` |
-| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | `fault-6-terminate-toctou.fault.ts` |
+| ID | One line | Severity | Status | Repro file |
+|---|---|---|---|---|
+| [FINDING-1](FAULT-FINDING-1.md) | a failed DO config read silently turns a card into a fakewallet card | High | **fixed in `95d3cfd`** | `fault-1-config-read-failover.fault.ts` |
+| [FINDING-2](FAULT-FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | open | `fault-2-ambiguous-retry.fault.ts` |
+| [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | open | `fault-3-external-outcome-unknown.fault.ts` |
+| [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | open | `fault-4-shift-summary-lost-update.fault.ts` |
+| [FINDING-5](FAULT-FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | **fixed in `c10425b`** | `fault-5-cashu-tap-crash.fault.ts` |
+| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | open | `fault-6-terminate-toctou.fault.ts` |
 
 Severities are the author's assessment; they were not reviewed by the owner.
 
 ## 5. Divergences (non-financial)
 
 <a id="div-1"></a>
-**DIV-1 - `requestWipe` leaves the KV card index at its previous state**
-(`F-KV-03`, seed 3003). After a wipe request the DO state is `wipe_requested`
-but `card_idx:<uid>` still says `active`. `card/lifecycle.ts:75-79` calls the
-state transition without `indexMetadata`, whereas `activateCard` and
-`terminateCard` pass `indexMetadata: { state }`. The registry page therefore
-shows a wrong state until the next transition or a repair; card balance and
-replay state are not involved.
+**DIV-1 - FIXED in `48fc7de` (`requestWipe` now refreshes the KV card index)**
+(`F-KV-03`, seed 3003). `card/lifecycle.ts:75-80` now passes
+`indexMetadata: { state: CARD_STATE.WIPE_REQUESTED }` to `doStateTransition()`,
+matching `deliverKeys`, `activateCard`, and `terminateCard`. `F-KV-03` asserts
+`card_idx:<uid>` reads `wipe_requested` in default mode.
 
 <a id="div-2"></a>
-**DIV-2 - a card first provisioned while KV is unavailable never enters the
-card index** (`F-KV-08`, seed 3008). The provisioning swallows the KV error
-(by design: KV must not block financial operations, `F-KV-01`), so the card is
-durable in the DO but has no `card_idx` key. `/operator/cards/repair` cannot
-fix it: `repairCardIndex()` (`utils/cardIndex.ts:76-115`) only walks keys that
-already exist under `card_idx:`. In production Durable Objects cannot be
-enumerated, so a repair needs another source (for example indexing on the
-card's next tap).
+**DIV-2 - ACCEPTED ([DECISION-REINDEX.md](DECISION-REINDEX.md)) - a card first
+provisioned while KV is unavailable never enters the card index** (`F-KV-08`,
+seed 3008). The provisioning swallows the KV error (by design: KV must not
+block financial operations, `F-KV-01`), so the card is durable in the DO but
+has no `card_idx` key. `/operator/cards/repair` cannot fix it:
+`repairCardIndex()` (`utils/cardIndex.ts:76-136`) only walks keys that already
+exist under `card_idx:`. Accepted under Option C in
+[DECISION-REINDEX.md](DECISION-REINDEX.md): DOs are non-enumerable, the gap is
+non-financial, `indexCard()` logs a structured warning on failure (not
+retained while Workers Logs observability is off), and a durable registry
+(Option B) is deferred until multi-tenant fleet enumeration is
+required.
 
 ## 6. Deliberate behaviours that the faults confirmed (not findings)
 
@@ -255,10 +270,10 @@ claims the tap while the handler reports the loser's 409.
   commit across a machine power cut relies on the platform and was not tested.
   A crash *between two SQL statements of one transaction* cannot be injected
   with this harness.
-- **KV TTL expiry was not exercised.** Card index entries carry a 7-day TTL
-  (code reading only): a card untouched for 7 days disappears from
-  `/operator/cards`, and repair cannot recover it for the same reason as
-  DIV-2.
+- **KV TTL expiry was not exercised.** Card index entries carry a 90-day TTL
+  (`CARD_INDEX_TTL`, `utils/constants.ts:11`; code reading only): a card with
+  no state transition for 90 days disappears from `/operator/cards`, and
+  repair cannot recover it for the same reason as DIV-2.
 - **No timing claims.** The external-fetch timeout behaviour was observed as
   "still held after the scenario's wait"; no timeout value was measured. CLN
   REST, proxy and Cashu step-1 calls carry no explicit `AbortSignal` (code
@@ -266,11 +281,17 @@ claims the tap while the handler reports the loser's 409.
 - **Restart lane build.** `restart.fault.ts` bundles the Worker with the
   esbuild copy shipped next to the vitest pool, not with wrangler's bundler,
   and binds only the three bindings it needs.
-- `F-EXT-08` covers the Cashu **balance-check** adapter only; the Cashu step-1
-  path is pinned in FINDING-5.
+- `F-EXT-08` covers the Cashu **balance-check** adapter only; the Cashu
+  step-1 path is covered by `fault-5` and
+  `tests/integration/cashuRouting.test.ts` since FINDING-5 was fixed.
 - Refusals after termination were not checked for `proxy` or Cashu cards.
 
 ## 9. Follow-ups for unit C2
+
+Status after unit C3b: FINDING-1 (`95d3cfd`) and FINDING-5 (`c10425b`) fixed;
+DIV-1 fixed (`48fc7de`); DIV-2 decided (`0935a96`,
+[DECISION-REINDEX.md](DECISION-REINDEX.md)). Still open: FINDING-2, FINDING-3,
+FINDING-4, FINDING-6. The list below is the original unit C3 hand-over.
 
 1. FINDING-1, FINDING-2, FINDING-3, FINDING-5, FINDING-6 - see the "suggested
    direction" section of each finding document.

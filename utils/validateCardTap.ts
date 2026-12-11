@@ -109,7 +109,13 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     activeVersion = 1;
   }
 
-  const config = (await getUidConfig(uidHex, env, activeVersion)) as CardConfig | null;
+  let config: CardConfig | null;
+  try {
+    config = (await getUidConfig(uidHex, env, activeVersion)) as CardConfig | null;
+  } catch (error: unknown) {
+    logger.error(`${context}: card config check failed`, { uidHex, error: getErrorMessage(error) });
+    return { ok: false, status: 503, error: "Card configuration unavailable" };
+  }
   if (!config) {
     logger.warn(`${context}: UID not found in config`, { uidHex });
     return { ok: false, status: 404, error: "Card not registered" };
