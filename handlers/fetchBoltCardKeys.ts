@@ -5,7 +5,7 @@ import { decodeAndValidate, extractUIDAndCounter } from "../boltCardHelper.js";
 import type { ExtractResult } from "../boltCardHelper.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
-import { resetReplayProtection, getCardState, deliverKeys, setCardConfig, requestWipe, markPending, resolveLatestVersion, resolveActiveVersion } from "../replayProtection.js";
+import { getCardState, deliverKeys, setCardConfig, requestWipe, markPending, resolveLatestVersion, resolveActiveVersion } from "../replayProtection.js";
 import { jsonResponse, buildBoltCardResponse, errorResponse } from "../utils/responses.js";
 import { parseValidatedBody, fetchBoltCardKeysBodySchema } from "../utils/schemas.js";
 import { getRequestOrigin, validateUid } from "../utils/validation.js";
@@ -124,7 +124,11 @@ async function handleProgrammingFlow(uid: string, env: Env, baseUrl: string, car
       pull_payment_id: defaultPullPaymentId,
     });
 
-    await resetReplayProtection(env, normalizedUid);
+    // No replay-protection reset here (C2c review, MEDIUM): issuing keys is no
+    // proof that the card holds them. A card that was not re-written keeps its
+    // previous keys, and erasing its claims here let a recorded withdrawal
+    // settle again. The claims are cleared by the tap that proves the newest
+    // issued keys (step 1 and the operator-tap activation own that clear).
   } catch (err: unknown) {
     logger.error("Programming flow: key delivery or config failed", { uid: normalizedUid, error: getErrorMessage(err) });
     return errorResponse("Internal error", 500);
