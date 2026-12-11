@@ -57,15 +57,28 @@ jobs:
       - name: Staging health check
         run: |
           STAGING_URL="https://boltcard-staging.psbt.me"
-          echo "Checking $STAGING_URL/status ..."
-          sleep 5
-          STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$STAGING_URL/status" || echo "000")
-          if [ "$STATUS" != "200" ]; then
-            echo "Staging health check failed: got $STATUS"
-            curl -s "$STAGING_URL/status" || true
+          REV=$(git rev-parse --short HEAD)
+          if [ -z "$REV" ]; then
+            echo "Staging health check failed: could not determine expected git revision"
             exit 1
           fi
-          echo "Staging health check passed (200)"
+          echo "Checking $STAGING_URL/status (expecting version=$REV) ..."
+          sleep 5
+          BODY_FILE=$(mktemp)
+          trap 'rm -f "$BODY_FILE"' EXIT
+          STATUS=$(curl -s -o "$BODY_FILE" -w "%{http_code}" "$STAGING_URL/status" || echo "000")
+          if [ "$STATUS" != "200" ]; then
+            echo "Staging health check failed: got HTTP $STATUS"
+            cat "$BODY_FILE" || true
+            exit 1
+          fi
+          ACTUAL_REV=$(jq -r 'if (.version | type) == "string" then .version else empty end' "$BODY_FILE" 2>/dev/null || true)
+          if [ "$ACTUAL_REV" != "$REV" ]; then
+            echo "Staging health check failed: expected version=$REV, got version=${ACTUAL_REV:-<missing>}"
+            cat "$BODY_FILE" || true
+            exit 1
+          fi
+          echo "Staging health check passed (200, version=$ACTUAL_REV)"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 

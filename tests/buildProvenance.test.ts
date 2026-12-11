@@ -248,6 +248,21 @@ describe("manual deploy script provenance", () => {
     expect(deployStepIndex).toBeGreaterThan(revStepIndex);
     expect(smokeStepIndex).toBeGreaterThan(deployStepIndex);
   });
+
+  it("checks /status .version against $REV in the CI staging health check step", () => {
+    const ciYaml = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+    const stepMatch = ciYaml.match(
+      /- name: Staging health check\n([\s\S]*?)(?=\n\s*- name:|\n  [a-z-]+:|\n$)/
+    );
+    expect(stepMatch).not.toBeNull();
+    const stepBody = stepMatch![1]!;
+
+    expect(stepBody).toContain("REV=$(git rev-parse --short HEAD)");
+    expect(stepBody).not.toContain("-o /dev/null");
+    expect(stepBody).toContain(".version");
+    expect(stepBody).toMatch(/"\$ACTUAL_REV"\s*!=\s*"\$REV"/);
+    expect(stepBody).toContain("exit 1");
+  });
 });
 
 async function sha256Prefix12(text: string): Promise<string> {
