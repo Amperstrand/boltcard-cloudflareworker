@@ -31,6 +31,7 @@ export interface ExternalCallRecord {
   responseStatus: number | null;
   error: string | null;
   bolt11?: string;
+  hasExplicitSignal: boolean;
 }
 
 export const FAKE_HOSTS = {
@@ -158,6 +159,7 @@ export class FakeExternalPaymentService {
       headers[k.toLowerCase()] = v;
     });
     const body = method !== "GET" && method !== "HEAD" ? await req.clone().text() : null;
+    const hasExplicitSignal = Boolean(init?.signal);
     const signal = init?.signal ?? req.signal;
 
     const step: "metadata" | "callback" | undefined =
@@ -193,6 +195,7 @@ export class FakeExternalPaymentService {
       responseStatus: null,
       error: null,
       bolt11,
+      hasExplicitSignal,
     };
     this.calls.push(record);
 
@@ -220,11 +223,29 @@ export class FakeExternalPaymentService {
       record.transmitted = true;
       await waitAbortable(behaviour.ms, signal);
     } else if (behaviour.type === "hold") {
-      // Upstream stays silent until the test releases it: measures whether the
-      // Worker has a patience timeout of its own.
+      // Upstream stays silent until the test releases it (or the Worker aborts it).
       record.transmitted = true;
       behaviour.arrived.resolve();
-      await behaviour.release.promise;
+      if (signal) {
+        await new Promise<void>((resolve, reject) => {
+          if (signal.aborted) {
+            reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+            return;
+          }
+          const onAbort = () => {
+            const err = signal.reason ?? new DOMException("Aborted", "AbortError");
+            record.error = err instanceof Error ? err.message : String(err);
+            reject(err);
+          };
+          signal.addEventListener("abort", onAbort, { once: true });
+          behaviour.release.promise.then(() => {
+            signal.removeEventListener("abort", onAbort);
+            resolve();
+          });
+        });
+      } else {
+        await behaviour.release.promise;
+      }
     } else if (behaviour.type === "duplicate_request" && behaviour.delayMs) {
       record.transmitted = true;
       await sleep(behaviour.delayMs);
