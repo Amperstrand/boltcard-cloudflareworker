@@ -73,8 +73,14 @@ bash <campaign>/bin/gate python3 -B tests/conformance/generators/defect_injectio
 Nineteen single-defect mutants are applied to `node_modules/@ntag424/crypto/dist`
 only (git-ignored), restored byte-for-byte and the restore is verified by
 SHA-256. The current record is
-`docs/engineering-campaign/evidence/B/defect-injection.json`. Do not run
-vitest while it works: the mutants are live in `node_modules` meanwhile.
+`docs/engineering-campaign/evidence/B/defect-injection.json`.
+
+Those files are pnpm **hard links** shared with the content store and with every
+other checkout on the machine (the owner's main checkout included). The script
+therefore never writes to the path in place: every mutant and every restore is
+written to a sibling file and renamed over the directory entry, which changes
+only THIS worktree. Do not run anything else in this worktree while it works:
+here the mutants are live for the duration of two vitest runs each.
 
 ## Rules
 

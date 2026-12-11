@@ -87,6 +87,20 @@ def sha256(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def replace_file(path: Path, data: bytes) -> None:
+    """Replace `path`'s directory entry with `data` WITHOUT touching the shared inode.
+
+    The files under node_modules/@ntag424/crypto/dist are pnpm hard links into the content store
+    and into every other checkout on the machine (the owner's main checkout included). Writing to
+    the path in place would swap the crypto code of every worktree at once, and an interrupted run
+    would leave a mutant live everywhere. Writing a sibling file and renaming it over the path
+    changes only THIS worktree's directory entry.
+    """
+    tmp = path.with_name(path.name + ".bcw-mutant-tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def suite_fails(files) -> bool:
     proc = subprocess.run(["npx", "vitest", "run", MAX_WORKERS, *files], cwd=ROOT, capture_output=True, text=True, env={**os.environ, "NO_COLOR": "1"})
     return proc.returncode != 0
@@ -107,12 +121,12 @@ def main() -> int:
             text = originals[mutant["file"]].decode()
             if text.count(mutant["find"]) != 1:
                 raise SystemExit(f"{mutant['id']}: anchor found {text.count(mutant['find'])} times in {mutant['file']}")
-            path.write_text(text.replace(mutant["find"], mutant["replace"]))
+            replace_file(path, text.replace(mutant["find"], mutant["replace"]).encode())
             try:
                 killed_conformance = suite_fails(CONFORMANCE)
                 killed_legacy = suite_fails(LEGACY)
             finally:
-                path.write_bytes(originals[mutant["file"]])
+                replace_file(path, originals[mutant["file"]])
             row = {key: mutant[key] for key in ("id", "file", "defect")} | {
                 "killed_by_conformance": killed_conformance,
                 "killed_by_legacy_crypto_tests": killed_legacy,
@@ -121,7 +135,7 @@ def main() -> int:
             print(f"{row['id']} {row['defect']:<58} conformance={'KILLED' if killed_conformance else 'SURVIVED'} legacy={'killed' if killed_legacy else 'survived'}")
     finally:
         for name, data in originals.items():
-            (DIST / name).write_bytes(data)
+            replace_file(DIST / name, data)
     restored = {name: sha256((DIST / name).read_bytes()) for name in names}
     if restored != before:
         print("RESTORE MISMATCH", restored, before)
@@ -133,6 +147,7 @@ def main() -> int:
         "package_version": json.loads((ROOT / "node_modules" / "@ntag424" / "crypto" / "package.json").read_text())["version"],
         "files_sha256": before,
         "restore_verified": True,
+        "apply_method": "os.replace of a sibling file (directory entry only; the shared store inode is never modified)",
         "conformance_command": "npx vitest run " + MAX_WORKERS + " tests/conformance",
         "legacy_command": "npx vitest run " + MAX_WORKERS + " " + " ".join(LEGACY),
         "mutants": rows,
