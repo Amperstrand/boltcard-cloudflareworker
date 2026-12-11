@@ -1,20 +1,12 @@
 #!/usr/bin/env node
-// Sync exports.ts from static/js/*.js source files.
-// Reads each JS file, computes SHA-256 hash, and rewrites exports.ts.
-//
-// Usage: node scripts/sync-js-exports.mjs
-
-import { readdirSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync } from "fs";
 import { createHash } from "crypto";
-import { execSync } from "child_process";
-import { join, basename } from "path";
+import { basename, join, resolve } from "path";
+import { fileURLToPath } from "url";
 
-const ROOT = join(import.meta.dirname, "..");
-const JS_DIR = join(ROOT, "static", "js");
-const EXPORTS_FILE = join(JS_DIR, "exports.ts");
+const DEFAULT_ROOT = join(import.meta.dirname, "..");
 
-// Order must match registry.ts imports exactly
-const FILE_ORDER = [
+export const FILE_ORDER = [
   "vendor-aes-js.js",
   "vendor-qrcodejs.js",
   "nfc.js",
@@ -51,85 +43,90 @@ const FILE_ORDER = [
   "verify.js",
 ];
 
-function jsName(filename) {
-  // nfc.js → NFC_JS, card-dashboard.js → CARD_DASHBOARD_JS
+export function jsName(filename) {
   return basename(filename, ".js")
     .toUpperCase()
     .replace(/-/g, "_") + "_JS";
 }
 
-function computeHash(content) {
-  return createHash("sha256").update(content, "utf8").digest("hex").slice(0, 12);
+export function normalizeAssetContent(content) {
+  return content.replace(/\n$/, "");
 }
 
-function escapeForTemplateLiteral(content) {
-  // Escape backslashes FIRST (so \/ stays as \/), then backticks and ${
+export function computeAssetHash(content) {
+  return createHash("sha256").update(normalizeAssetContent(content), "utf8").digest("hex").slice(0, 12);
+}
+
+export function escapeForTemplateLiteral(content) {
   return content
     .replace(/\\/g, "\\\\")
     .replace(/`/g, "\\`")
     .replace(/\$\{/g, "\\${");
 }
 
-// Read all JS files
-const entries = [];
-for (const filename of FILE_ORDER) {
-  const filePath = join(JS_DIR, filename);
-  let content;
-  try {
-    content = readFileSync(filePath, "utf8");
-  } catch {
-    console.error(`SKIP: ${filename} not found`);
-    continue;
+export function buildExportsContent(entries) {
+  const lines = [];
+  for (const entry of entries) {
+    lines.push(`export const ${entry.constName} = \`${escapeForTemplateLiteral(entry.content)}\`;`);
+    lines.push(`export const ${entry.constName}_HASH = "${entry.hash}";`);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+export function syncJsExports(rootDir = DEFAULT_ROOT, fileOrder = FILE_ORDER) {
+  const jsDir = join(rootDir, "static", "js");
+  const exportsFile = join(jsDir, "exports.ts");
+
+  const entries = [];
+  for (const filename of fileOrder) {
+    const filePath = join(jsDir, filename);
+    let content;
+    try {
+      content = readFileSync(filePath, "utf8");
+    } catch {
+      console.error(`SKIP: ${filename} not found`);
+      continue;
+    }
+
+    const normalized = normalizeAssetContent(content);
+    const hash = computeAssetHash(normalized);
+    const constName = jsName(filename);
+
+    entries.push({ filename, constName, content: normalized, hash });
   }
 
-  // Strip trailing newline for consistent hashing
-  const trimmed = content.replace(/\n$/, "");
-  const hash = computeHash(trimmed);
-  const constName = jsName(filename);
+  const nextContent = buildExportsContent(entries);
+  const prevContent = existsSync(exportsFile) ? readFileSync(exportsFile, "utf8") : null;
+  const changed = prevContent !== nextContent;
+  if (changed) {
+    writeFileSync(exportsFile, nextContent, "utf8");
+  }
 
-  entries.push({ filename, constName, content: trimmed, hash });
+  const reRead = readFileSync(exportsFile, "utf8");
+  let mismatches = 0;
+  for (const entry of entries) {
+    const expected = `\`${escapeForTemplateLiteral(entry.content)}\``;
+    if (!reRead.includes(expected.slice(0, 100))) {
+      console.error(`MISMATCH: ${entry.filename}`);
+      mismatches++;
+    }
+  }
+
+  return { ok: mismatches === 0, count: entries.length, changed, mismatches };
 }
 
-// Generate exports.ts content
-const lines = [];
-for (const entry of entries) {
-  lines.push(`export const ${entry.constName} = \`${escapeForTemplateLiteral(entry.content)}\`;`);
-  lines.push(`export const ${entry.constName}_HASH = "${entry.hash}";`);
-  lines.push("");
-}
-
-writeFileSync(EXPORTS_FILE, lines.join("\n"), "utf8");
-
-// Verify
-let mismatches = 0;
-for (const entry of entries) {
-  const reRead = readFileSync(EXPORTS_FILE, "utf8");
-  const expected = `\`${escapeForTemplateLiteral(entry.content)}\``;
-  if (!reRead.includes(expected.slice(0, 100))) {
-    console.error(`MISMATCH: ${entry.filename}`);
-    mismatches++;
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const result = syncJsExports();
+  if (result.ok) {
+    console.log(
+      result.changed
+        ? `sync-js-exports: ${result.count} files synced to exports.ts`
+        : `sync-js-exports: ${result.count} files already up to date`
+    );
+  } else {
+    console.error(`sync-js-exports: ${result.mismatches} mismatches detected!`);
+    process.exit(1);
   }
 }
-
-if (mismatches === 0) {
-  console.log(`sync-js-exports: ${entries.length} files synced to exports.ts`);
-} else {
-  console.error(`sync-js-exports: ${mismatches} mismatches detected!`);
-  process.exit(1);
-}
-
-// Generate buildInfo.ts with git revision + JS fingerprint
-const BUILD_INFO_FILE = join(ROOT, "utils", "buildInfo.ts");
-let gitRevision = "dev";
-try {
-  gitRevision = execSync("git rev-parse --short HEAD", { encoding: "utf8" }).trim();
-} catch {}
-const jsFingerprint = entries.map(e => e.hash).sort().join(",");
-const buildInfoContent = [
-  `// Auto-generated by scripts/sync-js-exports.mjs — do not edit`,
-  `export const BUILD_REVISION = "${gitRevision}";`,
-  `export const JS_FINGERPRINT = "${jsFingerprint}";`,
-  ``,
-].join("\n");
-writeFileSync(BUILD_INFO_FILE, buildInfoContent, "utf8");
-console.log(`sync-js-exports: buildInfo.ts updated (rev=${gitRevision})`);

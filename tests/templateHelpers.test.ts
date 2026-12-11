@@ -5,7 +5,9 @@ import { renderBulkWipePage } from "../templates/bulkWipePage.js";
 import { renderActivatePage, renderActivateCardPage } from "../templates/activatePage.js";
 import { renderAnalyticsPage } from "../templates/analyticsPage.js";
 import { renderWipePage } from "../templates/wipePage.js";
-import { rawHtml, safe, jsString, escapeHtml } from "../utils/rawTemplate.js";
+import { rawHtml, safe, jsString, escapeHtml, staticScript, getStaticScriptCacheKey } from "../utils/rawTemplate.js";
+import { getStaticJsHash } from "../static/js/registry.js";
+import { getDeployRevision, getJsFingerprint, initDeployInfo } from "../utils/deployInfo.js";
 import { renderOperatorLoginPage } from "../templates/operatorLoginPage.js";
 import { renderCardDashboardPage } from "../templates/cardDashboardPage.js";
 import { renderLoginPage } from "../templates/loginPage.js";
@@ -204,5 +206,36 @@ describe("XSS auto-escape", () => {
       content: "<div class='custom'>Hello</div>",
     });
     expect(html).toContain("<div class='custom'>Hello</div>");
+  });
+});
+
+describe("staticScript content-addressed cache busting", () => {
+  test("emits each asset's own SHA-256 content hash as ?v=", () => {
+    const helpersHash = getStaticJsHash("helpers.js");
+    const nfcHash = getStaticJsHash("nfc.js");
+    expect(helpersHash).toMatch(/^[0-9a-f]{12}$/);
+    expect(nfcHash).toMatch(/^[0-9a-f]{12}$/);
+    expect(helpersHash).not.toBe(nfcHash);
+
+    expect(staticScript("helpers.js").html).toBe(
+      `<script src="/static/js/helpers.js?v=${helpersHash}" defer></script>`
+    );
+    expect(staticScript("nfc.js").html).toBe(
+      `<script src="/static/js/nfc.js?v=${nfcHash}" defer></script>`
+    );
+  });
+
+  test("cache key for known static JS is independent of deploy revision", () => {
+    const prevRev = getDeployRevision();
+    const prevFp = getJsFingerprint();
+    const beforeTag = staticScript("helpers.js").html;
+    try {
+      initDeployInfo("deadbeef", prevFp ? prevFp.split(",") : []);
+      expect(staticScript("helpers.js").html).toBe(beforeTag);
+      expect(getStaticScriptCacheKey("helpers.js")).toBe(getStaticJsHash("helpers.js"));
+      expect(getStaticScriptCacheKey("unknown-asset.js")).toBe("deadbeef");
+    } finally {
+      initDeployInfo(prevRev, prevFp ? prevFp.split(",") : []);
+    }
   });
 });

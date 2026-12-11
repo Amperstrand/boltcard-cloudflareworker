@@ -1,4 +1,6 @@
 import { describe, it, expect } from "vitest";
+import { getStaticJsHash, getStaticJsHashes, serveStaticJs } from "../static/js/registry.js";
+import { computeAssetHash } from "../scripts/sync-js-exports.mjs";
 import {
   NFC_JS,
   NFC_GATE_JS,
@@ -61,5 +63,38 @@ describe("JS exports parse validation", () => {
     for (const [name, content] of ALL_EXPORTS) {
       expect(content.length, `${name} should be non-empty`).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("static JS registry content hashes", () => {
+  it("every served static JS asset hash equals the SHA-256 prefix of its body and ETag", async () => {
+    const hashes = getStaticJsHashes();
+    const files = Object.keys(hashes);
+    expect(files.length).toBeGreaterThan(0);
+
+    for (const file of files) {
+      const hash = getStaticJsHash(file);
+      expect(hash).toMatch(/^[0-9a-f]{12}$/);
+      expect(hash).toBe(hashes[file]);
+
+      const res = serveStaticJs(file, null);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("ETag")).toBe(`"${hash}"`);
+      expect(res.headers.get("Cache-Control")).toContain("immutable");
+
+      const body = await res.text();
+      expect(computeAssetHash(body)).toBe(hash);
+
+      const notModified = serveStaticJs(file, `"${hash}"`);
+      expect(notModified.status).toBe(304);
+    }
+  });
+
+  it("rejects unknown files and Object.prototype property names", () => {
+    expect(getStaticJsHash("nonexistent.js")).toBeUndefined();
+    expect(getStaticJsHash("toString")).toBeUndefined();
+    expect(getStaticJsHash("constructor")).toBeUndefined();
+    expect(serveStaticJs("toString", null).status).toBe(404);
+    expect(serveStaticJs("constructor", null).status).toBe(404);
   });
 });
