@@ -17,9 +17,15 @@ export function initCardReplaySchema(sql: SqlStorage): void {
       user_agent TEXT,
       request_url TEXT,
       created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      transmitted INTEGER
     )
   `);
+  // Settlement record (FAULT-FINDING-3, PAYMENT-INTENTS.md §2): 1 once a
+  // payment request for this tap has been handed to the outbound call, NULL
+  // before — written BEFORE the call, so a crash leaves "sent, no outcome"
+  // distinguishable from "nothing sent". Additive and in-place.
+  try { sql.exec(`ALTER TABLE taps ADD COLUMN transmitted INTEGER`); } catch (_e: unknown) {}
   sql.exec(`
     CREATE TABLE IF NOT EXISTS card_state (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

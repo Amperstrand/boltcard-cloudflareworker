@@ -193,6 +193,37 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
+  // /mark-transmitted (FAULT-FINDING-3, PAYMENT-INTENTS.md §2): written by the
+  // Worker before it hands a payment request to the backend.
+  {
+    name: "/mark-transmitted: marks the tap paying + transmitted in one write",
+    steps: [
+      () => post("/record-tap", { counterValue: 6, bolt11: "lnbc6", amountMsat: 6000 }),
+      () => post("/update-tap-status", { counter: 6, status: "paying" }),
+      () => post("/mark-transmitted", { counter: 6 }),
+      () => get("/export-state"),
+      () => post("/update-tap-status", { counter: 6, status: "unknown" }),
+      () => get("/export-state"),
+    ],
+  },
+  {
+    // A tap that was never recorded is not created by the marker.
+    name: "/mark-transmitted: unknown tap answers updated:false, creates nothing",
+    steps: [() => post("/mark-transmitted", { counter: 6 }), () => get("/export-state")],
+  },
+  {
+    name: "/mark-transmitted: invalid counter rejected 400",
+    steps: [() => post("/mark-transmitted", { counter: 2.5 }), () => post("/mark-transmitted", {})],
+  },
+  {
+    name: "/update-tap-status: `unknown` is a valid non-terminal status; invalid one still 400",
+    steps: [
+      () => post("/record-tap", { counterValue: 6 }),
+      () => post("/update-tap-status", { counter: 6, status: "unknown" }),
+      () => post("/update-tap-status", { counter: 6, status: "settled-externally" }),
+    ],
+  },
+
   // /claim-tap
   {
     name: "/claim-tap: no-row claim with bolt11 inserts and claims",
@@ -249,12 +280,15 @@ export const CONTRACT_CASES: ContractCase[] = [
       () => post("/update-tap-status", { counter: 14, status: "failed" }),
       () => post("/record-tap", { counterValue: 15 }),
       () => post("/update-tap-status", { counter: 15, status: "expired" }),
+      () => post("/record-tap", { counterValue: 16 }),
+      () => post("/update-tap-status", { counter: 16, status: "unknown" }),
       () => post("/claim-tap", { counter: 10 }),
       () => post("/claim-tap", { counter: 11 }),
       () => post("/claim-tap", { counter: 12 }),
       () => post("/claim-tap", { counter: 13 }),
       () => post("/claim-tap", { counter: 14 }),
       () => post("/claim-tap", { counter: 15 }),
+      () => post("/claim-tap", { counter: 16 }),
     ],
   },
   {

@@ -43,7 +43,8 @@ function createDoDb(): DoDb {
     user_agent TEXT,
     request_url TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    transmitted INTEGER
   )`);
   db.exec(`CREATE TABLE IF NOT EXISTS card_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),

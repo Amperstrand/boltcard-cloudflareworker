@@ -354,7 +354,7 @@ describe("Restart and crash-recovery faults (real workerd process, persisted DO 
   );
 
   it(
-    "F-RST-02 [seed=7002]: Worker dies while CLN REST /v1/pay is in flight and CLN had NOT settled: tap stays pending, retry refused, CLN called once",
+    "F-RST-02 [seed=7002]: Worker dies while CLN REST /v1/pay is in flight and CLN had NOT settled: tap stays paying (request was sent), retry refused, CLN called once",
     async () => {
       const persistRoot = pathJoin(TMP_ROOT, "restart-7002");
       await boot(persistRoot);
@@ -374,9 +374,12 @@ describe("Restart and crash-recovery faults (real workerd process, persisted DO 
         await cln.arrived.promise;
 
         // Durable state at the moment of the crash: tap recorded, counter
-        // advanced, no external answer yet.
+        // advanced, the request already marked as sent (FAULT-FINDING-3), no
+        // external answer yet.
         const atCrash = await readDurable(uid);
-        expect(atCrash.taps.find((t) => t.counter === 2)?.status).toBe("pending");
+        const atCrashTap = atCrash.taps.find((t) => t.counter === 2) as { status: string; transmitted?: number | null };
+        expect(atCrashTap.status).toBe("paying");
+        expect(atCrashTap.transmitted).toBe(1);
         expect(atCrash.lastCounter).toBe(2);
 
         await crashAndRestart(persistRoot);
@@ -386,11 +389,15 @@ describe("Restart and crash-recovery faults (real workerd process, persisted DO 
 
         // Expected durable outcome: nothing is torn, the tap is neither
         // failed nor completed, the retry is blocked (first-callback-wins) and
-        // CLN REST is never contacted a second time.
+        // CLN REST is never contacted a second time. The row survives the
+        // restart as "request sent, no outcome" — distinguishable from a tap
+        // that was never sent (pending, transmitted NULL).
         const snap = await readDurable(uid);
         assertLedgerWhole(snap);
         expect(snap.lastCounter).toBe(2);
-        expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("pending");
+        const survived = snap.taps.find((t) => t.counter === 2) as { status: string; transmitted?: number | null };
+        expect(survived.status).toBe("paying");
+        expect(survived.transmitted).toBe(1);
         expect((await lnurlCallback(uid, 2, "lnbc10n1rst02", 1000)).status).toBe(409);
         expect(cln.calls).toHaveLength(1);
       } finally {
@@ -402,7 +409,7 @@ describe("Restart and crash-recovery faults (real workerd process, persisted DO 
   );
 
   it(
-    "F-RST-03 [seed=7003]: same crash but CLN HAD already settled: Worker-visible state is identical (tap pending, retry refused, no double pay)",
+    "F-RST-03 [seed=7003]: same crash but CLN HAD already settled: Worker-visible state is identical (tap paying, transmitted, retry refused, no double pay)",
     async () => {
       const persistRoot = pathJoin(TMP_ROOT, "restart-7003");
       await boot(persistRoot);
@@ -424,13 +431,16 @@ describe("Restart and crash-recovery faults (real workerd process, persisted DO 
         await inflight;
 
         // Money DID leave the node this time, yet the Worker's durable state is
-        // indistinguishable from F-RST-02: at-most-once holds (no second
-        // call), but the paid tap can only be resolved by hand.
+        // indistinguishable from F-RST-02 (both: request sent, no outcome
+        // recorded): at-most-once holds (no second call), and the tap can only
+        // be resolved by hand — but it says "sent", not "nothing happened".
         expect(cln.calls).toHaveLength(1);
         expect(cln.calls[0]!.settled).toBe(true);
         const snap = await readDurable(uid);
         assertLedgerWhole(snap);
-        expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("pending");
+        const survived = snap.taps.find((t) => t.counter === 2) as { status: string; transmitted?: number | null };
+        expect(survived.status).toBe("paying");
+        expect(survived.transmitted).toBe(1);
         expect((await lnurlCallback(uid, 2, "lnbc10n1rst03", 1000)).status).toBe(409);
         expect(cln.calls).toHaveLength(1);
       } finally {

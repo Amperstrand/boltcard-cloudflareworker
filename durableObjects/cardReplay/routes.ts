@@ -63,6 +63,15 @@ export interface UpdateTapStatusReq {
   amountMsat?: number | null;
 }
 
+/** POST /mark-transmitted — written before the payment request is sent (FAULT-FINDING-3) */
+export interface MarkTransmittedReq {
+  counter: number;
+}
+
+export interface MarkTransmittedRes {
+  updated: boolean;
+}
+
 /** POST /claim-tap */
 export interface ClaimTapReq {
   counter: number;
@@ -191,6 +200,7 @@ export interface DoRouteMap {
   "/record-tap":        { method: "POST"; req: RecordTapReq;     res: TapRecordResult };
   "/record-read":       { method: "POST"; req: RecordReadReq;    res: RecordReadRes };
   "/update-tap-status": { method: "POST"; req: UpdateTapStatusReq; res: UpdateTapStatusRes };
+  "/mark-transmitted":  { method: "POST"; req: MarkTransmittedReq;   res: MarkTransmittedRes };
   "/claim-tap":         { method: "POST"; req: ClaimTapReq;      res: ClaimTapResult };
   "/list-taps":         { method: "GET";  req: void;             res: ListTapsResult };
   "/analytics":         { method: "GET";  req: void;             res: AnalyticsResult };

@@ -6,6 +6,7 @@ import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { CARD_STATE, CLN_REST_PAY_PATH, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
 import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
 import { decodeBolt11Amount } from "../utils/bolt11.js";
+import { doRequiredPost } from "../card/doFacade.js";
 import { resolveCardIdentity } from "../utils/cardAuth.js";
 import { parsePositiveInt } from "../utils/validation.js";
 import { isFlagOn } from "../utils/envFlags.js";
@@ -145,18 +146,23 @@ export async function handleLnurlpPayment(request: Request, env: Env): Promise<R
         return errorResponse("Replay protection unavailable", 500);
       }
 
-      const withdrawalResponse: Response = await processWithdrawalPayment(normalizedUidHex, invoice || null, env, counterValue, explicitAmount ? (parsePositiveInt(explicitAmount) ?? undefined) : undefined, auth.config);
+      const withdrawal: WithdrawalResult = await processWithdrawalPayment(normalizedUidHex, invoice || null, env, counterValue, explicitAmount ? (parsePositiveInt(explicitAmount) ?? undefined) : undefined, auth.config);
 
-      if (withdrawalResponse.status === 200 || withdrawalResponse.status === 201) {
+      // What is durably recorded follows the backend's own answer
+      // (FAULT-FINDING-3, PAYMENT-INTENTS.md §2):
+      //   completed — the backend confirmed the payment;
+      //   failed    — the request was never handed off, or the backend refused it;
+      //   unknown   — the request was sent and no usable answer came back.
+      if (withdrawal.outcome === "completed") {
         await updateTapStatus(env, normalizedUidHex, counterValue, "completed").catch((e: unknown) => logger.warn("Failed to update tap status to completed", { uidHex: normalizedUidHex, error: getErrorMessage(e) }));
       } else {
-        await updateTapStatus(env, normalizedUidHex, counterValue, "failed").catch((e: unknown) => logger.warn("Failed to update tap status to failed", { uidHex: normalizedUidHex, error: getErrorMessage(e) }));
+        await updateTapStatus(env, normalizedUidHex, counterValue, withdrawal.outcome).catch((e: unknown) => logger.warn("Failed to update tap status after settlement", { uidHex: normalizedUidHex, outcome: withdrawal.outcome, error: getErrorMessage(e) }));
       }
-      
-      if (withdrawalResponse instanceof Response) {
-        return withdrawalResponse;
+
+      if (withdrawal.response instanceof Response) {
+        return withdrawal.response;
       }
-      
+
       logger.error("processWithdrawalPayment returned unexpected value", { uidHex: normalizedUidHex });
       return errorResponse("Payment processing failed", 500);
     }
@@ -168,44 +174,80 @@ export async function handleLnurlpPayment(request: Request, env: Env): Promise<R
   return errorResponse("Internal error", 500);
 }
 
-async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<Response> {
+/**
+ * What the Worker durably records for a withdrawal (FAULT-FINDING-3,
+ * docs/engineering-campaign/evidence/C/PAYMENT-INTENTS.md §2).
+ *
+ *   completed — the backend confirmed the payment;
+ *   failed    — the request was never handed off, or the backend refused it;
+ *   unknown   — the request was sent and no usable answer came back. The
+ *               payment may or may not have been made. Nothing is retried
+ *               (first-callback-wins) and the tap is left for reconciliation.
+ *
+ * The wallet-facing reply is NOT derived from this: the Worker answers with
+ * what it has, exactly as it did before this status existed.
+ */
+type SettlementOutcome = "completed" | "failed" | "unknown";
+
+interface WithdrawalResult {
+  response: Response;
+  outcome: SettlementOutcome;
+}
+
+const settled = (response: Response, outcome: SettlementOutcome): WithdrawalResult => ({ response, outcome });
+
+async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<WithdrawalResult> {
   if (!rawUid) {
     logger.error("Received undefined UID in processWithdrawalPayment");
-    return jsonResponse({ status: "ERROR", reason: UID_VALIDATION_MSG }, 400);
+    return settled(jsonResponse({ status: "ERROR", reason: UID_VALIDATION_MSG }, 400), "failed");
   }
 
   const normalizedUid = rawUid.toLowerCase();
 
   if (!config) {
     logger.error("No configuration found for UID", { uid: normalizedUid });
-    return jsonResponse({ status: "ERROR", reason: "UID configuration not found" }, 404);
+    return settled(jsonResponse({ status: "ERROR", reason: "UID configuration not found" }, 404), "failed");
   }
 
   if (config.payment_method === PAYMENT_METHOD.FAKEWALLET) {
+    // Internal accounting: there is no external call that can be lost, so
+    // nothing is transmitted and the outcome is always known.
     const amount: number = explicitAmount != null ? explicitAmount : (decodeBolt11Amount(pr ?? "") || 0);
     let result: OpResult;
     try {
       result = await debitCard(env, normalizedUid, counterValue, amount, `Payment: ${amount} units`);
     } catch (error: unknown) {
-      logger.error("Fakewallet debit threw", { uid: normalizedUid, amountMsat: Math.round(amount / 1000) * 1000, error: getErrorMessage(error) });
-      return jsonResponse({ status: "ERROR", reason: "Debit failed" }, 500);
+      logger.error("Fakewallet debit threw", { uid: normalizedUid, amountMsat: amount, error: getErrorMessage(error) });
+      return settled(jsonResponse({ status: "ERROR", reason: "Debit failed" }, 500), "failed");
     }
     if (result.ok) {
-      logger.info("Fakewallet payment processed", { uid: normalizedUid, amountMsat: Math.round(amount / 1000) * 1000, balance: result.balance });
-      return jsonResponse({ status: "OK", message: "Payment processed", balance: result.balance }, 200);
+      logger.info("Fakewallet payment processed", { uid: normalizedUid, amountMsat: amount, balance: result.balance });
+      return settled(jsonResponse({ status: "OK", message: "Payment processed", balance: result.balance }, 200), "completed");
     }
     const isInsufficient = !!result.reason && result.reason.toLowerCase().includes("insufficient");
     const status = isInsufficient ? 402 : 500;
-    logger.error("Fakewallet debit failed", { uid: normalizedUid, amountMsat: Math.round(amount / 1000) * 1000, reason: result.reason });
-    return jsonResponse({ status: "ERROR", reason: result.reason || "Debit failed" }, status);
+    logger.error("Fakewallet debit failed", { uid: normalizedUid, amountMsat: amount, reason: result.reason });
+    return settled(jsonResponse({ status: "ERROR", reason: result.reason || "Debit failed" }, status), "failed");
   }
 
   if (config.payment_method === PAYMENT_METHOD.CLNREST) {
     if (!config.clnrest || !config.clnrest.rune) {
       logger.error("Missing CLN REST configuration or rune", { uid: normalizedUid });
-      return jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400);
+      return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
 
+    // Record "this request is being sent" BEFORE the outbound call
+    // (FAULT-FINDING-3). A request whose marker cannot be written is not sent:
+    // without the marker a crash mid-payment would be indistinguishable from a
+    // payment that never started.
+    try {
+      await doRequiredPost(env, normalizedUid, "/mark-transmitted", { counter: counterValue }, "Replay protection unavailable");
+    } catch (error: unknown) {
+      logger.error("Failed to record the transmission marker — payment not sent", { uid: normalizedUid, counterValue, error: getErrorMessage(error) });
+      return settled(errorResponse("Replay protection unavailable", 500), "failed");
+    }
+
+    let response: Response;
     try {
       const clnrest = config.clnrest;
       const clnrest_endpoint = `${clnrest.host}`;
@@ -220,31 +262,51 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
         endpoint: `${clnrest_endpoint}/v1/pay`,
       });
 
-      const response = await fetch(clnrest_endpoint + CLN_REST_PAY_PATH, {
+      response = await fetch(clnrest_endpoint + CLN_REST_PAY_PATH, {
         method: "POST",
         headers,
         body: requestBody,
       });
-
-      const responseBody: Record<string, unknown> = await response.json() as Record<string, unknown>;
-
-      if (response.status === 201) {
-        if (responseBody.status === "complete") {
-          logger.info("CLN payment complete", { uid: normalizedUid, status: responseBody.status });
-          return jsonResponse({ status: "OK", message: "Payment processed successfully" }, 200);
-        }
-        logger.warn("CLN payment not complete", { uid: normalizedUid, status: responseBody.status });
-        return jsonResponse({ status: "ERROR", reason: "Payment not completed" }, 202);
-      }
-
-      logger.error("CLN REST error", { uid: normalizedUid, status: response.status });
-      return jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status);
     } catch (error: unknown) {
       logger.error("CLN REST pay request failed", { uid: normalizedUid, error: getErrorMessage(error) });
-      return jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500);
+      // fetch() rejects with a TypeError when the network fails. From here
+      // "the connection failed before the request left" and "the connection
+      // dropped after the node paid" are the same event, so both are recorded
+      // unknown — the Worker does not claim to know which happened. Any other
+      // rejection is not a network failure: the request never left.
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), error instanceof TypeError ? "unknown" : "failed");
     }
+
+    let responseBody: Record<string, unknown> | null = null;
+    try {
+      responseBody = await response.json() as Record<string, unknown>;
+    } catch (_error: unknown) {
+      responseBody = null;
+    }
+
+    if (response.status === 201) {
+      if (responseBody?.status === "complete") {
+        logger.info("CLN payment complete", { uid: normalizedUid, status: responseBody.status });
+        return settled(jsonResponse({ status: "OK", message: "Payment processed successfully" }, 200), "completed");
+      }
+      if (responseBody === null) {
+        // The node accepted (201) and the answer cannot be read.
+        logger.error("CLN REST returned an unreadable body", { uid: normalizedUid, status: response.status });
+        return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
+      }
+      logger.warn("CLN payment not complete", { uid: normalizedUid, status: responseBody.status });
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment not completed" }, 202), "unknown");
+    }
+
+    logger.error("CLN REST error", { uid: normalizedUid, status: response.status });
+    if (responseBody === null) {
+      // The reply an unreadable body has always produced.
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "failed");
+    }
+    // The node answered with an error status: it refused the payment.
+    return settled(jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status), "failed");
   }
 
   logger.error("Unsupported payment method", { uid: normalizedUid, paymentMethod: config.payment_method });
-  return jsonResponse({ status: "ERROR", reason: `Unsupported payment method: ${config.payment_method}` }, 400);
+  return settled(jsonResponse({ status: "ERROR", reason: `Unsupported payment method: ${config.payment_method}` }, 400), "failed");
 }

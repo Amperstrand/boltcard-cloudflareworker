@@ -30,6 +30,8 @@ interface TapRecord {
   request_url: string | null;
   created_at: number;
   updated_at: number;
+  /** 1 once a payment request was handed to the backend (FAULT-FINDING-3). */
+  transmitted?: number | null;
 }
 
 interface Transaction {
@@ -857,6 +859,28 @@ export const makeReplayNamespace = (
         return Response.json({ claimed: true });
       }
 
+      // Real DO (tapHandlers.handleMarkTransmitted): written before the
+      // payment request is sent — parity by construction of the statement
+      // (status 'paying' + transmitted 1 in one write; FAULT-FINDING-3).
+      if (request.method === "POST" && url.pathname === "/mark-transmitted") {
+        const body = await parseJsonBody<{ counter: number }>(request);
+        if (body === null) {
+          return invalidJsonBodyResponse();
+        }
+        const { counter } = body;
+        if (counter == null || !Number.isInteger(counter)) {
+          return Response.json({ error: "Invalid counter" }, { status: 400 });
+        }
+        const tap = taps.get(`${idStr}:${counter}`);
+        if (!tap) {
+          return Response.json({ updated: false });
+        }
+        tap.transmitted = 1;
+        tap.status = "paying";
+        tap.updated_at = Math.floor(Date.now() / 1000);
+        return Response.json({ updated: true });
+      }
+
       if (request.method === "POST" && url.pathname === "/update-tap-status") {
         const body = await parseJsonBody<{
           counter: number;
@@ -873,7 +897,7 @@ export const makeReplayNamespace = (
           return Response.json({ error: "Missing counter or status" }, { status: 400 });
         }
 
-        const validStatuses = ["read", "pending", "paying", "completed", "failed", "expired"];
+        const validStatuses = ["read", "pending", "paying", "completed", "failed", "expired", "unknown"];
         if (!validStatuses.includes(status)) {
           return Response.json({ error: `Invalid status: ${status}` }, { status: 400 });
         }
@@ -950,9 +974,21 @@ export const makeReplayNamespace = (
         if (!Number.isFinite(rawLimit)) rawLimit = 50;
         const limit = Math.max(1, Math.min(rawLimit, 200));
 
+        // Real DO: SELECT names its columns — `transmitted` is NOT among them
+        // (it is export-state only), so the projection must not carry it.
         const tapRows = Array.from(taps.entries())
           .filter(([key]) => key.startsWith(`${idStr}:`))
-          .map(([, t]) => t)
+          .map(([, t]) => ({
+            counter: t.counter,
+            bolt11: t.bolt11,
+            status: t.status,
+            payment_hash: t.payment_hash,
+            amount_msat: t.amount_msat,
+            user_agent: t.user_agent,
+            request_url: t.request_url,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+          }))
           .sort((a, b) => b.counter - a.counter)
           .slice(0, limit);
 
@@ -1087,6 +1123,7 @@ export const makeReplayNamespace = (
             request_url: t.request_url,
             created_at: t.created_at,
             updated_at: t.updated_at,
+            transmitted: t.transmitted ?? null,
           }))
           .sort((a, b) => a.counter - b.counter);
         const cardTxns = (transactions.get(idStr) || [])
@@ -1287,6 +1324,9 @@ export const makeReplayNamespace = (
               request_url: (t.request_url as string) || null,
               created_at: Number(t.created_at) || 0,
               updated_at: Number(t.updated_at) || 0,
+              // Real DO: the import INSERT names its columns; a restored tap
+              // carries no transmission marker.
+              transmitted: null,
             });
           }
         }

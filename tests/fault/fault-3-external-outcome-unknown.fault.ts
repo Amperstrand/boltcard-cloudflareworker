@@ -5,22 +5,25 @@ import { FAKE_HOSTS, type ExternalBehaviour } from "./fakeExternalService.js";
 // FINDING-3 — docs/engineering-campaign/evidence/C/FAULT-FINDING-3.md
 //
 // For a CLN REST card the external payment and the local tap record are two
-// writes with nothing joining them. handleLnurlpPayment marks the tap
-// `completed` only on HTTP 200/201 and `failed` on everything else
-// (handlers/lnurlHandler.ts:128-132). That collapses four different external
-// outcomes into one durable status:
+// writes with nothing joining them. handleLnurlpPayment used to mark the tap
+// `completed` only on HTTP 200/201 and `failed` on everything else, collapsing
+// four different external outcomes into one durable status:
 //
-//   not transmitted (network error)          -> failed
-//   rejected by the node                     -> failed
-//   settled, response lost / body unreadable -> failed   <- externally PAID
-//   accepted, still pending at the node      -> failed   <- outcome UNKNOWN
+//   not transmitted (failed before hand-off)   -> failed   (transmitted NULL)
+//   rejected by the node (non-201)             -> failed   (transmitted 1)
+//   sent, no answer / answer unreadable        -> unknown  (transmitted 1)   <- was: failed
+//   accepted, still pending at the node        -> unknown  (transmitted 1)   <- was: failed
 //
-// The wallet receives 500 for the lost response and 500 for "never sent", so
-// it cannot tell them apart either; a retry of the same callback gets 409
-// (first-callback-wins), so the user is told "failed" about a payment that
-// went through. No funds are lost or paid twice; the record is wrong.
-
-const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-3.md";
+// FIXED (unit C3c, PAYMENT-INTENTS.md §2): the Worker records `transmitted=1`
+// durably BEFORE the outbound call, and an outcome it cannot determine is
+// stored with the NON-terminal status `unknown`. The wallet-facing replies are
+// unchanged (the Worker still has no answer to give) and a retry of the same
+// callback still gets 409 (first-callback-wins), so nothing is paid twice.
+//
+// What the Worker cannot know it does not claim: when fetch() rejects, "the
+// connection failed before the request left" and "the connection dropped after
+// the node paid" are the same event seen from the Worker — both are recorded
+// `unknown`. The scenarios assert the fixed behaviour in default mode.
 
 interface ClnCard {
   uid: string;
@@ -43,121 +46,104 @@ async function clnCard(ctx: ScenarioContext, behaviour: ExternalBehaviour): Prom
   return { uid, k1, k2 };
 }
 
-describe("fault-3: external settlement with unknown or successful outcome is recorded as failed", () => {
+describe("fault-3: external settlement with unknown or successful outcome is recorded honestly", () => {
+  const tapOf = (uid: string, ctx: ScenarioContext, counter: number) =>
+    ctx.readDurable(uid).then((snap) => {
+      const tap = snap.taps.find((t) => t.counter === counter) as { status: string; transmitted?: number | null } | undefined;
+      expect(tap).toBeDefined();
+      return tap!;
+    });
+
   runFaultScenario({
     id: "fault-3-a",
-    title: "node paid the invoice but the response was lost: tap recorded failed, reply identical to 'never sent'",
+    title: "node paid the invoice but the response was lost: tap recorded unknown (transmitted), wallet reply unchanged",
     seed: 4301,
     expectedDurableOutcome:
-      "A payment that settled at the node must not be durably recorded with the same terminal status as a payment that " +
-      "was never transmitted. External settlements: exactly 1.",
-    known: {
-      kind: "finding",
-      id: "FINDING-3",
-      docPath: DOC,
-      summary:
-        "CLN REST settles, the response is lost: tap is recorded failed and the wallet gets the same 500 'Payment request " +
-        "failed' it gets when the request was never transmitted; retry gets 409.",
-      async observedRun(ctx) {
-        const lost = await clnCard(ctx, { type: "accepted_then_response_lost" });
-        const lostTap = ctx.virtualTap(lost.uid, 2, lost.k1, lost.k2);
-        const lostResp = await ctx.lnurlCallback(lostTap.pHex, lostTap.cHex, "lnbc10n1fault3a", 1000);
-        expect(lostResp.status).toBe(500);
-        const lostBody = (await lostResp.json()) as { status: string; reason: string };
-        expect(lostBody).toEqual({ status: "ERROR", reason: "Payment request failed" });
-        expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(1);
-        expect((await ctx.assertLedgerWhole(lost.uid)).taps.find((t) => t.counter === 2)?.status).toBe("failed");
-
-        // Twin: the request never left the Worker.
-        const unsent = await clnCard(ctx, { type: "network_error" });
-        const unsentTap = ctx.virtualTap(unsent.uid, 2, unsent.k1, unsent.k2);
-        const unsentResp = await ctx.lnurlCallback(unsentTap.pHex, unsentTap.cHex, "lnbc10n1fault3a2", 1000);
-        expect(unsentResp.status).toBe(lostResp.status);
-        expect(await unsentResp.json()).toEqual(lostBody);
-        const clnCalls = ctx.external.getCalls("clnrest");
-        expect(clnCalls).toHaveLength(2);
-        expect(clnCalls[0]!.settledExternally).toBe(true);
-        expect(clnCalls[1]!.transmitted).toBe(false);
-        expect(clnCalls[1]!.settledExternally).toBe(false);
-        expect((await ctx.assertLedgerWhole(unsent.uid)).taps.find((t) => t.counter === 2)?.status).toBe("failed");
-
-        // The user is told "already claimed" when the wallet retries a payment that went through.
-        expect((await ctx.lnurlCallback(lostTap.pHex, lostTap.cHex, "lnbc10n1fault3a", 1000)).status).toBe(409);
-        expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(1);
-      },
-    },
+      "A payment that settled at the node must not be durably recorded with the terminal status `failed`. It is recorded " +
+      "`unknown` with transmitted=1: the request was sent and no answer came back. External settlements: exactly 1.",
+    // No `known` pin: default mode runs `run`, which asserts the fixed
+    // behaviour. FAULT-FINDING-3.md records the commit that fixed it.
     async run(ctx) {
       const card = await clnCard(ctx, { type: "accepted_then_response_lost" });
       const tap = ctx.virtualTap(card.uid, 2, card.k1, card.k2);
-      await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3a", 1000);
+      const resp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3a", 1000);
+
+      // The wallet-facing reply is unchanged: the Worker still has no answer to give.
+      expect(resp.status).toBe(500);
+      const body = (await resp.json()) as { status: string; reason: string };
+      expect(body).toEqual({ status: "ERROR", reason: "Payment request failed" });
       expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(1);
-      const snap = await ctx.assertLedgerWhole(card.uid);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).not.toBe("failed");
+
+      const lostTap = await tapOf(card.uid, ctx, 2);
+      expect(lostTap.status).toBe("unknown");
+      expect(lostTap.transmitted).toBe(1);
+
+      // A retry of a payment that went through is still refused: nothing is paid twice.
+      expect((await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3a", 1000)).status).toBe(409);
+      expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(1);
+
+      // Control — the twin whose request never left the Worker. From inside the
+      // Worker this is the same event as the one above (fetch rejects): it
+      // cannot be told apart, so the durable record is the same honest
+      // `unknown`. The ground truth differs — nothing settled — and the record
+      // does not claim more than the Worker knows (PAYMENT-INTENTS.md §2).
+      const unsent = await clnCard(ctx, { type: "network_error" });
+      const unsentTap = ctx.virtualTap(unsent.uid, 2, unsent.k1, unsent.k2);
+      const unsentResp = await ctx.lnurlCallback(unsentTap.pHex, unsentTap.cHex, "lnbc10n1fault3a2", 1000);
+      expect(unsentResp.status).toBe(resp.status);
+      expect(await unsentResp.json()).toEqual(body);
+      const clnCalls = ctx.external.getCalls("clnrest");
+      expect(clnCalls).toHaveLength(2);
+      expect(clnCalls[0]!.settledExternally).toBe(true);
+      expect(clnCalls[1]!.transmitted).toBe(false);
+      expect(clnCalls[1]!.settledExternally).toBe(false);
+      const neverLeftTap = await tapOf(unsent.uid, ctx, 2);
+      expect(neverLeftTap.status).toBe("unknown");
+      expect(neverLeftTap.transmitted).toBe(1);
     },
   });
 
   runFaultScenario({
     id: "fault-3-b",
-    title: "node paid the invoice but returned an unreadable body: tap recorded failed",
+    title: "node paid the invoice but returned an unreadable body: tap recorded unknown (transmitted)",
     seed: 4302,
     expectedDurableOutcome:
       "A payment that settled at the node (HTTP 201) must not be durably recorded as failed, whatever the body looked like. " +
-      "External settlements: exactly 1.",
-    known: {
-      kind: "finding",
-      id: "FINDING-3",
-      docPath: DOC,
-      summary:
-        "CLN REST answers 201 after settling but with a body that is not JSON: response.json() throws, tap is recorded failed.",
-      async observedRun(ctx) {
-        const card = await clnCard(ctx, { type: "malformed_body", settledExternally: true });
-        const tap = ctx.virtualTap(card.uid, 2, card.k1, card.k2);
-        const resp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3b", 1000);
-        expect(resp.status).toBe(500);
-        expect(await resp.json()).toEqual({ status: "ERROR", reason: "Payment request failed" });
-        expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(1);
-        expect((await ctx.assertLedgerWhole(card.uid)).taps.find((t) => t.counter === 2)?.status).toBe("failed");
-      },
-    },
+      "It is recorded `unknown` with transmitted=1. External settlements: exactly 1.",
+    // No `known` pin: default mode runs `run`, which asserts the fixed
+    // behaviour. FAULT-FINDING-3.md records the commit that fixed it.
     async run(ctx) {
       const card = await clnCard(ctx, { type: "malformed_body", settledExternally: true });
       const tap = ctx.virtualTap(card.uid, 2, card.k1, card.k2);
-      await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3b", 1000);
+      const resp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3b", 1000);
+      expect(resp.status).toBe(500);
+      expect(await resp.json()).toEqual({ status: "ERROR", reason: "Payment request failed" });
       expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(1);
-      const snap = await ctx.assertLedgerWhole(card.uid);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).not.toBe("failed");
+      const tapRow = await tapOf(card.uid, ctx, 2);
+      expect(tapRow.status).toBe("unknown");
+      expect(tapRow.transmitted).toBe(1);
     },
   });
 
   runFaultScenario({
     id: "fault-3-c",
-    title: "node accepted the payment but it is still pending: outcome unknown is recorded as a terminal failed",
+    title: "node accepted the payment but it is still pending: tap recorded unknown (transmitted), not a terminal failed",
     seed: 4303,
     expectedDurableOutcome:
-      "An accepted-but-pending payment has an unknown outcome; it must not be durably recorded with the terminal status " +
-      "`failed` that is also used for payments that were rejected or never sent.",
-    known: {
-      kind: "finding",
-      id: "FINDING-3",
-      docPath: DOC,
-      summary:
-        "CLN REST answers 201 status=pending: the wallet gets 202 'Payment not completed' and the tap is recorded failed.",
-      async observedRun(ctx) {
-        const card = await clnCard(ctx, { type: "pending_status" });
-        const tap = ctx.virtualTap(card.uid, 2, card.k1, card.k2);
-        const resp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3c", 1000);
-        expect(resp.status).toBe(202);
-        expect(await resp.json()).toEqual({ status: "ERROR", reason: "Payment not completed" });
-        expect((await ctx.assertLedgerWhole(card.uid)).taps.find((t) => t.counter === 2)?.status).toBe("failed");
-        expect((await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3c", 1000)).status).toBe(409);
-      },
-    },
+      "An accepted-but-pending payment has an unknown outcome; it is recorded with the NON-terminal status `unknown`, " +
+      "transmitted=1 — not with the terminal `failed` that is also used for payments that were rejected or never sent.",
+    // No `known` pin: default mode runs `run`, which asserts the fixed
+    // behaviour. FAULT-FINDING-3.md records the commit that fixed it.
     async run(ctx) {
       const card = await clnCard(ctx, { type: "pending_status" });
       const tap = ctx.virtualTap(card.uid, 2, card.k1, card.k2);
-      await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3c", 1000);
-      const snap = await ctx.assertLedgerWhole(card.uid);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).not.toBe("failed");
+      const resp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3c", 1000);
+      expect(resp.status).toBe(202);
+      expect(await resp.json()).toEqual({ status: "ERROR", reason: "Payment not completed" });
+      const tapRow = await tapOf(card.uid, ctx, 2);
+      expect(tapRow.status).toBe("unknown");
+      expect(tapRow.transmitted).toBe(1);
+      expect((await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1fault3c", 1000)).status).toBe(409);
     },
   });
 });
