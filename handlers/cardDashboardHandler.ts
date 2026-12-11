@@ -14,6 +14,7 @@ import { getCurrencyLabel, getCurrencyDecimals } from "../utils/currency.js";
 import { getUnifiedHistory, type HistoryEntry } from "../utils/history.js";
 import { resolveCardIdentity, type ResolveResult } from "../utils/cardAuth.js";
 import { detectCardVersion } from "../utils/versionDetection.js";
+import { cardInfoRequiresCmac } from "../utils/envFlags.js";
 
 const PAYMENT_METHOD_LABELS: Record<string, string> = {
   [PAYMENT_METHOD.FAKEWALLET]: "Internal Wallet",
@@ -45,7 +46,14 @@ export async function handleCardInfo(request: Request, env: Env): Promise<Respon
     return errorResponse("Missing p or c parameters", 400);
   }
 
-  const auth: ResolveResult = await resolveCardIdentity(pHex, cHex, env, { requireState: true, skipCmac: true, context: "/card/info" });
+  // Default: the CMAC result is advisory here (a terminated card answers on
+  // possession of a past p; see THREAT-MODEL.md). CARD_INFO_REQUIRE_CMAC
+  // turns the failed CMAC into the 403 every other card endpoint returns.
+  const auth: ResolveResult = await resolveCardIdentity(pHex, cHex, env, {
+    requireState: true,
+    skipCmac: !cardInfoRequiresCmac(env),
+    context: "/card/info",
+  });
   if (!auth.ok) {
     return errorResponse(auth.error, auth.status);
   }

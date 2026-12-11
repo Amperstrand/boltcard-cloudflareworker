@@ -141,9 +141,16 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     // multiset of statuses + the tap row itself.
     const statuses = (loginJson.tapHistory as Array<Record<string, any>>).map((e) => e.status).sort();
     expect(statuses).toEqual(["activated", "completed", "payment", "provisioned", "topup"]);
-    const tapEntry = (loginJson.tapHistory as Array<Record<string, any>>).find((e) => e.counter === 1);
-    expect(tapEntry!.status).toBe("completed");
-    expect(tapEntry!.bolt11).toContain("lnbc10n1testinvoice");
+    // The tap row and the payment transaction share counter 1; which one sorts
+    // first depends on a second boundary. Select each row by its invoice.
+    const history = loginJson.tapHistory as Array<Record<string, any>>;
+    const tapEntries = history.filter((e) => e.counter === 1 && e.bolt11 !== null);
+    expect(tapEntries).toHaveLength(1);
+    expect(tapEntries[0]!.status).toBe("completed");
+    expect(tapEntries[0]!.bolt11).toContain("lnbc10n1testinvoice");
+    const paymentEntries = history.filter((e) => e.counter === 1 && e.bolt11 === null);
+    expect(paymentEntries).toHaveLength(1);
+    expect(paymentEntries[0]!.status).toBe("payment");
     for (const e of [ "provisioned", "activated" ] as const) {
       expect(loginJson.tapHistory).toContainEqual(expect.objectContaining({ status: e, counter: null }));
     }

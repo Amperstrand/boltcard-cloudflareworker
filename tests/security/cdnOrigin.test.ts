@@ -3,9 +3,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { renderBulkWipePage } from "../../templates/bulkWipePage.js";
 import { renderDebugConsolePage } from "../../templates/debugConsolePage.js";
 import { renderVirtualCardPage } from "../../templates/virtualCardPage.js";
+import { TAILWIND_CSS_HASH } from "../../static/tailwind-css.js";
 
 const TEMPLATES_DIR = new URL("../../templates/", import.meta.url);
 const STATIC_JS_DIR = new URL("../../static/js/", import.meta.url);
+// Tracked mirror of static/js (see AGENTS.md on the [assets] binding): scanned
+// so a stale copy cannot ship a CDN loader unnoticed (E2 review F3).
+const PUBLIC_STATIC_JS_DIR = new URL("../../public/static/js/", import.meta.url);
 
 const EXTERNAL_SCRIPT_TAG_RE = /<script\b[^>]*\bsrc\s*=\s*["']\s*(?:https?:)?\/\//gi;
 const CDN_HOST_RE = /\b(?:cdn\.jsdelivr\.net|cdn\.tailwindcss\.com|unpkg\.com|cdnjs\.cloudflare\.com)\b/gi;
@@ -28,10 +32,13 @@ describe("CSP script-src 'self' compliance: zero non-self script origins (OBS-5)
     expect(violations).toEqual([]);
   });
 
-  it("no static JS file loads scripts from a third-party CDN or injects dynamic <script> tags", () => {
+  it.each([
+    ["static/js", STATIC_JS_DIR],
+    ["public/static/js", PUBLIC_STATIC_JS_DIR],
+  ])("no script in %s loads scripts from a third-party CDN or injects dynamic <script> tags", (_dir, jsDir) => {
     const violations: string[] = [];
-    for (const file of readdirSync(STATIC_JS_DIR).filter((f) => f.endsWith(".js"))) {
-      const content = readFileSync(new URL(file, STATIC_JS_DIR), "utf8");
+    for (const file of readdirSync(jsDir).filter((f) => f.endsWith(".js"))) {
+      const content = readFileSync(new URL(file, jsDir), "utf8");
       const cdnMatches = content.match(CDN_HOST_RE);
       if (cdnMatches) {
         violations.push(`${file} CDN host: ${cdnMatches.join(", ")}`);
@@ -69,5 +76,8 @@ describe("CSP script-src 'self' compliance: zero non-self script origins (OBS-5)
     expect(vcEmbedHtml).not.toMatch(CDN_HOST_RE);
     expect(vcEmbedHtml).toContain("/static/js/vendor-aes-js.js");
     expect(vcEmbedHtml).toContain("/static/css/tailwind.css");
+    // routes/static.ts serves the stylesheet immutable for a year, so the URL
+    // has to change with the content (E2 review F4).
+    expect(vcEmbedHtml).toContain(`/static/css/tailwind.css?v=${TAILWIND_CSS_HASH}`);
   });
 });

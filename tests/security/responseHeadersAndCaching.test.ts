@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import worker, { handleRequest } from "../../index.js";
-import { buildCardTestEnv, type TestEnv } from "../testHelpers.js";
+import { buildCardTestEnv, virtualTap, type TestEnv } from "../testHelpers.js";
+import { getDeterministicKeys } from "../../keygenerator.js";
 
 const SYNTHETIC_UID = "04b10000000001";
 
@@ -98,6 +99,54 @@ describe("Cache-Control: no-store on authenticated, session, and key-bearing res
     );
     expect(logoutRes.status).toBe(302);
     expect(logoutRes.headers.get("Cache-Control")).toContain("no-store");
+  });
+});
+
+describe("Cache-Control: no-store on cardholder routes (E2 review F5)", () => {
+  const FORGED_CMAC = "00".repeat(16);
+
+  function jsonRequest(path: string, body: unknown): () => Request {
+    return () => new Request(`https://example.com${path}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  }
+
+  function tapRequests(): Array<[string, () => Request]> {
+    const env = buildCardTestEnv({ uid: SYNTHETIC_UID });
+    const keys = getDeterministicKeys(SYNTHETIC_UID, env, 1);
+    const { pHex, cHex } = virtualTap(SYNTHETIC_UID, 1, env.BOLT_CARD_K1!.split(",")[0]!, keys.k2);
+    return [
+      ["GET /card/info", () => new Request(`https://example.com/card/info?p=${pHex}&c=${cHex}`)],
+      ["POST /login", jsonRequest("/login", { p: pHex, c: cHex })],
+      ["GET /api/credential", () => new Request(`https://example.com/api/credential?p=${pHex}&c=${cHex}`)],
+      ["POST /api/balance-check", jsonRequest("/api/balance-check", { p: pHex, c: cHex })],
+    ];
+  }
+
+  it("sets Cache-Control: no-store on /card/info, POST /login, /api/credential and /api/balance-check", async () => {
+    const env = buildCardTestEnv({ uid: SYNTHETIC_UID, balance: 1000 });
+    for (const [label, makeRequest] of tapRequests()) {
+      const res = await handleRequest(makeRequest(), env);
+      expect(res.status, label).toBe(200);
+      expect(res.headers.get("Cache-Control") ?? "", label).toContain("no-store");
+    }
+  });
+
+  it("keeps Cache-Control: no-store on the refused answers of the same four routes", async () => {
+    const env = buildCardTestEnv({ uid: SYNTHETIC_UID });
+    const refused: Array<[string, () => Request]> = [
+      ["GET /card/info", () => new Request(`https://example.com/card/info?p=not-hex&c=${FORGED_CMAC}`)],
+      ["POST /login", jsonRequest("/login", { p: "zz", c: FORGED_CMAC })],
+      ["GET /api/credential", () => new Request(`https://example.com/api/credential?p=not-hex&c=${FORGED_CMAC}`)],
+      ["POST /api/balance-check", jsonRequest("/api/balance-check", { p: "zz", c: FORGED_CMAC })],
+    ];
+    for (const [label, makeRequest] of refused) {
+      const res = await handleRequest(makeRequest(), env);
+      expect([400, 403], label).toContain(res.status);
+      expect(res.headers.get("Cache-Control") ?? "", label).toContain("no-store");
+    }
   });
 });
 
