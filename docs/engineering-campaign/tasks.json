@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "ed17c64", "gate": "PASS (typecheck, lint, unit 2729 pass + 1 explicit skip, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — B2 and E2 merged", "evidence": "evidence/integ-ed17c64" },
+  "known_good": {"branch": "campaign/integration", "commit": "ed17c64", "gate": "PASS (typecheck, lint, unit 2678 pass + 1 explicit skip (119 files), DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — B2 and E2 merged", "evidence": "evidence/integ-ed17c64"},
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
