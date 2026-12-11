@@ -22,11 +22,16 @@ interface ExtendedCardProvider {
 const extProvider = provider as unknown as ExtendedCardProvider;
 const isUsb = provider.name === "usb";
 const FACTORY_KEY = "00000000000000000000000000000000";
-const CARD_URL = process.env.PLAYWRIGHT_BASE_URL || "https://boltcardpoc.psbt.me";
+
+function cardUrl(): string {
+  const baseURL = test.info().project.use.baseURL;
+  if (!baseURL) throw new Error("Playwright config has no baseURL");
+  return baseURL;
+}
 
 function burnParams(keys: FullKeys, version: number, currentKey: string): BurnParams {
   return {
-    urlTemplate: CARD_URL + "/?p=********************************&c=****************",
+    urlTemplate: cardUrl() + "/?p=********************************&c=****************",
     keys: [keys.k0, keys.k1, keys.k2, keys.k3, keys.k4],
     keyVersion: version,
     currentKey,
@@ -57,7 +62,7 @@ async function tryTap(): Promise<boolean> {
   try {
     const tap = await provider.tap(undefined as unknown as Page);
     const resp = await fetch(
-      `${CARD_URL}/?p=${encodeURIComponent(tap.p)}&c=${encodeURIComponent(tap.c)}`,
+      `${cardUrl()}/?p=${encodeURIComponent(tap.p)}&c=${encodeURIComponent(tap.c)}`,
     );
     const data: Record<string, unknown> = await resp.json();
     return resp.ok && data.tag === "withdrawRequest";

@@ -30,16 +30,18 @@ or let one command start an isolated, throwaway Worker and run the whole suite a
 const REFUSAL_PREAMBLE = `refusing to run the Playwright suite:`;
 
 /**
- * Is this host name loopback? Only literal loopback addresses count — a name that
- * merely resolves to a private address does not. The WHATWG URL parser has already
- * normalised alternative IPv4 spellings (127.1, 2130706433 -> 127.0.0.1) by the time
- * the host name is inspected.
+ * Is this host name loopback? Only literal loopback addresses (127.0.0.0/8,
+ * [::1]) and the exact name "localhost" count — subdomains such as
+ * *.localhost are name-based and resolver-dependent, so they are treated as
+ * remote and require PLAYWRIGHT_ALLOW_REMOTE=1. The WHATWG URL parser has
+ * already normalised alternative IPv4 spellings (127.1, 2130706433 ->
+ * 127.0.0.1) by the time the host name is inspected.
  * @param {string} hostname
  * @returns {boolean}
  */
 export function isLoopbackHostname(hostname) {
   const host = String(hostname).toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "localhost") return true;
   if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true; // 127.0.0.0/8
   return host === "[::1]";
 }
@@ -134,7 +136,12 @@ To run against a deployed Worker on purpose, set BOTH:
     );
   }
 
-  const urlPort = url.port === "" ? null : Number(url.port);
+  // The WHATWG URL parser strips default ports (:80 for http, :443 for https)
+  // from url.port, so inspect the authority text as well to detect an explicit
+  // default port and prevent PLAYWRIGHT_PORT from silently retargeting it.
+  const authority = text.slice(text.indexOf("://") + 3).replace(/\/+$/, "");
+  const explicitPortMatch = /:(\d+)$/.exec(authority);
+  const urlPort = url.port !== "" ? Number(url.port) : explicitPortMatch ? Number(explicitPortMatch[1]) : null;
   const hasEnvPort = env.PLAYWRIGHT_PORT !== undefined && env.PLAYWRIGHT_PORT !== null && String(env.PLAYWRIGHT_PORT).trim() !== "";
   const envPort = /^\d{1,5}$/.test(hasEnvPort ? String(env.PLAYWRIGHT_PORT).trim() : "") ? Number(String(env.PLAYWRIGHT_PORT).trim()) : null;
   if (hasEnvPort && (envPort === null || envPort < 1 || envPort > 65535)) {

@@ -47,13 +47,29 @@ describe("resolvePlaywrightTarget — fail closed", () => {
     expect(target.webServer?.port).toBe(8890);
   });
 
-  it("recognises only literal loopback addresses as local", () => {
-    for (const local of ["127.0.0.1", "127.0.0.2", "127.255.0.1", "localhost", "LOCALHOST", "api.localhost", "[::1]"]) {
-      expect(isLoopbackHostname(local)).toBe(true);
+  it("recognises only literal loopback addresses and exact localhost as local", () => {
+    for (const local of ["127.0.0.1", "127.0.0.2", "127.255.0.1", "localhost", "LOCALHOST", "[::1]"]) {
+      expect(isLoopbackHostname(local), local).toBe(true);
     }
-    for (const remote of ["example.com", "boltcard.example", "localhost.example.com", "127.0.0.1.example.com", "boltcard.localhost.example.com", "[::1].example.com", ""]) {
-      expect(isLoopbackHostname(remote)).toBe(false);
+    for (const remote of [
+      "example.com",
+      "boltcard.example",
+      "api.localhost",
+      "sub.api.localhost",
+      "prod-localhost",
+      "xlocalhost",
+      "localhost.",
+      "localhost.example.com",
+      "127.0.0.1.example.com",
+      "boltcard.localhost.example.com",
+      "[::1].example.com",
+      "",
+    ]) {
+      expect(isLoopbackHostname(remote), remote).toBe(false);
     }
+    expect(() => resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://api.localhost:8890" })).toThrow(
+      PlaywrightTargetError
+    );
     // The URL parser normalises alternative loopback spellings before the check.
     expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.1:8890" }).isLoopback).toBe(true);
     expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://2130706433:8890" }).isLoopback).toBe(true);
@@ -140,6 +156,32 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
     expect(() => resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1", PLAYWRIGHT_PORT: "nope" })).toThrow(
       PlaywrightTargetError
     );
+  });
+
+  it("preserves explicit default ports (:80 / :443) when comparing with PLAYWRIGHT_PORT", () => {
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80/", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "https://127.0.0.1:443", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://[::1]:80", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+
+    const http80 = resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80", PLAYWRIGHT_PORT: "80" });
+    expect(http80.port).toBe(80);
+    expect(http80.baseURL).toBe("http://127.0.0.1");
+
+    const https443 = resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "https://127.0.0.1:443", PLAYWRIGHT_PORT: "443" });
+    expect(https443.port).toBe(443);
+    expect(https443.baseURL).toBe("https://127.0.0.1");
+
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80" }).port).toBe(80);
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "https://127.0.0.1:443" }).port).toBe(443);
   });
 
   it("follows the base URL — the former hard-coded 8787 is gone", () => {

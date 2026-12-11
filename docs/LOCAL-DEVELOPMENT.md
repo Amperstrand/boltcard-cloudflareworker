@@ -90,7 +90,7 @@ target**: it refuses to run — before a single test — until a target is named
 |---|---|
 | unset or empty | Refused, with instructions. |
 | Malformed, not `http`/`https`, or with credentials, a path, a query or a fragment | Refused. |
-| Loopback (`127.0.0.1`, `localhost`, `*.localhost`, `::1`) | Allowed. |
+| Loopback (`127.0.0.0/8`, `[::1]`, exact `localhost`) | Allowed. (`*.localhost` subdomains are resolver-dependent and treated as remote.) |
 | Any other host | Refused unless `PLAYWRIGHT_ALLOW_REMOTE=1` is set as well. |
 
 | Variable | Meaning |

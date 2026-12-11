@@ -166,6 +166,7 @@ describe("parseState (state parsing)", () => {
     const raw = validState();
     expect(parseState(raw)).toEqual(raw);
     expect(parseState({ ...raw, ephemeral: true })).toEqual({ ...raw, ephemeral: true });
+    expect(parseState({ ...raw, managed_pids: [4242, 4243] })).toEqual({ ...raw, managed_pids: [4242, 4243] });
   });
 
   it("rejects anything that is not a complete state document", () => {
@@ -189,6 +190,9 @@ describe("parseState (state parsing)", () => {
       { ...validState(), started_at: "" },
       { ...validState(), git_head: undefined },
       { ...validState(), log_path: undefined },
+      { ...validState(), managed_pids: "4242" },
+      { ...validState(), managed_pids: [0] },
+      { ...validState(), managed_pids: ["4242"] },
     ];
     for (const raw of broken) expect(parseState(raw)).toBeNull();
   });
