@@ -23,7 +23,7 @@ export function auditBuildInfoFromMap({ files, fileOrder = FILE_ORDER }) {
   if (typeof buildInfoContent !== "string") {
     issues.push("utils/buildInfo.ts is missing");
   } else {
-    if (/export\s+const\s+BUILD_REVISION\s*=\s*"[0-9a-f]{7,40}"/.test(buildInfoContent)) {
+    if (/BUILD_REVISION\s*(?::\s*[A-Za-z0-9_| <>[\]]+)?\s*=\s*["'`][0-9a-fA-F]{7,40}["'`]/.test(buildInfoContent)) {
       issues.push("utils/buildInfo.ts hardcodes a git commit SHA in BUILD_REVISION; inject __BUILD_REVISION__ at build time instead");
     }
     if (!buildInfoContent.includes("__BUILD_REVISION__")) {

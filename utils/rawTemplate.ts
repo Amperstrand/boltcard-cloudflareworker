@@ -1,5 +1,4 @@
 import { SafeHtml, escapeHtml, safe } from "./escapeHtml.js";
-import { getDeployRevision } from "./deployInfo.js";
 import { getStaticJsHash } from "../static/js/registry.js";
 
 export function rawHtml(strings: TemplateStringsArray, ...values: unknown[]): string {
@@ -17,7 +16,11 @@ export function rawHtml(strings: TemplateStringsArray, ...values: unknown[]): st
 }
 
 export function getStaticScriptCacheKey(filename: string): string {
-  return getStaticJsHash(filename) ?? getDeployRevision();
+  const hash = getStaticJsHash(filename);
+  if (hash === undefined) {
+    throw new Error(`Unregistered static JS asset: ${filename}`);
+  }
+  return hash;
 }
 
 export function staticScript(filename: string): SafeHtml {
