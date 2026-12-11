@@ -762,3 +762,100 @@ describe("Card State Machine: State Predicate Validation", () => {
     expect(canWithdraw("ACTIVE")).toBe(false);
   });
 });
+
+// ── The clear of the previous keys' claims is one Durable Object write ───────
+//
+// A step-1 or operator-tap request that proves the newest keys compares the
+// proven version with the card state it read at the start of the request. If
+// another request activates the card and settles a withdrawal in between, that
+// comparison is stale: the late request erases a claim made AFTER the
+// activation, and the settled withdrawal can be paid a second time (C2c review
+// LOW). The comparison and the clear belong to the Durable Object.
+
+describe("Card State Machine: a late activation request does not erase claims made after the activation", () => {
+  function tapWith(env: Env, version: number, counter: number) {
+    const k1Hex = env.BOLT_CARD_K1!.split(",")[0]!;
+    const keys = getDeterministicKeys(UID, env, version);
+    return virtualTap(UID, counter, k1Hex, keys.k2);
+  }
+
+  function stepOne(env: Env, version: number, counter: number): Promise<Response> {
+    const { pHex, cHex } = tapWith(env, version, counter);
+    return handleLnurlw(makeRequest(`/?p=${pHex}&c=${cHex}`), env);
+  }
+
+  function topUp(env: Env, version: number, counter: number): Promise<Response> {
+    const { pHex, cHex } = tapWith(env, version, counter);
+    return handleTopupApply(makeRequest("/operator/topup/apply", "POST", { p: pHex, c: cHex, amount: 100 }), env, TEST_SESSION);
+  }
+
+  function withdrawal(env: Env, version: number, counter: number): Promise<Response> {
+    const { pHex, cHex } = tapWith(env, version, counter);
+    return handleLnurlpPayment(
+      makeRequest(`/boltcards/api/v1/lnurl/cb/${pHex}?k1=${cHex}&pr=lnbc10n1testinvoice&amount=10000`),
+      env,
+    );
+  }
+
+  /** The same Durable Object, with `/activate` stalled once so that `meanwhile` runs to completion first. */
+  function stallingFirstActivate(env: Env, meanwhile: () => Promise<void>): Env {
+    const base = env.CARD_REPLAY;
+    let stallNext = true;
+    const wrapped = {
+      idFromName: (name: string) => base.idFromName(name),
+      get: (id: DurableObjectId) => ({
+        fetch: async (req: Request) => {
+          if (stallNext && new URL(req.url).pathname === "/activate") {
+            stallNext = false;
+            await meanwhile();
+          }
+          return base.get(id).fetch(req);
+        },
+      }),
+    };
+    return { ...env, CARD_REPLAY: wrapped as unknown as Env["CARD_REPLAY"] };
+  }
+
+  /** Terminated and re-provisioned: version 2 issued and awaiting the card's first tap. */
+  async function reprovisionedCard(): Promise<Env> {
+    const env = freshEnv();
+    await setupState(env, CARD_STATE.TERMINATED);
+    await deliverKeys(env, UID);
+    mockDO(env).__cardStates.get(UID.toLowerCase())!.balance = INITIAL_BALANCE;
+    return env;
+  }
+
+  const balanceOf = (env: Env): number => mockDO(env).__cardStates.get(UID.toLowerCase())!.balance;
+
+  it("step 1: the withdrawal settled after the activation stays claimed", async () => {
+    const base = await reprovisionedCard();
+
+    const lateRequest = stepOne(stallingFirstActivate(base, async () => {
+      // The card's wallet asks again while the first request waits, and settles a withdrawal.
+      expect((await stepOne(base, 2, 1)).status).toBe(200);
+      expect((await withdrawal(base, 2, 2)).status).toBe(200);
+    }), 2, 1);
+
+    const replay = await withdrawal(base, 2, 2);
+    expect(
+      { lateRequest: (await lateRequest).status, replay: replay.status, balance: balanceOf(base) },
+      "a claim made after the activation must survive a late activation request",
+    ).toEqual({ lateRequest: 200, replay: 409, balance: INITIAL_BALANCE - 10000 });
+  });
+
+  it("operator tap: the withdrawal settled after the activation stays claimed", async () => {
+    const base = await reprovisionedCard();
+
+    const lateRequest = topUp(stallingFirstActivate(base, async () => {
+      // Another terminal tops the card up while the first request waits; the wallet then settles a withdrawal.
+      expect((await topUp(base, 2, 1)).status).toBe(200);
+      expect((await withdrawal(base, 2, 2)).status).toBe(200);
+    }), 2, 1);
+
+    const replay = await withdrawal(base, 2, 2);
+    expect(
+      { lateRequest: (await lateRequest).status, replay: replay.status, balance: balanceOf(base) },
+      "a claim made after the activation must survive a late activation request",
+    ).toEqual({ lateRequest: 200, replay: 409, balance: INITIAL_BALANCE + 200 - 10000 });
+  });
+});
