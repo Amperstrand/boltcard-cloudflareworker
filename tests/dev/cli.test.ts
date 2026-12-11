@@ -359,3 +359,67 @@ describe("e2e-local.mjs — recovery after a hard kill (Finding 4)", () => {
     expect(await isPortFree(port)).toBe(true);
   }, 15000);
 });
+
+describe("CLI wiring — reset and e2e-local end-to-end invocation (Finding 9)", () => {
+  let repo: ReturnType<typeof createTempDevRepo> | null = null;
+
+  afterEach(async () => {
+    if (repo) {
+      await repo.runWorker(["stop"], { DEV_ENV: "reset-env" }).catch(() => {});
+      await repo.runWorker(["stop"], { DEV_ENV: "e2e-local" }).catch(() => {});
+      repo.cleanup();
+      repo = null;
+    }
+  });
+
+  it("resets a named environment by wiping its persist dir and restarting cleanly", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8890, 8897]);
+
+    const started = await repo.runWorker(["start"], { DEV_ENV: "reset-env", PORT: String(port) });
+    expect(started.code, started.stderr).toBe(0);
+    const state1 = repo.readEnvState("reset-env");
+    expect(state1).not.toBeNull();
+
+    const marker = path.join(state1.persist_dir, "sentinel.txt");
+    writeFileSync(marker, "before-reset");
+    expect(existsSync(marker)).toBe(true);
+
+    const reset = await repo.runWorker(["reset"], { DEV_ENV: "reset-env", PORT: String(port) });
+    expect(reset.code, reset.stderr).toBe(0);
+    expect(reset.stdout).toContain(`WORKER_URL=http://127.0.0.1:${port}`);
+    expect(existsSync(marker)).toBe(false);
+
+    const status = await repo.runWorker(["status"], { DEV_ENV: "reset-env" });
+    expect(status.code, status.stdout + status.stderr).toBe(0);
+    expect(status.stdout).toContain("DEV_ENV=reset-env");
+    expect(status.stdout).toContain("HEALTH=healthy");
+
+    const stopped = await repo.runWorker(["stop"], { DEV_ENV: "reset-env" });
+    expect(stopped.code).toBe(0);
+    expect(await isPortFree(port)).toBe(true);
+  });
+
+  it("passes target env and passthrough args to Playwright, propagates non-zero exit code and always stops Worker", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8897, 8890]);
+    const marker = path.join(repo.root, "pw-args.json");
+
+    const res = await repo.runE2eLocal(["tests/e2e/operator-ui.spec.ts", "--grep", "login"], {
+      DEV_PORTS: String(port),
+      STUB_PW_MARKER: marker,
+      STUB_PW_EXIT_CODE: "2",
+    });
+    expect(res.code, res.stdout + res.stderr).toBe(2);
+    expect(existsSync(marker)).toBe(true);
+
+    const invoked = JSON.parse(readFileSync(marker, "utf8"));
+    expect(invoked.argv).toEqual(["test", "tests/e2e/operator-ui.spec.ts", "--grep", "login"]);
+    expect(invoked.PLAYWRIGHT_BASE_URL).toBe(`http://127.0.0.1:${port}`);
+    expect(invoked.PLAYWRIGHT_WEB_SERVER).toBe("none");
+    expect(invoked.PLAYWRIGHT_RESULTS_DIR).toBe("test-results/e2e-local");
+
+    expect(repo.readEnvState("e2e-local")).toBeNull();
+    expect(await isPortFree(port)).toBe(true);
+  });
+});
