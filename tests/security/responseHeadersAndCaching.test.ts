@@ -72,13 +72,15 @@ describe("Cache-Control: no-store on authenticated, session, and key-bearing res
     expect(vcKeysRes.status).toBe(200);
     expect(vcKeysRes.headers.get("Cache-Control")).toContain("no-store");
 
+    const freshUid = "04b10000000002";
+    const freshEnv = buildCardTestEnv({ uid: freshUid, cardState: "new", operatorAuth: false });
     const pullRes = await handleRequest(
       new Request("https://example.com/api/v1/pull-payments/synthetic-pp/boltcards", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ UID: SYNTHETIC_UID }),
+        body: JSON.stringify({ UID: freshUid }),
       }),
-      env,
+      freshEnv,
     );
     expect(pullRes.status).toBe(200);
     expect(pullRes.headers.get("Cache-Control")).toContain("no-store");
