@@ -1,0 +1,160 @@
+{
+  "schema": "bcw-defect-injection/1",
+  "target": "node_modules/@ntag424/crypto/dist",
+  "package_version": "1.4.0",
+  "files_sha256": {
+    "aes-cmac.js": "2dd30d9e9f787a41cece102de837e5cae25634701fcfaa882a40ea64c8403c38",
+    "decrypt.js": "7865e54a1e07be6d30e12e8f0668cf78b13597300e61c28844d0f36c0f6481b2",
+    "hex.js": "2dcad58d730a34088bba0b35ce32966a68a24b9d08470550ff189442f83309a2",
+    "keys.js": "f8682923afe24d56a3e6a3a89694b758bcb7a3afe9f1dc9949f674d2411c7047",
+    "verify.js": "5339d8252b033513ca9153db0f16c273f7fb1f71cebeb730fd31f1e891692d0c"
+  },
+  "restore_verified": true,
+  "conformance_command": "npx vitest run --maxWorkers=4 tests/conformance",
+  "legacy_command": "npx vitest run --maxWorkers=4 tests/cryptoutils.test.ts tests/ntag424Vectors.test.ts tests/keyDerivationSpec.conformance.test.ts tests/crypto-fuzz.test.ts tests/sdm-simulator.test.ts",
+  "mutants": [
+    {
+      "id": "M01",
+      "file": "verify.js",
+      "defect": "SV2 mirroring flags byte 0x80 -> 0x00",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M02",
+      "file": "verify.js",
+      "defect": "counter copied big-endian into SV2",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M03",
+      "file": "verify.js",
+      "defect": "SDMMAC truncated to the even-index bytes",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M04",
+      "file": "verify.js",
+      "defect": "MAC window ignored",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": false
+    },
+    {
+      "id": "M05",
+      "file": "verify.js",
+      "defect": "c length check removed",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M06",
+      "file": "verify.js",
+      "defect": "UID written one byte early in SV2",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M07",
+      "file": "decrypt.js",
+      "defect": "PICCDataTag 0xC7 -> 0xC6",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M08",
+      "file": "decrypt.js",
+      "defect": "counter read big-endian from the PICC block",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M09",
+      "file": "decrypt.js",
+      "defect": "null-PICC guard removed",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": false
+    },
+    {
+      "id": "M10",
+      "file": "keys.js",
+      "defect": "version encoded big-endian in the CardKey input",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M11",
+      "file": "keys.js",
+      "defect": "K1 keyed by the CardKey instead of the issuer key",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M12",
+      "file": "aes-cmac.js",
+      "defect": "CMAC subkey constant Rb 0x87 -> 0x85",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M13",
+      "file": "aes-cmac.js",
+      "defect": "0x80 padding byte written to the wrong position",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M14",
+      "file": "keys.js",
+      "defect": "K1 diversified with the UID instead of issuer-wide",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M15",
+      "file": "keys.js",
+      "defect": "K0 computed with K2's domain tag",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M16",
+      "file": "verify.js",
+      "defect": "UID written one byte late in SV2",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M17",
+      "file": "decrypt.js",
+      "defect": "UID read from the PICCDataTag byte onwards",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M18",
+      "file": "aes-cmac.js",
+      "defect": "CMAC subkey K2 derived from L instead of K1",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "M19",
+      "file": "hex.js",
+      "defect": "hex decoder refuses upper-case letters",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    }
+  ],
+  "summary": {
+    "mutants": 19,
+    "killed_by_conformance": 19,
+    "survivors": [],
+    "killed_by_conformance_only": [
+      "M04",
+      "M09"
+    ],
+    "killed_by_legacy_only": []
+  }
+}

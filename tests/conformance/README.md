@@ -1,7 +1,7 @@
 # Conformance suite (lane B, unit B1)
 
 Code-independent known-answer and cross-language tests for the card-tap crypto
-of this Worker. Every expected value is either a constant printed by a primary
+and the BOLT 11 decoder of this Worker. Every expected value is either a constant printed by a primary
 document or the recorded output of an implementation that does not live in this
 repository. `fixtures/published.json` and `fixtures/cases.json` were written by
 hand from those documents. `fixtures/cross-language.json` also carries a
@@ -15,7 +15,7 @@ never derives its expectation from the Worker.
 
 | Path | Role |
 |------|------|
-| `fixtures/published.json` | Constants lifted from RFC 4493, NXP AN12196 Rev. 1.8 and boltcard.org DETERMINISTIC.md, with citations |
+| `fixtures/published.json` | Constants lifted from RFC 4493, NXP AN12196 Rev. 1.8, boltcard.org DETERMINISTIC.md, BOLT 11 and the bitcoinjs/bolt11 README, with citations |
 | `fixtures/cases.json` | The case list (schema `bcw-conformance-cases/1`): CMAC jobs, derivations, SUN taps, negatives, hex-case presentations, and the verdict expected of each implementation |
 | `fixtures/cross-language.json` | Recorded output of every producer for every case, with provenance (commits, SHA-256, tool versions) |
 | `generators/oracle_cryptography.py` | Python `cryptography` oracle (OpenSSL AES + CMAC) |
@@ -39,6 +39,8 @@ never derives its expectation from the Worker.
 | `derivationProperties.test.ts` | 31 | DETERMINISTIC.md formulas on an independent CMAC for 12 cases; K1 keyed by the issuer only; ID keyed by issuer and UID; version advance rotates CardKey, K0, K2, K3, K4 and invalidates the other version's taps; version is LE32 |
 | `sunNegatives.test.ts` | 36 | 22 negatives rejected at the HTTP boundary with exact status codes; positives, including hex-case presentations, answered 200 |
 | `counterBoundaries.test.ts` | 9 | Counter 0 / 1 / 0x010000 / 0xFFFFFF, equal and lower counters, no wrap, `REPLAY_ENFORCE` 409 |
+| `percardFallback.test.ts` | 25 | Per-card key fallback (`ENABLE_PERCARD_FALLBACK`): taps built on the aes-js AES core and an RFC 4493 aes-js CMAC, pinned first to AN12196 Table 5 and the Python oracle, over the whole per-card table; nothing decodes or authenticates without the flag; exactly one K2 of the table, the UID's own, authenticates a tap |
+| `bolt11PublishedKat.test.ts` | 18 | BOLT 11 decoding of invoices made by other implementations (BOLT 11 spec examples, bitcoinjs/bolt11 README). Fields equal to the published ones are pinned; three defects are pinned as KNOWN DEFECT (B-F9, B-F10, B-F11) |
 | `tools/workerProducer.test.ts` | 1 skipped | Emit-mode hook; runs only under `regenerate.py` |
 
 Requirement map and per-behaviour oracle status: `docs/engineering-campaign/evidence/B/ORACLE-MATRIX.md`.
@@ -68,8 +70,11 @@ cannot change without a regeneration.
 bash <campaign>/bin/gate python3 -B tests/conformance/generators/defect_injection.py --out record.json
 ```
 
-Mutants are applied to `node_modules/@ntag424/crypto/dist` only (git-ignored),
-restored byte-for-byte and the restore is verified by SHA-256.
+Nineteen single-defect mutants are applied to `node_modules/@ntag424/crypto/dist`
+only (git-ignored), restored byte-for-byte and the restore is verified by
+SHA-256. The current record is
+`docs/engineering-campaign/evidence/B/defect-injection.json`. Do not run
+vitest while it works: the mutants are live in `node_modules` meanwhile.
 
 ## Rules
 

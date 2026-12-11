@@ -36,6 +36,8 @@ V = "verify.js"
 D = "decrypt.js"
 K = "keys.js"
 A = "aes-cmac.js"
+H = "hex.js"
+MAX_WORKERS = "--maxWorkers=4"
 MUTANTS = [
     {"id": "M01", "file": V, "defect": "SV2 mirroring flags byte 0x80 -> 0x00",
      "find": "sv2.set([0x3c, 0xc3, 0x00, 0x01, 0x00, 0x80]);", "replace": "sv2.set([0x3c, 0xc3, 0x00, 0x01, 0x00, 0x00]);"},
@@ -64,6 +66,20 @@ MUTANTS = [
      "find": "subkey[subkey.length - 1] ^= 0x87;", "replace": "subkey[subkey.length - 1] ^= 0x85;"},
     {"id": "M13", "file": A, "defect": "0x80 padding byte written to the wrong position",
      "find": "padded[tail.length] = 0x80;", "replace": "padded[0] = 0x80;"},
+    {"id": "M14", "file": K, "defect": "K1 diversified with the UID instead of issuer-wide",
+     "find": 'k1: bytesToHex(computeAesCmac(hexToBytes("2d003f77"), issuerKey)),',
+     "replace": 'k1: bytesToHex(computeAesCmac(new Uint8Array([...hexToBytes("2d003f77"), ...uid]), issuerKey)),'},
+    {"id": "M15", "file": K, "defect": "K0 computed with K2's domain tag",
+     "find": 'k0: bytesToHex(computeAesCmac(hexToBytes("2d003f76"), cardKey)),',
+     "replace": 'k0: bytesToHex(computeAesCmac(hexToBytes("2d003f78"), cardKey)),'},
+    {"id": "M16", "file": V, "defect": "UID written one byte late in SV2",
+     "find": "sv2.set(uidBytes, 6);", "replace": "sv2.set(uidBytes, 7);"},
+    {"id": "M17", "file": D, "defect": "UID read from the PICCDataTag byte onwards",
+     "find": "const uidBytes = decrypted.slice(1, 8);", "replace": "const uidBytes = decrypted.slice(0, 7);"},
+    {"id": "M18", "file": A, "defect": "CMAC subkey K2 derived from L instead of K1",
+     "find": "const K2 = _generateSubkeyGo(K1);", "replace": "const K2 = _generateSubkeyGo(L);"},
+    {"id": "M19", "file": H, "defect": "hex decoder refuses upper-case letters",
+     "find": "if (!/^[0-9a-fA-F]+$/.test(hex)) {", "replace": "if (!/^[0-9a-f]+$/.test(hex)) {"},
 ]
 
 
@@ -72,7 +88,7 @@ def sha256(data: bytes) -> str:
 
 
 def suite_fails(files) -> bool:
-    proc = subprocess.run(["npx", "vitest", "run", *files], cwd=ROOT, capture_output=True, text=True, env={**os.environ, "NO_COLOR": "1"})
+    proc = subprocess.run(["npx", "vitest", "run", MAX_WORKERS, *files], cwd=ROOT, capture_output=True, text=True, env={**os.environ, "NO_COLOR": "1"})
     return proc.returncode != 0
 
 
@@ -117,8 +133,8 @@ def main() -> int:
         "package_version": json.loads((ROOT / "node_modules" / "@ntag424" / "crypto" / "package.json").read_text())["version"],
         "files_sha256": before,
         "restore_verified": True,
-        "conformance_command": "npx vitest run tests/conformance",
-        "legacy_command": "npx vitest run " + " ".join(LEGACY),
+        "conformance_command": "npx vitest run " + MAX_WORKERS + " tests/conformance",
+        "legacy_command": "npx vitest run " + MAX_WORKERS + " " + " ".join(LEGACY),
         "mutants": rows,
         "summary": {"mutants": len(rows), "killed_by_conformance": len(rows) - len(survivors), "survivors": survivors,
                     "killed_by_conformance_only": [row["id"] for row in rows if row["killed_by_conformance"] and not row["killed_by_legacy_crypto_tests"]],

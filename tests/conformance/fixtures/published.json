@@ -97,5 +97,65 @@
     "k4": "addd03e52964369be7f2967736b7bdb5",
     "id": "e07ce1279d980ecb892a81924b67bf18",
     "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9"
+  },
+  "bolt11": {
+    "notes": [
+      "BOLT 11 invoices made and published by implementations outside this repository. Lifted by script from the two sources named below and checked against them character by character; nothing here was produced by the Worker.",
+      "The tagged-field numbers of BOLT 11: p (1) payment_hash, 9 (5) features, x (6) expiry, f (9) fallback address, d (13) description, s (16) payment_secret, n (19) payee, h (23) description_hash, c (24) min_final_cltv_expiry_delta.",
+      "Every BOLT 11 example is signed by one key, which the spec prints next to its first example; a decoder that hashes the signed data as BOLT 11 prescribes recovers that key from each of them. The prose 'data for signing' hex of the coffee example is 104 bytes long where the invoice's data part is 95 bytes, so it is not this invoice's signed data and is not used."
+    ],
+    "bitcoinjs_readme": {
+      "source": "https://github.com/bitcoinjs/bolt11 README, section 'Examples > Decoding' (fetched 2026-12-10, raw file sha256 4b6ac103dab8a577b24614756f00b678e600331f2935f1fd09b155cb0aa76d19)",
+      "invoice": "lnbc20u1pvjluezhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqfppqw508d6qejxtdg4y5r3zarvary0c5xw7kxqrrsssp5m6kmam774klwlh4dhmhaatd7al02m0h0m6kmam774klwlh4dhmhs9qypqqqcqpf3cwux5979a8j28d4ydwahx00saa68wq3az7v9jdgzkghtxnkf3z5t7q5suyq2dl9tqwsap8j0wptc82cpyvey9gf6zyylzrm60qtcqsq7egtsq",
+      "millisatoshis": 2000000,
+      "satoshis": 2000,
+      "network_bech32": "bc",
+      "payee_node_key": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+      "timestamp": 1496314658,
+      "expire_time": 3600,
+      "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+      "payment_secret": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+      "tag_23": "3925b6f67e2c340036ed12093dd44e0368df1b6ea26c53dbe4811f58fd5db8c1",
+      "fallback_address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+      "min_final_cltv_expiry": 9,
+      "recovery_flag": 0,
+      "signature": "8e1dc350be2f4f251db5235ddb99ef877ba3b811e8bcc2c9a81591759a764c4545f81487080537e5581d0e84f27b82bc1d580919921509d0884f887bd3c0bc02"
+    },
+    "bolt11_spec": {
+      "source": "https://github.com/lightningnetwork/lightning-rfc/blob/master/11-payment-encoding.md, section 'Examples' (fetched 2026-12-10)",
+      "signing_public_key": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+      "coffee": {
+        "invoice": "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh",
+        "millisatoshis": 250000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "payment_secret": "1111111111111111111111111111111111111111111111111111111111111111",
+        "description": "1 cup coffee",
+        "expiry": 60,
+        "features_binary": "b100000100000000"
+      },
+      "hashed_description": {
+        "invoice": "lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqs9qrsgq7ea976txfraylvgzuxs8kgcw23ezlrszfnh8r6qtfpr6cxga50aj6txm9rxrydzd06dfeawfk6swupvz4erwnyutnjq7x39ymw6j38gp7ynn44",
+        "millisatoshis": 2000000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "payment_secret": "1111111111111111111111111111111111111111111111111111111111111111",
+        "description_hash": "3925b6f67e2c340036ed12093dd44e0368df1b6ea26c53dbe4811f58fd5db8c1"
+      },
+      "p2wpkh_fallback": {
+        "invoice": "lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygshp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqfppqw508d6qejxtdg4y5r3zarvary0c5xw7k9qrsgqt29a0wturnys2hhxpner2e3plp6jyj8qx7548zr2z7ptgjjc7hljm98xhjym0dg52sdrvqamxdezkmqg4gdrvwwnf0kv2jdfnl4xatsqmrnsse",
+        "millisatoshis": 2000000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "fallback_address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+      },
+      "upper_case": {
+        "invoice": "LNBC25M1PVJLUEZPP5QQQSYQCYQ5RQWZQFQQQSYQCYQ5RQWZQFQQQSYQCYQ5RQWZQFQYPQDQ5VDHKVEN9V5SXYETPDEESSP5ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYGS9Q5SQQQQQQQQQQQQQQQQSGQ2A25DXL5HRNTDTN6ZVYDT7D66HYZSYHQS4WDYNAVYS42XGL6SGX9C4G7ME86A27T07MDTFRY458RTJR0V92CNMSWPSJSCGT2VCSE3SGPZ3UAPA",
+        "millisatoshis": 2500000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "description": "coffee beans"
+      }
+    }
   }
 }
