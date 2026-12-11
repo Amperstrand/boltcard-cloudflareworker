@@ -254,7 +254,7 @@ describe(
     );
 
     it(
-      "FINDING-8 reproduction: a state restore keeps the ledger inside its numeric contract — as implemented it imports a float, a text and an above-cap balance",
+      "FINDING-8 regression: a state restore rejects floats, text and above-cap balances with 400 and leaves the card untouched",
       LONG,
       async () => {
         /** Fund a card and restore its own export with financial columns rewritten. */
@@ -269,25 +269,22 @@ describe(
           return { balance: d.card_state!.balance, amount: d.transactions[0]?.amount };
         };
 
-        // A float balance and amount: float arithmetic from here on.
         const f = await restoreWith((d) => {
           d.card_state!.balance = 1000.5;
           d.transactions[0]!.amount = 1000.5;
         });
         const fBefore = await state(f.card);
-        expect((await w.topup(f.card, 2, 10, "ok")).status, "top-up after a float restore").toBe(200);
+        expect((await w.topup(f.card, 2, 10, "ok")).status, "top-up after refused float restore").toBe(200);
         const fAfter = await state(f.card);
 
-        // Text in a numeric column: the next arithmetic coerces it to zero.
         const t = await restoreWith((d) => {
           (d.card_state as unknown as Record<string, unknown>).balance = "xyz";
           (d.transactions[0] as unknown as Record<string, unknown>).amount = "abc";
         });
         const tBefore = await state(t.card);
-        expect((await w.topup(t.card, 2, 10, "ok")).status, "top-up after a text restore").toBe(200);
+        expect((await w.topup(t.card, 2, 10, "ok")).status, "top-up after refused text restore").toBe(200);
         const tAfter = await state(t.card);
 
-        // A balance above 2^53: a charge no longer decreases it.
         const c = await restoreWith((d) => {
           d.card_state!.balance = 1e19;
         });
@@ -295,26 +292,18 @@ describe(
         const cCharge = await w.charge(c.card, 2, 500, undefined, "ok");
         const cAfter = await state(c.card);
 
-        expectFinding(
-          "FINDING-8",
-          "a card ledger holds integer minor units within [0, MAX_BALANCE] (utils/constants.ts MAX_BALANCE; the documented amount rule)",
-          "POST /operator/cards/:uid/restore binds card_state.balance and transactions.amount verbatim (stateExportHandlers.ts handleImportState: type shape beyond null-ness is unchecked)",
-          {
-            float: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
-            text: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
-            aboveCap: { restore: 400, restored: { balance: 1000, amount: 1000 }, charge500: 200, balanceAfterCharge: 500 },
-          },
-          {
-            float: { restore: 200, restored: { balance: 1000.5, amount: 1000.5 }, afterTopup10: 1010.5 },
-            text: { restore: 200, restored: { balance: "xyz", amount: "abc" }, afterTopup10: 10 },
-            aboveCap: { restore: 200, restored: { balance: 1e19, amount: 1000 }, charge500: 200, balanceAfterCharge: 1e19 },
-          },
+        expect(
           {
             float: { restore: f.status, restored: fBefore, afterTopup10: fAfter.balance },
             text: { restore: t.status, restored: tBefore, afterTopup10: tAfter.balance },
             aboveCap: { restore: c.status, restored: cBefore, charge500: cCharge.status, balanceAfterCharge: cAfter.balance },
           },
-        );
+          "FINDING-8 — a card ledger holds integer minor units within [0, MAX_BALANCE]; invalid restores return 400 and leave state untouched",
+        ).toEqual({
+          float: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
+          text: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
+          aboveCap: { restore: 400, restored: { balance: 1000, amount: 1000 }, charge500: 200, balanceAfterCharge: 500 },
+        });
       },
     );
 
