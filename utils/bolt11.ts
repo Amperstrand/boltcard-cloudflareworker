@@ -41,6 +41,8 @@ const FEATURES: FeatureDef[] = [
   { bit: 15, name: "payment_secret" },
   { bit: 16, name: "basic_mpp" },
   { bit: 17, name: "basic_mpp" },
+  { bit: 24, name: "option_route_blinding" },
+  { bit: 25, name: "option_route_blinding" },
   { bit: 46, name: "scid_alias" },
   { bit: 47, name: "scid_alias" },
   { bit: 48, name: "payment_metadata" },

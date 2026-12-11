@@ -1,0 +1,241 @@
+{
+  "schema": "bcw-conformance-bolt11-oracles/1",
+  "notes": [
+    "Every invoice was encoded by Core Lightning bolt11-cli; bit numbers are that tool's own decode.",
+    "set_bits numbers the byte vector as BOLT 9 does: bit 0 is the least-significant bit of the last byte.",
+    "LDK's invoice and bit list are lifted from its unit test, which states them in a comment."
+  ],
+  "signing_private_key": "e126f68f7eafcc8b74f54d269fe206be715000f94dac067d1c04a8ca3b2db734",
+  "provenance": {
+    "cln_bolt11_cli": {
+      "version": "v26.06.6",
+      "checkout_commit": "9f7baf66e1e6b421c0c81a3c3f7c307f8e78a911"
+    },
+    "python_bolt11": {
+      "version": "2.2.0"
+    },
+    "ldk": {
+      "checkout_commit": "25cb452c69e53d0dfa14476cb9210f0101fcbd07",
+      "file": "lightning-invoice/src/de.rs"
+    }
+  },
+  "feature_vectors": [
+    {
+      "id": "feat-2b-4100",
+      "bytes_hex": "4100",
+      "set_bits": [
+        8,
+        14
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgpjyp38jar9wvcqpj9qrsgqgdhc0vhu4qup83p5e8uzdzsgnnwt8s84jchnj23l2hp2mr6s8dq4mxjp7m4asgdaulycht3mqnwgzrgjscshq7ku4cesj637sv2sr3cqtmv8m7",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          8,
+          14
+        ]
+      },
+      "python_features": {
+        "var_onion_optin": "required",
+        "payment_secret": "required"
+      }
+    },
+    {
+      "id": "feat-2b-8200",
+      "bytes_hex": "8200",
+      "set_bits": [
+        9,
+        15
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgpjyp38jar9wvcqpj9qypqsq0z57s668ctyyx8ctgkj7xaulwd7nz933z2vt5snwvvt70949n4d4vdmwy2hx7qucygty23s6gx0equxl0yypru9fk4jay04ke3wfmsgp9un38r",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          9,
+          15
+        ]
+      },
+      "python_features": {
+        "var_onion_optin": "supported",
+        "payment_secret": "supported"
+      }
+    },
+    {
+      "id": "feat-3b-030000",
+      "bytes_hex": "030000",
+      "set_bits": [
+        16,
+        17
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgpnyp38jar9wvcqpj9qyxqqqflcr9mrg35ep8m8ka2v7v2nm4nwsm9sagqu25yc988rnf8h0svvkuvdxcmw67736e0x5s5cex2dq6pakejdlgl33u00uj55kxthc8dsq62my85",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          16,
+          17
+        ]
+      },
+      "python_features": {
+        "basic_mpp": "supported"
+      }
+    },
+    {
+      "id": "feat-3b-028200",
+      "bytes_hex": "028200",
+      "set_bits": [
+        9,
+        15,
+        17
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgpnyp38jar9wvcqpj9qy9qsqjr2etlpmfzz7f6xslyzxqw9e5cgf4ky0nzlk5v9tnj3rneplt28slj5yaxufzq9nl5pjhemr823qh6wx6ymtjuyp5l7fqkht2k3qfpqpfje0rj",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          9,
+          15,
+          17
+        ]
+      },
+      "python_features": {
+        "var_onion_optin": "supported",
+        "payment_secret": "supported",
+        "basic_mpp": "supported"
+      }
+    },
+    {
+      "id": "feat-4b-02008200",
+      "bytes_hex": "02008200",
+      "set_bits": [
+        9,
+        15,
+        25
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgp5yp38jar9wvcqpj9qxpqpqsq20dlucpjstv7rd3a9q9qe6xremq48pvltxrw04gepu2pjf62u6fq2k96asdugxrkcfuyqgqmm4khhuhgzzg33pmgl3qt4amjjt896mqq05sksr",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          9,
+          15,
+          25
+        ]
+      },
+      "python_features": {
+        "var_onion_optin": "supported",
+        "payment_secret": "supported",
+        "option_route_blinding": "supported"
+      }
+    },
+    {
+      "id": "feat-5b-8000028200",
+      "bytes_hex": "8000028200",
+      "set_bits": [
+        9,
+        15,
+        17,
+        39
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgp4yp38jar9wvcqpj9qgsqqq9qsqw2xy5augku6gzcrk969xvlgp4pths3updptmk335v0m3ht60706x7lxtzqu9rwla4laadxh5kf6rsp33ph0s3wzcxyaj5a8whkulu9qpfuam6f",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          9,
+          15,
+          17,
+          39
+        ]
+      },
+      "python_features": {
+        "var_onion_optin": "supported",
+        "payment_secret": "supported",
+        "basic_mpp": "supported",
+        "extra_19": "supported"
+      }
+    },
+    {
+      "id": "feat-6b-800000028200",
+      "bytes_hex": "800000028200",
+      "set_bits": [
+        9,
+        15,
+        17,
+        47
+      ],
+      "invoice": "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq6vejkzar4wfjhxgpkyp38jar9wvcqpj9q2yqqqqq9qsqvctnu4z95um763umfg5zrlg5szqlytk54xdkdrgm53gkjlypfda3x9pkx8jtghsphsknchwgcffs8rlz5n0kv7cxcnnrctf7n9gnursqg7nsqd",
+      "cln": {
+        "timestamp": 1496314658,
+        "expiry": 3600,
+        "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+        "amount_msat": 50000,
+        "features": [
+          9,
+          15,
+          17,
+          47
+        ]
+      },
+      "python_features": {
+        "var_onion_optin": "supported",
+        "payment_secret": "supported",
+        "basic_mpp": "supported",
+        "extra_23": "supported"
+      }
+    }
+  ],
+  "ldk_invoice": {
+    "invoice": "lnbc25m1pvjluezpp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5vdhkven9v5sxyetpdeessp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygs9q5sqqqqqqqqqqqqqqqpqsq67gye39hfg3zd8rgc80k32tvy9xk2xunwm5lzexnvpx6fd77en8qaq424dxgt56cag2dpt359k3ssyhetktkpqh24jqnjyw6uqd08sgptq44qu",
+    "comment_bits": [
+      9,
+      15,
+      99
+    ],
+    "from_le_bytes": [
+      0,
+      130,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      8
+    ],
+    "cln": {
+      "timestamp": 1496314658,
+      "expiry": 3600,
+      "payee": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+      "amount_msat": 2500000000,
+      "features": [
+        9,
+        15,
+        99
+      ]
+    },
+    "python_features": {
+      "var_onion_optin": "supported",
+      "payment_secret": "supported",
+      "extra_49": "supported"
+    }
+  }
+}
