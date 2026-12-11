@@ -15,9 +15,12 @@ import { FAKE_LNURLPAY_ADDRESS } from "./fakeExternalService.js";
 //   fault-6-a  TOCTOU: an in-flight POS charge paused between /card-state and
 //              /debit still commits and debits a terminated card.
 //   fault-6-b  Sequential bypass + replay reset: after terminate commits
-//              (which also wipes `taps` and `replay_state`), calling
+//              (which also wiped `taps` and `replay_state`), calling
 //              /boltcards/api/v1/lnurl/cb directly — even with a tap already
-//              spent BEFORE termination — returns 200 and drains the card.
+//              spent BEFORE termination — returned 200 and drained the card.
+//              FIXED by the ledger F2/F3 work (1e63ea2): the callback refuses a
+//              terminated card and terminate keeps the claims. The scenario now
+//              asserts the fixed behaviour in default mode.
 //   fault-6-c  Sequential bypass: /lnurlp/cb on a terminated lnurlpay card
 //              returns 200 and issues an invoice.
 
@@ -111,48 +114,14 @@ describe("fault-6: terminated cards can still be debited (DO TOCTOU and LNURL ca
 
   runFaultScenario({
     id: "fault-6-b",
-    title: "sequential bypass: after terminate (which wipes taps/replay_state), LNURL callback drains terminated card even using an already-spent tap",
+    title: "after terminate, the LNURL callback refuses a terminated card even when an already-spent tap is re-presented",
     seed: 4602,
     expectedDurableOutcome:
       "After a card is terminated, /boltcards/api/v1/lnurl/cb must reject with 403 and leave balance unchanged (700) " +
       "with no new debits or tap rows — especially when re-presenting a tap already spent before termination.",
-    known: {
-      kind: "finding",
-      id: "FINDING-6",
-      docPath: DOC,
-      summary:
-        "handleLnurlpPayment calls resolveCardIdentity without requireState and never checks isCardTerminated; combined with " +
-        "handleTerminate wiping taps/replay_state, even a previously spent tap succeeds with 200 and debits the terminated card again.",
-      async observedRun(ctx) {
-        const { uid, k1, k2 } = await fundedCard(ctx, 1000);
-        const tap3 = ctx.virtualTap(uid, 3, k1, k2);
-
-        // Spend tap 3 while active: 1000 -> 700. Replay immediately gets 409.
-        expect((await ctx.lnurlCallback(tap3.pHex, tap3.cHex, "lnbc3n1fault6b", 300)).status).toBe(200);
-        expect((await ctx.lnurlCallback(tap3.pHex, tap3.cHex, "lnbc3n1fault6b", 300)).status).toBe(409);
-
-        // Terminate the card (also clears taps + replay_state in handleTerminate).
-        expect(
-          (
-            await ctx.fetch("/operator/cards/batch", {
-              method: "POST",
-              contentType: "application/json",
-              body: JSON.stringify({ uids: [uid], action: "terminate" }),
-            })
-          ).status,
-        ).toBe(200);
-        expect((await ctx.readDurable(uid)).state).toBe("terminated");
-
-        // Re-present the ALREADY-SPENT tap 3 directly to the callback: drains another 300!
-        const postTermResp = await ctx.lnurlCallback(tap3.pHex, tap3.cHex, "lnbc3n1fault6b-again", 300);
-        expect(postTermResp.status).toBe(200);
-
-        const snap = await ctx.assertLedgerWhole(uid);
-        expect(snap.state).toBe("terminated");
-        expect(snap.balance).toBe(400);
-        expect(snap.transactions.map((t) => t.amount)).toEqual([1000, -300, -300]);
-      },
-    },
+    // No `known` pin any more: default mode runs `run`, which asserts the
+    // fixed behaviour (403 or 409, balance 700, one debit). FAULT-FINDING-6.md
+    // records the commit that fixed it.
     async run(ctx) {
       const { uid, k1, k2 } = await fundedCard(ctx, 1000);
       const tap3 = ctx.virtualTap(uid, 3, k1, k2);

@@ -177,7 +177,7 @@ and the retry consequence is pinned in `fault-2`.
 | `fault-4` | 4401 | second top-up reads a shift summary older than the first top-up's write | **FINDING-4** |
 | `fault-5` | 4501 | Cashu card tap proxies to config.cashu.backend_url and returns 200 withdrawRequest with zero DO ledger | **green (FINDING-5 fixed in `c10425b`)** |
 | `fault-6-a` | 4601 | TOCTOU: POS charge passes /card-state, card is terminated before /debit runs: charge still debits terminated card | **FINDING-6** |
-| `fault-6-b` | 4602 | sequential bypass: after terminate (which wipes taps/replay_state), LNURL callback drains terminated card even using an already-spent tap | **FINDING-6** |
+| `fault-6-b` | 4602 | after terminate, the LNURL callback refuses a terminated card even when an already-spent tap is re-presented | fixed in `1e63ea2` (asserted in default mode) |
 | `fault-6-c` | 4603 | sequential bypass: /lnurlp/cb ignores terminated card state and resolves a fresh invoice | **FINDING-6** |
 
 ## 4. Findings
@@ -189,7 +189,7 @@ and the retry consequence is pinned in `fault-2`.
 | [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | open | `fault-3-external-outcome-unknown.fault.ts` |
 | [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | open | `fault-4-shift-summary-lost-update.fault.ts` |
 | [FINDING-5](FAULT-FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | **fixed in `c10425b`** | `fault-5-cashu-tap-crash.fault.ts` |
-| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | open | `fault-6-terminate-toctou.fault.ts` |
+| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | partly fixed: `fault-6-b` fixed in `1e63ea2`; `fault-6-a` and `fault-6-c` open | `fault-6-terminate-toctou.fault.ts` |
 
 Severities are the author's assessment; they were not reviewed by the owner.
 

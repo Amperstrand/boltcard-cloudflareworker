@@ -1,9 +1,9 @@
 # FAULT-FINDING-6 - A terminated card can still be debited
 
-- **Status:** open (verified by run, unit C3)
+- **Status:** partly fixed — `fault-6-b` is fixed in `1e63ea2` (unit C2, verified by run on the trunk: default mode asserts the fixed behaviour, 403 and balance 700); `fault-6-a` and `fault-6-c` are still open (verified by run, unit C3)
 - **Severity:** High - termination is not enforced where money moves
-- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-6-a"` (also `fault-6-b`, `fault-6-c`)
-- **Strict:** `FAULT_STRICT=1` with the same command fails while the issue is open
+- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-6-a"` (also `fault-6-c`); `fault-6-b` now passes in default mode
+- **Strict:** `FAULT_STRICT=1` with the same command fails for `fault-6-a` and `fault-6-c` while they are open; `fault-6-b` passes
 - **Scenarios:** `fault-6-a` (4601), `fault-6-b` (4602), `fault-6-c` (4603) - `tests/fault/fault-6-terminate-toctou.fault.ts`
 
 Termination *is* enforced on the operator handlers and on the step-1 tap: with a
@@ -28,8 +28,12 @@ places where it is not.
 - **Steps:** fund 1000, withdraw 300 (balance 700), terminate, re-present the
   **already-spent** tap to `/boltcards/api/v1/lnurl/cb`.
 - **Expected:** 403, balance 700, no new debit or tap row.
-- **Actual:** **200** and a second debit of 300 - balance **400**, rows
+- **Actual (before the fix):** **200** and a second debit of 300 - balance **400**, rows
   `[1000, -300, -300]`, state `terminated`. The next replay is 409.
+- **Fixed in `1e63ea2` (ledger FINDING-2 and FINDING-3, unit C2):** the callback refuses a
+  terminated card with 403, and `/terminate` keeps the tap claims, so the spent tap stays
+  refused even where the gate does not apply. Verified by run on the trunk: the scenario
+  asserts 403 or 409, balance 700, rows `[1000, -300]`.
 
 ## C. LNURL-pay callback (`fault-6-c`)
 
