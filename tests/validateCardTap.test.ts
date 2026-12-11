@@ -315,6 +315,35 @@ describe("validateCardTap", () => {
     }
   });
 
+  it("returns 503 and does not advance counter when /get-config DO read fails", async () => {
+    const baseNs = makeReplayNamespace({}, { [UID]: 1 });
+    const wrappedNs = {
+      idFromName: (name: string) => baseNs.idFromName(name),
+      get: (id: DurableObjectId) => {
+        const stub = baseNs.get(id);
+        return {
+          fetch: async (req: Request) => {
+            if (new URL(req.url).pathname === "/get-config") {
+              throw new Error("DO unavailable");
+            }
+            return stub.fetch(req);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+    const env = { CARD_REPLAY: wrappedNs, BOLT_CARD_K1, ISSUER_KEY } as Partial<Env>;
+    const keys = getDeterministicKeys(UID, { ISSUER_KEY } as any, 1);
+    const { pHex, cHex } = virtualTap(UID, 5, keys.k1, keys.k2);
+
+    const result = await validateCardTap(makeTestRequest(), asEnv(env), { pHex, cHex });
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(503);
+      expect(result.error).toContain("Card configuration unavailable");
+    }
+    expect(baseNs.__counters.has(UID)).toBe(false);
+  });
+
   it("uses context parameter in log messages", async () => {
     const env = makeTestEnv();
     const result = await validateCardTap(makeTestRequest(), asEnv(env), { pHex: "0000", cHex: "ABCDEF0123456789", context: "balance-check" });

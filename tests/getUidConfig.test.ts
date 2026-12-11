@@ -236,10 +236,28 @@ describe('getUidConfig', () => {
     expect(config!.K2!.length).toBeGreaterThan(0);
   });
 
-  it('falls back to deterministic keys when DO throws', async () => {
+  it('throws when DO throws instead of falling back to fakewallet', async () => {
     const doStub = {
       idFromName: (name: string) => name.toLowerCase(),
       get: () => ({ fetch: () => Promise.reject(new Error('DO error')) }),
+    };
+    const env = { CARD_REPLAY: doStub, ISSUER_KEY } as unknown as Env;
+    await expect(getUidConfig(UID, env)).rejects.toThrow('DO error');
+  });
+
+  it('throws when DO /get-config returns HTTP 500 instead of falling back to fakewallet', async () => {
+    const doStub = {
+      idFromName: (name: string) => name.toLowerCase(),
+      get: () => ({ fetch: () => Promise.resolve(Response.json({ error: 'DO failure' }, { status: 500 })) }),
+    };
+    const env = { CARD_REPLAY: doStub, ISSUER_KEY } as unknown as Env;
+    await expect(getUidConfig(UID, env)).rejects.toThrow('DO failure');
+  });
+
+  it('falls back to deterministic keys when DO /get-config returns 404', async () => {
+    const doStub = {
+      idFromName: (name: string) => name.toLowerCase(),
+      get: () => ({ fetch: () => Promise.resolve(new Response('Not found', { status: 404 })) }),
     };
     const env = { CARD_REPLAY: doStub, ISSUER_KEY } as unknown as Env;
     const config = await getUidConfig(UID, env);
