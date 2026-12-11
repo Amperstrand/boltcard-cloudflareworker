@@ -4,7 +4,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { getCardState, activateCard, checkAndAdvanceCounter, recordTapRead, setCardK2 } from "../replayProtection.js";
+import { getCardState, activateCard, checkAndAdvanceCounter, recordTapRead, setCardK2, resetReplayProtection } from "../replayProtection.js";
 import { logger } from "../utils/logger.js";
 import { isFlagOn } from "./envFlags.js";
 import { CARD_STATE } from "./constants.js";
@@ -101,6 +101,20 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
         }
       } else {
         return { ok: false, status: 403, error: "Card version mismatch — try again or re-program card" };
+      }
+    }
+    if (activeVersion === cardState.latest_issued_version) {
+      // The tap proved the NEWEST issued keys, so the card was re-programmed
+      // and the claims of its previous keys no longer apply — the rule step 1
+      // follows. A tap that proved an older version keeps them: that card was
+      // not re-written, and its recorded data must stay refused.
+      // Order matters: the new K2 is stored above, so data signed with the
+      // previous keys fails authentication from here on, whether or not a
+      // claim still exists for it.
+      try {
+        await resetReplayProtection(env, uidHex);
+      } catch (e: unknown) {
+        logger.warn(`${context}: failed to clear the previous keys' claims after activation`, { uidHex, error: getErrorMessage(e) });
       }
     }
   } else if (cardState.state === CARD_STATE.ACTIVE || cardState.state === CARD_STATE.DISCOVERED) {
