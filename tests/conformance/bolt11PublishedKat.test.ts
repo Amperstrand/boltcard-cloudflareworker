@@ -248,4 +248,22 @@ describe("BOLT 11 spec examples", () => {
     const d = decode(forged);
     expect(d.signatureValid).toBe(false);
   });
+
+  it.each([
+    ["witness v0 (bech32)", 0],
+    ["witness v1 (bech32m)", 1],
+  ])("decodes a crafted invoice with an oversized tag 9 (%s, >90 chars) without throwing", (_label, witnessVersion) => {
+    const decoded = bech32.decode(SPEC.coffee.invoice, SPEC.coffee.invoice.length);
+    const dataWords = decoded.words.slice(0, -104);
+    const sigWords = decoded.words.slice(-104);
+    const oversizedWords = [witnessVersion, ...new Array<number>(89).fill(0)];
+    const fTag = [9, (oversizedWords.length >> 5) & 0x1f, oversizedWords.length & 0x1f, ...oversizedWords];
+    const crafted = bech32.encode(decoded.prefix, [...dataWords, ...fTag, ...sigWords], 2048);
+
+    const result = decodeBolt11(crafted);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(typeof result.tags.fallback_address).toBe("string");
+    expect((result.tags.fallback_address as string).startsWith("bc1")).toBe(true);
+  });
 });
