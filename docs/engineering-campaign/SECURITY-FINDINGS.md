@@ -11,20 +11,59 @@ A passing scanner is not evidence of security.
 Severity scale: `critical` (direct loss of funds or unauthenticated privileged write) · `high` ·
 `medium` · `low` · `info` (hardening, documentation).
 
+Detail per finding: `evidence/E/SECURITY-REVIEW.md` and `evidence/E/THREAT-MODEL.md` (unit E2),
+`evidence/B/ORACLE-MATRIX.md` (unit B1/B2), `evidence/REVIEWS.md` (independent reviews).
+
 ## Findings
+
+"Review" is the independent review state; a finding counts as closed only when that review
+returned APPROVE or APPROVE WITH FOLLOW-UPS.
 
 | ID | Severity | Area | Finding | Status | Regression test | Review |
 |---|---|---|---|---|---|---|
-| — | — | — | none recorded yet | — | — | — |
+| E2-1 | high | `middleware/operatorAuth.ts`, `middleware/withOperatorAuth.ts` | Any truthy `__TEST_OPERATOR_SESSION` binding — a string such as `"1"` is the only shape a Wrangler variable can carry — authorized every operator route and switched CSRF off whenever `WORKER_ENV` is not `"production"`. Top-up creates balance out of nothing. Needs the binding to exist; the repository config does not set it and the deployed configuration was not inspected. | Fixed `d3a1ce2` (merged `ed17c64`): the binding must be a well-formed session object; both sites share one predicate | `tests/security/testSessionBypass.test.ts` (26 failing cases before the fix) | queued |
+| E2-2 | medium | `handlers/fakeInvoiceHandler.ts`, `utils/fiat-rails/currency.ts` | Fiat rails encoded a payable `payto` / UPI / SPAYD request for `0.00` (any amount under one cent, reachable by anyone) or for a non-finite amount; a rate-source failure was swallowed and produced a zero-amount request. The outbound call is one constant URL with a 5 s timeout and carries no card or operator data. | Fixed `0145914` (merged `ed17c64`): 502 when the rate is unavailable or invalid, 400 when the amount rounds to zero; the Lightning rail is unchanged | `tests/security/fakeInvoiceFiatRail.test.ts` | queued |
+| E2-3 | low | three templates, `static/js/virtual-card-sim.js` | jsDelivr and Tailwind CDN script tags plus a CDN fallback loader under `script-src 'self'` (OBS-5). Blocked by the CSP, so dead code — but the bulk-wipe QR code never rendered and the embedded virtual card had no AES library at all. | Fixed `fac55b8` (merged `ed17c64`): vendored same-origin scripts only; a scan test fails on any non-self script origin | `tests/security/cdnOrigin.test.ts` | queued |
+| E2-4 | low | `handlers/operatorLoginHandler.ts` | Open redirect after a real login: `/\evil.example` and `/<TAB>/evil.example` passed the `return` check (browsers normalise both); `/<LF>` reached `Headers.append` and produced a 500. | Fixed `5840797` (merged `ed17c64`): same-origin resolution with control-character and backslash refusal | `tests/security/operatorLoginRedirect.test.ts` | queued |
+| E2-5 | info | `middleware/**`, `index.ts` | Operator pages, the login 302 that carries the session cookie and both key-material endpoints had no `Cache-Control`; the CSP had no `form-action`. | Fixed `dcf044c` (merged `ed17c64`): `Cache-Control: no-store` on every response leaving the two auth middlewares and on login/logout; `form-action 'self'` | `tests/security/responseHeadersAndCaching.test.ts` | queued |
+| OBS-7 / B-F10 | medium | `utils/bolt11.ts` | The BOLT 11 decoder hashed the message twice in signature recovery and did not zero-pad the data part, so the recovered payee was wrong and signature validation could never succeed; tags 5 and 9 were mislabelled. Display and decode API only — no authorization decision used it; withdrawal amount parsing was unaffected. | Fixed `cfc82f5` (merged `eaf32e5`); the known-defect pins now assert the published invoice values | `tests/conformance/bolt11PublishedKat.test.ts` | running |
+| OBS-4 | low | `boltCardHelper.ts`, `handlers/lnurlwHandler.ts`, `handlers/identifyCardHandler.ts`, `handlers/fetchBoltCardKeys.ts` | A 16-character `c=` with one non-hex character answered 500 instead of the 400 the all-non-hex case already gets (audit #9's class, on paths its regression test did not reach). | Fixed `13a2cce`, `f5e57f3` (merged `eaf32e5`); operator handlers keep their 403 contract | `tests/conformance/sunNegatives.test.ts` | running (same review as above) |
+| OBS-6 | low | `tests/crypto-fuzz.test.ts` | Four "HTTP rejects …" tests accepted a 200, so they passed when the tap was ACCEPTED. | Fixed `fc60e72` (merged `eaf32e5`): exact status per case | the changed tests themselves; 21 of 21 injected mutants in `@ntag424/crypto` are killed by the conformance suite | running (same review as above) |
 
-## Observations to triage (not yet confirmed defects)
+## Needs the owner (cannot be closed by the campaign)
 
-| ID | Observed | Where | Why it matters |
+The campaign holds no Cloudflare credentials and sent no request to a deployed host, so the
+deployed configuration is unknown. Each item states the check.
+
+| ID | Severity if unmitigated | Item | Check the owner can run (read-only) |
 |---|---|---|---|
-| OBS-1 | The browser test suite defaults to the production base URL and performs financial operations (top-up, charge, refund) | `playwright.config.ts` | A developer or agent running `npx playwright test` with no environment set mutates live state. Tracked as A1 / D-004. **Resolved in 6fd6ba1**: unset, empty or malformed target, or a non-loopback host without `PLAYWRIGHT_ALLOW_REMOTE=1`, refuses before any test runs; verified (unset → rc 1, zero tests; interlock is an exact `1`). Independently reviewed with unit A1. |
-| OBS-2 | The fake-invoice handler calls an external currency-conversion service for fiat rails | `handlers/fakeInvoiceHandler.ts` (`convertSatsToCurrency`) | Outbound request from a payment path; needs review of URL restriction, timeout, failure mode and privacy. Lane E2. |
-| OBS-3 | Development defaults (public deterministic issuer key, demo operator PIN `1234`, `__TEST_OPERATOR_SESSION` bypass) | `wrangler.toml`, auth middleware | Must never silently become accepted production credentials. Lane E2. |
-| OBS-7 | Lane B1 finding B-F10, second cause found by the independent review: the BOLT 11 decoder in `utils/bolt11.ts` calls `@noble/secp256k1` recover/verify/sign without `{ prehash: false }` (the library prehashes by default), so the already-computed message hash is hashed again; together with the missing zero padding of the data part, the recovered payee is wrong for every real invoice and signature validation cannot succeed. Pinned by KNOWN DEFECT tests (`tests/conformance/bolt11PublishedKat.test.ts`), which assert the WRONG values on purpose and flip when fixed | `utils/bolt11.ts` (recover about :377, verify :382, sign :198; padding :365-368) | Impact depends on where `signatureValid` / the recovered payee is used (display only, or an authorization decision). Production fix with independent review is unit B2; until then treat invoice signature output of this Worker as unreliable. |
-| OBS-4 | CONFIRMED by independent review (code path traced end to end; unit-level pin exists in `tests/conformance/sunNegatives.test.ts`): `GET /?p=<valid>&c=<16 chars with one non-hex>` answers 500 "Internal error" (`boltCardHelper.validateCmac` → `@ntag424/crypto hexToBytes` throws; `handlers/lnurlwHandler.ts` does not catch it), although audit #9's regression test (`tests/integration/auditRegression.test.ts:77`, all-non-hex `c`) passes with 400 | `boltCardHelper.ts`, `handlers/lnurlwHandler.ts` | Same defect class as audit #9 on a path the regression test does not reach. Needs reproduction, a regression test and a fix (lane C2/E2). Not yet confirmed by the orchestrator. |
-| OBS-5 | CONFIRMED by independent review and by the orchestrator: the CSP is `script-src 'self'` (`index.ts:51`) but three templates still emit jsDelivr `<script>` tags (`templates/debugConsolePage.ts:187`, `templates/virtualCardPage.ts:220`, `templates/bulkWipePage.ts:9`) and `static/js/virtual-card-sim.js:3` keeps a CDN fallback loader for aes-js | templates, `static/js/virtual-card-sim.js` | The browser blocks these under the CSP (pages work on the vendored copies), so this is dead code plus CSP-violation noise and a false fallback — not an open injection. `AGENTS.md` says "no third-party CDN". Remove the CDN references (lane E2/E5). |
-| OBS-6 | CONFIRMED by independent review: `tests/crypto-fuzz.test.ts` lines 169, 182, 195, 610 assert `expect([200, 403, 400]).toContain(resp.status)` in tests named "HTTP rejects …", so they pass when the tap is ACCEPTED; two injected mutants survived the pre-existing crypto suite | `tests/crypto-fuzz.test.ts` | Inadequate assertions in the crypto tests: a regression to "accept everything" would not fail them. Fix: exact status per case (lane B follow-up). Not yet confirmed by the orchestrator. |
+| OWNER-1 | high | **Operator login has no effective throttle in the repository's deploy config.** `wrangler.toml` declares no `RATE_LIMITS` binding and `rateLimiter.ts` returns `allowed: true` when the binding is absent, while still sending `X-RateLimit-Remaining`. The PIN is 4 digits. Whether production has the binding from an earlier deploy is unknown. | Confirm whether the production Worker has a `RATE_LIMITS` KV binding. Campaign follow-up regardless: make the limiter fail safe and evaluate Cloudflare's native rate-limiting binding (queued as a unit). |
+| OWNER-2 | high | **Production is not flagged in the repository's deploy config.** Neither `wrangler.toml` block sets `WORKER_ENV`, so three guards fail open unless the variable is supplied out of band: the test-session bypass (E2-1's residual), the public deterministic dev issuer key (`getUidConfig.ts`), and the public dev session secret. With `OPERATOR_SESSION_SECRET` unset, operator session cookies are signed with a constant that is public in this repository and can be forged. | For the production Worker: confirm that `OPERATOR_PIN`, `OPERATOR_SESSION_SECRET` and `ISSUER_KEY` are set, that no variable named `__TEST_OPERATOR_SESSION` or `__TEST_…` exists, and whether `WORKER_ENV` is set. Migration plan with the exact steps: `evidence/E/MIGRATION-WORKER-ENV.md`. |
+| OWNER-3 | medium | **Verifiable credentials sign caller-chosen claims.** `handlers/credentialHandler.ts` copies `name`, `role`, `dept`, `level` from the query string into the credential the service signs, so any cardholder can obtain a service-signed credential saying `role: Director`. Demo feature; allow-list or drop. | Decide whether credentials are more than a demo. |
+| OWNER-4 | medium | **Identity demo fallback.** `handlers/identityHandler.ts` answers any identity-resolution failure with a demo profile (`demoMode: true`) that a consumer reading only `verified` accepts. | Decide whether the identity page is more than a demo. |
+| OWNER-5 | medium (existing audit #20) | Key-material endpoints serve K1/K2 for any UID unless `KEY_ENDPOINTS_AUTH=operator`. Default stays off (owner decision, audit of record). | Decide per deployment. |
+| OWNER-6 | low | `style-src 'unsafe-inline'` and three inline scripts in `handlers/testErrorHandler.ts`, `routes/public.ts` (`/nfc-uid`), `routes/static.ts` (`/sw-clear`). Blocked today for scripts by the CSP; tightening needs a template refactor. | — |
+
+## Follow-ups queued inside the campaign
+
+| Item | Where | Unit |
+|---|---|---|
+| Logout has no CSRF check | `routes/operator.ts` | E follow-up |
+| No timeout on two outbound requests (Cashu balance check; CLN REST pay) | `handlers/balanceCheckHandler.ts`, `handlers/lnurlHandler.ts` | B3 (CLN REST), E follow-up (balance check) |
+| Login limiter fails open without a KV binding; evaluate a native rate-limiting binding and an always-on per-isolate backstop | `rateLimiter.ts` | E5 |
+| Stale tracked copy `public/static/js/virtual-card-sim.js` still contains a CDN URL (not served) | `public/static/js/` | E follow-up (re-copy or delete) |
+| `@ntag424/crypto` is pinned to a git tag; the lockfile records the commit and an integrity hash | `package.json`, `pnpm-lock.yaml` | E3 |
+| Flaky unit-tier assertion `tests/e2e/virtual-card.test.ts:144-145` (1 of 3 full runs; ordering dependence on a timestamp boundary) | `tests/e2e/virtual-card.test.ts` | A follow-up |
+| Flaky browser assertion FLAKY-1 (operator card-audit visibility sampled once) | `tests/e2e/operator-ui.spec.ts` | D1 |
+
+## Observations (triage history)
+
+| ID | Observed | Outcome |
+|---|---|---|
+| OBS-1 | Browser test suite defaulted to the production base URL and performs financial operations | **Resolved in 6fd6ba1**: unset, empty or malformed target, or a non-loopback host without `PLAYWRIGHT_ALLOW_REMOTE=1`, refuses before any test runs. Independently reviewed with unit A1. |
+| OBS-2 | Fake-invoice handler calls an external currency-conversion service | **Closed as E2-2.** |
+| OBS-3 | Development defaults (public dev issuer key, demo PIN, test-session bypass) keyed on `WORKER_ENV` | **Partly closed as E2-1**; characterization tests pin today's behaviour (`tests/security/workerEnvGuards.test.ts`); the structural fix is OWNER-2. |
+| OBS-4 | 500 for a 16-character `c=` with one non-hex character | **Closed** (B2). |
+| OBS-5 | CDN script tags and loader under `script-src 'self'` | **Closed as E2-3.** |
+| OBS-6 | Permissive status assertions in the crypto tests | **Closed** (B2). |
+| OBS-7 | BOLT 11 double hashing and missing padding | **Closed** (B2). |

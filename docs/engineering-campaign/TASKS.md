@@ -33,7 +33,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | running (unit C1T; three earlier attempts were stopped by host memory guards) | Model tests green or every violation is a written finding with a reproduction and seed |
+| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | cut off by the unit time limit (4 commits on campaign/C-ledger-model, not pushed, docs missing; orchestrator verifying) | Model tests green or every violation is a written finding with a reproduction and seed |
 | C2 | Fix findings from C1 (each with independent review) | todo | Regression test fails before the fix and passes after |
 | C3 | Fault-injection harness at service boundaries (DO/KV unavailable, stale reads, restart, reset connections, lost external responses, duplicate callbacks) | todo | Each injected failure has a deterministic reproduction and a documented recovery outcome |
 | C4 | Event simulation (multi-operator venue, hundreds to thousands of cards, busy periods, shift changes, outages) with independent reconciliation | todo | Seeded runs reconcile to zero discrepancy; any discrepancy becomes a regression |
@@ -62,8 +62,8 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| E1 | Reproducible build provenance: replace the self-referential `BUILD_REVISION` stamp; evaluate content-hash cache busting | running (unit E1) | Clean checkout passes lint without interleaved sync commits; deployed revision stays knowable |
-| E2 | Threat model and security review (sessions, CSRF, CSP, validation, redirects, outbound requests, secrets, logging, rate limiting, debug/virtual endpoints, dev defaults) | todo | `SECURITY-FINDINGS.md`; each confirmed defect has a regression test, severity, root cause, fix and independent review |
+| E1 | Reproducible build provenance: replace the self-referential `BUILD_REVISION` stamp; evaluate content-hash cache busting | done (lane finished clean; merge pending) | Clean checkout passes lint without interleaved sync commits; deployed revision stays knowable |
+| E2 | Threat model and security review (sessions, CSRF, CSP, validation, redirects, outbound requests, secrets, logging, rate limiting, debug/virtual endpoints, dev defaults) | review (merged ed17c64, gate PASS; independent review queued) | `SECURITY-FINDINGS.md`; each confirmed defect has a regression test, severity, root cause, fix and independent review |
 | E3 | Dependency and supply-chain review: Dependabot #113 #114 #115 individually, lockfile integrity, lifecycle scripts, Actions pinning, SBOM | todo | `DEPENDENCY-REVIEW.md` with a decision per update |
 | E4 | CI test tiers 0–4: PR speed, caching, skip and empty-suite detection, browser tests against a local Worker, least-privilege permissions | todo | No silent test loss; normal PR feedback fast |
 | E5 | Architecture review and incremental refactor (duplicate logic, NFC handling, authorization checks, error handling, dead code, oversized files) | todo | Characterization tests first; mechanical and behavioural changes separated |
