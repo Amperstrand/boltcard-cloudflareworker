@@ -72,7 +72,9 @@ if (!env?.CARD_REPLAY) {
 
 ## Observations not changed by this fix (outside the finding's scope; for the owner)
 
-### Proposed finding: the form downgrades the stored keys to version 1
+### Proposed finding: the form downgrades the stored keys to version 1 — triaged as C2R-4, fixed by unit C2d in `4783a3b`
+
+Fixed (lane C2d, red first in `c9de83c`): the form refuses with `409` when the submission would change the card (issued keys above version 1, another stored `K2`, another payment method) and merges instead of replacing when it is allowed. Record, owner decision and the rejected dispositions: `ACTIVATION-FORM.md` and `DOC-PROPOSALS.md` section 8. The text below is the finding as it was written by C2c.
 
 Executed on the code of `677b679` against the real Durable Object (probe output: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/c2c-probe-info2-and-form-k2.log`; the probe itself is not committed, it is not a regression test of anything this unit owns):
 
@@ -84,9 +86,9 @@ Cause, read from the code: the form always writes the **version-1** keys, whatev
 
 Reach: an operator with a session and CSRF token, typing a UID into a form whose page calls it "Activate New Card". No attacker path on its own. Suggested dispositions for the owner: refuse the form for a card that is not `new` / `legacy` / `pending`; or write the keys of the card's current version and merge instead of replace. Not changed here: it is not part of the C2 verdict, and both options are product decisions.
 
-### Not a finding: the form's page reports success as an error
+### Not a finding: the form's page reports success as an error — fixed by unit C2d in `44cffb9`
 
-`static/js/activate.js:164` treats `json.status === "OK"` as success, but the handler answers `status: "SUCCESS"`, so the page shows "Error: Unknown error" after a successful submit. Read from the code.
+`static/js/activate.js:164` treated `json.status === "OK"` as success, but the handler answers `status: "SUCCESS"`, so the page showed "Error: Unknown error" after a successful submit. Fixed in lane C2d (red first in `5e94f4f`); `tests/activateJs.test.ts` runs the script against the real handler.
 
 ## Reproduction & Verification
 
@@ -97,4 +99,4 @@ npx vitest run --config vitest.integration.config.js tests/integration/withdrawa
 
 - **Before (`a6751c9`)**: FAILED — `{ replayAfterForm: 200, balance: 800, tapClaimPreserved: false }`; the integration regression failed with `expected 200 to be 409`.
 - **After (`129ab89`)**: PASSED — `{ replayAfterForm: 409, balance: 900, tapClaimPreserved: true, replayCounterPreserved: true }`; a request without an operator session is refused (`302`), one with a bad CSRF token too (`403`), and neither touches the card. The reproduction is now a regression test that asserts the documented rule in both modes.
-- The activation form is not part of the random command set (`tests/ledger/ledgerCommands.ts`); the fix is covered by the scripted reproduction and by the integration test. Adding it to the random set means modelling as well that the form rewrites the stored K2 to version 1 (the proposed finding above); that is left to whoever triages that finding
+- Unit C2d added the activation form to the random command set (`tests/ledger/ledgerCommands.ts`, `activateForm`), with the model rule `activationForm` in `tests/ledger/referenceLedger.ts` (`0850009`): refused with `409` for a card issued keys above version 1, otherwise accepted with no change to ledger, lifecycle or claims. `tests/integration/activationForm.test.ts` pins the same on the real Durable Object

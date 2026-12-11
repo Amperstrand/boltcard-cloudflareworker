@@ -65,6 +65,8 @@ Decision: documented residual, not fixed.
 - Closing it means the state check inside the Durable Object's claim/debit handler: a contract change in `tapHandlers.ts`, the same logic in the in-memory mock (`tests/replayNamespace.ts`, not owned by this unit) and the mock/real conformance cases. No failure was demonstrated that would justify that round trip.
 - For `proxy` and `cashu` cards (`payment_method`), step 1 is relayed to the upstream service and the wallet calls the upstream's callback, so this Worker's callback gate does not stand in that path at all: a step-1 response relayed before the termination is redeemable upstream until it expires. Stated from reading the code, not executed.
 
+Unit C2d re-read this and changed nothing here: the relay branch of `routeByPaymentMethod` is upstream of the activation code C2d touched, so a relayed step-1 response is still redeemable upstream after a termination, for as long as the upstream keeps it valid. It is not this Worker's claim to clear. The C2d changes to when claims are forgotten are in `CLAIMS-LIFECYCLE.md` and `ACTIVATION-FORM.md`; they do not touch this gate or this residual.
+
 ## Reproduction & Verification
 
 ```bash
