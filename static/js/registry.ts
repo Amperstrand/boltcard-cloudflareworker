@@ -78,11 +78,23 @@ const STATIC_JS_FILES: Record<string, StaticFileEntry> = {
   "verify.js": { content: VERIFY_JS, hash: VERIFY_JS_HASH },
 };
 
-export function serveStaticJs(file: string | undefined, ifNoneMatch: string | null): Response {
-  if (!file) return errorResponse("Not found", 404);
+export function getStaticJsHash(file: string): string | undefined {
+  if (!Object.hasOwn(STATIC_JS_FILES, file)) return undefined;
+  return STATIC_JS_FILES[file]!.hash;
+}
 
-  const entry = STATIC_JS_FILES[file];
-  if (!entry) return errorResponse("Not found", 404);
+export function getStaticJsHashes(): Record<string, string> {
+  const hashes: Record<string, string> = {};
+  for (const [file, entry] of Object.entries(STATIC_JS_FILES)) {
+    hashes[file] = entry.hash;
+  }
+  return hashes;
+}
+
+export function serveStaticJs(file: string | undefined, ifNoneMatch: string | null): Response {
+  if (!file || !Object.hasOwn(STATIC_JS_FILES, file)) return errorResponse("Not found", 404);
+
+  const entry = STATIC_JS_FILES[file]!;
 
   if (ifNoneMatch === `"${entry.hash}"`) {
     return new Response(null, { status: 304 });
