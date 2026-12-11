@@ -668,6 +668,7 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
     env: resolvedEnv,
     running: true,
     state,
+    livePids,
     cmdline: cmdline(livePids[0]),
     health: answering ? "healthy" : "unreachable",
     status: probe.json ?? probe.body,
@@ -725,6 +726,14 @@ async function cmdStatus(/** @type {string} */ envName) {
   printState(status.state);
   console.log(`RUNNING=${status.running}`);
   console.log(`UPTIME=${formatUptime(Date.now() - Date.parse(status.state.started_at))}`);
+  if (status.livePids && status.livePids.length > 0) {
+    console.log(`LIVE_PIDS=${status.livePids.join(",")}`);
+    if (!status.livePids.includes(status.state.pid)) {
+      console.log(
+        `NOTE=recorded launcher pid ${status.state.pid} is gone; the Worker is served by the recorded process(es) above, and "${devCommand(envName, "dev:stop")}" stops them.`
+      );
+    }
+  }
   console.log(`HEALTH=${status.health}`);
   console.log(`REASON=${status.reason ?? "-"}`);
   if (status.running) console.log(JSON.stringify(status.status, null, 2));

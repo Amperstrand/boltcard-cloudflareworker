@@ -109,6 +109,20 @@ describe("worker.mjs CLI wiring — orphan recovery and decoy refusal (Finding 2
     await wait(250);
     expect(await isPortFree(port)).toBe(false);
 
+    // status must say which processes actually serve the environment, not the dead launcher pid.
+    const status = await repo.runWorker(["status"], { DEV_ENV: "orphan" });
+    expect(status.code, status.stdout + status.stderr).toBe(0);
+    expect(status.stdout).toContain("DEV_ENV=orphan");
+    expect(status.stdout).toContain("RUNNING=true");
+    expect(status.stdout).toContain("HEALTH=healthy");
+    const liveLine = status.stdout.split("\n").find((l) => l.startsWith("LIVE_PIDS="));
+    expect(liveLine, "status must list the live managed pids").toBeDefined();
+    const live = (liveLine ?? "").slice("LIVE_PIDS=".length).split(",").map(Number);
+    expect(live).not.toContain(state.pid);
+    const survivor = state.managed_pids.find((p: number) => p !== state.pid);
+    expect(live).toContain(survivor);
+    expect(status.stdout).toContain(`NOTE=recorded launcher pid ${state.pid} is gone`);
+
     const stopped = await repo.runWorker(["stop"], { DEV_ENV: "orphan" });
     expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
     expect(stopped.stdout).toContain('stopped DEV_ENV "orphan"');
