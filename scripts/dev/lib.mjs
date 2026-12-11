@@ -276,7 +276,7 @@ export function parsePsTree(text) {
   for (const line of String(text).split("\n")) {
     const match = /^\s*(\d+)\s+(\d+)\s*$/.exec(line);
     if (!match) continue;
-    const ppid = Number(match[1 === 1 ? 2 : 2]);
+    const ppid = Number(match[2]);
     const pid = Number(match[1]);
     if (!children.has(ppid)) children.set(ppid, []);
     (children.get(ppid) || []).push(pid);

@@ -95,9 +95,9 @@ async function main(argv) {
     return 1;
   }
   console.error(`[e2e-local] ephemeral Worker up on port ${started.state.port} (pid ${started.state.pid}); pool: ${pool.join(", ")}`);
-  const baseURL = `http://${DEV_HOST}:${started.state.port}`;
-  const invocation = buildPlaywrightInvocation({ baseURL, passthroughArgs: argv });
   try {
+    const baseURL = `http://${DEV_HOST}:${started.state.port}`;
+    const invocation = buildPlaywrightInvocation({ baseURL, passthroughArgs: argv });
     playwright = spawn(process.execPath, [playwrightCli(), ...invocation.args], {
       cwd: REPO_ROOT,
       stdio: "inherit",
