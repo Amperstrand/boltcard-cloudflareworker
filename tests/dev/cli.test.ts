@@ -1,7 +1,7 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { createTempDevRepo, isPortFree, pickTestPort } from "./cliHarness.mjs";
+import { createTempDevRepo, isPidAlive, isPortFree, pickTestPort, wait } from "./cliHarness.mjs";
 
 describe("worker.mjs CLI wiring — named environments (Finding 1)", () => {
   let repo: ReturnType<typeof createTempDevRepo> | null = null;
@@ -76,5 +76,150 @@ describe("worker.mjs CLI wiring — named environments (Finding 1)", () => {
     expect(stopDefault.code).toBe(0);
     expect(await isPortFree(portDefault)).toBe(true);
     expect(await isPortFree(portAlpha)).toBe(true);
+  });
+});
+
+describe("worker.mjs CLI wiring — orphan recovery and decoy refusal (Finding 2)", () => {
+  let repo: ReturnType<typeof createTempDevRepo> | null = null;
+
+  afterEach(async () => {
+    if (repo) {
+      await repo.runWorker(["stop"], { DEV_ENV: "orphan" }).catch(() => {});
+      await repo.runWorker(["stop"], { DEV_ENV: "decoy" }).catch(() => {});
+      repo.cleanup();
+      repo = null;
+    }
+  });
+
+  it("stops orphaned wrangler-dist/cli.js + workerd descendants when the recorded root pid is killed", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8890, 8897]);
+
+    const started = await repo.runWorker(["start"], { DEV_ENV: "orphan", PORT: String(port) });
+    expect(started.code, started.stderr).toBe(0);
+
+    const state = repo.readEnvState("orphan");
+    expect(state).not.toBeNull();
+    expect(Array.isArray(state.managed_pids)).toBe(true);
+    expect(state.managed_pids.length).toBeGreaterThanOrEqual(2);
+    for (const p of state.managed_pids) repo.trackPid(p);
+
+    // Hard-kill ONLY the recorded outer launcher pid; wrangler-dist/cli.js and stub-workerd survive.
+    (process as unknown as { kill(pid: number, sig: string): void }).kill(state.pid, "SIGKILL");
+    await wait(250);
+    expect(await isPortFree(port)).toBe(false);
+
+    const stopped = await repo.runWorker(["stop"], { DEV_ENV: "orphan" });
+    expect(stopped.code, stopped.stdout + stopped.stderr).toBe(0);
+    expect(stopped.stdout).toContain('stopped DEV_ENV "orphan"');
+    expect(await isPortFree(port)).toBe(true);
+  });
+
+  it("exits non-zero and says so plainly if something still answers on the port after stop", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8897, 8890]);
+
+    const started = await repo.runWorker(["start"], { DEV_ENV: "orphan", PORT: String(port) });
+    expect(started.code, started.stderr).toBe(0);
+    const state = repo.readEnvState("orphan");
+    expect(state).not.toBeNull();
+
+    // Simulate a legacy state file without managed_pids whose root launcher died while stub-workerd still listens.
+    const stateFile = path.join(repo.root, ".wrangler", "dev", "orphan", "state.json");
+    const legacyState = { ...state };
+    delete legacyState.managed_pids;
+    writeFileSync(stateFile, JSON.stringify(legacyState, null, 2));
+
+    // Kill the outer launcher so recorded pid is dead, while descendants still answer on port.
+    (process as unknown as { kill(pid: number, sig: string): void }).kill(state.pid, "SIGKILL");
+    if (Array.isArray(state.managed_pids)) {
+      for (const p of state.managed_pids) {
+        if (p !== state.pid) repo.trackPid(p);
+      }
+    }
+    await wait(250);
+    expect(await isPortFree(port)).toBe(false);
+
+    const stopped = await repo.runWorker(["stop"], { DEV_ENV: "orphan" });
+    expect(stopped.code).not.toBe(0);
+    expect(stopped.stderr).toMatch(/NOT stopped/i);
+    expect(stopped.stderr).toMatch(new RegExp(`port ${port}`));
+
+    // Clean up the surviving stub tree via its recorded managed_pids so the port is freed.
+    writeFileSync(stateFile, JSON.stringify(state, null, 2));
+    const cleaned = await repo.runWorker(["stop"], { DEV_ENV: "orphan" });
+    expect(cleaned.code, cleaned.stderr).toBe(0);
+    expect(await isPortFree(port)).toBe(true);
+  });
+
+  it("refuses all five decoy state files and never signals any decoy process", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8890, 8897]);
+    const persistDir = path.join(repo.root, ".wrangler", "dev", "decoy", "persist");
+    const otherPersistDir = path.join(repo.root, ".wrangler", "dev", "other", "persist");
+    const stateFile = path.join(repo.root, ".wrangler", "dev", "decoy", "state.json");
+    mkdirSync(path.dirname(stateFile), { recursive: true });
+
+    const decoys = [
+      {
+        name: "1. another checkout's wrangler (wrong persist_dir)",
+        script: path.join(repo.root, "decoys", "wrangler.js"),
+        args: ["dev", "--ip", "127.0.0.1", "--port", String(port), "--persist-to", otherPersistDir],
+      },
+      {
+        name: "2. wrangler with same persist_dir on a different port",
+        script: path.join(repo.root, "decoys", "wrangler.js"),
+        args: ["dev", "--ip", "127.0.0.1", "--port", String(port + 1), "--persist-to", persistDir],
+      },
+      {
+        name: "3. wrangler with prefix-matching port",
+        script: path.join(repo.root, "decoys", "wrangler.js"),
+        args: ["dev", "--ip", "127.0.0.1", "--port", `${port}1`, "--persist-to", persistDir],
+      },
+      {
+        name: "4. workerd without wrangler launcher token",
+        script: path.join(repo.root, "decoys", "workerd"),
+        args: ["serve", "--port", String(port), "--persist-to", persistDir],
+      },
+      {
+        name: "5. plain node server with matching port and persist_dir",
+        script: path.join(repo.root, "decoys", "server.js"),
+        args: ["--port", String(port), "--persist-to", persistDir],
+      },
+    ];
+
+    for (const spec of decoys) {
+      const proc = await repo.spawnDecoy(spec.script, spec.args);
+      try {
+        writeFileSync(
+          stateFile,
+          JSON.stringify(
+            {
+              version: 1,
+              env: "decoy",
+              pid: proc.pid,
+              managed_pids: [proc.pid],
+              port,
+              persist_dir: persistDir,
+              ephemeral: false,
+              started_at: new Date().toISOString(),
+              git_head: "0123456789abcdef",
+              node_version: "v22.0.0",
+              log_path: path.join(repo.root, ".wrangler", "dev", "decoy", "wrangler.log"),
+            },
+            null,
+            2
+          )
+        );
+
+        const stopped = await repo.runWorker(["stop"], { DEV_ENV: "decoy" });
+        await wait(150);
+        expect(isPidAlive(proc.pid), `${spec.name}: decoy pid must NOT be signalled`).toBe(true);
+        expect(stopped.stdout, spec.name).toContain("was not signalled");
+        expect(existsSync(stateFile), spec.name).toBe(false);
+      } finally {
+        proc.kill();
+      }
+    }
   });
 });

@@ -199,6 +199,7 @@ export function envPaths(repoRoot, envName) {
  * @property {number} version
  * @property {string} env
  * @property {number} pid PID of the wrangler process this tool spawned.
+ * @property {number[]} [managed_pids] Recorded PIDs in the wrangler tree verified by isManagedRoot.
  * @property {number} port
  * @property {string} persist_dir Absolute path of the Worker storage.
  * @property {boolean} ephemeral True when persist_dir is deleted on stop.
@@ -233,7 +234,19 @@ export function parseState(raw) {
   const port = doc.port;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return null;
   if (typeof doc.ephemeral !== "boolean") return null;
-  return {
+  /** @type {number[] | undefined} */
+  let managedPids;
+  if (doc.managed_pids !== undefined) {
+    if (
+      !Array.isArray(doc.managed_pids) ||
+      !doc.managed_pids.every((p) => typeof p === "number" && Number.isInteger(p) && p > 0)
+    ) {
+      return null;
+    }
+    managedPids = [...new Set(doc.managed_pids)];
+  }
+  /** @type {DevState} */
+  const state = {
     version: STATE_VERSION,
     env: /** @type {string} */ (doc.env),
     pid: /** @type {number} */ (doc.pid),
@@ -245,6 +258,8 @@ export function parseState(raw) {
     node_version: /** @type {string} */ (doc.node_version),
     log_path: /** @type {string} */ (doc.log_path),
   };
+  if (managedPids !== undefined) state.managed_pids = managedPids;
+  return state;
 }
 
 /**

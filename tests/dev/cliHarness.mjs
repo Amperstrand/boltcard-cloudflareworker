@@ -10,8 +10,10 @@ const FORBIDDEN_PORTS = new Set([8787, 8788, 8891, 8892, 8893, 8894, 8895, 8896,
 
 const STUB_WRANGLER_BIN = `#!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import path from "node:path";
 
+if (process.env.STUB_PIDS_FILE) appendFileSync(process.env.STUB_PIDS_FILE, process.pid + "\\n");
 const cliPath = path.resolve(import.meta.dirname, "..", "wrangler-dist", "cli.js");
 const child = spawn(process.execPath, [cliPath, ...process.argv.slice(2)], {
   stdio: "inherit",
@@ -29,8 +31,10 @@ child.on("exit", (code, signal) => {
 
 const STUB_WRANGLER_CLI = `#!/usr/bin/env node
 import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
 import path from "node:path";
 
+if (process.env.STUB_PIDS_FILE) appendFileSync(process.env.STUB_PIDS_FILE, process.pid + "\\n");
 const workerPath = path.resolve(import.meta.dirname, "stub-workerd.js");
 const child = spawn(process.execPath, [workerPath, ...process.argv.slice(2)], {
   stdio: "inherit",
@@ -47,8 +51,10 @@ child.on("exit", (code, signal) => {
 `;
 
 const STUB_WORKERD = `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
 import { createServer } from "node:http";
 
+if (process.env.STUB_PIDS_FILE) appendFileSync(process.env.STUB_PIDS_FILE, process.pid + "\\n");
 const args = process.argv.slice(2);
 const portIdx = args.indexOf("--port");
 const persistIdx = args.indexOf("--persist-to");
@@ -194,6 +200,7 @@ export function createTempDevRepo() {
   const trackedPids = new Set();
   /** @type {Set<string>} */
   const trackedDirs = new Set([root]);
+  const stubPidsFile = path.join(root, ".stub-pids.log");
 
   /**
    * Run a script in the temp repo and collect exit code, stdout and stderr.
@@ -204,7 +211,7 @@ export function createTempDevRepo() {
    */
   function runScript(scriptRelPath, args = [], extraEnv = {}) {
     return new Promise((resolve, reject) => {
-      const env = { ...process.env };
+      const env = { ...process.env, STUB_PIDS_FILE: stubPidsFile };
       delete env.DEV_ENV;
       delete env.PORT;
       delete env.DEV_PORTS;
@@ -245,7 +252,7 @@ export function createTempDevRepo() {
    * @param {Record<string, string | undefined>} [extraEnv]
    */
   function spawnScript(scriptRelPath, args = [], extraEnv = {}) {
-    const env = { ...process.env };
+    const env = { ...process.env, STUB_PIDS_FILE: stubPidsFile };
     delete env.DEV_ENV;
     delete env.PORT;
     delete env.DEV_PORTS;
@@ -337,6 +344,13 @@ export function createTempDevRepo() {
   }
 
   function cleanup() {
+    try {
+      const recorded = readFileSync(stubPidsFile, "utf8")
+        .split("\n")
+        .map((s) => Number(s.trim()))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      for (const pid of recorded) trackedPids.add(pid);
+    } catch {}
     for (const pid of trackedPids) {
       try { process.kill(pid, "SIGKILL"); } catch {}
     }

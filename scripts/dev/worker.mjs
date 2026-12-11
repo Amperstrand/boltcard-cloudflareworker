@@ -204,6 +204,37 @@ async function waitUntil(/** @type {() => boolean} */ predicate, /** @type {numb
   return true;
 }
 
+async function waitUntilAsync(/** @type {() => Promise<boolean>} */ predicate, /** @type {number} */ timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (!(await predicate())) {
+    if (Date.now() >= deadline) return false;
+    await sleep(100);
+  }
+  return true;
+}
+
+/** Collect every live PID in `state.pid`'s tree that passes `isManagedRoot`. */
+function collectManagedPids(/** @type {import("./lib.mjs").DevState} */ state) {
+  const tree = descendantsOf(state.pid, processTable());
+  /** @type {number[]} */
+  const matched = [];
+  for (const pid of tree) {
+    if (pidAlive(pid) && isManagedRoot(cmdline(pid), state)) matched.push(pid);
+  }
+  return matched;
+}
+
+/** Recorded PIDs (root + managed_pids) that are still alive and verified by `isManagedRoot`. */
+function liveManagedPids(/** @type {import("./lib.mjs").DevState} */ state) {
+  const candidates = [...new Set([state.pid, ...(state.managed_pids ?? [])])];
+  return candidates.filter((pid) => pidAlive(pid) && isManagedRoot(cmdline(pid), state));
+}
+
+/** Format a `dev:<subcommand>` command with `DEV_ENV=<name>` when not the default env. */
+function devCommand(/** @type {string} */ envName, /** @type {string} */ script) {
+  return envName === DEFAULT_ENV_NAME ? `npm run ${script}` : `DEV_ENV=${envName} npm run ${script}`;
+}
+
 // ── storage helpers ─────────────────────────────────────────────────────────────
 
 function readStateFile(/** @type {string} */ file) {
@@ -275,11 +306,12 @@ export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env
 
   const previous = readStateFile(paths.stateFile);
   if (previous) {
-    if (pidAlive(previous.pid) && isManagedRoot(cmdline(previous.pid), previous)) {
+    const runningPids = liveManagedPids(previous);
+    if (runningPids.length > 0) {
       throw new DevEnvError(
-        `DEV_ENV "${envName}" is already running (pid ${previous.pid}, port ${previous.port}, up ${formatUptime(
+        `DEV_ENV "${envName}" is already running (pid ${runningPids[0]}, port ${previous.port}, up ${formatUptime(
           Date.now() - Date.parse(previous.started_at)
-        )}). Use "npm run dev:status" / "npm run dev:stop", or start another environment with DEV_ENV=<name>.`
+        )}). Use "${devCommand(envName, "dev:status")}" / "${devCommand(envName, "dev:stop")}", or start another environment with DEV_ENV=<name>.`
       );
     }
     // Stale: the pid is dead or was recycled by an unrelated process. Never signalled; just forgotten.
@@ -383,9 +415,19 @@ export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env
     }
   }
 
-  if (!error) return { ok: true, state, status, source };
+  if (!error) {
+    const managedPids = collectManagedPids(state);
+    if (managedPids.length > 0) {
+      state.managed_pids = managedPids;
+      writeStateFile(paths.stateFile, state);
+    }
+    return { ok: true, state, status, source };
+  }
   const stopped = await stopTree(state);
-  if (stopped.ok) rmSync(paths.stateFile, { force: true });
+  if (stopped.ok) {
+    rmSync(paths.stateFile, { force: true });
+    if (state.ephemeral) removeEphemeralDir(state.persist_dir);
+  }
   return {
     ok: false,
     state,
@@ -413,16 +455,43 @@ function readLogFile(logFile) {
  * @returns {Promise<{ ok: true, signalled: number } | { ok: false, stale: true } | { ok: false, error: string }>}
  */
 async function stopTree(/** @type {import("./lib.mjs").DevState} */ state) {
-  if (!pidAlive(state.pid)) return { ok: true, signalled: 0 };
-  const commandLine = cmdline(state.pid);
-  if (!isManagedRoot(commandLine, state)) {
-    if (commandLine !== "") return { ok: false, stale: true }; // pid was recycled by an unrelated process
-    return {
-      ok: false,
-      error: `cannot verify what pid ${state.pid} is (its command line is unreadable), so nothing was signalled. Remove ${envPaths(REPO_ROOT, state.env).stateFile} by hand once you have checked the process.`,
-    };
+  const candidates = [...new Set([state.pid, ...(state.managed_pids ?? [])])];
+  const table = processTable();
+  /** @type {number[]} */
+  const verifiedRoots = [];
+  let sawUnverifiedAlive = false;
+  /** @type {number | null} */
+  let unreadablePid = null;
+
+  for (const pid of candidates) {
+    if (!pidAlive(pid)) continue;
+    const commandLine = cmdline(pid);
+    if (isManagedRoot(commandLine, state)) {
+      verifiedRoots.push(pid);
+    } else if (commandLine === "") {
+      if (unreadablePid === null) unreadablePid = pid;
+    } else {
+      sawUnverifiedAlive = true;
+    }
   }
-  const tree = descendantsOf(state.pid, processTable());
+
+  if (verifiedRoots.length === 0) {
+    if (unreadablePid !== null) {
+      return {
+        ok: false,
+        error: `cannot verify what pid ${unreadablePid} is (its command line is unreadable), so nothing was signalled. Remove ${envPaths(REPO_ROOT, state.env).stateFile} by hand once you have checked the process.`,
+      };
+    }
+    if (sawUnverifiedAlive) return { ok: false, stale: true };
+    return { ok: true, signalled: 0 };
+  }
+
+  /** @type {Set<number>} */
+  const treeSet = new Set();
+  for (const root of verifiedRoots) {
+    for (const pid of descendantsOf(root, table)) treeSet.add(pid);
+  }
+  const tree = [...treeSet];
   for (const pid of tree) {
     try {
       process.kill(pid, "SIGTERM");
@@ -465,10 +534,29 @@ export async function stopEnvironment({ repoRoot = REPO_ROOT, envName = DEFAULT_
   }
   const result = await stopTree(state);
   if (!result.ok && !("stale" in result)) return { outcome: "refused", state, message: result.error };
+
+  const signalled = result.ok ? result.signalled : 0;
+  if (signalled > 0) {
+    await waitUntilAsync(() => probePortFree(state.port), 2000);
+  }
+  const probe = await getStatus(state.port);
+  const portFree = await probePortFree(state.port);
+  if (probe.status > 0 || !portFree) {
+    const detail =
+      probe.status > 0
+        ? `something still answers GET /status (HTTP ${probe.status}) on port ${state.port}`
+        : `port ${state.port} is still in use`;
+    return {
+      outcome: "stale" in result ? "refused" : "failed",
+      state,
+      message: `${detail} after checking recorded processes (${signalled} process(es) signalled). Unverified or orphaned processes were not signalled; inspect what listens on port ${state.port} before clearing ${paths.stateFile}.`,
+    };
+  }
+
   rmSync(paths.stateFile, { force: true });
   if (state.ephemeral) removeEphemeralDir(state.persist_dir);
   if ("stale" in result) return { outcome: "stale-cleared", state };
-  return { outcome: "stopped", state, signalled: result.signalled };
+  return { outcome: "stopped", state, signalled };
 }
 
 /**
@@ -481,7 +569,7 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
   const resolvedEnv = normalizeEnvName(envName);
   const paths = envPaths(repoRoot, resolvedEnv);
   const state = readStateFile(paths.stateFile);
-  const startCmd = resolvedEnv === DEFAULT_ENV_NAME ? "npm run dev" : `DEV_ENV=${resolvedEnv} npm run dev`;
+  const startCmd = devCommand(resolvedEnv, "dev");
   if (!state) {
     return {
       env: resolvedEnv,
@@ -500,11 +588,10 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
       reason: `not running: ${paths.stateFile} belongs to DEV_ENV "${state.env}", not "${resolvedEnv}".`,
     };
   }
-  const commandLine = cmdline(state.pid);
-  const alive = pidAlive(state.pid);
+  const livePids = liveManagedPids(state);
   const probe = await getStatus(state.port);
   const answering = probe.status === 200;
-  if (!alive || !isManagedRoot(commandLine, state)) {
+  if (livePids.length === 0) {
     return {
       env: resolvedEnv,
       running: false,
@@ -519,7 +606,7 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
     env: resolvedEnv,
     running: true,
     state,
-    cmdline: commandLine,
+    cmdline: cmdline(livePids[0]),
     health: answering ? "healthy" : "unreachable",
     status: probe.json ?? probe.body,
     uptimeMs: Date.now() - Date.parse(state.started_at),
