@@ -493,9 +493,8 @@ describe("Malformed input (function level)", () => {
   it("validateCmac rejects c with non-hex characters", () => {
     const uid = hexToBytes(UID);
     const ctr = hexToBytes("000001");
-    expect(() => {
-      validateCmac(uid, ctr, "GGGGGGGGGGGGGGGG", hexToBytes("00112233445566778899aabbccddeeff"));
-    }).toThrow();
+    const result = validateCmac(uid, ctr, "GGGGGGGGGGGGGGGG", hexToBytes("00112233445566778899aabbccddeeff"));
+    expect(result.cmac_validated).toBe(false);
   });
 
   it("validateCmac rejects c too short (less than 16 hex chars)", () => {
@@ -556,7 +555,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request(`https://test.local/?p=${tap.p}&c=ZZZZZZZZZZZZZZZZ`),
       env,
     );
-    expect([403, 500]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("rejects request with p too short", async () => {

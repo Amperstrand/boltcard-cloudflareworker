@@ -73,6 +73,8 @@ export function extractUIDAndCounter(pHex: string, env: Env): ExtractResult {
   };
 }
 
+const CMAC_HEX_RE = /^[0-9a-fA-F]{16}$/;
+
 export function validateCmac(
   uidBytes: Uint8Array,
   ctr: Uint8Array,
@@ -82,6 +84,10 @@ export function validateCmac(
 ): { cmac_validated: boolean; cmac_error: string | null } {
   if (!cHex) {
     return { cmac_validated: false, cmac_error: null };
+  }
+
+  if (!CMAC_HEX_RE.test(cHex)) {
+    return { cmac_validated: false, cmac_error: "CMAC validation failed" };
   }
 
   if (!ctr || ctr.length === 0) {

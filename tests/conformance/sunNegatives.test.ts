@@ -6,8 +6,14 @@
  * building the attack input. Status codes are asserted exactly.
  */
 import { describe, expect, it } from "vitest";
+import { validateCmac } from "../../boltCardHelper.js";
+import { hexToBytes } from "../../cryptoutils.js";
+import { handleIdentifyCard } from "../../handlers/identifyCardHandler.js";
+import { fetchBoltCardKeys } from "../../handlers/fetchBoltCardKeys.js";
 import { handleRequest } from "../../index.js";
 import type { Env } from "../../types/core.js";
+import { matchCardIssuer } from "../../utils/cardMatching.js";
+import { validateCardTap } from "../../utils/validateCardTap.js";
 import { buildCardTestEnv } from "../testHelpers.js";
 import cases from "./fixtures/cases.json";
 import cross from "./fixtures/cross-language.json";
@@ -72,15 +78,72 @@ describe("SUN negatives at the HTTP boundary", () => {
     expect(resp.status).toBe(200);
   });
 
-  it("neg-c-nonhex: KNOWN DEFECT - a 16-character non-hex c= is answered with 500", async () => {
-    // boltCardHelper.validateCmac -> @ntag424/crypto hexToBytes throws on non-hex
-    // input and the tap handler has no catch for it, so the client gets a 500
-    // "Internal error" where p= gets a 400 for the same class of input. The tap
-    // is not accepted, so this is a robustness defect, not a payment one. When
-    // it is fixed this test fails on purpose: change the expectation to 400/403.
+  it("neg-c-nonhex: a 16-character non-hex c= is rejected with 400 Invalid card data (not 500)", async () => {
     const row = rowOf("neg-c-nonhex");
     const resp = await tap(laneBEnv(), row.p, row.c);
-    expect(resp.status).toBe(500);
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
+    expect(JSON.stringify(body)).not.toMatch(/stack|hexToBytes|Internal error/i);
+  });
+
+  it("GET /?p&c rejects 16-character c= with a single non-hex character with 400 (no 500, no stack)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const resp = await tap(laneBEnv(), valid.p, oneNonHex);
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
+    expect(JSON.stringify(body)).not.toMatch(/stack|hexToBytes|Internal error/i);
+  });
+
+  it("validateCmac returns cmac_validated: false (never throws) on 16-character non-hex c", () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const result = validateCmac(hexToBytes(LANE_B_UID), hexToBytes("000001"), oneNonHex, hexToBytes("00".repeat(16)));
+    expect(result.cmac_validated).toBe(false);
+    expect(result.cmac_error).toBeTruthy();
+  });
+
+  it("handleIdentifyCard rejects 16-character non-hex c with 400 (no throw, no 500)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const req = new Request("https://test.local/api/identify-card", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ p: valid.p, c: oneNonHex }),
+    });
+    const resp = await handleIdentifyCard(req, laneBEnv());
+    expect(resp.status).toBe(400);
+    expect(await resp.json()).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
+  });
+
+  it("matchCardIssuer handles 16-character non-hex c without throwing", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const result = await matchCardIssuer(valid.p, oneNonHex, laneBEnv());
+    expect(result.matched).toBe(false);
+    expect(result.cmacValid).toBe(false);
+  });
+
+  it("validateCardTap rejects 16-character non-hex c with 400 (no throw)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const req = new Request("https://test.local/operator/pos/charge", { method: "POST" });
+    const result = await validateCardTap(req, laneBEnv(), { pHex: valid.p, cHex: oneNonHex, context: "test" });
+    expect(result).toEqual({ ok: false, status: 400, error: "Invalid card data" });
+  });
+
+  it("fetchBoltCardKeys reset flow rejects 16-character non-hex c with 400 (no 500)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const lnurlw = `lnurlw://test.local/?p=${valid.p}&c=${oneNonHex}`;
+    const req = new Request(
+      `https://test.local/api/v1/pull-payments/pp1/boltcards?onExisting=KeepVersion&LNURLW=${encodeURIComponent(lnurlw)}`,
+    );
+    const resp = await fetchBoltCardKeys(req, laneBEnv());
+    expect(resp.status).toBe(400);
+    expect(await resp.json()).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
   });
 
   it("a null PICC block (all-zero plaintext) is rejected at the HTTP boundary", async () => {

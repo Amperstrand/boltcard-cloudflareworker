@@ -242,11 +242,11 @@ describe("SUN verdicts: the Worker against independent implementations", () => {
     });
   });
 
-  it("a 16-character non-hex c= makes the Worker throw instead of returning a verdict", () => {
+  it("a 16-character non-hex c= returns a clean refusal verdict without throwing", () => {
     const row = fixture.verdicts.find((entry) => entry.id === "neg-c-nonhex");
     if (!row) throw new Error("neg-c-nonhex missing from fixture");
-    // @ntag424/crypto hexToBytes throws on non-hex input. The HTTP-level
-    // consequence (a 500 instead of 400/403) is recorded in sunNegatives.test.ts.
-    expect(workerVerify(jobOf(row))).toMatchObject({ ok: false, threw: true, stage: "cmac" });
+    const verdict = workerVerify(jobOf(row));
+    expect(verdict).toMatchObject({ ok: false, stage: "cmac" });
+    expect(verdict.threw).toBeUndefined();
   });
 });

@@ -254,6 +254,11 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
     return errorResponse(MISSING_PARAMS_MSG);
   }
 
+  if (!/^[0-9a-fA-F]+$/.test(cHex)) {
+    logger.warn("Invalid non-hex c parameter", { action: "card_tap" });
+    return errorResponse("Invalid card data", 400);
+  }
+
   const decryption: ExtractResult = extractUIDAndCounter(pHex, env);
   if (!decryption.success) {
     logger.error("Failed to extract UID and counter", { action: "card_tap", error: decryption.error });
