@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { createTempDevRepo, isPidAlive, isPortFree, pickTestPort, wait } from "./cliHarness.mjs";
@@ -274,4 +274,88 @@ describe("e2e-local.mjs — SIGINT and SIGTERM during Worker start (Finding 3)",
       expect(await isPortFree(port)).toBe(true);
     }, 15000);
   }
+});
+
+describe("e2e-local.mjs — recovery after a hard kill (Finding 4)", () => {
+  let repo: ReturnType<typeof createTempDevRepo> | null = null;
+
+  afterEach(async () => {
+    if (repo) {
+      await repo.runWorker(["stop"], { DEV_ENV: "e2e-local" }).catch(() => {});
+      repo.cleanup();
+      repo = null;
+    }
+  });
+
+  it("stops a leftover e2e-local Worker from a hard-killed run before starting a fresh one", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8890, 8897]);
+    const marker1 = path.join(repo.root, "pw-run1.json");
+    const marker2 = path.join(repo.root, "pw-run2.json");
+
+    const first = repo.spawnE2eLocal([], {
+      DEV_PORTS: String(port),
+      STUB_PW_SLEEP_MS: "10000",
+      STUB_PW_MARKER: marker1,
+    });
+
+    for (let i = 0; i < 60; i++) {
+      if (existsSync(marker1)) break;
+      await wait(100);
+    }
+    expect(existsSync(marker1)).toBe(true);
+    const leftoverState = repo.readEnvState("e2e-local");
+    expect(leftoverState).not.toBeNull();
+    repo.trackDir(leftoverState.persist_dir);
+
+    // Hard-kill the runner (and stub playwright) so finally never runs and Worker survives.
+    first.sendSignal("SIGKILL");
+    await first.done;
+    const pw1 = JSON.parse(readFileSync(marker1, "utf8"));
+    try { (process as unknown as { kill(pid: number, sig: string): void }).kill(pw1.pid, "SIGKILL"); } catch {}
+
+    expect(isPidAlive(leftoverState.pid)).toBe(true);
+    expect(await isPortFree(port)).toBe(false);
+
+    // Second run must automatically stop the leftover e2e-local Worker and succeed.
+    const second = await repo.runE2eLocal([], {
+      DEV_PORTS: String(port),
+      STUB_PW_MARKER: marker2,
+    });
+    expect(second.code, second.stdout + second.stderr).toBe(0);
+    expect(second.stderr).toMatch(/stopped leftover e2e-local Worker/i);
+    expect(existsSync(marker2)).toBe(true);
+    expect(isPidAlive(leftoverState.pid)).toBe(false);
+    expect(existsSync(leftoverState.persist_dir)).toBe(false);
+    expect(repo.readEnvState("e2e-local")).toBeNull();
+    expect(await isPortFree(port)).toBe(true);
+  }, 20000);
+
+  it("prints the exact DEV_ENV=e2e-local commands when leftover cleanup is refused", async () => {
+    repo = createTempDevRepo();
+    const port = await pickTestPort([8897, 8890]);
+
+    // Start a real stub worker for e2e-local, then strip managed_pids and SIGKILL root so port stays held by unverified child.
+    const started = await repo.runWorker(["start"], { DEV_ENV: "e2e-local", PORT: String(port) });
+    expect(started.code, started.stderr).toBe(0);
+    const fullState = repo.readEnvState("e2e-local");
+    expect(fullState).not.toBeNull();
+    const stateFile = path.join(repo.root, ".wrangler", "dev", "e2e-local", "state.json");
+    const stripped = { ...fullState };
+    delete stripped.managed_pids;
+    writeFileSync(stateFile, JSON.stringify(stripped, null, 2));
+    (process as unknown as { kill(pid: number, sig: string): void }).kill(fullState.pid, "SIGKILL");
+    await wait(250);
+
+    const rerun = await repo.runE2eLocal([], { DEV_PORTS: String(port) });
+    expect(rerun.code).not.toBe(0);
+    expect(rerun.stderr).toContain("DEV_ENV=e2e-local npm run dev:status");
+    expect(rerun.stderr).toContain("DEV_ENV=e2e-local npm run dev:stop");
+
+    // Restore fullState and clean up so port is freed.
+    writeFileSync(stateFile, JSON.stringify(fullState, null, 2));
+    const cleaned = await repo.runWorker(["stop"], { DEV_ENV: "e2e-local" });
+    expect(cleaned.code, cleaned.stderr).toBe(0);
+    expect(await isPortFree(port)).toBe(true);
+  }, 15000);
 });

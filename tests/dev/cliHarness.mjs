@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -159,9 +159,17 @@ export async function pickTestPort(preferred = [8890, 8897]) {
 export function isPidAlive(pid) {
   try {
     process.kill(pid, 0);
-    return true;
   } catch (/** @type {any} */ err) {
     return err?.code === "EPERM";
+  }
+  try {
+    const stat = execFileSync("ps", ["-o", "stat=", "-p", String(pid)], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+    return stat !== "" && !stat.startsWith("Z");
+  } catch {
+    return false;
   }
 }
 

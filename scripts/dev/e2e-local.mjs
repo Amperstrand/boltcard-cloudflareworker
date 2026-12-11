@@ -96,6 +96,20 @@ async function main(argv) {
   process.on("SIGINT", () => forwardSignal("SIGINT"));
   process.on("SIGTERM", () => forwardSignal("SIGTERM"));
 
+  // This runner owns E2E_ENV_NAME exclusively: clean up any leftover Worker from
+  // a previously hard-killed run (verified via isManagedRoot) before starting fresh.
+  const prior = await stopEnvironment({ repoRoot: REPO_ROOT, envName: E2E_ENV_NAME });
+  if (prior.outcome === "stopped") {
+    console.error(
+      `[e2e-local] stopped leftover ${E2E_ENV_NAME} Worker (pid ${prior.state.pid}, port ${prior.state.port}) before starting.`
+    );
+  } else if (prior.outcome === "refused" || prior.outcome === "failed") {
+    throw new DevEnvError(
+      `could not stop previous ${E2E_ENV_NAME} environment: ${prior.message} Inspect with \`DEV_ENV=${E2E_ENV_NAME} npm run dev:status\` or stop with \`DEV_ENV=${E2E_ENV_NAME} npm run dev:stop\`.`
+    );
+  }
+  if (interruptedSignal !== null) return signalExitCode(interruptedSignal);
+
   const started = await startEnvironment({ repoRoot: REPO_ROOT, env, signal: startAbort.signal });
   if (interruptedSignal !== null) {
     if (started.ok) {
