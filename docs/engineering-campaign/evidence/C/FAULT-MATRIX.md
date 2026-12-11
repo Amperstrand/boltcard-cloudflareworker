@@ -171,12 +171,12 @@ and the retry consequence is pinned in `fault-2`.
 
 | ID | One line | Severity | Repro file |
 |---|---|---|---|
-| [FINDING-1](FINDING-1.md) | a failed DO config read silently turns a card into a fakewallet card | High | `fault-1-config-read-failover.fault.ts` |
-| [FINDING-2](FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | `fault-2-ambiguous-retry.fault.ts` |
-| [FINDING-3](FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | `fault-3-external-outcome-unknown.fault.ts` |
-| [FINDING-4](FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | `fault-4-shift-summary-lost-update.fault.ts` |
-| [FINDING-5](FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | `fault-5-cashu-tap-crash.fault.ts` |
-| [FINDING-6](FINDING-6.md) | a terminated card can still be debited | High | `fault-6-terminate-toctou.fault.ts` |
+| [FINDING-1](FAULT-FINDING-1.md) | a failed DO config read silently turns a card into a fakewallet card | High | `fault-1-config-read-failover.fault.ts` |
+| [FINDING-2](FAULT-FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | `fault-2-ambiguous-retry.fault.ts` |
+| [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | `fault-3-external-outcome-unknown.fault.ts` |
+| [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | `fault-4-shift-summary-lost-update.fault.ts` |
+| [FINDING-5](FAULT-FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | `fault-5-cashu-tap-crash.fault.ts` |
+| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | `fault-6-terminate-toctou.fault.ts` |
 
 Severities are the author's assessment; they were not reviewed by the owner.
 

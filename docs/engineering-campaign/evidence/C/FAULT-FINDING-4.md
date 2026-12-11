@@ -1,4 +1,4 @@
-# FINDING-4 - Concurrent top-ups lose a shift-summary update and duplicate the shift index
+# FAULT-FINDING-4 - Concurrent top-ups lose a shift-summary update and duplicate the shift index
 
 - **Status:** open (verified by run, unit C3)
 - **Severity:** Medium - reporting only; the card ledger is unaffected

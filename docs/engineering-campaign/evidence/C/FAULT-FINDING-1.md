@@ -1,4 +1,4 @@
-# FINDING-1 - A failed DO config read silently turns a card into a fakewallet card
+# FAULT-FINDING-1 - A failed DO config read silently turns a card into a fakewallet card
 
 - **Status:** open (verified by run, unit C3)
 - **Severity:** High - wrong financial state on a healthy ledger

@@ -3,7 +3,7 @@ import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 import { createDeferred } from "./faultEnv.js";
 import { FAKE_LNURLPAY_ADDRESS } from "./fakeExternalService.js";
 
-// FINDING-6 — docs/engineering-campaign/evidence/C/FINDING-6.md
+// FINDING-6 — docs/engineering-campaign/evidence/C/FAULT-FINDING-6.md
 //
 // Termination is NOT enforced inside the Durable Object financial/tap handlers
 // (balanceHandlers.ts, tapHandlers.ts) AND is omitted entirely on the LNURL
@@ -21,7 +21,7 @@ import { FAKE_LNURLPAY_ADDRESS } from "./fakeExternalService.js";
 //   fault-6-c  Sequential bypass: /lnurlp/cb on a terminated lnurlpay card
 //              returns 200 and issues an invoice.
 
-const DOC = "docs/engineering-campaign/evidence/C/FINDING-6.md";
+const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-6.md";
 
 async function fundedCard(ctx: ScenarioContext, amount: number): Promise<{ uid: string; k1: string; k2: string }> {
   await ctx.operatorLogin();

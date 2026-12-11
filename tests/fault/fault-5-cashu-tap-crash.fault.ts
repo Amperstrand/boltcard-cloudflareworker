@@ -2,7 +2,7 @@ import { describe, expect } from "vitest";
 import { runFaultScenario } from "./scenarioRunner.js";
 import { FAKE_HOSTS } from "./fakeExternalService.js";
 
-// FINDING-5 — docs/engineering-campaign/evidence/C/FINDING-5.md
+// FINDING-5 — docs/engineering-campaign/evidence/C/FAULT-FINDING-5.md
 //
 // In handlers/lnurlwHandler.ts:326, handleLnurlw passes
 //   cmacResult.proxyRelayMode! || cmacResult.cashuRelayMode!
@@ -16,7 +16,7 @@ import { FAKE_HOSTS } from "./fakeExternalService.js";
 // is unreachable dead code, the Cashu backend is never called, and
 // checkReplayAndRecordTap has ALREADY bumped replay_state.last_counter in DO.
 
-const DOC = "docs/engineering-campaign/evidence/C/FINDING-5.md";
+const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-5.md";
 
 describe("fault-5: Cashu step-1 tap crashes before reaching Cashu backend", () => {
   runFaultScenario({

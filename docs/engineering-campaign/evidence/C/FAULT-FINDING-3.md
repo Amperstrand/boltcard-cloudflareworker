@@ -1,4 +1,4 @@
-# FINDING-3 - A payment that settled at the node is recorded as `failed`, identical to one that was never sent
+# FAULT-FINDING-3 - A payment that settled at the node is recorded as `failed`, identical to one that was never sent
 
 - **Status:** open (verified by run, unit C3)
 - **Severity:** High - external money moved, durable record says it did not

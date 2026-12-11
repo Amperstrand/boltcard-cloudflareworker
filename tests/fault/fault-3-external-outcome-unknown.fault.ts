@@ -2,7 +2,7 @@ import { describe, expect } from "vitest";
 import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 import { FAKE_HOSTS, type ExternalBehaviour } from "./fakeExternalService.js";
 
-// FINDING-3 — docs/engineering-campaign/evidence/C/FINDING-3.md
+// FINDING-3 — docs/engineering-campaign/evidence/C/FAULT-FINDING-3.md
 //
 // For a CLN REST card the external payment and the local tap record are two
 // writes with nothing joining them. handleLnurlpPayment marks the tap
@@ -20,7 +20,7 @@ import { FAKE_HOSTS, type ExternalBehaviour } from "./fakeExternalService.js";
 // (first-callback-wins), so the user is told "failed" about a payment that
 // went through. No funds are lost or paid twice; the record is wrong.
 
-const DOC = "docs/engineering-campaign/evidence/C/FINDING-3.md";
+const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-3.md";
 
 interface ClnCard {
   uid: string;

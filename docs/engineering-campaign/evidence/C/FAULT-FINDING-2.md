@@ -1,4 +1,4 @@
-# FINDING-2 - After an ambiguous 500, retrying the same operator request applies it twice
+# FAULT-FINDING-2 - After an ambiguous 500, retrying the same operator request applies it twice
 
 - **Status:** open (verified by run, unit C3)
 - **Severity:** High - double credit / double debit on the card ledger

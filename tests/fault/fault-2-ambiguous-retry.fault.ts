@@ -1,7 +1,7 @@
 import { describe, expect } from "vitest";
 import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 
-// FINDING-2 — docs/engineering-campaign/evidence/C/FINDING-2.md
+// FINDING-2 — docs/engineering-campaign/evidence/C/FAULT-FINDING-2.md
 //
 // When the Durable Object commits a mutation but its response is lost, the
 // operator handler answers 500 "Internal error" — the same response it gives
@@ -15,7 +15,7 @@ import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 // is red while FINDING-2 is open. mitigation.fault.ts shows that
 // REPLAY_ENFORCE=1 (existing flag, default OFF) refuses the retry.
 
-const DOC = "docs/engineering-campaign/evidence/C/FINDING-2.md";
+const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-2.md";
 
 interface ProvisionedCard {
   uid: string;

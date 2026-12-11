@@ -1,4 +1,4 @@
-# FINDING-5 - Every healthy Cashu card tap returns 500 and never reaches the Cashu backend
+# FAULT-FINDING-5 - Every healthy Cashu card tap returns 500 and never reaches the Cashu backend
 
 - **Status:** open (verified by run, unit C3)
 - **Severity:** High - the Cashu payment method does not work at the tap entry point

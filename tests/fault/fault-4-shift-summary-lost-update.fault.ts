@@ -1,7 +1,7 @@
 import { describe, expect } from "vitest";
 import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 
-// FINDING-4 — docs/engineering-campaign/evidence/C/FINDING-4.md
+// FINDING-4 — docs/engineering-campaign/evidence/C/FAULT-FINDING-4.md
 //
 // updateShiftSummary() (utils/shiftSummary.ts:46-91) is a read-modify-write
 // on Cloudflare KV, which is eventually consistent and has no compare-and-
@@ -21,7 +21,7 @@ import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 // Related: DIV-1 in kv-faults.fault.ts is a different, non-financial
 // divergence in the same KV index family.
 
-const DOC = "docs/engineering-campaign/evidence/C/FINDING-4.md";
+const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-4.md";
 
 interface ShiftSummaryRow {
   shiftId: string;

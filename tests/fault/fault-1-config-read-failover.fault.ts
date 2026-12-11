@@ -2,7 +2,7 @@ import { describe, expect } from "vitest";
 import { runFaultScenario, type ScenarioContext } from "./scenarioRunner.js";
 import { FAKE_HOSTS } from "./fakeExternalService.js";
 
-// FINDING-1 — docs/engineering-campaign/evidence/C/FINDING-1.md
+// FINDING-1 — docs/engineering-campaign/evidence/C/FAULT-FINDING-1.md
 //
 // getUidConfig() (getUidConfig.ts:61-109) catches a failing DO /get-config
 // and silently returns the DETERMINISTIC fallback config, which is always
@@ -14,7 +14,7 @@ import { FAKE_HOSTS } from "./fakeExternalService.js";
 // Default mode pins today's behaviour. FAULT_STRICT=1 asserts the expected
 // outcome and is red while FINDING-1 is open.
 
-const DOC = "docs/engineering-campaign/evidence/C/FINDING-1.md";
+const DOC = "docs/engineering-campaign/evidence/C/FAULT-FINDING-1.md";
 
 interface ProvisionedCard {
   uid: string;

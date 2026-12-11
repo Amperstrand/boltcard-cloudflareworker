@@ -1,4 +1,4 @@
-# FINDING-6 - A terminated card can still be debited
+# FAULT-FINDING-6 - A terminated card can still be debited
 
 - **Status:** open (verified by run, unit C3)
 - **Severity:** High - termination is not enforced where money moves
