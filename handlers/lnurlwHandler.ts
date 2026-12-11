@@ -301,6 +301,9 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
   if (cardState.state === CARD_STATE.TERMINATED) {
     return errorResponse("Card has been terminated. Re-activate to use.", 403);
   }
+  if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
+    return errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403);
+  }
 
   const versionResult = await resolveCardVersion(uidHex, ctr, cHex, env, cardState);
   if (versionResult.error) return versionResult.error;
