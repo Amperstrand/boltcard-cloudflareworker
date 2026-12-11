@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": {"branch": "campaign/integration", "commit": "b9988f7", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky in 129 s) — E1 and A1b merged; the C1 merge is not on the trunk (fresh-seed gate failure, returns through C2)", "evidence": "evidence/integ-b9988f7"},
+  "known_good": { "branch": "campaign/integration", "commit": "b9988f7", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky in 129 s) — E1 and A1b merged; the C1 merge is not on the trunk (fresh-seed gate failure, returns through C2)", "evidence": "evidence/integ-b9988f7" },
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
@@ -14,13 +14,13 @@
     {"id": "A5", "lane": "A", "title": "Scenario framework with provider capabilities", "status": "todo"},
     {"id": "A6", "lane": "A", "title": "Virtual-card provider hardening", "status": "todo"},
     {"id": "B1", "lane": "B", "title": "Oracle matrix and independent conformance tests", "status": "integrated", "commit": "6c2ec7f", "review": "APPROVE WITH FOLLOW-UPS (evidence/REVIEWS.md)"},
-    {"id": "B2", "lane": "B", "title": "Conformance follow-ups and production fixes from the B1 review (BOLT11 double hash, non-hex c 500, weak assertions)", "status": "review", "port": 8892, "commit": "eaf32e5", "review": "pending independent review (crypto-critical): reviews/B2.verdict.md"},
+    {"id": "B2", "lane": "B", "title": "Conformance follow-ups and production fixes from the B1 review (BOLT11 double hash, non-hex c 500, weak assertions)", "status": "integrated", "port": 8892, "commit": "eaf32e5", "review": "APPROVE WITH FOLLOW-UPS (reviews/B2.verdict.md); follow-ups = unit B2b"},
     {"id": "B6", "lane": "B", "title": "Level-1 protocol tap simulator CLI", "status": "todo"},
     {"id": "B3", "lane": "B", "title": "Payment-adapter contract tests and opt-in clnrest regtest lane", "status": "todo"},
     {"id": "B4", "lane": "B", "title": "Cross-language parity and vector drift job", "status": "todo"},
     {"id": "B5", "lane": "B", "title": "Vectors LOCK provenance correction", "status": "todo"},
     {"id": "C1", "lane": "C", "title": "Independent reference ledger and model-based tests", "status": "review (code on campaign/C-ledger-model @2df8868, pushed; trunk merge reverted after a fresh-seed property-test failure; returns through unit C2 with the model made seed-robust)", "branch": "campaign/C-ledger-model", "port": 8893},
-    {"id": "C2", "lane": "C", "title": "Fix findings from C1", "status": "todo"},
+    {"id": "C2", "lane": "C", "title": "C1 finding documents; make the ledger model seed-robust; fix F2 (withdrawal lifecycle) and F3 (claims deleted on terminate); further findings in C2b", "status": "running", "port": 8893},
     {"id": "C3", "lane": "C", "title": "Fault-injection harness", "status": "todo"},
     {"id": "C4", "lane": "C", "title": "Event simulation with independent reconciliation", "status": "todo"},
     {"id": "C5", "lane": "C", "title": "Issue #35 accounting audit export", "status": "todo"},
@@ -33,7 +33,7 @@
     {"id": "D5", "lane": "D", "title": "Issue #14 fiat rail display on POS", "status": "todo"},
     {"id": "D6", "lane": "D", "title": "Issue #15 cardholder PWA caching review", "status": "todo"},
     {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "review", "port": 8895, "commit": "ba48f25", "review": "queued (deployment configuration): reviews/E1.verdict.md"},
-    {"id": "E2", "lane": "E", "title": "Threat model and security review", "status": "review", "commit": "ed17c64", "review": "queued (security-critical): reviews/E2.verdict.md"},
+    {"id": "E2", "lane": "E", "title": "Threat model and security review", "status": "integrated", "commit": "ed17c64", "review": "APPROVE WITH FOLLOW-UPS (reviews/E2.verdict.md); follow-ups = unit E2b"},
     {"id": "E3", "lane": "E", "title": "Dependency and supply-chain review", "status": "todo"},
     {"id": "E4", "lane": "E", "title": "CI test tiers 0-4", "status": "todo"},
     {"id": "E5", "lane": "E", "title": "Architecture review and incremental refactor", "status": "todo"},
@@ -45,6 +45,9 @@
     {"id": "O1", "lane": "O", "title": "Campaign docs, baseline, research, H0 inventory", "status": "integrated"},
     {"id": "O2", "lane": "O", "title": "Integration gate and draft rollup PR", "status": "running"},
     {"id": "O3", "lane": "O", "title": "Independent reviews", "status": "running"},
-    {"id": "O4", "lane": "O", "title": "Final report, AGENTS.md proposal, cleanup", "status": "todo"}
+    {"id": "O4", "lane": "O", "title": "Final report, AGENTS.md proposal, cleanup", "status": "todo"},
+    {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "queued"},
+    {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "queued"},
+    {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"}
   ]
 }
