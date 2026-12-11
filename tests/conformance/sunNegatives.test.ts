@@ -390,6 +390,21 @@ describe("ISSUER_KEY-only K1 derivation at the HTTP boundary (no BOLT_CARD_K1)",
     const badResp = await tap(env, devFallbackTap.p, devFallbackTap.c);
     expect(badResp.status).toBe(400);
   });
+
+  it("issuer ...02: same UID, counter and K2 as the accepted tap; only the K1-deriving issuer key differs, so p is refused", async () => {
+    const issuer2Keys = fixture.derivations.find((entry) => entry.id === "det-issuer2-v3")!.results.python;
+    const issuer1K1 = rowOf("tap-laneB-ctr1").k1;
+    expect(issuer1K1).not.toBe(issuer2Keys.k1);
+    const env = buildIssuerKeyOnlyEnv(LANE_B_UID_2, ISSUER_KEY_2, 3, issuer2Keys.k2);
+
+    const badTap = browserSimTap({ uid: LANE_B_UID_2, k1: issuer1K1, k2: issuer2Keys.k2, counter: 1 });
+    expect((await tap(env, badTap.p, badTap.c)).status).toBe(400);
+
+    const goodTap = browserSimTap({ uid: LANE_B_UID_2, k1: issuer2Keys.k1, k2: issuer2Keys.k2, counter: 1 });
+    const okResp = await tap(env, goodTap.p, goodTap.c);
+    expect(okResp.status).toBe(200);
+    expect(await okResp.json()).toMatchObject({ tag: "withdrawRequest", k1: goodTap.c });
+  });
 });
 
 describe("SUN positives at the HTTP boundary", () => {
