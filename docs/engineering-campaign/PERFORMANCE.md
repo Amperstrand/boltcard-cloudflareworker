@@ -63,3 +63,34 @@ raw data in the campaign evidence directory). Single runs on a shared host: diff
 | browser suite via `test:e2e:local` (128 pass first time, 1 flaky, 15 skipped) | 124.0 s | 256 MB (wrapper process; browser children not summed) |
 
 Whole gate: 2 min 48 s wall clock. One flaky test was observed under host load (FLAKY-1 in `TASKS.md`).
+
+## Integration gate timings over the campaign (20 passing runs, computed from the gate evidence)
+
+Computed by `bin/gate-timings.py` from every `steps.tsv` on disk (raw result in the campaign evidence directory,
+`gate-timings.json`). Shared host, other lanes running at the same time: differences under ~10 % are noise.
+Two runs failed (20013b0, d428bac) and are not in the table.
+
+| Step | Runs | Median | Min – max | Peak RSS (largest single process, median / max) |
+|---|---|---|---|---|
+| typecheck | 20 | 1 s | 0–1 s | 320 MB / 344 MB |
+| lint | 20 | 0 s | 0–1 s | 61 MB / 62 MB |
+| unit tier | 20 | 24 s | 9–27 s | 276 MB / 356 MB |
+| Durable Object tier | 20 | 21 s | 18–29 s | 555 MB / 616 MB |
+| integration tier | 20 | 63 s | 12–73 s | 584 MB / 653 MB |
+| vectors check | 20 | 1 s | 0–1 s | 153 MB / 158 MB |
+| fault suite (added as a gate step mid-campaign) | 7 | 25 s | 24–27 s | 594 MB / 643 MB |
+| browser suite, local Worker | 20 | 133 s | 124–165 s | 252 MB / 335 MB |
+| Sum of the steps | 20 | 259 s (4 min 19 s) | 167–303 s | |
+
+How to read the ranges: the early runs had fewer tests and the unit tier used four workers (9 s); the gate now runs
+every Worker-runtime tier with two workers, which fits the shared host's memory, at 24–25 s for the unit tier. The
+integration tier went from 91 tests (12 s) to 152 (about 65 s); where that time goes was not profiled. These are local
+feedback times, not deployed latency.
+
+Peak single-process memory of the three Worker-runtime tiers is 550–650 MB each; they are run one after another, so the
+whole gate fits in a 2.5 GB lane. The browser tier's own wrapper is small (about 250 MB); the local Worker it drives
+was measured separately at about 570 MB over five processes (see the A1 section above).
+
+Not measured in this campaign: card authentication latency in the deployed Worker, issuer candidate scan cost with a
+large registry, SQLite query plans on a representative data set, bundle size and static asset weight. They remain
+listed under "Runtime" above.
