@@ -11,7 +11,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
 | A1 | dev-env: one-command local environment, fail-closed Playwright, `test:e2e:local` | integrated (6fd6ba1); review = REQUEST CHANGES (11 findings, 1 high) → fix-up A1b | `npm run dev` non-interactive with port/storage isolation and concurrent envs; `npx playwright test` without a base URL runs zero tests; local suite green; benchmark recorded in `evidence/A/benchmark.md` |
-| A1b | Fix-up for the independent review of A1: `dev:status` ignores `DEV_ENV` (high), orphaned Worker after launcher death, swallowed Ctrl-C during start, hard-killed runner, `*.localhost`, explicit default port, raw env reads in four specs, CONTRIBUTING URL, CLI wiring tests | queued | Every finding fixed with a regression test; the two surviving mutants killed; details in `evidence/REVIEWS.md` |
+| A1b | Fix-up for the independent review of A1: `dev:status` ignores `DEV_ENV` (high), orphaned Worker after launcher death, swallowed Ctrl-C during start, hard-killed runner, `*.localhost`, explicit default port, raw env reads in four specs, CONTRIBUTING URL, CLI wiring tests | running (unit A1b) | Every finding fixed with a regression test; the two surviving mutants killed; details in `evidence/REVIEWS.md` |
 | A2 | Isolated Workers per Playwright worker via wrangler `createTestHarness()` (pilot), then parallel shards | todo | Research shows `createTestHarness()` is already exported by the installed wrangler and is the documented replacement for a shared `wrangler dev`; `workers: 1` stays the default until memory is measured on this host |
 | A3 | Coverage tooling and ratchet | todo | Research: `@vitest/coverage-istanbul` 4.1.12 is the provider that works with the installed pool (V8 is listed as unsupported in Cloudflare's known issues). Also evaluate migrating the deprecated `@cloudflare/vitest-pool-workers` 0.23.0 to `@cloudflare/vitest-plugin` as an isolated change |
 | A4 | Local evidence manifests and dashboard (extends `scripts/render-test-dashboard.mjs`) | todo | Every run writes a manifest with commit, runtime, lockfile hash, profile, provider, seed; dashboard separates pass / fail / skip / not-implemented / simulator-only / physical |
@@ -23,8 +23,8 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
 | B1 | Oracle matrix and independent conformance tests (RFC 4493, AN12196, DETERMINISTIC vectors, cross-language fixtures) | integrated (6c2ec7f); review = APPROVE WITH FOLLOW-UPS | 240 new conformance tests in 7 files; oracles verified independent by the reviewer (549 values recomputed with a separate implementation, 0 unexplained mismatches); vendored vectors byte-identical; mutant script made hard-link-safe on the trunk; follow-ups = B2 |
-| B2 | Conformance follow-ups from the review — tests: regenerate the even-byte negative, add a missing-`c` fail-open negative and an ISSUER_KEY-only K1 case, tighten lenient assertions, generator hygiene. Production fixes with regression tests and independent review: BOLT 11 double hashing and padding (B-F10), non-hex `c=` answering 500 on the tap path (B-F1), exact status assertions in `tests/crypto-fuzz.test.ts` (B-F2) | queued | Each production fix flips its KNOWN DEFECT pin; regression test fails before the fix |
-| B2 | Level-1 protocol tap simulator CLI: deterministic taps for many cards, issuers, key versions, counters, malformed fixtures | todo | Callable from CLI, integration tests and browser tests; output verified by the independent oracle |
+| B2 | Conformance follow-ups from the review — tests: regenerate the even-byte negative, add a missing-`c` fail-open negative and an ISSUER_KEY-only K1 case, tighten lenient assertions, generator hygiene. Production fixes with regression tests and independent review: BOLT 11 double hashing and padding (B-F10), non-hex `c=` answering 500 on the tap path (B-F1), exact status assertions in `tests/crypto-fuzz.test.ts` (B-F2) | running | Each production fix flips its KNOWN DEFECT pin; regression test fails before the fix |
+| B6 | Level-1 protocol tap simulator CLI: deterministic taps for many cards, issuers, key versions, counters, malformed fixtures | todo | Callable from CLI, integration tests and browser tests; output verified by the independent oracle |
 | B3 | Payment-adapter contract tests with fake external services; opt-in regtest lane for `clnrest` | todo | Research: `Amperstrand/lightning-playground` already has a regtest compose stack with `clnrest` enabled and its images are on this host. The adapter makes one call: `POST {host}/v1/pay` with a `Rune` header |
 | B4 | Cross-language parity job against bolty-rs fixtures and drift check against ntag424-vectors | todo | Parity runs in CI without network egress |
 | B5 | Vectors provenance: `tests/conformance/ntag424-vectors/LOCK` names an older commit than tag `vectors-v1` (content identical) | todo | Provenance-only correction; vendored bytes unchanged |
@@ -33,7 +33,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | running (second attempt; the first was killed by the host memory guard) | Model tests green or every violation is a written finding with a reproduction and seed |
+| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | running (unit C1T; three earlier attempts were stopped by host memory guards) | Model tests green or every violation is a written finding with a reproduction and seed |
 | C2 | Fix findings from C1 (each with independent review) | todo | Regression test fails before the fix and passes after |
 | C3 | Fault-injection harness at service boundaries (DO/KV unavailable, stale reads, restart, reset connections, lost external responses, duplicate callbacks) | todo | Each injected failure has a deterministic reproduction and a documented recovery outcome |
 | C4 | Event simulation (multi-operator venue, hundreds to thousands of cards, busy periods, shift changes, outages) with independent reconciliation | todo | Seeded runs reconcile to zero discrepancy; any discrepancy becomes a regression |
@@ -74,7 +74,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| F1 | Virtual PC/SC reader in-repo: virtual NTAG424 behind a lane-private pcscd, real `pcscd-bridge.py`, error models, H0 discovery | queued | Reproducible from a clean checkout; contract test passes against a local Worker; fidelity documented |
+| F1 | Virtual PC/SC reader in-repo: virtual NTAG424 behind a lane-private pcscd, real `pcscd-bridge.py`, error models, H0 discovery | integrated (00cdf50, gate PASS) | Reproducible from a clean checkout; contract test passes against a local Worker; fidelity documented |
 | F2 | Hardware test tiers, labgrid acquisition, Robot Framework keywords and orchestration | todo | Suite prepared for H1–H3 with explicit skips; manual steps have instructions and timeouts |
 | F3 | Physical provider parity and capability declarations; lab runbook | todo | Same scenarios run on virtual and physical providers where supported |
 

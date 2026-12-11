@@ -2,283 +2,49 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": {
-    "branch": "campaign/integration",
-    "commit": "00cdf50",
-    "gate": "PASS (typecheck, lint, unit 2582 pass + 1 explicit skip, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky in 128 s; gate 3 min 8 s)",
-    "evidence": "evidence/integ-00cdf50"
-  },
-  "window_utc": {
-    "start": "2026-12-10T17:57:00Z",
-    "checkpoint_12h": "2026-12-11T05:57:00Z",
-    "checkpoint_24h": "2026-12-11T17:57:00Z",
-    "end_36h": "2026-12-12T05:57:00Z"
-  },
-  "status_values": [
-    "todo",
-    "queued",
-    "running",
-    "review",
-    "integrated",
-    "blocked",
-    "owner",
-    "dropped"
-  ],
+  "known_good": { "branch": "campaign/integration", "commit": "00cdf50", "gate": "PASS (typecheck, lint, unit 2582 pass + 1 explicit skip, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky in 128 s; gate 3 min 8 s)", "evidence": "evidence/integ-00cdf50" },
+  "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
+  "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
-    {
-      "id": "A1",
-      "lane": "A",
-      "title": "dev-env: one-command local environment, fail-closed Playwright, test:e2e:local",
-      "status": "integrated",
-      "commit": "a9dfd26",
-      "review": "REQUEST CHANGES (11 findings, 1 high); see evidence/REVIEWS.md",
-      "port": 8890
-    },
-    {
-      "id": "A1b",
-      "lane": "A",
-      "title": "Fix-up for the independent review of A1",
-      "status": "running"
-    },
-    {
-      "id": "A2",
-      "lane": "A",
-      "title": "createTestHarness pilot and parallel Playwright shards on isolated Workers",
-      "status": "todo"
-    },
-    {
-      "id": "A3",
-      "lane": "A",
-      "title": "Coverage via @vitest/coverage-istanbul and ratchet; evaluate migration to @cloudflare/vitest-plugin",
-      "status": "todo"
-    },
-    {
-      "id": "A4",
-      "lane": "A",
-      "title": "Local evidence manifests and dashboard",
-      "status": "todo"
-    },
-    {
-      "id": "A5",
-      "lane": "A",
-      "title": "Scenario framework with provider capabilities",
-      "status": "todo"
-    },
-    {
-      "id": "A6",
-      "lane": "A",
-      "title": "Virtual-card provider hardening",
-      "status": "todo"
-    },
-    {
-      "id": "B1",
-      "lane": "B",
-      "title": "Oracle matrix and independent conformance tests",
-      "status": "integrated",
-      "commit": "6c2ec7f",
-      "review": "APPROVE WITH FOLLOW-UPS (evidence/REVIEWS.md)"
-    },
-    {
-      "id": "B2",
-      "lane": "B",
-      "title": "Conformance follow-ups and production fixes from the B1 review (BOLT11 double hash, non-hex c 500, weak assertions)",
-      "status": "running",
-      "port": 8892
-    },
-    {
-      "id": "B4",
-      "lane": "B",
-      "title": "Level-1 protocol tap simulator CLI",
-      "status": "todo"
-    },
-    {
-      "id": "B3",
-      "lane": "B",
-      "title": "Payment-adapter contract tests and opt-in clnrest regtest lane",
-      "status": "todo"
-    },
-    {
-      "id": "B4",
-      "lane": "B",
-      "title": "Cross-language parity and vector drift job",
-      "status": "todo"
-    },
-    {
-      "id": "B5",
-      "lane": "B",
-      "title": "Vectors LOCK provenance correction",
-      "status": "todo"
-    },
-    {
-      "id": "C1",
-      "lane": "C",
-      "title": "Independent reference ledger and model-based tests",
-      "status": "running (unit C1T; three earlier attempts were stopped by host memory guards)",
-      "branch": "campaign/C-ledger-model",
-      "port": 8893
-    },
-    {
-      "id": "C2",
-      "lane": "C",
-      "title": "Fix findings from C1",
-      "status": "todo"
-    },
-    {
-      "id": "C3",
-      "lane": "C",
-      "title": "Fault-injection harness",
-      "status": "todo"
-    },
-    {
-      "id": "C4",
-      "lane": "C",
-      "title": "Event simulation with independent reconciliation",
-      "status": "todo"
-    },
-    {
-      "id": "C5",
-      "lane": "C",
-      "title": "Issue #35 accounting audit export",
-      "status": "todo"
-    },
-    {
-      "id": "C6",
-      "lane": "C",
-      "title": "Issue #34 operator shift handoff",
-      "status": "todo"
-    },
-    {
-      "id": "C7",
-      "lane": "C",
-      "title": "Idempotency and reconciliation design review",
-      "status": "todo"
-    },
-    {
-      "id": "D1",
-      "lane": "D",
-      "title": "Issue #33 USB keyboard-wedge POS input; fix FLAKY-1",
-      "status": "todo",
-      "port": 8894
-    },
-    {
-      "id": "D2",
-      "lane": "D",
-      "title": "UX and accessibility workstream",
-      "status": "todo"
-    },
-    {
-      "id": "D3",
-      "lane": "D",
-      "title": "Issue #36 card expiry policy",
-      "status": "owner"
-    },
-    {
-      "id": "D4",
-      "lane": "D",
-      "title": "Issue #37 QR payment links",
-      "status": "todo"
-    },
-    {
-      "id": "D5",
-      "lane": "D",
-      "title": "Issue #14 fiat rail display on POS",
-      "status": "todo"
-    },
-    {
-      "id": "D6",
-      "lane": "D",
-      "title": "Issue #15 cardholder PWA caching review",
-      "status": "todo"
-    },
-    {
-      "id": "E1",
-      "lane": "E",
-      "title": "Reproducible build provenance",
-      "status": "todo",
-      "port": 8895
-    },
-    {
-      "id": "E2",
-      "lane": "E",
-      "title": "Threat model and security review",
-      "status": "todo"
-    },
-    {
-      "id": "E3",
-      "lane": "E",
-      "title": "Dependency and supply-chain review",
-      "status": "todo"
-    },
-    {
-      "id": "E4",
-      "lane": "E",
-      "title": "CI test tiers 0-4",
-      "status": "todo"
-    },
-    {
-      "id": "E5",
-      "lane": "E",
-      "title": "Architecture review and incremental refactor",
-      "status": "todo"
-    },
-    {
-      "id": "E6",
-      "lane": "E",
-      "title": "StrykerJS mutation-testing pilot on the Node unit suite",
-      "status": "todo"
-    },
-    {
-      "id": "E7",
-      "lane": "E",
-      "title": "Evidence pipeline names its production target explicitly",
-      "status": "integrated",
-      "commit": "6fd6ba1",
-      "review": "with A1"
-    },
-    {
-      "id": "F1",
-      "lane": "F",
-      "title": "Virtual PC/SC reader in-repo and H0 discovery",
-      "status": "integrated",
-      "port": 8896,
-      "commit": "00cdf50",
-      "review": "not required (dev tooling, tests and docs only); orchestrator re-ran the harness: roundtrip 15/15, clean teardown (evidence/F/orch-verify)"
-    },
-    {
-      "id": "F2",
-      "lane": "F",
-      "title": "Hardware tiers, labgrid, Robot Framework",
-      "status": "todo"
-    },
-    {
-      "id": "F3",
-      "lane": "F",
-      "title": "Physical provider parity and lab runbook",
-      "status": "todo"
-    },
-    {
-      "id": "O1",
-      "lane": "O",
-      "title": "Campaign docs, baseline, research, H0 inventory",
-      "status": "integrated"
-    },
-    {
-      "id": "O2",
-      "lane": "O",
-      "title": "Integration gate and draft rollup PR",
-      "status": "running"
-    },
-    {
-      "id": "O3",
-      "lane": "O",
-      "title": "Independent reviews",
-      "status": "running"
-    },
-    {
-      "id": "O4",
-      "lane": "O",
-      "title": "Final report, AGENTS.md proposal, cleanup",
-      "status": "todo"
-    }
+    {"id": "A1", "lane": "A", "title": "dev-env: one-command local environment, fail-closed Playwright, test:e2e:local", "status": "integrated", "commit": "a9dfd26", "review": "REQUEST CHANGES (11 findings, 1 high); see evidence/REVIEWS.md", "port": 8890},
+    {"id": "A1b", "lane": "A", "title": "Fix-up for the independent review of A1", "status": "running"},
+    {"id": "A2", "lane": "A", "title": "createTestHarness pilot and parallel Playwright shards on isolated Workers", "status": "todo"},
+    {"id": "A3", "lane": "A", "title": "Coverage via @vitest/coverage-istanbul and ratchet; evaluate migration to @cloudflare/vitest-plugin", "status": "todo"},
+    {"id": "A4", "lane": "A", "title": "Local evidence manifests and dashboard", "status": "todo"},
+    {"id": "A5", "lane": "A", "title": "Scenario framework with provider capabilities", "status": "todo"},
+    {"id": "A6", "lane": "A", "title": "Virtual-card provider hardening", "status": "todo"},
+    {"id": "B1", "lane": "B", "title": "Oracle matrix and independent conformance tests", "status": "integrated", "commit": "6c2ec7f", "review": "APPROVE WITH FOLLOW-UPS (evidence/REVIEWS.md)"},
+    {"id": "B2", "lane": "B", "title": "Conformance follow-ups and production fixes from the B1 review (BOLT11 double hash, non-hex c 500, weak assertions)", "status": "running", "port": 8892},
+    {"id": "B6", "lane": "B", "title": "Level-1 protocol tap simulator CLI", "status": "todo"},
+    {"id": "B3", "lane": "B", "title": "Payment-adapter contract tests and opt-in clnrest regtest lane", "status": "todo"},
+    {"id": "B4", "lane": "B", "title": "Cross-language parity and vector drift job", "status": "todo"},
+    {"id": "B5", "lane": "B", "title": "Vectors LOCK provenance correction", "status": "todo"},
+    {"id": "C1", "lane": "C", "title": "Independent reference ledger and model-based tests", "status": "running (unit C1T; three earlier attempts were stopped by host memory guards)", "branch": "campaign/C-ledger-model", "port": 8893},
+    {"id": "C2", "lane": "C", "title": "Fix findings from C1", "status": "todo"},
+    {"id": "C3", "lane": "C", "title": "Fault-injection harness", "status": "todo"},
+    {"id": "C4", "lane": "C", "title": "Event simulation with independent reconciliation", "status": "todo"},
+    {"id": "C5", "lane": "C", "title": "Issue #35 accounting audit export", "status": "todo"},
+    {"id": "C6", "lane": "C", "title": "Issue #34 operator shift handoff", "status": "todo"},
+    {"id": "C7", "lane": "C", "title": "Idempotency and reconciliation design review", "status": "todo"},
+    {"id": "D1", "lane": "D", "title": "Issue #33 USB keyboard-wedge POS input; fix FLAKY-1", "status": "todo", "port": 8894},
+    {"id": "D2", "lane": "D", "title": "UX and accessibility workstream", "status": "todo"},
+    {"id": "D3", "lane": "D", "title": "Issue #36 card expiry policy", "status": "owner"},
+    {"id": "D4", "lane": "D", "title": "Issue #37 QR payment links", "status": "todo"},
+    {"id": "D5", "lane": "D", "title": "Issue #14 fiat rail display on POS", "status": "todo"},
+    {"id": "D6", "lane": "D", "title": "Issue #15 cardholder PWA caching review", "status": "todo"},
+    {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "todo", "port": 8895},
+    {"id": "E2", "lane": "E", "title": "Threat model and security review", "status": "todo"},
+    {"id": "E3", "lane": "E", "title": "Dependency and supply-chain review", "status": "todo"},
+    {"id": "E4", "lane": "E", "title": "CI test tiers 0-4", "status": "todo"},
+    {"id": "E5", "lane": "E", "title": "Architecture review and incremental refactor", "status": "todo"},
+    {"id": "E6", "lane": "E", "title": "StrykerJS mutation-testing pilot on the Node unit suite", "status": "todo"},
+    {"id": "E7", "lane": "E", "title": "Evidence pipeline names its production target explicitly", "status": "integrated", "commit": "6fd6ba1", "review": "with A1"},
+    {"id": "F1", "lane": "F", "title": "Virtual PC/SC reader in-repo and H0 discovery", "status": "integrated", "port": 8896, "commit": "00cdf50", "review": "not required (dev tooling, tests and docs only); orchestrator re-ran the harness: roundtrip 15/15, clean teardown (evidence/F/orch-verify)"},
+    {"id": "F2", "lane": "F", "title": "Hardware tiers, labgrid, Robot Framework", "status": "todo"},
+    {"id": "F3", "lane": "F", "title": "Physical provider parity and lab runbook", "status": "todo"},
+    {"id": "O1", "lane": "O", "title": "Campaign docs, baseline, research, H0 inventory", "status": "integrated"},
+    {"id": "O2", "lane": "O", "title": "Integration gate and draft rollup PR", "status": "running"},
+    {"id": "O3", "lane": "O", "title": "Independent reviews", "status": "running"},
+    {"id": "O4", "lane": "O", "title": "Final report, AGENTS.md proposal, cleanup", "status": "todo"}
   ]
 }
