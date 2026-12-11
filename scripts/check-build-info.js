@@ -16,16 +16,13 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-export function auditBuildInfo(options = {}) {
-  const rootDir = options.rootDir ?? DEFAULT_ROOT;
-  const fileOrder = options.fileOrder ?? FILE_ORDER;
+export function auditBuildInfoFromMap({ files, fileOrder = FILE_ORDER }) {
   const issues = [];
 
-  const buildInfoPath = join(rootDir, "utils", "buildInfo.ts");
-  if (!existsSync(buildInfoPath)) {
+  const buildInfoContent = files["utils/buildInfo.ts"];
+  if (typeof buildInfoContent !== "string") {
     issues.push("utils/buildInfo.ts is missing");
   } else {
-    const buildInfoContent = readFileSync(buildInfoPath, "utf8");
     if (/export\s+const\s+BUILD_REVISION\s*=\s*"[0-9a-f]{7,40}"/.test(buildInfoContent)) {
       issues.push("utils/buildInfo.ts hardcodes a git commit SHA in BUILD_REVISION; inject __BUILD_REVISION__ at build time instead");
     }
@@ -40,47 +37,38 @@ export function auditBuildInfo(options = {}) {
     }
   }
 
-  const rawTemplatePath = join(rootDir, "utils", "rawTemplate.ts");
-  if (!existsSync(rawTemplatePath)) {
+  const rawTemplateContent = files["utils/rawTemplate.ts"];
+  if (typeof rawTemplateContent !== "string") {
     issues.push("utils/rawTemplate.ts is missing");
-  } else {
-    const rawTemplateContent = readFileSync(rawTemplatePath, "utf8");
-    if (!rawTemplateContent.includes("getStaticJsHash")) {
-      issues.push("utils/rawTemplate.ts must derive staticScript() cache keys from getStaticJsHash()");
-    }
+  } else if (!rawTemplateContent.includes("getStaticJsHash")) {
+    issues.push("utils/rawTemplate.ts must derive staticScript() cache keys from getStaticJsHash()");
   }
 
-  const jsDir = join(rootDir, "static", "js");
-  const exportsPath = join(jsDir, "exports.ts");
-  const registryPath = join(jsDir, "registry.ts");
+  const exportsContent = files["static/js/exports.ts"];
+  const registryContent = files["static/js/registry.ts"];
 
-  if (!existsSync(exportsPath)) {
+  if (typeof exportsContent !== "string") {
     issues.push("static/js/exports.ts is missing");
   }
-  if (!existsSync(registryPath)) {
+  if (typeof registryContent !== "string") {
     issues.push("static/js/registry.ts is missing");
   }
 
-  if (existsSync(jsDir)) {
-    const diskFiles = readdirSync(jsDir)
-      .filter((f) => f.endsWith(".js") && f !== "exports.js")
-      .sort();
-    const orderSet = new Set(fileOrder);
-    for (const f of diskFiles) {
-      if (!orderSet.has(f)) {
-        issues.push(`static/js/${f} exists on disk but is missing from sync-js-exports.mjs FILE_ORDER`);
-      }
+  const orderSet = new Set(fileOrder);
+  const diskFiles = Object.keys(files)
+    .filter((k) => k.startsWith("static/js/") && k.endsWith(".js") && k !== "static/js/exports.js")
+    .map((k) => k.slice("static/js/".length))
+    .sort();
+
+  for (const f of diskFiles) {
+    if (!orderSet.has(f)) {
+      issues.push(`static/js/${f} exists on disk but is missing from sync-js-exports.mjs FILE_ORDER`);
     }
-  } else {
-    issues.push("static/js directory is missing");
   }
 
-  if (issues.length > 0 && (!existsSync(exportsPath) || !existsSync(registryPath))) {
+  if (typeof exportsContent !== "string" || typeof registryContent !== "string") {
     return { ok: false, checkedFiles: 0, issues };
   }
-
-  const exportsContent = readFileSync(exportsPath, "utf8");
-  const registryContent = readFileSync(registryPath, "utf8");
 
   const registryEntries = new Map();
   for (const match of registryContent.matchAll(
@@ -89,7 +77,6 @@ export function auditBuildInfo(options = {}) {
     registryEntries.set(match[1], { contentConst: match[2], hashConst: match[3] });
   }
 
-  const orderSet = new Set(fileOrder);
   for (const filename of registryEntries.keys()) {
     if (!orderSet.has(filename)) {
       issues.push(`static/js/registry.ts serves ${filename} which is missing from FILE_ORDER`);
@@ -98,13 +85,12 @@ export function auditBuildInfo(options = {}) {
 
   let checkedFiles = 0;
   for (const filename of fileOrder) {
-    const filePath = join(jsDir, filename);
-    if (!existsSync(filePath)) {
+    const raw = files[`static/js/${filename}`];
+    if (typeof raw !== "string") {
       issues.push(`static/js/${filename} is listed in FILE_ORDER but missing on disk`);
       continue;
     }
 
-    const raw = readFileSync(filePath, "utf8");
     const normalized = normalizeAssetContent(raw);
     const expectedHash = computeAssetHash(normalized);
     const constName = jsName(filename);
@@ -145,6 +131,36 @@ export function auditBuildInfo(options = {}) {
   }
 
   return { ok: issues.length === 0, checkedFiles, issues };
+}
+
+export function auditBuildInfo(options = {}) {
+  const rootDir = options.rootDir ?? DEFAULT_ROOT;
+  const fileOrder = options.fileOrder ?? FILE_ORDER;
+  const files = {};
+
+  const staticTargets = [
+    "utils/buildInfo.ts",
+    "utils/rawTemplate.ts",
+    "static/js/exports.ts",
+    "static/js/registry.ts",
+  ];
+  for (const rel of staticTargets) {
+    const abs = join(rootDir, rel);
+    if (existsSync(abs)) {
+      files[rel] = readFileSync(abs, "utf8");
+    }
+  }
+
+  const jsDir = join(rootDir, "static", "js");
+  if (existsSync(jsDir)) {
+    for (const f of readdirSync(jsDir)) {
+      if (f.endsWith(".js") && f !== "exports.js") {
+        files[`static/js/${f}`] = readFileSync(join(jsDir, f), "utf8");
+      }
+    }
+  }
+
+  return auditBuildInfoFromMap({ files, fileOrder });
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

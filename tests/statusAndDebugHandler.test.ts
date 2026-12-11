@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { handleStatus } from "../handlers/statusHandler.js";
 import { handleDebugPage } from "../handlers/debugHandler.js";
+import { BUILD_REVISION } from "../utils/buildInfo.js";
 import type { Env } from "../types/core.js";
 
 function makeRequest(url = "https://boltcardpoc.psbt.me/status") {
@@ -33,6 +34,8 @@ describe("handleStatus", () => {
     const body = await res.json() as Record<string, unknown>;
     expect(body.status).toBe("OK");
     expect(body.kv_status).toBe("working");
+    expect(body.version).toBe(BUILD_REVISION);
+    expect(body.version).toBe("dev");
   });
 
   it("returns DEGRADED when KV health check fails", async () => {
