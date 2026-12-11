@@ -158,6 +158,32 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
     );
   });
 
+  it("preserves explicit default ports (:80 / :443) when comparing with PLAYWRIGHT_PORT", () => {
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80/", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "https://127.0.0.1:443", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+    expect(() =>
+      resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://[::1]:80", PLAYWRIGHT_PORT: "8890" })
+    ).toThrow(/disagrees/);
+
+    const http80 = resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80", PLAYWRIGHT_PORT: "80" });
+    expect(http80.port).toBe(80);
+    expect(http80.baseURL).toBe("http://127.0.0.1");
+
+    const https443 = resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "https://127.0.0.1:443", PLAYWRIGHT_PORT: "443" });
+    expect(https443.port).toBe(443);
+    expect(https443.baseURL).toBe("https://127.0.0.1");
+
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://127.0.0.1:80" }).port).toBe(80);
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "https://127.0.0.1:443" }).port).toBe(443);
+  });
+
   it("follows the base URL — the former hard-coded 8787 is gone", () => {
     for (let port = 8890; port <= 8898; port++) {
       expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: `http://127.0.0.1:${port}` }).webServer?.port).toBe(port);

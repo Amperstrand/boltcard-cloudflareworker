@@ -136,7 +136,12 @@ To run against a deployed Worker on purpose, set BOTH:
     );
   }
 
-  const urlPort = url.port === "" ? null : Number(url.port);
+  // The WHATWG URL parser strips default ports (:80 for http, :443 for https)
+  // from url.port, so inspect the authority text as well to detect an explicit
+  // default port and prevent PLAYWRIGHT_PORT from silently retargeting it.
+  const authority = text.slice(text.indexOf("://") + 3).replace(/\/+$/, "");
+  const explicitPortMatch = /:(\d+)$/.exec(authority);
+  const urlPort = url.port !== "" ? Number(url.port) : explicitPortMatch ? Number(explicitPortMatch[1]) : null;
   const hasEnvPort = env.PLAYWRIGHT_PORT !== undefined && env.PLAYWRIGHT_PORT !== null && String(env.PLAYWRIGHT_PORT).trim() !== "";
   const envPort = /^\d{1,5}$/.test(hasEnvPort ? String(env.PLAYWRIGHT_PORT).trim() : "") ? Number(String(env.PLAYWRIGHT_PORT).trim()) : null;
   if (hasEnvPort && (envPort === null || envPort < 1 || envPort > 65535)) {
