@@ -222,29 +222,37 @@ function fire(card: VirtualCard, op: Cop): Promise<WResponse> {
   return w.void(card, 1, op.txn, "ok");
 }
 
-function stateKey(balance: number, journal: (string | number | boolean)[][]): string {
+type JournalTriple = [number, number, boolean];
+
+/** Exact state key: balance + journal in id order (ids encode the execution order). */
+function stateKey(balance: number, journal: JournalTriple[]): string {
   return JSON.stringify({ balance, journal });
 }
 
-function workerState(uid: string): Promise<string> {
-  return w.exportState(uid).then((e) => {
-    const fin = financialSnapshot(e);
-    return stateKey(
-      fin.balance,
-      fin.transactions.map((t) => [t.id, t.amount, t.voided_at !== null]),
-    );
-  });
+/** Order-insensitive state key: balance + multiset of (amount, voided) entries. */
+function multisetKey(balance: number, journal: JournalTriple[]): string {
+  return JSON.stringify({ balance, entries: journal.map((t) => `${t[1]}:${t[2]}`).sort() });
+}
+
+async function workerJournal(uid: string): Promise<{ balance: number; journal: JournalTriple[] }> {
+  const fin = financialSnapshot(await w.exportState(uid));
+  return { balance: fin.balance, journal: fin.transactions.map((t) => [t.id, t.amount, t.voided_at !== null]) };
+}
+
+/**
+ * Ledger identity on the Worker's own journal. A void keeps the charge row
+ * (flagged voided_at) and adds a credit row, so the identity sums ALL rows.
+ */
+function ledgerIdentity(final: { balance: number; journal: JournalTriple[] }): boolean {
+  return final.balance === final.journal.reduce((s, t) => s + t[1], 0);
 }
 
 /** The model's final state after `ops` in the given order, starting from `from`. */
-function replayFrom(from: ReferenceCardLedger, cardVersion: number, ops: Cop[]): string {
+function replayFrom(from: ReferenceCardLedger, cardVersion: number, ops: Cop[]): { balance: number; journal: JournalTriple[] } {
   const m = new ReferenceCardLedger({ version: 1, ack: ALL_FINDINGS });
   m.restore(from.snapshot());
   for (const op of ops) predict(m, cardVersion, op);
-  return stateKey(
-    m.balance,
-    m.entries.map((e) => [e.id, e.amount, e.voided]),
-  );
+  return { balance: m.balance, journal: m.entries.map((e) => [e.id, e.amount, e.voided]) };
 }
 
 function permutations<T>(items: T[]): T[][] {
@@ -256,11 +264,12 @@ function permutations<T>(items: T[]): T[][] {
   return out;
 }
 
-function shuffled<T>(items: T[], rng: () => number): T[] {
+/** Fisher–Yates over a small-integer source (`next` returns any non-negative integer). */
+function shuffled<T>(items: T[], next: () => number): T[] {
   const a = [...items];
   for (let i = a.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [a[i], a[j]] = [a[j]!, a[i]!];
+    const j = next() % (i + 1);
+    [a[i]!, a[j]!] = [a[j]!, a[i]!];
   }
   return a;
 }
@@ -295,9 +304,13 @@ describe("concurrency on one card (Durable Object = serial executor)", () => {
               else if (k === 2) ops.push({ kind: "callback", counter: 3, amount: 25 });
               else ops.push({ kind: "topup", amount: 1000 });
             }
-            // Witness of order-independence: 40 random serial orders must all end alike.
+            // Witness of order-independence: 40 random serial orders must all end
+            // alike (the entry ORDER may differ; balance and entry multiset may not).
             const sampled = new Set<string>();
-            for (let t = 0; t < 40; t++) sampled.add(replayFrom(base, 1, shuffled(ops, next)));
+            for (let t = 0; t < 40; t++) {
+              const s = replayFrom(base, 1, shuffled(ops, next));
+              sampled.add(multisetKey(s.balance, s.journal));
+            }
             expect(sampled.size, `batch of ${n} is not order-independent: ${[...sampled].join(" / ")}`).toBe(1);
             const expected = [...sampled][0]!;
 
@@ -308,7 +321,12 @@ describe("concurrency on one card (Durable Object = serial executor)", () => {
             const settled = responses.filter((r) => r.status === 200).length;
             const duplicates = ops.filter((op) => op.kind === "callback" && op.counter === 3).length;
             expect(settled, `seed=${seed}`).toBe(ops.length - Math.max(0, duplicates - 1));
-            expect(await workerState(card.uid), `seed=${seed}`).toBe(expected);
+            const final = await workerJournal(card.uid);
+            expect(multisetKey(final.balance, final.journal), `seed=${seed}: final journal ${JSON.stringify(final.journal)}`).toBe(expected);
+            // Journal integrity: one row per settled request, ids 1..n in arrival order at the DO.
+            expect(final.journal.map((t) => t[0]), `seed=${seed}`).toEqual(final.journal.map((_, i) => i + 1));
+            expect(final.journal.length, `seed=${seed}`).toBe(settled + 1);
+            expect(ledgerIdentity(final), `seed=${seed}: balance ${final.balance} != journal sum`).toBe(true);
           }),
           { seed, numRuns: LEDGER_ENV.numRuns ?? 6, endOnFailure: true },
         );
@@ -342,15 +360,19 @@ describe("concurrency on one card (Durable Object = serial executor)", () => {
             { kind: "topup", amount: a },
             { kind: "void", txn: dupes },
           ];
-          const serial = new Set(permutations(ops).map((order) => replayFrom(base, 1, order)));
+          const serial = new Set(
+            permutations(ops).map((order) => {
+              const s = replayFrom(base, 1, order);
+              return stateKey(s.balance, s.journal);
+            }),
+          );
           expect(serial.size).toBeGreaterThan(0);
           const responses = await Promise.all(ops.map((op) => fire(card, op)));
           // Every request answered with a class the model can produce for it.
           responses.forEach((r) => expect([200, 400, 402, 409, 500]).toContain(r.status));
-          const final = await workerState(card.uid);
-          expect(serial.has(final), `final state ${final} is not a serial order of the batch (seed ${seed})`).toBe(true);
-          const fin = financialSnapshot(await w.exportState(card.uid));
-          expect(fin.balance).toBe(fin.transactions.filter((t) => !t.voided_at).reduce((s, t) => s + t.amount, 0));
+          const final = await workerJournal(card.uid);
+          expect(serial.has(stateKey(final.balance, final.journal)), `final state ${JSON.stringify(final)} is not a serial order of the batch (seed ${seed})`).toBe(true);
+          expect(ledgerIdentity(final), `balance ${final.balance} != journal sum (seed ${seed})`).toBe(true);
         }),
         { seed, numRuns: LEDGER_ENV.numRuns ?? 25, endOnFailure: true },
       );
@@ -402,13 +424,14 @@ async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): 
   let outstanding = 0;
   for (let i = 0; i < cards.length; i++) {
     const m = models[i]!;
-    const fin = financialSnapshot(await w.exportState(cards[i]!.uid));
-    expect(fin.balance, `card ${i} balance`).toBe(m.balance);
-    expect(
-      fin.transactions.map((t) => [t.id, t.amount, t.voided_at !== null]),
-      `card ${i} journal`,
-    ).toEqual(m.entries.map((e) => [e.id, e.amount, e.voided]));
-    expect(fin.balance, `card ${i} ledger identity`).toBe(fin.transactions.filter((t) => !t.voided_at).reduce((s, t) => s + t.amount, 0));
+    const fin = await workerJournal(cards[i]!.uid);
+    // The DO applies the batch in ITS arrival order, so only an order-insensitive
+    // comparison is a valid prediction: same balance, same multiset of entries.
+    const expected = multisetKey(m.balance, m.entries.map((e) => [e.id, e.amount, e.voided]));
+    expect(multisetKey(fin.balance, fin.journal), `card ${i} journal (worker ${JSON.stringify(fin.journal)} vs model ${JSON.stringify(m.entries)})`).toBe(expected);
+    expect(fin.journal.length, `card ${i} journal length`).toBe(m.entries.length);
+    expect(fin.journal.map((t) => t[0]), `card ${i} journal ids`).toEqual(fin.journal.map((_, k) => k + 1));
+    expect(ledgerIdentity(fin), `card ${i} ledger identity`).toBe(true);
     totalBalance += m.balance;
     outstanding += m.audit.topup.total;
   }
@@ -432,7 +455,6 @@ describe("concurrency batch sanity across several cards (not a load test)", () =
   for (const [cardsN, perCard, label] of [
     [2, 5, "10 concurrent"],
     [4, 25, "100 concurrent"],
-    [5, 200, "1000 concurrent"],
   ] as const) {
     it(
       `${label} mixed operations over ${cardsN} cards reconcile with the model`,
@@ -446,6 +468,20 @@ describe("concurrency batch sanity across several cards (not a load test)", () =
       },
     );
   }
+
+  // Opt-in: ~9 minutes on the reference host (0.5 s per request through the
+  // full pipeline), too slow for the default tier. LEDGER_STRESS=1 enables it.
+  it.skipIf(!LEDGER_ENV.stress)(
+    "1000 concurrent mixed operations over 5 cards reconcile with the model (opt-in: LEDGER_STRESS=1 — about 9 minutes)",
+    LONG,
+    async () => {
+      const started = Date.now();
+      const cards: VirtualCard[] = [];
+      for (let i = 0; i < 5; i++) cards.push(await w.provision(ledgerUid()));
+      await mixedBatch(cards, 200, LEDGER_ENV.seed ?? 20261211);
+      console.info(`batch 1000 concurrent: ${Date.now() - started} ms`);
+    },
+  );
 });
 
 /** Command sequences shared with the finding reproductions. */

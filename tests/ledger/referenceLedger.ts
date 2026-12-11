@@ -233,7 +233,12 @@ export class ReferenceCardLedger {
     return this.entries.reduce((acc, e) => acc + e.amount, 0);
   }
 
-  /** The documented ledger identity over the model's own classification. */
+  /**
+   * The documented ledger identity over the model's own classification:
+   * balance = top-ups - withdrawals - charges - refunds + voids. A refund is a
+   * cash-out (negative entry) unless F1 is acknowledged, in which case the
+   * Worker's credit (+entry) is summed with its own sign.
+   */
   documentedIdentity(): { topups: number; withdrawals: number; charges: number; refunds: number; voids: number; value: number } {
     let topups = 0;
     let withdrawals = 0;
@@ -245,7 +250,7 @@ export class ReferenceCardLedger {
       if (e.kind === "topup") topups += e.amount;
       else if (e.kind === "withdrawal") withdrawals += -e.amount;
       else if (e.kind === "charge") charges += -e.amount;
-      else if (e.kind === "refund") refunds += this.acknowledges("F1") ? -e.amount : e.amount;
+      else if (e.kind === "refund") refunds += this.acknowledges("F1") ? e.amount : -e.amount;
       else if (e.kind === "void") voids += e.amount;
     }
     const value = this.acknowledges("F1")
@@ -291,13 +296,33 @@ export class ReferenceCardLedger {
   }
 
   /**
-   * Operator gate: session, then CSRF (middleware), then the card tap.
-   * Returns null when the request is authenticated (activating a
-   * key-delivered card as a side effect of a proven tap).
+   * Request-level gates of an operator endpoint, in the order a request
+   * meets them: the operator middleware (session, then CSRF), the body
+   * shape, then the card tap. Each returns null when the request passes it.
+   *
+   * `sessionGate` returns null when the request carries the operator
+   * session and CSRF token.
    */
-  private operatorGate(auth: CardAuth, cardVersion: number): Expect | null {
+  private sessionGate(auth: CardAuth): Expect | null {
     if (!auth.session) return reject(302, "no operator session");
     if (!auth.csrf) return reject(403, "bad CSRF token");
+    return null;
+  }
+
+  /** Documented amount shape: a string or a number (anything else is not an amount). */
+  private shapeGate(rawAmount: unknown): Expect | null {
+    if (typeof rawAmount !== "string" && typeof rawAmount !== "number") {
+      return reject(400, "amount must be a string or a number");
+    }
+    return null;
+  }
+
+  /**
+   * The card tap: lifecycle first, then possession (CMAC). Returns null when
+   * the request is authenticated (activating a key-delivered card as a side
+   * effect of the proven tap).
+   */
+  private cardGate(auth: CardAuth, cardVersion: number): Expect | null {
     if (this.lifecycle === "terminated") return reject(403, "card has been terminated");
     if (this.lifecycle === "wipe_requested") return reject(403, "card is pending wipe");
     if (!this.tapProvesCard(cardVersion, auth)) return reject(403, "card authentication failed");
@@ -307,7 +332,11 @@ export class ReferenceCardLedger {
 
   /** POST /operator/topup/apply */
   topup(rawAmount: unknown, auth: CardAuth, cardVersion: number): Expect {
-    const gate = this.operatorGate(auth, cardVersion);
+    const session = this.sessionGate(auth);
+    if (session) return session;
+    const shape = this.shapeGate(rawAmount);
+    if (shape) return shape;
+    const gate = this.cardGate(auth, cardVersion);
     if (gate) return gate;
     const amount = this.parseAmount(rawAmount);
     if (amount === null) return reject(400, "amount must be a positive integer");
@@ -323,7 +352,11 @@ export class ReferenceCardLedger {
 
   /** POST /operator/pos/charge (free amount or menu based — the amount is the charged value) */
   charge(rawAmount: unknown, auth: CardAuth, cardVersion: number): Expect {
-    const gate = this.operatorGate(auth, cardVersion);
+    const session = this.sessionGate(auth);
+    if (session) return session;
+    const shape = this.shapeGate(rawAmount);
+    if (shape) return shape;
+    const gate = this.cardGate(auth, cardVersion);
     if (gate) return gate;
     const amount = this.parseAmount(rawAmount);
     if (amount === null) return reject(400, "amount must be a positive integer");
@@ -370,11 +403,19 @@ export class ReferenceCardLedger {
 
   /** POST /operator/refund/apply — a cash-out: see the refund note in the file header. */
   refund(rawAmount: unknown | "full", auth: CardAuth, cardVersion: number): Expect {
-    const gate = this.operatorGate(auth, cardVersion);
+    const session = this.sessionGate(auth);
+    if (session) return session;
+    if (rawAmount !== "full") {
+      const shape = this.shapeGate(rawAmount);
+      if (shape) return shape;
+    }
+    const gate = this.cardGate(auth, cardVersion);
     if (gate) return gate;
     let value: number;
     if (rawAmount === "full") {
-      if (!this.acknowledges("F1") && this.balance === 0) return ACCEPT; // success, nothing to do
+      // "Full refund with zero balance returns amount 0": a no-op in both modes
+      // (no entry, no audit event).
+      if (this.balance === 0) return ACCEPT;
       value = this.balance;
     } else {
       value = this.parseAmount(rawAmount) ?? -1;
@@ -396,10 +437,12 @@ export class ReferenceCardLedger {
 
   /** POST /operator/void/apply */
   void(rawTxnId: unknown, auth: CardAuth, cardVersion: number): Expect {
+    const session = this.sessionGate(auth);
+    if (session) return session;
     // "Transaction ID must be a positive integer" — validated before the card.
     const txnId = parseAmountDocumented(rawTxnId);
     if (txnId === null) return reject(400, "transaction id must be a positive integer");
-    const gate = this.operatorGate(auth, cardVersion);
+    const gate = this.cardGate(auth, cardVersion);
     if (gate) return gate;
     const entry = this.entries.find((e) => e.id === txnId);
     if (!entry) return reject(400, "transaction not found");

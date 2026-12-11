@@ -447,11 +447,13 @@ export class LedgerWorld {
 
     const exp = await this.w.exportState(this.uid);
     const fin = financialSnapshot(exp);
-    const journalSum = exp.transactions.filter((t) => !t.voided_at).reduce((a, t) => a + t.amount, 0);
+    // A void keeps the charge row (flagged voided_at) and adds a credit row;
+    // the two net out, so the identity runs over ALL rows.
+    const journalSum = exp.transactions.reduce((a, t) => a + t.amount, 0);
     const workerJournal = exp.transactions.map((t) => `#${t.id} ${t.amount}${t.voided_at ? " [voided]" : ""}`).join(" | ") || "(empty)";
 
     this.check(step, Number.isInteger(fin.balance) && fin.balance >= 0, `INVARIANT non-negative integer balance: balance is ${fin.balance}`);
-    this.check(step, fin.balance === journalSum, `INVARIANT ledger-identity (worker journal): balance ${fin.balance} != sum of non-voided transaction rows ${journalSum}`);
+    this.check(step, fin.balance === journalSum, `INVARIANT ledger-identity (worker journal): balance ${fin.balance} != sum of transaction rows ${journalSum} (a voided charge stays in the journal, netted by its void row)`);
     this.check(step, m.balance === m.journalSum(), `INVARIANT ledger-identity (model journal): model balance ${m.balance} != model journal sum ${m.journalSum()}`);
     const ident = m.documentedIdentity();
     this.check(
@@ -513,7 +515,8 @@ function menuAmount(amount: unknown, menu: MenuItem[]): unknown {
   return amount * menu[menu.length - 1]!.price;
 }
 
-function menuItems(amount: unknown): { name: string; qty: number } | undefined {
+/** The cart the POS page posts for a menu charge: an ARRAY of {name, qty} rows. */
+function menuItems(amount: unknown): { name: string; qty: number }[] | undefined {
   if (typeof amount !== "number" || !Number.isInteger(amount) || amount <= 0 || amount > 20) return undefined;
-  return { name: MENU[MENU.length - 1]!.name, qty: amount };
+  return [{ name: MENU[MENU.length - 1]!.name, qty: amount }];
 }

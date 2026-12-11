@@ -183,9 +183,9 @@ export class LedgerWorker {
     });
   }
 
-  /** GET /api/pos/menu */
+  /** GET /api/pos/menu — operator-authenticated route (a bare GET is a 302 to the login page). */
   async menuGet(terminalId: string): Promise<WResponse> {
-    return this.call(`/api/pos/menu?terminalId=${encodeURIComponent(terminalId)}`, { auth: "none" });
+    return this.call(`/api/pos/menu?terminalId=${encodeURIComponent(terminalId)}`);
   }
 
   /** GET /?p=..&c=.. — LNURL-withdraw request (step 1). */
