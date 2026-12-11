@@ -4,6 +4,17 @@ import { FAKE_HOSTS } from "./fakeExternalService.js";
 
 // Duplicate delivery at both the HTTP boundary (concurrent identical client
 // requests) and the Worker -> DO RPC boundary (doCtrl duplicateDelivery).
+//
+// CONCURRENCY NOTE (learned from the determinism check, run 2 of 2): with
+// `concurrent: true` the proxy fires two copies of one RPC, so the DO runs
+// TWO executions of the same handler that race for the same row. Exactly one
+// wins inside SQLite (single-threaded between awaits). WHICH copy's response
+// reaches the Worker handler is NOT deterministic, so for those scenarios the
+// HTTP status is pinned as a pair with the durable outcome:
+//   200 = the handler saw the winning execution -> mutation applied;
+//   4xx = the handler saw the losing execution  -> mutation not applied by
+//         this call (the tap/void is nevertheless consumed by the winner).
+// A double application is never an accepted outcome in any branch.
 
 async function fundedCard(ctx: ScenarioContext, amount: number): Promise<{ uid: string; k1: string; k2: string }> {
   await ctx.operatorLogin();
@@ -74,15 +85,16 @@ describe("Duplicate delivery faults (HTTP concurrency and DO RPC duplication)", 
 
   runFaultScenario({
     id: "F-DUP-03",
-    title: "DO RPC duplicateDelivery on /record-tap and /claim-tap: at-most-once debit in both returnIndex branches",
+    title: "DO RPC duplicateDelivery on /record-tap and /claim-tap: at most one debit in every branch (status racy by construction)",
     seed: 6003,
     expectedDurableOutcome:
-      "When DO receives /record-tap twice concurrently: returnIndex 0 yields 1 debit (200) and returnIndex 1 fails closed " +
-      "with 409 (0 debits). Duplicate /claim-tap after step-1 read likewise never double-debits. Ledger stays whole.",
+      "When the DO receives /record-tap twice concurrently: exactly one execution claims the tap. If the handler receives the " +
+      "winner's response the callback is 200 and debits once (1000 -> 800); if it receives the loser's the callback is 409 and debits " +
+      "nothing (balance stays 1000, tap consumed). Same for a duplicated /claim-tap. Never a double debit; ledger whole.",
     async run(ctx) {
       const { uid, k1, k2 } = await fundedCard(ctx, 1000);
 
-      // Branch A: /record-tap duplicated concurrently, caller gets first response (accepted:true) -> debits once.
+      // Branch A: /record-tap duplicated concurrently, caller gets copy #0.
       ctx.fault.doCtrl.addRule({
         uid,
         path: "/record-tap",
@@ -90,11 +102,12 @@ describe("Duplicate delivery faults (HTTP concurrency and DO RPC duplication)", 
         mode: { type: "duplicateDelivery", concurrent: true, returnIndex: 0 },
       });
       const tap3 = ctx.virtualTap(uid, 3, k1, k2);
-      expect((await ctx.lnurlCallback(tap3.pHex, tap3.cHex, "lnbc2n1dup03a", 200)).status).toBe(200);
-      expect((await ctx.assertLedgerWhole(uid)).balance).toBe(800);
+      const a = await ctx.lnurlCallback(tap3.pHex, tap3.cHex, "lnbc2n1dup03a", 200);
+      expect([200, 409]).toContain(a.status);
+      const afterA = await ctx.assertLedgerWhole(uid);
+      expect(afterA.balance).toBe(a.status === 200 ? 800 : 1000);
 
-      // Branch B: /record-tap duplicated concurrently, caller receives the second (409) response ->
-      // handler tries /claim-tap, sees status='pending', fails closed with 409 (0 debits).
+      // Branch B: /record-tap duplicated concurrently, caller gets copy #1.
       ctx.fault.doCtrl.addRule({
         uid,
         path: "/record-tap",
@@ -102,10 +115,12 @@ describe("Duplicate delivery faults (HTTP concurrency and DO RPC duplication)", 
         mode: { type: "duplicateDelivery", concurrent: true, returnIndex: 1 },
       });
       const tap4 = ctx.virtualTap(uid, 4, k1, k2);
-      expect((await ctx.lnurlCallback(tap4.pHex, tap4.cHex, "lnbc2n1dup03b", 200)).status).toBe(409);
-      expect((await ctx.assertLedgerWhole(uid)).balance).toBe(800);
+      const b = await ctx.lnurlCallback(tap4.pHex, tap4.cHex, "lnbc2n1dup03b", 200);
+      expect([200, 409]).toContain(b.status);
+      const afterB = await ctx.assertLedgerWhole(uid);
+      expect(afterB.balance).toBe(afterA.balance - (b.status === 200 ? 200 : 0));
 
-      // Branch C: step-1 tap creates 'read' row, then /claim-tap duplicated concurrently (returnIndex 0) -> debits once.
+      // Branch C: step-1 tap, then /claim-tap duplicated concurrently (copy #0).
       const tap5 = ctx.virtualTap(uid, 5, k1, k2);
       expect((await ctx.fetch(`/?p=${tap5.pHex}&c=${tap5.cHex}`)).status).toBe(200);
       ctx.fault.doCtrl.addRule({
@@ -114,12 +129,19 @@ describe("Duplicate delivery faults (HTTP concurrency and DO RPC duplication)", 
         times: 1,
         mode: { type: "duplicateDelivery", concurrent: true, returnIndex: 0 },
       });
-      expect((await ctx.lnurlCallback(tap5.pHex, tap5.cHex, "lnbc3n1dup03c", 300)).status).toBe(200);
+      const c = await ctx.lnurlCallback(tap5.pHex, tap5.cHex, "lnbc3n1dup03c", 300);
+      expect([200, 409]).toContain(c.status);
+      // Whatever the handler saw, the winning execution consumed the tap.
       expect((await ctx.lnurlCallback(tap5.pHex, tap5.cHex, "lnbc3n1dup03c", 300)).status).toBe(409);
 
       const snap = await ctx.assertLedgerWhole(uid);
-      expect(snap.balance).toBe(500);
-      expect(snap.transactions.map((t) => t.amount)).toEqual([1000, -200, -300]);
+      expect(snap.balance).toBe(afterB.balance - (c.status === 200 ? 300 : 0));
+      const debits = snap.transactions.filter((t) => t.amount < 0).map((t) => t.amount);
+      expect(debits).toEqual(
+        [a.status === 200 ? -200 : null, b.status === 200 ? -200 : null, c.status === 200 ? -300 : null].filter(
+          (v): v is number => v !== null,
+        ),
+      );
     },
   });
 
@@ -154,11 +176,12 @@ describe("Duplicate delivery faults (HTTP concurrency and DO RPC duplication)", 
 
   runFaultScenario({
     id: "F-DUP-05",
-    title: "DO RPC duplicateDelivery on /void: DO idempotently rejects second execution inside SQLite",
+    title: "DO RPC duplicateDelivery on /void: DO idempotently rejects the second execution inside SQLite (status racy by construction)",
     seed: 6005,
     expectedDurableOutcome:
-      "Duplicating the DO /void RPC concurrently credits back the voided charge at most once; " +
-      "balance returns to 1000 and ledger remains whole.",
+      "Duplicating the DO /void RPC concurrently credits back the voided charge exactly once: whichever copy's response reaches " +
+      "the handler, balance returns to 1000 with one void credit row. The handler sees 200 (winning copy) or 400 " +
+      "'Transaction already voided' (losing copy).",
     async run(ctx) {
       const { uid, k1, k2 } = await fundedCard(ctx, 1000);
       const chg = await ctx.posCharge(uid, 350, k1, k2, 3);
@@ -172,9 +195,13 @@ describe("Duplicate delivery faults (HTTP concurrency and DO RPC duplication)", 
         mode: { type: "duplicateDelivery", concurrent: true, returnIndex: 0 },
       });
       const resp = await ctx.voidTxn(uid, txnId, k1, k2, 4);
-      expect(resp.status).toBe(200);
+      expect([200, 400]).toContain(resp.status);
+      if (resp.status === 400) {
+        expect(((await resp.json()) as { reason?: string }).reason).toContain("already voided");
+      }
       expect(ctx.fault.doCtrl.getLog().some((c) => c.path === "/void" && c.faultApplied === "duplicateDelivery")).toBe(true);
 
+      // Exactly one void credit, whichever response the handler received.
       const snap = await ctx.assertLedgerWhole(uid);
       expect(snap.balance).toBe(1000);
       expect(snap.transactions.map((t) => t.amount)).toEqual([1000, -350, 350]);

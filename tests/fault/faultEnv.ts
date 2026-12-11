@@ -585,7 +585,10 @@ export async function readDurableState(realEnv: Env, uid: string): Promise<Durab
   const normalizedUid = uid.toLowerCase();
   const id = realEnv.CARD_REPLAY.idFromName(normalizedUid);
   const stub = realEnv.CARD_REPLAY.get(id);
-  const resp = await stub.fetch(new Request("https://card-replay.internal/export-state"));
+  // URL string rather than a Request object: this helper is also driven from
+  // Node through Miniflare's DO proxy (restart.fault.ts), whose stub rejects
+  // a foreign Request instance.
+  const resp = await stub.fetch("https://card-replay.internal/export-state");
   if (!resp.ok) {
     throw new Error(`Failed to read durable /export-state for ${normalizedUid}: HTTP ${resp.status}`);
   }
