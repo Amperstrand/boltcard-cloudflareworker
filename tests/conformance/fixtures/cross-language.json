@@ -1,0 +1,3119 @@
+{
+  "schema": "bcw-cross-language/1",
+  "generated_at": "2026-12-11T00:08:26+00:00",
+  "notes": [
+    "Recorded output of independent producers for every case in cases.json. consumers: tests/conformance/crossLanguage.test.ts and tests/conformance/sunNegatives.test.ts.",
+    "Producer columns may be null when the producer has no such capability (the Go reference derives no keys; bolty-rs and the Go reference build no MAC window) or was unavailable on the generating host - see provenance.<name>.status.",
+    "published values are constants lifted from primary documents (fixtures/published.json); everything else was produced by running the named implementation."
+  ],
+  "provenance": {
+    "python": {
+      "status": "executed",
+      "source": "tests/conformance/generators/oracle_cryptography.py (Python cryptography)",
+      "command": "python3 -B tests/conformance/generators/oracle_cryptography.py  (one JSON job document on stdin, one JSON result on stdout)",
+      "python": "3.12.3",
+      "cryptography": "50.0.2"
+    },
+    "sunpy": {
+      "status": "executed",
+      "source": "boltcard-rig/sun.py (pycryptodome AES + CMAC)",
+      "command": "python3 -B tests/conformance/generators/producer_sunpy.py  (BOLTCARD_RIG_DIR=<checkout containing sun.py>; job document on stdin)",
+      "sun_py_sha256": "93ef6c7516eb1333e6cf687d0aa8fea5973daea6ccf68addc272b8b6dbb56813",
+      "git_head": "not a git checkout",
+      "pycryptodome": "3.20.0"
+    },
+    "bolty": {
+      "status": "executed",
+      "source": "bolty-rs crates/bolty-core (picc.rs + derivation.rs + crypto.rs), RustCrypto aes 0.9.1 / cmac 0.8.0",
+      "command": "cargo build --release && bcw-conformance-bolty-producer  (generators/bolty-producer; bolty-core by path from BOLTY_RS_DIR; TAB-separated jobs on stdin)",
+      "license": "GPL-3.0-or-later - build-time producer only, linked by path from BOLTY_RS_DIR; no bolty-rs source is committed here",
+      "bolty_rs_head": "476ac34693958e31563c0445ccc08970df99e176",
+      "source_sha256": {
+        "picc.rs": "26fcb7aec111e2c7d275ae6da8316c0ff6aeb6274685ee63ae8390f08aa41d93",
+        "derivation.rs": "b64bfcfb201b2f9f88fc3cb88ee168250e9f66545b1bc500024c89d71a65c194",
+        "crypto.rs": "d235314fd65c3182d47150952abf6a44b2b636eda2f1623dd0ac4fca08f38a23"
+      },
+      "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
+      "toolchain": "1.99.0"
+    },
+    "go": {
+      "status": "executed",
+      "source": "boltcard/boltcard crypto/crypto.go (verbatim copy) + github.com/aead/cmac v0.0.0-20160719120800-7af84192f0b1",
+      "command": "go build -o goref.bin . && ./goref.bin  (generators/goref + crypto/crypto.go copied from the reference checkout; job document on stdin)",
+      "reference_license": "MIT (boltcard/boltcard, crypto/crypto.go and lnurlw/lnurlw_request.go)",
+      "reference_git_head": "b8f11ecd63ce884eeaf0185d8ce1846960b64b5f",
+      "crypto_go_sha256": "2cd8fabb880b5b94cc61107a81c97631b94e77f8afc2d0cd316c14ab366a803a",
+      "go": "go version go1.22.2 linux/amd64"
+    },
+    "worker": {
+      "status": "executed",
+      "source": "@ntag424/crypto (via cryptoutils.ts), keygenerator.ts, tests/testHelpers.ts virtualTap, static/js/virtual-card-sim.js (aes-js), helpers/aesjsCmac.ts",
+      "command": "BCW_EMIT=1 npx vitest run tests/conformance/tools/workerProducer.test.ts",
+      "tree_dirty": false,
+      "worker_git_head": "4ee3ef5f452d69273c2e8272f9ffe4f980d12c8c",
+      "ntag424_crypto": "1.4.0",
+      "virtual_card_sim_sha256": "57eefa2c3fd395f9f7e89dd1cf39535576604da20650047db2a4f21b0d7a0cd4",
+      "node": "v22.23.1"
+    },
+    "cases_sha256": "b1738069acb9e200a6e29ba6f841995b583c6fd168012920a45912e5c20d9860",
+    "published_sha256": "621635a0ecc8e881544109c38b0e264bd2fc0927bc69455a43745edb945b50b9"
+  },
+  "disagreements": [],
+  "cmacs": [
+    {
+      "id": "rfc4493-subkey-L",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "",
+      "published": {
+        "l": "7df76b0c1ab899b33e42f047b91b546f",
+        "k1": "fbeed618357133667c85e08f7236a8de",
+        "k2": "f7ddac306ae266ccf90bc11ee46d513b"
+      },
+      "results": {
+        "python": {
+          "l": "7df76b0c1ab899b33e42f047b91b546f",
+          "k1": "fbeed618357133667c85e08f7236a8de",
+          "k2": "f7ddac306ae266ccf90bc11ee46d513b"
+        },
+        "worker": {
+          "l": "7df76b0c1ab899b33e42f047b91b546f",
+          "k1": "fbeed618357133667c85e08f7236a8de",
+          "k2": "f7ddac306ae266ccf90bc11ee46d513b"
+        }
+      }
+    },
+    {
+      "id": "rfc4493-ex1-len0",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "",
+      "published": "bb1d6929e95937287fa37d129b756746",
+      "results": {
+        "python": "bb1d6929e95937287fa37d129b756746",
+        "sunpy": "bb1d6929e95937287fa37d129b756746",
+        "bolty": "bb1d6929e95937287fa37d129b756746",
+        "go": "bb1d6929e95937287fa37d129b756746",
+        "worker": "bb1d6929e95937287fa37d129b756746",
+        "worker_aesjs": "bb1d6929e95937287fa37d129b756746"
+      }
+    },
+    {
+      "id": "rfc4493-ex2-len16",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "6bc1bee22e409f96e93d7e117393172a",
+      "published": "070a16b46b4d4144f79bdd9dd04a287c",
+      "results": {
+        "python": "070a16b46b4d4144f79bdd9dd04a287c",
+        "sunpy": "070a16b46b4d4144f79bdd9dd04a287c",
+        "bolty": "070a16b46b4d4144f79bdd9dd04a287c",
+        "go": "070a16b46b4d4144f79bdd9dd04a287c",
+        "worker": "070a16b46b4d4144f79bdd9dd04a287c",
+        "worker_aesjs": "070a16b46b4d4144f79bdd9dd04a287c"
+      }
+    },
+    {
+      "id": "rfc4493-ex3-len40",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411",
+      "published": "dfa66747de9ae63030ca32611497c827",
+      "results": {
+        "python": "dfa66747de9ae63030ca32611497c827",
+        "sunpy": "dfa66747de9ae63030ca32611497c827",
+        "bolty": "dfa66747de9ae63030ca32611497c827",
+        "go": "dfa66747de9ae63030ca32611497c827",
+        "worker": "dfa66747de9ae63030ca32611497c827",
+        "worker_aesjs": "dfa66747de9ae63030ca32611497c827"
+      }
+    },
+    {
+      "id": "rfc4493-ex4-len64",
+      "key": "2b7e151628aed2a6abf7158809cf4f3c",
+      "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710",
+      "published": "51f0bebf7e3b9d92fc49741779363cfe",
+      "results": {
+        "python": "51f0bebf7e3b9d92fc49741779363cfe",
+        "sunpy": "51f0bebf7e3b9d92fc49741779363cfe",
+        "bolty": "51f0bebf7e3b9d92fc49741779363cfe",
+        "go": "51f0bebf7e3b9d92fc49741779363cfe",
+        "worker": "51f0bebf7e3b9d92fc49741779363cfe",
+        "worker_aesjs": "51f0bebf7e3b9d92fc49741779363cfe"
+      }
+    },
+    {
+      "id": "an12196-t2-sv1-session-enc-key",
+      "key": "5ace7e50ab65d5d51fd5bf5a16b8205b",
+      "message": "c33c0001008004c767f2066180010000",
+      "published": "66da61797e23deca5d8eca13bbadf7a9",
+      "results": {
+        "python": "66da61797e23deca5d8eca13bbadf7a9",
+        "sunpy": "66da61797e23deca5d8eca13bbadf7a9",
+        "bolty": "66da61797e23deca5d8eca13bbadf7a9",
+        "go": "66da61797e23deca5d8eca13bbadf7a9",
+        "worker": "66da61797e23deca5d8eca13bbadf7a9",
+        "worker_aesjs": "66da61797e23deca5d8eca13bbadf7a9"
+      }
+    },
+    {
+      "id": "an12196-t2-sv2-session-mac-key",
+      "key": "5ace7e50ab65d5d51fd5bf5a16b8205b",
+      "message": "3cc30001008004c767f2066180010000",
+      "published": "3a3e8110e05311f7a3fcf0d969bf2b48",
+      "results": {
+        "python": "3a3e8110e05311f7a3fcf0d969bf2b48",
+        "sunpy": "3a3e8110e05311f7a3fcf0d969bf2b48",
+        "bolty": "3a3e8110e05311f7a3fcf0d969bf2b48",
+        "go": "3a3e8110e05311f7a3fcf0d969bf2b48",
+        "worker": "3a3e8110e05311f7a3fcf0d969bf2b48",
+        "worker_aesjs": "3a3e8110e05311f7a3fcf0d969bf2b48"
+      }
+    },
+    {
+      "id": "an12196-t5-sv2-session-mac-key",
+      "key": "00000000000000000000000000000000",
+      "message": "3cc30001008004de5f1eacc0403d0000",
+      "published": "3fb5f6e3a807a03d5e3570ace393776f",
+      "results": {
+        "python": "3fb5f6e3a807a03d5e3570ace393776f",
+        "sunpy": "3fb5f6e3a807a03d5e3570ace393776f",
+        "bolty": "3fb5f6e3a807a03d5e3570ace393776f",
+        "go": "3fb5f6e3a807a03d5e3570ace393776f",
+        "worker": "3fb5f6e3a807a03d5e3570ace393776f",
+        "worker_aesjs": "3fb5f6e3a807a03d5e3570ace393776f"
+      }
+    },
+    {
+      "id": "an12196-t6-sv2-session-mac-key",
+      "key": "00000000000000000000000000000000",
+      "message": "3cc30001008004958caa5c5e80080000",
+      "published": "3ed0920e5e6a0320d823d5987feafbb1",
+      "results": {
+        "python": "3ed0920e5e6a0320d823d5987feafbb1",
+        "sunpy": "3ed0920e5e6a0320d823d5987feafbb1",
+        "bolty": "3ed0920e5e6a0320d823d5987feafbb1",
+        "go": "3ed0920e5e6a0320d823d5987feafbb1",
+        "worker": "3ed0920e5e6a0320d823d5987feafbb1",
+        "worker_aesjs": "3ed0920e5e6a0320d823d5987feafbb1"
+      }
+    },
+    {
+      "id": "an12196-t6-windowed-mac",
+      "key": "3ed0920e5e6a0320d823d5987feafbb1",
+      "message": "434545394135334533453436334546314634353936333537333637333839363226636d61633d",
+      "published": "81ec45c175e72ff6fac61bc7ab3baef6",
+      "results": {
+        "python": "81ec45c175e72ff6fac61bc7ab3baef6",
+        "sunpy": "81ec45c175e72ff6fac61bc7ab3baef6",
+        "bolty": "81ec45c175e72ff6fac61bc7ab3baef6",
+        "go": "81ec45c175e72ff6fac61bc7ab3baef6",
+        "worker": "81ec45c175e72ff6fac61bc7ab3baef6",
+        "worker_aesjs": "81ec45c175e72ff6fac61bc7ab3baef6"
+      }
+    }
+  ],
+  "derivations": [
+    {
+      "id": "det-deterministic-md",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04a39493cc8680",
+      "version": 1,
+      "published": {
+        "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9",
+        "k0": "a29119fcb48e737d1591d3489557e49b",
+        "k1": "55da174c9608993dc27bb3f30a4a7314",
+        "k2": "f4b404be700ab285e333e32348fa3d3b",
+        "k3": "73610ba4afe45b55319691cb9489142f",
+        "k4": "addd03e52964369be7f2967736b7bdb5",
+        "card_id": "e07ce1279d980ecb892a81924b67bf18"
+      },
+      "results": {
+        "python": {
+          "k0": "a29119fcb48e737d1591d3489557e49b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "f4b404be700ab285e333e32348fa3d3b",
+          "k3": "73610ba4afe45b55319691cb9489142f",
+          "k4": "addd03e52964369be7f2967736b7bdb5",
+          "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "sunpy": {
+          "k0": "a29119fcb48e737d1591d3489557e49b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "f4b404be700ab285e333e32348fa3d3b",
+          "k3": "73610ba4afe45b55319691cb9489142f",
+          "k4": "addd03e52964369be7f2967736b7bdb5",
+          "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "bolty": {
+          "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9",
+          "k0": "a29119fcb48e737d1591d3489557e49b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "f4b404be700ab285e333e32348fa3d3b",
+          "k3": "73610ba4afe45b55319691cb9489142f",
+          "k4": "addd03e52964369be7f2967736b7bdb5",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "worker": {
+          "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9",
+          "k0": "a29119fcb48e737d1591d3489557e49b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "f4b404be700ab285e333e32348fa3d3b",
+          "k3": "73610ba4afe45b55319691cb9489142f",
+          "k4": "addd03e52964369be7f2967736b7bdb5",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v0",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 0,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "a0b18343605fbc4f27df11ece9a01f3c",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "abfd9c8125014a89ef91d4edbb967e6c",
+          "k3": "0db6c8f15a4dd6d188127ebc8447bb54",
+          "k4": "8413d30169097c6e203627a600e17751",
+          "card_key": "0976de3f5378814fe9e571b1c9004761",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "a0b18343605fbc4f27df11ece9a01f3c",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "abfd9c8125014a89ef91d4edbb967e6c",
+          "k3": "0db6c8f15a4dd6d188127ebc8447bb54",
+          "k4": "8413d30169097c6e203627a600e17751",
+          "card_key": "0976de3f5378814fe9e571b1c9004761",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "0976de3f5378814fe9e571b1c9004761",
+          "k0": "a0b18343605fbc4f27df11ece9a01f3c",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "abfd9c8125014a89ef91d4edbb967e6c",
+          "k3": "0db6c8f15a4dd6d188127ebc8447bb54",
+          "k4": "8413d30169097c6e203627a600e17751",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "0976de3f5378814fe9e571b1c9004761",
+          "k0": "a0b18343605fbc4f27df11ece9a01f3c",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "abfd9c8125014a89ef91d4edbb967e6c",
+          "k3": "0db6c8f15a4dd6d188127ebc8447bb54",
+          "k4": "8413d30169097c6e203627a600e17751",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v1",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 1,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "0b288b9e8bf25460ca3c151c50899278",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "cbabaa63c48755812cef19c369c80c8d",
+          "k3": "a9b200b0c8a0268efe5825f37a994720",
+          "k4": "9dab0ebb3b043f9296e2334b83fde23a",
+          "card_key": "867d9c3895124eec89a7740c7b5f4e90",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "0b288b9e8bf25460ca3c151c50899278",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "cbabaa63c48755812cef19c369c80c8d",
+          "k3": "a9b200b0c8a0268efe5825f37a994720",
+          "k4": "9dab0ebb3b043f9296e2334b83fde23a",
+          "card_key": "867d9c3895124eec89a7740c7b5f4e90",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "867d9c3895124eec89a7740c7b5f4e90",
+          "k0": "0b288b9e8bf25460ca3c151c50899278",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "cbabaa63c48755812cef19c369c80c8d",
+          "k3": "a9b200b0c8a0268efe5825f37a994720",
+          "k4": "9dab0ebb3b043f9296e2334b83fde23a",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "867d9c3895124eec89a7740c7b5f4e90",
+          "k0": "0b288b9e8bf25460ca3c151c50899278",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "cbabaa63c48755812cef19c369c80c8d",
+          "k3": "a9b200b0c8a0268efe5825f37a994720",
+          "k4": "9dab0ebb3b043f9296e2334b83fde23a",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v2",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 2,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "3c0322ec620af529e3255ef453c8ba3b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "38e8379e003ca2814727671ac0d1fb9b",
+          "k3": "3678b8abfe17a02cc9a21d62fbed9db1",
+          "k4": "246a1219267f2ff9cae5bae5617c373d",
+          "card_key": "235147574ea5f44baf23b126b258ff40",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "3c0322ec620af529e3255ef453c8ba3b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "38e8379e003ca2814727671ac0d1fb9b",
+          "k3": "3678b8abfe17a02cc9a21d62fbed9db1",
+          "k4": "246a1219267f2ff9cae5bae5617c373d",
+          "card_key": "235147574ea5f44baf23b126b258ff40",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "235147574ea5f44baf23b126b258ff40",
+          "k0": "3c0322ec620af529e3255ef453c8ba3b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "38e8379e003ca2814727671ac0d1fb9b",
+          "k3": "3678b8abfe17a02cc9a21d62fbed9db1",
+          "k4": "246a1219267f2ff9cae5bae5617c373d",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "235147574ea5f44baf23b126b258ff40",
+          "k0": "3c0322ec620af529e3255ef453c8ba3b",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "38e8379e003ca2814727671ac0d1fb9b",
+          "k3": "3678b8abfe17a02cc9a21d62fbed9db1",
+          "k4": "246a1219267f2ff9cae5bae5617c373d",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v255",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 255,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "12052494adbeb376c5c8d331c82b74d1",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "7ebfed0b42c623dfec87824e68e9940f",
+          "k3": "0841a69d61721275d6dedde84d97ab79",
+          "k4": "47c3500e3ac7806e90c2b2de1317fd47",
+          "card_key": "f3513a9c3d6535bd67e80ea6fc87edbd",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "12052494adbeb376c5c8d331c82b74d1",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "7ebfed0b42c623dfec87824e68e9940f",
+          "k3": "0841a69d61721275d6dedde84d97ab79",
+          "k4": "47c3500e3ac7806e90c2b2de1317fd47",
+          "card_key": "f3513a9c3d6535bd67e80ea6fc87edbd",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "f3513a9c3d6535bd67e80ea6fc87edbd",
+          "k0": "12052494adbeb376c5c8d331c82b74d1",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "7ebfed0b42c623dfec87824e68e9940f",
+          "k3": "0841a69d61721275d6dedde84d97ab79",
+          "k4": "47c3500e3ac7806e90c2b2de1317fd47",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "f3513a9c3d6535bd67e80ea6fc87edbd",
+          "k0": "12052494adbeb376c5c8d331c82b74d1",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "7ebfed0b42c623dfec87824e68e9940f",
+          "k3": "0841a69d61721275d6dedde84d97ab79",
+          "k4": "47c3500e3ac7806e90c2b2de1317fd47",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v256",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 256,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "213ae31fc5e9bc6d2d7797fe9dbfc019",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "c2f6176d347712d3ce928d24fdd1a973",
+          "k3": "a004ce1fd804c0eb42bbc477f5471288",
+          "k4": "342d49c91953976a1cc196892162000f",
+          "card_key": "4a2aacee05ec226e4140ae7496c16a55",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "213ae31fc5e9bc6d2d7797fe9dbfc019",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "c2f6176d347712d3ce928d24fdd1a973",
+          "k3": "a004ce1fd804c0eb42bbc477f5471288",
+          "k4": "342d49c91953976a1cc196892162000f",
+          "card_key": "4a2aacee05ec226e4140ae7496c16a55",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "4a2aacee05ec226e4140ae7496c16a55",
+          "k0": "213ae31fc5e9bc6d2d7797fe9dbfc019",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "c2f6176d347712d3ce928d24fdd1a973",
+          "k3": "a004ce1fd804c0eb42bbc477f5471288",
+          "k4": "342d49c91953976a1cc196892162000f",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "4a2aacee05ec226e4140ae7496c16a55",
+          "k0": "213ae31fc5e9bc6d2d7797fe9dbfc019",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "c2f6176d347712d3ce928d24fdd1a973",
+          "k3": "a004ce1fd804c0eb42bbc477f5471288",
+          "k4": "342d49c91953976a1cc196892162000f",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v65536",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 65536,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "1cf9cbb4f2c5c2218db6259b1f88ee80",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "94ffc6de384726196583ee8fba6d8319",
+          "k3": "75de85754a2b549943e3b782f8b949bd",
+          "k4": "9c66ba86596d6b712ad3708c9c77996a",
+          "card_key": "02a9c13744fe8f6b5f88c90e0ac4489e",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "1cf9cbb4f2c5c2218db6259b1f88ee80",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "94ffc6de384726196583ee8fba6d8319",
+          "k3": "75de85754a2b549943e3b782f8b949bd",
+          "k4": "9c66ba86596d6b712ad3708c9c77996a",
+          "card_key": "02a9c13744fe8f6b5f88c90e0ac4489e",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "02a9c13744fe8f6b5f88c90e0ac4489e",
+          "k0": "1cf9cbb4f2c5c2218db6259b1f88ee80",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "94ffc6de384726196583ee8fba6d8319",
+          "k3": "75de85754a2b549943e3b782f8b949bd",
+          "k4": "9c66ba86596d6b712ad3708c9c77996a",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "02a9c13744fe8f6b5f88c90e0ac4489e",
+          "k0": "1cf9cbb4f2c5c2218db6259b1f88ee80",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "94ffc6de384726196583ee8fba6d8319",
+          "k3": "75de85754a2b549943e3b782f8b949bd",
+          "k4": "9c66ba86596d6b712ad3708c9c77996a",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-laneB-v0x01020304",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04b20000000001",
+      "version": 16909060,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "b1e0abf1b29df388ae6c3d3562199729",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "e2da5e663c1cbb3289042fd22eded90d",
+          "k3": "08b7e3482897c6a1965ccd9cbd531664",
+          "k4": "c1dfa10ae4d1efe0af901fd71f286c7b",
+          "card_key": "24036aa332b555eb38d50ad2e698b190",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "sunpy": {
+          "k0": "b1e0abf1b29df388ae6c3d3562199729",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "e2da5e663c1cbb3289042fd22eded90d",
+          "k3": "08b7e3482897c6a1965ccd9cbd531664",
+          "k4": "c1dfa10ae4d1efe0af901fd71f286c7b",
+          "card_key": "24036aa332b555eb38d50ad2e698b190",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "bolty": {
+          "card_key": "24036aa332b555eb38d50ad2e698b190",
+          "k0": "b1e0abf1b29df388ae6c3d3562199729",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "e2da5e663c1cbb3289042fd22eded90d",
+          "k3": "08b7e3482897c6a1965ccd9cbd531664",
+          "k4": "c1dfa10ae4d1efe0af901fd71f286c7b",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        },
+        "worker": {
+          "card_key": "24036aa332b555eb38d50ad2e698b190",
+          "k0": "b1e0abf1b29df388ae6c3d3562199729",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "e2da5e663c1cbb3289042fd22eded90d",
+          "k3": "08b7e3482897c6a1965ccd9cbd531664",
+          "k4": "c1dfa10ae4d1efe0af901fd71f286c7b",
+          "card_id": "ca0d872ffdc3a63733ff267e615d621a"
+        }
+      }
+    },
+    {
+      "id": "det-issuer2-v3",
+      "issuer_key": "00000000000000000000000000000002",
+      "uid": "04b20000000002",
+      "version": 3,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "45723d8fc66e8ecbbe4bf5909d0c58cb",
+          "k1": "d4d58b9a862fc1821ce9548e447e1196",
+          "k2": "51cd0fa8e67a513fbb8c2b51573f8159",
+          "k3": "b88b59923ac414dd795609ef1e1b3343",
+          "k4": "b9abd85ecede86bc252604649b9c4908",
+          "card_key": "005ab2f3555f5314ba944d5a24156757",
+          "card_id": "fe45e1115dfb3bca28222f2101d6c44c"
+        },
+        "sunpy": {
+          "k0": "45723d8fc66e8ecbbe4bf5909d0c58cb",
+          "k1": "d4d58b9a862fc1821ce9548e447e1196",
+          "k2": "51cd0fa8e67a513fbb8c2b51573f8159",
+          "k3": "b88b59923ac414dd795609ef1e1b3343",
+          "k4": "b9abd85ecede86bc252604649b9c4908",
+          "card_key": "005ab2f3555f5314ba944d5a24156757",
+          "card_id": "fe45e1115dfb3bca28222f2101d6c44c"
+        },
+        "bolty": {
+          "card_key": "005ab2f3555f5314ba944d5a24156757",
+          "k0": "45723d8fc66e8ecbbe4bf5909d0c58cb",
+          "k1": "d4d58b9a862fc1821ce9548e447e1196",
+          "k2": "51cd0fa8e67a513fbb8c2b51573f8159",
+          "k3": "b88b59923ac414dd795609ef1e1b3343",
+          "k4": "b9abd85ecede86bc252604649b9c4908",
+          "card_id": "fe45e1115dfb3bca28222f2101d6c44c"
+        },
+        "worker": {
+          "card_key": "005ab2f3555f5314ba944d5a24156757",
+          "k0": "45723d8fc66e8ecbbe4bf5909d0c58cb",
+          "k1": "d4d58b9a862fc1821ce9548e447e1196",
+          "k2": "51cd0fa8e67a513fbb8c2b51573f8159",
+          "k3": "b88b59923ac414dd795609ef1e1b3343",
+          "k4": "b9abd85ecede86bc252604649b9c4908",
+          "card_id": "fe45e1115dfb3bca28222f2101d6c44c"
+        }
+      }
+    },
+    {
+      "id": "det-an12196-uid-v1",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04de5f1eacc040",
+      "version": 1,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "959f9b04254aeda68e5948f4528ef322",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "50ace43c6eff6a88aa505065586b1255",
+          "k3": "d6168fb5d16045c613a43ac0615c5b4b",
+          "k4": "0995462cd05f2a6adbc092c38ea2f77b",
+          "card_key": "eee1364cfc3e7a650e1694219d96da39",
+          "card_id": "709d8c498cf6d4bef0dccad2e41793f5"
+        },
+        "sunpy": {
+          "k0": "959f9b04254aeda68e5948f4528ef322",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "50ace43c6eff6a88aa505065586b1255",
+          "k3": "d6168fb5d16045c613a43ac0615c5b4b",
+          "k4": "0995462cd05f2a6adbc092c38ea2f77b",
+          "card_key": "eee1364cfc3e7a650e1694219d96da39",
+          "card_id": "709d8c498cf6d4bef0dccad2e41793f5"
+        },
+        "bolty": {
+          "card_key": "eee1364cfc3e7a650e1694219d96da39",
+          "k0": "959f9b04254aeda68e5948f4528ef322",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "50ace43c6eff6a88aa505065586b1255",
+          "k3": "d6168fb5d16045c613a43ac0615c5b4b",
+          "k4": "0995462cd05f2a6adbc092c38ea2f77b",
+          "card_id": "709d8c498cf6d4bef0dccad2e41793f5"
+        },
+        "worker": {
+          "card_key": "eee1364cfc3e7a650e1694219d96da39",
+          "k0": "959f9b04254aeda68e5948f4528ef322",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "50ace43c6eff6a88aa505065586b1255",
+          "k3": "d6168fb5d16045c613a43ac0615c5b4b",
+          "k4": "0995462cd05f2a6adbc092c38ea2f77b",
+          "card_id": "709d8c498cf6d4bef0dccad2e41793f5"
+        }
+      }
+    },
+    {
+      "id": "det-spec-uid-v2",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04a39493cc8680",
+      "version": 2,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "87fbf4ce75fddcfc9012cf604d070bb0",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "060260650779955a43daa27630915dbd",
+          "k3": "0fa87e8daaffa9604d8ac15e0cf48316",
+          "k4": "74d4c46936750244fc33fd1998773824",
+          "card_key": "b4b2bfc1490e755ff1bb5f3a379d1823",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "sunpy": {
+          "k0": "87fbf4ce75fddcfc9012cf604d070bb0",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "060260650779955a43daa27630915dbd",
+          "k3": "0fa87e8daaffa9604d8ac15e0cf48316",
+          "k4": "74d4c46936750244fc33fd1998773824",
+          "card_key": "b4b2bfc1490e755ff1bb5f3a379d1823",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "bolty": {
+          "card_key": "b4b2bfc1490e755ff1bb5f3a379d1823",
+          "k0": "87fbf4ce75fddcfc9012cf604d070bb0",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "060260650779955a43daa27630915dbd",
+          "k3": "0fa87e8daaffa9604d8ac15e0cf48316",
+          "k4": "74d4c46936750244fc33fd1998773824",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "worker": {
+          "card_key": "b4b2bfc1490e755ff1bb5f3a379d1823",
+          "k0": "87fbf4ce75fddcfc9012cf604d070bb0",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "060260650779955a43daa27630915dbd",
+          "k3": "0fa87e8daaffa9604d8ac15e0cf48316",
+          "k4": "74d4c46936750244fc33fd1998773824",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        }
+      }
+    },
+    {
+      "id": "det-spec-uid-v0",
+      "issuer_key": "00000000000000000000000000000001",
+      "uid": "04a39493cc8680",
+      "version": 0,
+      "published": null,
+      "results": {
+        "python": {
+          "k0": "b9aa193f014d9665a9eda0dec0b7c588",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "39d046da3e33c31f6ca6fb9b13dab044",
+          "k3": "a5a2ce90ba8ad20a5608042ddcc7e992",
+          "k4": "ddd1f5dc5e7cd91ce48e7590633e85c9",
+          "card_key": "08e093f47209bc53e7787c135356a5f6",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "sunpy": {
+          "k0": "b9aa193f014d9665a9eda0dec0b7c588",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "39d046da3e33c31f6ca6fb9b13dab044",
+          "k3": "a5a2ce90ba8ad20a5608042ddcc7e992",
+          "k4": "ddd1f5dc5e7cd91ce48e7590633e85c9",
+          "card_key": "08e093f47209bc53e7787c135356a5f6",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "bolty": {
+          "card_key": "08e093f47209bc53e7787c135356a5f6",
+          "k0": "b9aa193f014d9665a9eda0dec0b7c588",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "39d046da3e33c31f6ca6fb9b13dab044",
+          "k3": "a5a2ce90ba8ad20a5608042ddcc7e992",
+          "k4": "ddd1f5dc5e7cd91ce48e7590633e85c9",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        },
+        "worker": {
+          "card_key": "08e093f47209bc53e7787c135356a5f6",
+          "k0": "b9aa193f014d9665a9eda0dec0b7c588",
+          "k1": "55da174c9608993dc27bb3f30a4a7314",
+          "k2": "39d046da3e33c31f6ca6fb9b13dab044",
+          "k3": "a5a2ce90ba8ad20a5608042ddcc7e992",
+          "k4": "ddd1f5dc5e7cd91ce48e7590633e85c9",
+          "card_id": "e07ce1279d980ecb892a81924b67bf18"
+        }
+      }
+    }
+  ],
+  "taps": [
+    {
+      "id": "tap-an12196-t5",
+      "uid": "04de5f1eacc040",
+      "counter": 61,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "00000000000000000000000000000000",
+      "k2": "00000000000000000000000000000000",
+      "window_text": null,
+      "note": "AN12196 Rev 1.8 Table 5: UID 04DE5F1EACC040, SDMReadCtr 3D0000, zero keys. The published p encrypts random padding DA5CF60941; every producer here pads with zeros, so only c is comparable to the published value.",
+      "published_c": "94eed9ee65337086",
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004de5f1eacc0403d0000",
+          "ks": "3fb5f6e3a807a03d5e3570ace393776f",
+          "cm": "e194c7ee12d9f7ee8a65c8331b704386",
+          "c": "94eed9ee65337086",
+          "p": "4ee05b5df2bd4852c616018d85b5a00f"
+        },
+        "sunpy": {
+          "p": "4ee05b5df2bd4852c616018d85b5a00f",
+          "c": "94eed9ee65337086"
+        },
+        "bolty": {
+          "p": "4ee05b5df2bd4852c616018d85b5a00f",
+          "c": "94eed9ee65337086"
+        },
+        "go": {
+          "c": "94eed9ee65337086"
+        },
+        "worker": {
+          "p": "4ee05b5df2bd4852c616018d85b5a00f",
+          "c": "94eed9ee65337086",
+          "sv2": "3cc30001008004de5f1eacc0403d0000",
+          "ks": "3fb5f6e3a807a03d5e3570ace393776f",
+          "cm": "e194c7ee12d9f7ee8a65c8331b704386"
+        },
+        "worker_browser_sim": {
+          "p": "4ee05b5df2bd4852c616018d85b5a00f",
+          "c": "94eed9ee65337086",
+          "counter": 61
+        },
+        "worker_test_helper": {
+          "p": "4ee05b5df2bd4852c616018d85b5a00f",
+          "c": "94eed9ee65337086"
+        }
+      }
+    },
+    {
+      "id": "tap-an12196-t6",
+      "uid": "04958caa5c5e80",
+      "counter": 8,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "00000000000000000000000000000000",
+      "k2": "00000000000000000000000000000000",
+      "window_text": "CEE9A53E3E463EF1F459635736738962&cmac=",
+      "note": "AN12196 Rev 1.8 Table 6 (CMACInputOffset != CMACOffset): MAC over the 44-byte ASCII window. c here is the WINDOWED MAC.",
+      "published_c": "ecc1e7f6c6c73bf6",
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004958caa5c5e80080000",
+          "ks": "3ed0920e5e6a0320d823d5987feafbb1",
+          "cm": "81ec45c175e72ff6fac61bc7ab3baef6",
+          "c": "ecc1e7f6c6c73bf6",
+          "p": "b91da073f224ce379beab2a127985511"
+        },
+        "sunpy": {
+          "p": "b91da073f224ce379beab2a127985511",
+          "c": "ecc1e7f6c6c73bf6"
+        },
+        "bolty": {
+          "p": "b91da073f224ce379beab2a127985511",
+          "c": null
+        },
+        "go": {
+          "c": null
+        },
+        "worker": {
+          "p": "b91da073f224ce379beab2a127985511",
+          "c": "ecc1e7f6c6c73bf6",
+          "sv2": "3cc30001008004958caa5c5e80080000",
+          "ks": "3ed0920e5e6a0320d823d5987feafbb1",
+          "cm": "81ec45c175e72ff6fac61bc7ab3baef6"
+        },
+        "worker_browser_sim": null,
+        "worker_test_helper": null
+      }
+    },
+    {
+      "id": "tap-laneB-windowed",
+      "uid": "04b20000000001",
+      "counter": 9,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": "example.com/?p=432909b98aadc6f2edf96d0ee0741f24&c=",
+      "note": "c computed over the exact MAC window the Worker derives from the tap URL (ASCII 'example.com/?p=<p>&c=', AN12196 Table 6 layout). Accepted by the Worker only through its window fallback; the Go reference and bolty-rs implement no MAC window.",
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001090000",
+          "ks": "8d0da236dd4f4fff64f35eabac91908a",
+          "cm": "ebf500df3a316cb4da1ef6d458826dcb",
+          "c": "f5df31b41ed482cb",
+          "p": "432909b98aadc6f2edf96d0ee0741f24"
+        },
+        "sunpy": {
+          "p": "432909b98aadc6f2edf96d0ee0741f24",
+          "c": "f5df31b41ed482cb"
+        },
+        "bolty": {
+          "p": "432909b98aadc6f2edf96d0ee0741f24",
+          "c": null
+        },
+        "go": {
+          "c": null
+        },
+        "worker": {
+          "p": "432909b98aadc6f2edf96d0ee0741f24",
+          "c": "f5df31b41ed482cb",
+          "sv2": "3cc30001008004b20000000001090000",
+          "ks": "8d0da236dd4f4fff64f35eabac91908a",
+          "cm": "ebf500df3a316cb4da1ef6d458826dcb"
+        },
+        "worker_browser_sim": null,
+        "worker_test_helper": null
+      }
+    },
+    {
+      "id": "tap-laneB-ctr0",
+      "uid": "04b20000000001",
+      "counter": 0,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001000000",
+          "ks": "b86c40fcbd85f7e147362c98ac09d43b",
+          "cm": "ab9fb6b6298ae8071e77849eff758b11",
+          "c": "9fb68a07779e7511",
+          "p": "b55c12f70656b75743514e9612230fdf"
+        },
+        "sunpy": {
+          "p": "b55c12f70656b75743514e9612230fdf",
+          "c": "9fb68a07779e7511"
+        },
+        "bolty": {
+          "p": "b55c12f70656b75743514e9612230fdf",
+          "c": "9fb68a07779e7511"
+        },
+        "go": {
+          "c": "9fb68a07779e7511"
+        },
+        "worker": {
+          "p": "b55c12f70656b75743514e9612230fdf",
+          "c": "9fb68a07779e7511",
+          "sv2": "3cc30001008004b20000000001000000",
+          "ks": "b86c40fcbd85f7e147362c98ac09d43b",
+          "cm": "ab9fb6b6298ae8071e77849eff758b11"
+        },
+        "worker_browser_sim": {
+          "p": "b55c12f70656b75743514e9612230fdf",
+          "c": "9fb68a07779e7511",
+          "counter": 0
+        },
+        "worker_test_helper": {
+          "p": "b55c12f70656b75743514e9612230fdf",
+          "c": "9fb68a07779e7511"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr1",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001010000",
+          "ks": "9b60b6cd259da545c263bc1b00648c34",
+          "cm": "12023771a96c0b38938627e22402737f",
+          "c": "02716c3886e2027f",
+          "p": "908aa9cc9a0150dbc42ec2ca06fadf13"
+        },
+        "sunpy": {
+          "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+          "c": "02716c3886e2027f"
+        },
+        "bolty": {
+          "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+          "c": "02716c3886e2027f"
+        },
+        "go": {
+          "c": "02716c3886e2027f"
+        },
+        "worker": {
+          "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+          "c": "02716c3886e2027f",
+          "sv2": "3cc30001008004b20000000001010000",
+          "ks": "9b60b6cd259da545c263bc1b00648c34",
+          "cm": "12023771a96c0b38938627e22402737f"
+        },
+        "worker_browser_sim": {
+          "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+          "c": "02716c3886e2027f",
+          "counter": 1
+        },
+        "worker_test_helper": {
+          "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+          "c": "02716c3886e2027f"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-0x0100",
+      "uid": "04b20000000001",
+      "counter": 256,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001000100",
+          "ks": "657b1e381100f6134a006cc4900c7b04",
+          "cm": "1e0ebef09d86a79c4c109e3a745a0a0f",
+          "c": "0ef0869c103a5a0f",
+          "p": "d1146916aacf5d2905d3e28c733c7f3e"
+        },
+        "sunpy": {
+          "p": "d1146916aacf5d2905d3e28c733c7f3e",
+          "c": "0ef0869c103a5a0f"
+        },
+        "bolty": {
+          "p": "d1146916aacf5d2905d3e28c733c7f3e",
+          "c": "0ef0869c103a5a0f"
+        },
+        "go": {
+          "c": "0ef0869c103a5a0f"
+        },
+        "worker": {
+          "p": "d1146916aacf5d2905d3e28c733c7f3e",
+          "c": "0ef0869c103a5a0f",
+          "sv2": "3cc30001008004b20000000001000100",
+          "ks": "657b1e381100f6134a006cc4900c7b04",
+          "cm": "1e0ebef09d86a79c4c109e3a745a0a0f"
+        },
+        "worker_browser_sim": {
+          "p": "d1146916aacf5d2905d3e28c733c7f3e",
+          "c": "0ef0869c103a5a0f",
+          "counter": 256
+        },
+        "worker_test_helper": {
+          "p": "d1146916aacf5d2905d3e28c733c7f3e",
+          "c": "0ef0869c103a5a0f"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-0x010000",
+      "uid": "04b20000000001",
+      "counter": 65536,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": null,
+      "note": "endianness discriminator: PICC bytes 00 00 01 (a big-endian reader would call this 1)",
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001000001",
+          "ks": "b976845a5268e46d6aa08dc81ec1215d",
+          "cm": "a58cb8704d4f7f558812601eab34f7f8",
+          "c": "8c704f55121e34f8",
+          "p": "0b4f67ecd1a4d950590a9e2df48c6c93"
+        },
+        "sunpy": {
+          "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+          "c": "8c704f55121e34f8"
+        },
+        "bolty": {
+          "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+          "c": "8c704f55121e34f8"
+        },
+        "go": {
+          "c": "8c704f55121e34f8"
+        },
+        "worker": {
+          "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+          "c": "8c704f55121e34f8",
+          "sv2": "3cc30001008004b20000000001000001",
+          "ks": "b976845a5268e46d6aa08dc81ec1215d",
+          "cm": "a58cb8704d4f7f558812601eab34f7f8"
+        },
+        "worker_browser_sim": {
+          "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+          "c": "8c704f55121e34f8",
+          "counter": 65536
+        },
+        "worker_test_helper": {
+          "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+          "c": "8c704f55121e34f8"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-0x123456",
+      "uid": "04b20000000001",
+      "counter": 1193046,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001563412",
+          "ks": "0d18c49e94f5210b2e6ffd3704030071",
+          "cm": "4e8f8fb4cf306ce1bd7b668647cc6ef3",
+          "c": "8fb430e17b86ccf3",
+          "p": "1cd4be800807f2198ca81d982534184e"
+        },
+        "sunpy": {
+          "p": "1cd4be800807f2198ca81d982534184e",
+          "c": "8fb430e17b86ccf3"
+        },
+        "bolty": {
+          "p": "1cd4be800807f2198ca81d982534184e",
+          "c": "8fb430e17b86ccf3"
+        },
+        "go": {
+          "c": "8fb430e17b86ccf3"
+        },
+        "worker": {
+          "p": "1cd4be800807f2198ca81d982534184e",
+          "c": "8fb430e17b86ccf3",
+          "sv2": "3cc30001008004b20000000001563412",
+          "ks": "0d18c49e94f5210b2e6ffd3704030071",
+          "cm": "4e8f8fb4cf306ce1bd7b668647cc6ef3"
+        },
+        "worker_browser_sim": {
+          "p": "1cd4be800807f2198ca81d982534184e",
+          "c": "8fb430e17b86ccf3",
+          "counter": 1193046
+        },
+        "worker_test_helper": {
+          "p": "1cd4be800807f2198ca81d982534184e",
+          "c": "8fb430e17b86ccf3"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-max",
+      "uid": "04b20000000001",
+      "counter": 16777215,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001ffffff",
+          "ks": "5e3798e3775f49aaf30e402730bc7c4e",
+          "cm": "d4bdba733b420a6a90f819aa384f23f2",
+          "c": "bd73426af8aa4ff2",
+          "p": "b57836b094be1e207538cdae92e2322e"
+        },
+        "sunpy": {
+          "p": "b57836b094be1e207538cdae92e2322e",
+          "c": "bd73426af8aa4ff2"
+        },
+        "bolty": {
+          "p": "b57836b094be1e207538cdae92e2322e",
+          "c": "bd73426af8aa4ff2"
+        },
+        "go": {
+          "c": "bd73426af8aa4ff2"
+        },
+        "worker": {
+          "p": "b57836b094be1e207538cdae92e2322e",
+          "c": "bd73426af8aa4ff2",
+          "sv2": "3cc30001008004b20000000001ffffff",
+          "ks": "5e3798e3775f49aaf30e402730bc7c4e",
+          "cm": "d4bdba733b420a6a90f819aa384f23f2"
+        },
+        "worker_browser_sim": {
+          "p": "b57836b094be1e207538cdae92e2322e",
+          "c": "bd73426af8aa4ff2",
+          "counter": 16777215
+        },
+        "worker_test_helper": {
+          "p": "b57836b094be1e207538cdae92e2322e",
+          "c": "bd73426af8aa4ff2"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-v2-ctr7",
+      "uid": "04b20000000001",
+      "counter": 7,
+      "version": 2,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "38e8379e003ca2814727671ac0d1fb9b",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004b20000000001070000",
+          "ks": "d5e9ab72f66be20a9e5dea28466b4ced",
+          "cm": "005750ffabfb4a5aa7bd1825d0ab6c3b",
+          "c": "57fffb5abd25ab3b",
+          "p": "4e798e5a5a4cca768aa67c5ec7452ada"
+        },
+        "sunpy": {
+          "p": "4e798e5a5a4cca768aa67c5ec7452ada",
+          "c": "57fffb5abd25ab3b"
+        },
+        "bolty": {
+          "p": "4e798e5a5a4cca768aa67c5ec7452ada",
+          "c": "57fffb5abd25ab3b"
+        },
+        "go": {
+          "c": "57fffb5abd25ab3b"
+        },
+        "worker": {
+          "p": "4e798e5a5a4cca768aa67c5ec7452ada",
+          "c": "57fffb5abd25ab3b",
+          "sv2": "3cc30001008004b20000000001070000",
+          "ks": "d5e9ab72f66be20a9e5dea28466b4ced",
+          "cm": "005750ffabfb4a5aa7bd1825d0ab6c3b"
+        },
+        "worker_browser_sim": {
+          "p": "4e798e5a5a4cca768aa67c5ec7452ada",
+          "c": "57fffb5abd25ab3b",
+          "counter": 7
+        },
+        "worker_test_helper": {
+          "p": "4e798e5a5a4cca768aa67c5ec7452ada",
+          "c": "57fffb5abd25ab3b"
+        }
+      }
+    },
+    {
+      "id": "tap-spec-uid-ctr78",
+      "uid": "04a39493cc8680",
+      "counter": 78,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "f4b404be700ab285e333e32348fa3d3b",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008004a39493cc86804e0000",
+          "ks": "b9110f09871cdb7aea01c2be0f636877",
+          "cm": "70479da2bb66ca977cf7499b2023f2df",
+          "c": "47a26697f79b23df",
+          "p": "bfd15fb5b914454dd354f30f2008e749"
+        },
+        "sunpy": {
+          "p": "bfd15fb5b914454dd354f30f2008e749",
+          "c": "47a26697f79b23df"
+        },
+        "bolty": {
+          "p": "bfd15fb5b914454dd354f30f2008e749",
+          "c": "47a26697f79b23df"
+        },
+        "go": {
+          "c": "47a26697f79b23df"
+        },
+        "worker": {
+          "p": "bfd15fb5b914454dd354f30f2008e749",
+          "c": "47a26697f79b23df",
+          "sv2": "3cc30001008004a39493cc86804e0000",
+          "ks": "b9110f09871cdb7aea01c2be0f636877",
+          "cm": "70479da2bb66ca977cf7499b2023f2df"
+        },
+        "worker_browser_sim": {
+          "p": "bfd15fb5b914454dd354f30f2008e749",
+          "c": "47a26697f79b23df",
+          "counter": 78
+        },
+        "worker_test_helper": {
+          "p": "bfd15fb5b914454dd354f30f2008e749",
+          "c": "47a26697f79b23df"
+        }
+      }
+    },
+    {
+      "id": "tap-null-picc",
+      "uid": "00000000000000",
+      "counter": 0,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "39f64b9f7d60bd8984905c32e677fcf6",
+      "window_text": null,
+      "note": "all-zero UID with counter 0: a well-formed SUN that @ntag424/crypto decryptP refuses (null-PICC guard) while the Go reference accepts. Characterised, not invented.",
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008000000000000000000000",
+          "ks": "069fbc8523c43ba98a81802f24eaf778",
+          "cm": "3308ce3a0cca3044ba6f01f36dc9d76a",
+          "c": "083aca446ff3c96a",
+          "p": "cdd7b876d238036ee4fa3da3b1eed628"
+        },
+        "sunpy": {
+          "p": "cdd7b876d238036ee4fa3da3b1eed628",
+          "c": "083aca446ff3c96a"
+        },
+        "bolty": {
+          "p": "cdd7b876d238036ee4fa3da3b1eed628",
+          "c": "083aca446ff3c96a"
+        },
+        "go": {
+          "c": "083aca446ff3c96a"
+        },
+        "worker": {
+          "p": "cdd7b876d238036ee4fa3da3b1eed628",
+          "c": "083aca446ff3c96a",
+          "sv2": "3cc30001008000000000000000000000",
+          "ks": "069fbc8523c43ba98a81802f24eaf778",
+          "cm": "3308ce3a0cca3044ba6f01f36dc9d76a"
+        },
+        "worker_browser_sim": {
+          "p": "cdd7b876d238036ee4fa3da3b1eed628",
+          "c": "083aca446ff3c96a",
+          "counter": 0
+        },
+        "worker_test_helper": {
+          "p": "cdd7b876d238036ee4fa3da3b1eed628",
+          "c": "083aca446ff3c96a"
+        }
+      }
+    },
+    {
+      "id": "tap-uid00-ctr1",
+      "uid": "00000000000000",
+      "counter": 1,
+      "version": 1,
+      "issuer_key": "00000000000000000000000000000001",
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "39f64b9f7d60bd8984905c32e677fcf6",
+      "window_text": null,
+      "note": null,
+      "published_c": null,
+      "results": {
+        "python": {
+          "sv2": "3cc30001008000000000000000010000",
+          "ks": "d4f97957136056085742abbc7e7abfc7",
+          "cm": "f9c178849791ae2bc52dcd1caa66e3fd",
+          "c": "c184912b2d1c66fd",
+          "p": "b56457ef5f3eeb8c8116ca127f5a2218"
+        },
+        "sunpy": {
+          "p": "b56457ef5f3eeb8c8116ca127f5a2218",
+          "c": "c184912b2d1c66fd"
+        },
+        "bolty": {
+          "p": "b56457ef5f3eeb8c8116ca127f5a2218",
+          "c": "c184912b2d1c66fd"
+        },
+        "go": {
+          "c": "c184912b2d1c66fd"
+        },
+        "worker": {
+          "p": "b56457ef5f3eeb8c8116ca127f5a2218",
+          "c": "c184912b2d1c66fd",
+          "sv2": "3cc30001008000000000000000010000",
+          "ks": "d4f97957136056085742abbc7e7abfc7",
+          "cm": "f9c178849791ae2bc52dcd1caa66e3fd"
+        },
+        "worker_browser_sim": {
+          "p": "b56457ef5f3eeb8c8116ca127f5a2218",
+          "c": "c184912b2d1c66fd",
+          "counter": 1
+        },
+        "worker_test_helper": {
+          "p": "b56457ef5f3eeb8c8116ca127f5a2218",
+          "c": "c184912b2d1c66fd"
+        }
+      }
+    },
+    {
+      "id": "nouid-0x40-ctr5",
+      "uid": null,
+      "counter": 5,
+      "version": 1,
+      "issuer_key": null,
+      "k1": "11111111111111111111111111111111",
+      "k2": "22222222222222222222222222222222",
+      "window_text": null,
+      "note": "bolty-rs PICC_FORMAT_BOLTCARD_NO_UID (0x40) layout, SV2 without UID. Not a Worker-supported SUN layout: the Worker must reject it. Only bolty-rs defines this layout (no published vector), so it is the sole producer of c and the only producer expected to accept it.",
+      "published_c": null,
+      "results": {
+        "python": {
+          "p": "0924a1ca116adf20358ee51cb4b7eb38",
+          "c": null
+        },
+        "sunpy": null,
+        "bolty": {
+          "p": "0924a1ca116adf20358ee51cb4b7eb38",
+          "c": "2df675e425601182"
+        },
+        "go": null,
+        "worker": null,
+        "worker_browser_sim": null,
+        "worker_test_helper": null
+      }
+    }
+  ],
+  "verdicts": [
+    {
+      "id": "tap-an12196-t5",
+      "uid": "04de5f1eacc040",
+      "counter": 61,
+      "k1": "00000000000000000000000000000000",
+      "k2": "00000000000000000000000000000000",
+      "p": "4ee05b5df2bd4852c616018d85b5a00f",
+      "c": "94eed9ee65337086",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04de5f1eacc040",
+          "ctr": 61
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04de5f1eacc040",
+          "ctr": 61
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04de5f1eacc040",
+          "ctr": 61
+        },
+        "go": {
+          "ctr": 61,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04de5f1eacc040"
+        }
+      }
+    },
+    {
+      "id": "tap-an12196-t6",
+      "uid": "04958caa5c5e80",
+      "counter": 8,
+      "k1": "00000000000000000000000000000000",
+      "k2": "00000000000000000000000000000000",
+      "p": "b91da073f224ce379beab2a127985511",
+      "c": "ecc1e7f6c6c73bf6",
+      "window_hex": "434545394135334533453436334546314634353936333537333637333839363226636d61633d",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "go": false,
+        "bolty": false,
+        "sunpy": true,
+        "python": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04958caa5c5e80",
+          "ctr": 8
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04958caa5c5e80",
+          "ctr": 8
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04958caa5c5e80",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 8,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04958caa5c5e80"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-windowed",
+      "uid": "04b20000000001",
+      "counter": 9,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "432909b98aadc6f2edf96d0ee0741f24",
+      "c": "f5df31b41ed482cb",
+      "window_hex": "6578616d706c652e636f6d2f3f703d343332393039623938616164633666326564663936643065653037343166323426633d",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "go": false,
+        "bolty": false,
+        "sunpy": true,
+        "python": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 9
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 9
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 9,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr0",
+      "uid": "04b20000000001",
+      "counter": 0,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "b55c12f70656b75743514e9612230fdf",
+      "c": "9fb68a07779e7511",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 0
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 0
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 0
+        },
+        "go": {
+          "ctr": 0,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr1",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "go": {
+          "ctr": 1,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-0x0100",
+      "uid": "04b20000000001",
+      "counter": 256,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "d1146916aacf5d2905d3e28c733c7f3e",
+      "c": "0ef0869c103a5a0f",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 256
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 256
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 256
+        },
+        "go": {
+          "ctr": 256,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-0x010000",
+      "uid": "04b20000000001",
+      "counter": 65536,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+      "c": "8c704f55121e34f8",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 65536
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 65536
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 65536
+        },
+        "go": {
+          "ctr": 65536,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-0x123456",
+      "uid": "04b20000000001",
+      "counter": 1193046,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "1cd4be800807f2198ca81d982534184e",
+      "c": "8fb430e17b86ccf3",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1193046
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1193046
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1193046
+        },
+        "go": {
+          "ctr": 1193046,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-ctr-max",
+      "uid": "04b20000000001",
+      "counter": 16777215,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "b57836b094be1e207538cdae92e2322e",
+      "c": "bd73426af8aa4ff2",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 16777215
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 16777215
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 16777215
+        },
+        "go": {
+          "ctr": 16777215,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-laneB-v2-ctr7",
+      "uid": "04b20000000001",
+      "counter": 7,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "38e8379e003ca2814727671ac0d1fb9b",
+      "p": "4e798e5a5a4cca768aa67c5ec7452ada",
+      "c": "57fffb5abd25ab3b",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 7
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 7
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 7
+        },
+        "go": {
+          "ctr": 7,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "tap-spec-uid-ctr78",
+      "uid": "04a39493cc8680",
+      "counter": 78,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "f4b404be700ab285e333e32348fa3d3b",
+      "p": "bfd15fb5b914454dd354f30f2008e749",
+      "c": "47a26697f79b23df",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04a39493cc8680",
+          "ctr": 78
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04a39493cc8680",
+          "ctr": 78
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04a39493cc8680",
+          "ctr": 78
+        },
+        "go": {
+          "ctr": 78,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04a39493cc8680"
+        }
+      }
+    },
+    {
+      "id": "tap-null-picc",
+      "uid": "00000000000000",
+      "counter": 0,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "39f64b9f7d60bd8984905c32e677fcf6",
+      "p": "cdd7b876d238036ee4fa3da3b1eed628",
+      "c": "083aca446ff3c96a",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": false,
+        "go": true,
+        "bolty": true,
+        "sunpy": true,
+        "python": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000",
+          "ctr": 0
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000",
+          "ctr": 0
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000",
+          "ctr": 0
+        },
+        "go": {
+          "ctr": 0,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000"
+        }
+      }
+    },
+    {
+      "id": "tap-uid00-ctr1",
+      "uid": "00000000000000",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "39f64b9f7d60bd8984905c32e677fcf6",
+      "p": "b56457ef5f3eeb8c8116ca127f5a2218",
+      "c": "c184912b2d1c66fd",
+      "window_hex": "",
+      "kind": "tap",
+      "mutation": null,
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000",
+          "ctr": 1
+        },
+        "go": {
+          "ctr": 1,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "00000000000000"
+        }
+      }
+    },
+    {
+      "id": "nouid-0x40-ctr5",
+      "uid": null,
+      "counter": 5,
+      "k1": "11111111111111111111111111111111",
+      "k2": "22222222222222222222222222222222",
+      "p": "0924a1ca116adf20358ee51cb4b7eb38",
+      "c": "2df675e425601182",
+      "window_hex": "",
+      "kind": "no-uid 0x40 layout",
+      "mutation": null,
+      "expected": {
+        "worker": false,
+        "go": false,
+        "bolty": true,
+        "sunpy": false,
+        "python": null
+      },
+      "results": {
+        "python": null,
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "-",
+          "ctr": 5
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-wrong-k2-k3",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "a9b200b0c8a0268efe5825f37a994720",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "verify with K3 (the neighbouring derived key) instead of K2",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-wrong-k2-zero",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "00000000000000000000000000000000",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "verify with the all-zero key instead of K2",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-c-bit0",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "82716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "flip bit 0 of c",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-c-bit63",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027e",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "flip bit 63 (last bit) of c",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-c-even-bytes",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "1037a603982e2077",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "c built from the EVEN-index bytes of the full CMAC instead of the odd-index bytes",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-p-bit0",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "108aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "flip bit 0 of the encrypted p (last block bit): plaintext tag survives, payload garbled",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-p-bit127",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf12",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "flip bit 127 of the encrypted p (tag byte garbled)",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-p-other-uid",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "42094aa93fa1943e4ec4abb7d8a556d0",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p re-encrypted under the same K1 for a different UID, original c kept (p is bound to c through UID+counter)",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000099",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000099",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000099",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000099"
+        }
+      }
+    },
+    {
+      "id": "neg-p-other-counter",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "648ee6192b55b851bbe95ab98188c950",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p re-encrypted under the same K1 for counter 2, original c (counter 1) kept: counter mismatch between p and c",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 2
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 2
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 2,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-p-tag-c6",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "f47cde01b53acb1fcde6b967a31daaef",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p encrypts a plaintext whose first byte is 0xC6 instead of 0xC7",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-p-issuer2-k1",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "86cef72fd98c9b890bb20bd5c6bb54c7",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p encrypted with issuer ...02 K1 (key confusion across issuers), c and K2 of issuer ...01",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-p-short-31",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf1",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p truncated to 31 hex chars",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-p-long-33",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf130",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p extended to 33 hex chars",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-p-nonhex",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "zz8aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p with a non-hex character",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "decrypt"
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-c-short-15",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "c truncated to 15 hex chars (odd length)",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-c-valid-with-suffix",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027fab",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "the valid c with two extra hex characters appended (18 characters): a tag must not be accepted by its first 16 characters",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-c-long-17",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "02716c3886e2027f0",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "c extended to 17 hex chars",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-c-nonhex",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "zz716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "c with a non-hex character",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ok": false,
+          "stage": "decrypt",
+          "uid": null,
+          "ctr": null
+        }
+      }
+    },
+    {
+      "id": "neg-c-mixed-mac-window",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
+      "c": "7048c57d45cfbcd8",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "c computed over a non-empty MAC window although the tap URL has none",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 1,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-p-c-swapped-ctr-endian",
+      "uid": "04b20000000001",
+      "counter": 65536,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "0b4f67ecd1a4d950590a9e2df48c6c93",
+      "c": "02716c3886e2027f",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "p carries counter bytes 00 00 01, c computed for the byte-reversed counter 01 00 00",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 65536
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 65536
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 65536,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-windowed-c-empty-window",
+      "uid": "04b20000000001",
+      "counter": 9,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "df42ed0c474141783dceb69fba384f7d",
+      "c": "f5df31b41ed482cb",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "the windowed c presented on a URL whose derived window differs (counter byte changed in p only)",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 10
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 10
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 10,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "neg-windowed-p-upper",
+      "uid": "04b20000000001",
+      "counter": 9,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "432909B98AADC6F2EDF96D0EE0741F24",
+      "c": "f5df31b41ed482cb",
+      "window_hex": "",
+      "kind": "negative",
+      "mutation": "windowed SUN with p presented in upper case: the MAC window the Worker derives from the request URL then contains the upper-case p, which the c value was not computed over",
+      "expected": {
+        "worker": false,
+        "python": false,
+        "sunpy": false,
+        "bolty": false,
+        "go": false
+      },
+      "results": {
+        "python": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 9
+        },
+        "sunpy": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 9
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 9,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "pres-laneB-ctr1-upper",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908AA9CC9A0150DBC42EC2CA06FADF13",
+      "c": "02716C3886E2027F",
+      "window_hex": "",
+      "kind": "presentation",
+      "mutation": "the same tap with every letter of p and c in upper case. Hex digits are case-insensitive, so a correct verifier accepts.",
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "go": {
+          "ctr": 1,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "pres-laneB-ctr1-mixed",
+      "uid": "04b20000000001",
+      "counter": 1,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "908aA9cc9A0150dbC42eC2ca06faDF13",
+      "c": "02716C3886e2027f",
+      "window_hex": "",
+      "kind": "presentation",
+      "mutation": "the same tap with upper and lower case letters alternating inside p and inside c.",
+      "expected": {
+        "worker": true,
+        "python": true,
+        "sunpy": true,
+        "bolty": true,
+        "go": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "bolty": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 1
+        },
+        "go": {
+          "ctr": 1,
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    },
+    {
+      "id": "pres-laneB-windowed-c-upper",
+      "uid": "04b20000000001",
+      "counter": 9,
+      "k1": "55da174c9608993dc27bb3f30a4a7314",
+      "k2": "cbabaa63c48755812cef19c369c80c8d",
+      "p": "432909b98aadc6f2edf96d0ee0741f24",
+      "c": "F5DF31B41ED482CB",
+      "window_hex": "6578616d706c652e636f6d2f3f703d343332393039623938616164633666326564663936643065653037343166323426633d",
+      "kind": "presentation",
+      "mutation": "a windowed SUN with c in upper case. The MAC window is everything before the c value, so it is unchanged. The Go reference and bolty-rs implement no MAC window.",
+      "expected": {
+        "worker": true,
+        "go": false,
+        "bolty": false,
+        "sunpy": true,
+        "python": true
+      },
+      "results": {
+        "python": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 9
+        },
+        "sunpy": {
+          "ok": true,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": 9
+        },
+        "bolty": {
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001",
+          "ctr": null
+        },
+        "go": {
+          "ctr": 9,
+          "ok": false,
+          "stage": "cmac",
+          "uid": "04b20000000001"
+        }
+      }
+    }
+  ]
+}
