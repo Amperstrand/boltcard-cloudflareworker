@@ -195,6 +195,29 @@ describe("build-info audit (clean checkout without sync)", () => {
     expect(result.issues.some((msg: string) => msg.includes("hardcodes a git commit SHA"))).toBe(true);
   });
 
+  it("fails when utils/buildInfo.ts hardcodes a commit SHA with a TypeScript type annotation", () => {
+    const files = makeCleanFixtureFiles();
+    files["utils/buildInfo.ts"] = [
+      `declare const __BUILD_REVISION__: string | undefined;`,
+      `export const BUILD_REVISION: string = "267c1d2";`,
+      `export const JS_FINGERPRINT: string = "abc";`,
+      ``,
+    ].join("\n");
+    const result = auditBuildInfoFromMap({ files, fileOrder: ["alpha.js", "beta.js"] });
+    expect(result.ok).toBe(false);
+    expect(result.issues.some((msg: string) => msg.includes("hardcodes a git commit SHA"))).toBe(true);
+
+    files["utils/buildInfo.ts"] = [
+      `declare const __BUILD_REVISION__: string | undefined;`,
+      `export const BUILD_REVISION: string | undefined = '267c1d2';`,
+      `export const JS_FINGERPRINT: string = "abc";`,
+      ``,
+    ].join("\n");
+    const singleQuoted = auditBuildInfoFromMap({ files, fileOrder: ["alpha.js", "beta.js"] });
+    expect(singleQuoted.ok).toBe(false);
+    expect(singleQuoted.issues.some((msg: string) => msg.includes("hardcodes a git commit SHA"))).toBe(true);
+  });
+
   it("fails when utils/rawTemplate.ts stops using getStaticJsHash", () => {
     const files = makeCleanFixtureFiles();
     files["utils/rawTemplate.ts"] = `export function staticScript(f: string) { return f; }\n`;
