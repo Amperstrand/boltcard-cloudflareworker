@@ -159,7 +159,7 @@ describe(
     );
 
     it(
-      "FINDING-5 reproduction: a non-integer amount notation is rejected — as implemented it is truncated to its leading digits",
+      "FINDING-5 regression: a non-integer amount notation is rejected with 400 and changes nothing",
       LONG,
       async () => {
         const card = await funded(1000);
@@ -168,23 +168,16 @@ describe(
         const exp = await w.topup(card, 3, "1e3", "ok");
         const expState = await stateAfter(card, exp.status);
 
-        expectFinding(
-          "FINDING-5",
-          "an amount that is not a positive integer is rejected with 400 and changes nothing",
-          'parseInt truncates the notation: "5.5" tops up 5, "1e3" tops up 1 (utils/validation.ts:23 `parseInt(String(raw), 10)`)',
-          {
-            "5.5": { status: 400, balance: 1000 },
-            "1e3": { status: 400, balance: 1000 },
-          },
-          {
-            "5.5": { status: 200, balance: 1005 },
-            "1e3": { status: 200, balance: 1006 },
-          },
+        expect(
           {
             "5.5": { status: halfState.status, balance: halfState.balance },
             "1e3": { status: expState.status, balance: expState.balance },
           },
-        );
+          "FINDING-5 — an amount that is not a positive integer is rejected with 400 and changes nothing",
+        ).toEqual({
+          "5.5": { status: 400, balance: 1000 },
+          "1e3": { status: 400, balance: 1000 },
+        });
       },
     );
 
