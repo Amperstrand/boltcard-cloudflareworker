@@ -124,7 +124,10 @@ class CreditCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
   constructor(private readonly amount: number) {}
 
   check(m: Readonly<CardModel>): boolean {
-    return !m.isTerminated && this.amount > 0;
+    // FAULT-FINDING-6: the Durable Object refuses a credit on a terminated OR
+    // wipe-requested card (lifecycle allow-list where the balance is written),
+    // so a top-up is only an applicable operation on a card that can be used.
+    return !m.isTerminated && m.state !== "wipe_requested" && this.amount > 0;
   }
 
   async run(m: CardModel, r: ReplayNamespace): Promise<void> {
@@ -254,6 +257,11 @@ class RequestWipeCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> 
   async run(m: CardModel, r: ReplayNamespace): Promise<void> {
     await doFetch(r, UID, "POST", "/request-wipe", {});
     m.state = "wipe_requested";
+
+    // FAULT-FINDING-6: once a wipe is requested the balance is frozen — the
+    // Durable Object refuses a credit where the balance is written.
+    const refused = await doFetch(r, UID, "POST", "/credit", { amount: 1, note: "must-be-refused" });
+    assert.strictEqual(refused.status, 403, `Credit on a wipe-requested card was not refused: ${refused.status}`);
 
     await assertInvariants(m, r, UID);
   }
