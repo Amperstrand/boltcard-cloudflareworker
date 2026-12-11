@@ -22,7 +22,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { env } from "cloudflare:workers";
-import { LedgerWorker, cardKeys, financialSnapshot, ledgerUid, auditDelta, auditToString, quietWorkerLogs, reconTotals, type ExportData, type VirtualCard } from "./ledgerWorker.js";
+import { LedgerWorker, financialSnapshot, ledgerUid, auditDelta, auditToString, quietWorkerLogs, reconTotals, type ExportData, type VirtualCard, type WResponse } from "./ledgerWorker.js";
 import { LEDGER_ENV } from "./ledgerEnv.js";
 import { ALL_FINDINGS, emptyAudit, reconDeltaPossible, type FindingId } from "./referenceLedger.js";
 import { getShiftSummary, updateShiftSummary } from "../../utils/shiftSummary.js";
@@ -126,27 +126,31 @@ describe(
     );
 
     it(
-      "FINDING-3 reproduction: a settled withdrawal stays claimed across terminate and re-provision — as implemented the claim is deleted and a replay debits again",
+      "FINDING-3 reproduction: a settled withdrawal stays claimed after terminate — as implemented terminate deletes the claims and the recorded callback settles again",
       LONG,
       async () => {
         const card = await funded(1000);
-        const first = await w.withdrawCallback(card, 7, "100", null);
+        const recorded = w.tap(card, 7);
+        /** The same recorded callback data, delivered again. */
+        const replay = (): Promise<WResponse> => w.call(`/boltcards/api/v1/lnurl/cb/${recorded.p}?k1=${recorded.c}&amount=100`);
+        const first = await replay();
+        const inService = await replay();
         await w.batch(card.uid, "terminate");
-        await w.batch(card.uid, "reprovision");
-        // The re-programmed card holds the v2 keys and taps once to activate.
-        const v2: VirtualCard = { uid: card.uid, version: 2, ...cardKeys(card.uid, 2) };
-        const step1 = await w.withdrawTap(v2, 8);
-        const replay = await w.withdrawCallback(v2, 7, "100", null);
-        const fin = await stateAfter(card, replay.status);
+        const fin = await stateAfter(card, (await replay()).status);
 
         expectFinding(
           "FINDING-3",
-          "a replayed callback for an already-settled tap is refused (409) and debits nothing",
-          "terminate deletes the tap claims (cardStateHandlers.ts handleTerminate `DELETE FROM taps`), so the replay settles a second time",
-          { first: 200, step1: 200, replay: 409, balance: 900 },
-          { first: 200, step1: 200, replay: 200, balance: 800 },
-          { first: first.status, step1: step1.status, replay: fin.status, balance: fin.balance },
+          "a settled tap stays claimed: the same callback is refused (409) and debits nothing, whatever the card's lifecycle state",
+          "handleTerminate deletes the tap claims (`DELETE FROM taps; DELETE FROM replay_state`, cardStateHandlers.ts:125-126) and the callback has no lifecycle gate (FINDING-2), so the recorded callback settles a second time on the terminated card",
+          { first: 200, replayInService: 409, replayAfterTerminate: 409, balance: 900 },
+          { first: 200, replayInService: 409, replayAfterTerminate: 200, balance: 800 },
+          { first: first.status, replayInService: inService.status, replayAfterTerminate: fin.status, balance: fin.balance },
         );
+
+        // The boundary of the finding: once the card holds new keys, the
+        // recorded data fails the CMAC and is refused.
+        await w.batch(card.uid, "reprovision");
+        expect((await replay()).status, "recorded callback after re-provision").toBe(403);
       },
     );
 

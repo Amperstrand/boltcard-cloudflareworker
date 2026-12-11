@@ -56,8 +56,10 @@
  *   F2  the LNURL-withdraw path ignores the lifecycle state (a terminated
  *       card can still withdraw through the callback; a wipe-requested card
  *       through step 1 and the callback)
- *   F3  terminate deletes the withdrawal claims, so a replayed callback for
- *       an already-settled tap debits again after terminate → re-activate
+ *   F3  terminate deletes the withdrawal claims, so the recorded callback
+ *       of an already-settled tap settles a second time on the terminated
+ *       card (with F2: a double withdrawal after termination; the recorded
+ *       data is refused again once the card holds new keys)
  *   F5  non-integer amount strings are silently truncated instead of
  *       rejected ("5.5" → 5, "1e3" → 1)
  *   F6  a void reverses an LNURL withdrawal too (the void page lists
