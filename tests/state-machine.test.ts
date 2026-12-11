@@ -17,6 +17,8 @@ import type { Env, SessionPayload } from "../types/core.js";
 const UID = "04a39493cc8680";
 const INITIAL_BALANCE = 100000;
 const TEST_SESSION: SessionPayload = TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION;
+/** Not a CARD_STATE value: a state a state import can plant on a card. */
+const PLANTED_STATE = "archived";
 
 type MockCardState = { state: string; balance: number; active_version: number | null; latest_issued_version: number; key_provenance?: string };
 type MockCardReplay = { __cardStates: Map<string, MockCardState>; __cardConfigs: Map<string, Record<string, unknown>> };
@@ -177,6 +179,15 @@ const T: Record<string, Record<string, Transition>> = {
     cardInfo:     { status: 200, note: "terminated cards return limited info via skipCmac path" },
     identifyCard: { status: 200, note: "identify works, reports terminated state" },
   },
+
+  // A state string the Worker does not know (planted through
+  // POST /operator/cards/:uid/restore, which binds card_state.state
+  // verbatim). The withdrawal gates are an allow-list (canWithdraw): it can
+  // neither start nor settle a withdrawal (C2 review LOW-1).
+  [PLANTED_STATE]: {
+    tap:          { status: 403, note: "handleLnurlw refuses a state that is not on the withdrawal allow-list" },
+    callback:     { status: 403, note: "handleLnurlpPayment refuses a state that is not on the withdrawal allow-list" },
+  },
 };
 
 // ── Helpers for each action ──────────────────────────────────────────────────
@@ -310,6 +321,10 @@ async function setupState(env: Env, state: string): Promise<void> {
       await activateCard(env, UID, 1);
       await terminateCard(env, UID);
       break;
+    case PLANTED_STATE:
+      await activateCard(env, UID, 1);
+      mockDO(env).__cardStates.get(UID.toLowerCase())!.state = PLANTED_STATE;
+      break;
   }
 }
 
@@ -327,6 +342,7 @@ const STATES = [
   CARD_STATE.ACTIVE,
   CARD_STATE.WIPE_REQUESTED,
   CARD_STATE.TERMINATED,
+  PLANTED_STATE,
 ];
 
 const ACTIONS = [

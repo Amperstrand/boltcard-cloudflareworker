@@ -257,4 +257,30 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
       });
     });
   });
+
+  describe("a lifecycle state the Worker does not know (LOW-1)", () => {
+    it("planted through a state restore: step 1 and callback are refused with 403, the balance is untouched", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const expRes = await apiFetch(`/operator/cards/${uid}/export`);
+      expect(expRes.status).toBe(200);
+      const exported = (await expRes.json()) as { card_state: { state: string } };
+      exported.card_state.state = "archived";
+
+      const restored = await apiFetch(`/operator/cards/${uid}/restore`, {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify(exported),
+      });
+      expect(restored.status).toBe(200);
+      expect((await cardData(uid, keys, 100)).state).toBe("archived");
+
+      const step1 = await cardTap(uid, keys.k1, keys.k2, 2);
+      expect(step1.status).toBe(403);
+
+      const tap3 = virtualTap(uid, 3, keys.k1, keys.k2);
+      expect((await callback(tap3.pHex, tap3.cHex, 250)).status).toBe(403);
+
+      expect((await cardData(uid, keys, 100)).balance).toBe(1000);
+    });
+  });
 });
