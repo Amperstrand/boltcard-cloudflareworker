@@ -2,8 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
 import { getStaticJsHashes } from "../static/js/registry.js";
-import { TAILWIND_CSS } from "../static/tailwind-css.js";
-import { TAILWIND_CSS_HASH } from "../templates/pageShell.js";
+import { TAILWIND_CSS, TAILWIND_CSS_HASH } from "../static/tailwind-css.js";
+import { TAILWIND_CSS_HASH as PAGE_SHELL_TAILWIND_CSS_HASH } from "../templates/pageShell.js";
 import { handleStatus } from "../handlers/statusHandler.js";
 import type { Env } from "../types/core.js";
 import {
@@ -274,9 +274,12 @@ describe("shell asset content hashes and static-script audit", () => {
   it("computes TAILWIND_CSS_HASH matching the served CSS bytes and sync-tailwind-css output", async () => {
     const expected = await sha256Prefix12(TAILWIND_CSS);
     const diskCss = readFileSync(new URL("../public/static/css/tailwind.css", import.meta.url), "utf8");
+    const trackedModule = readFileSync(new URL("../static/tailwind-css.ts", import.meta.url), "utf8");
     expect(TAILWIND_CSS_HASH).toBe(expected);
+    expect(PAGE_SHELL_TAILWIND_CSS_HASH).toBe(TAILWIND_CSS_HASH);
     expect(computeTailwindCssHash(TAILWIND_CSS)).toBe(expected);
     expect(computeTailwindCssHash(diskCss)).toBe(expected);
+    expect(buildTailwindCssModule(diskCss)).toBe(trackedModule);
 
     const sampleCss = "body { color: #10b981; }";
     const sampleHash = await sha256Prefix12(sampleCss);
