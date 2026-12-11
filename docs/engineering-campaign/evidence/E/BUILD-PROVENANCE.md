@@ -10,7 +10,7 @@
 1. **Content-addressed cache busting (`static/js/registry.ts`, `utils/rawTemplate.ts`, `templates/pageShell.ts`)**:
    - `static/js/registry.ts` exports `getStaticJsHash(file)` and `getStaticJsHashes()` backed by `STATIC_JS_FILES` (with `Object.hasOwn()` prototype safety).
    - `staticScript(filename)` and `getStaticScriptCacheKey(filename)` in `utils/rawTemplate.ts` set `?v=` to `getStaticJsHash(filename)` (the 12-hex-char SHA-256 prefix of the served asset body, identical to its `ETag`), and fail closed by throwing on unregistered filenames (updated in unit E1b, commit `1caa619`).
-   - `templates/pageShell.ts` uses `getStaticScriptCacheKey()` for non-deferred `client-error.js` and `csrf.js` and `TAILWIND_CSS_HASH` (12-hex-char SHA-256 prefix of served `TAILWIND_CSS`) for `tailwind.css` (updated in unit E1b, commit `01ff7f0`).
+   - `templates/pageShell.ts` uses `getStaticScriptCacheKey()` for non-deferred `client-error.js` and `csrf.js` and `TAILWIND_CSS_HASH` (12-hex-char SHA-256 prefix of served `TAILWIND_CSS`, generated once in `static/tailwind-css.ts` by `scripts/sync-tailwind-css.mjs` and imported/re-exported by `templates/pageShell.ts`) for `tailwind.css` (updated in units E1b `01ff7f0` and E1c `0c1be96`).
    - `scripts/sync-js-exports.mjs` is now purely content-driven: it syncs `static/js/*.js` into `static/js/exports.ts` (never touching `utils/buildInfo.ts`, never invoking `git`), and skips rewriting when `exports.ts` is already up to date.
 2. **Build-time provenance (`utils/buildInfo.ts`, `.github/workflows/ci.yml`)**:
    - `utils/buildInfo.ts` is a static source file (no longer auto-generated). It reads compile-time `__BUILD_REVISION__` via `typeof __BUILD_REVISION__ !== "undefined" ? __BUILD_REVISION__ : undefined` and falls back to `"dev"` locally and in tests.
@@ -97,13 +97,33 @@ Independent review of unit E1 (`APPROVE WITH FOLLOW-UPS`) surfaced five code/CI 
 
 Edits to `static/js/*.js` made without running the `.husky/pre-commit` hook (for example via the GitHub web UI, merge-conflict resolution, or `--no-verify`) now fail CI's `npm run lint` (`scripts/check-build-info.js`) instead of being silently repaired by the removed CI `sync-js-exports.mjs` step. This is the intended trade-off so bundle drift cannot slip past review, and the audit error message names `node scripts/sync-js-exports.mjs` as the fix.
 
-## Follow-Ups Outside Lane E1 Ownership
+## What Changed After the E1b Review (Unit E1c)
+
+Independent review of unit E1b (`APPROVE WITH FOLLOW-UPS`: zero critical/high/medium, five low findings) surfaced four actionable items inside E1c ownership (findings 1, 2, 3, and 5; finding 4 is owned by unit E2b). All four are resolved in unit E1c:
+
+1. **Single source of truth for `TAILWIND_CSS_HASH` (E1b finding 1 — commit `0c1be96`)**:
+   - **Choice**: keep `export const TAILWIND_CSS_HASH` in `scripts/sync-tailwind-css.mjs`, regenerate and commit `static/tailwind-css.ts`, and import (and re-export) `TAILWIND_CSS_HASH` in `templates/pageShell.ts` instead of hashing the 84 KB stylesheet at Worker isolate cold start.
+   - **Why**: matches the generated `static/js/exports.ts` (`*_JS` + `*_JS_HASH`) architecture, removes 3 imports (`@noble/hashes/sha2.js`, `cryptoutils.js`, `TAILWIND_CSS`) and cold-start SHA-256 work from `pageShell.ts`, lets `routes/static.ts` and `templates/virtualCardPage.ts` import `TAILWIND_CSS_HASH` directly from `static/tailwind-css.ts` without depending on `pageShell.ts`, and ensures `node scripts/sync-tailwind-css.mjs` / `npm run build:css` leaves a clean checkout clean (`changed: false`).
+   - `tests/buildProvenance.test.ts` now asserts `buildTailwindCssModule(diskCss) === tracked static/tailwind-css.ts` in addition to verifying `TAILWIND_CSS_HASH === sha256Prefix12(TAILWIND_CSS)` (confirmed red before regeneration in `evidence/E1c/d1-red.log`).
+2. **Executable behavioural test for the CI staging health check (E1b finding 2 — commit `012db0c`)**:
+   - Replaced substring assertions in `tests/buildProvenance.test.ts` with a test that extracts the `Staging health check` `run: |` block verbatim from `.github/workflows/ci.yml` and executes it under `bash -e` with shell-function stubs for `curl`, `jq`, `sleep`, and `git` (zero network access).
+   - Asserts exit `0` only when HTTP 200 and `/status` `.version` matches `$REV`, and exit `1` for `"dev"`, different SHA, missing/number/null/array/object `.version`, invalid JSON, empty body, HTTP 500 with matching version, missing `jq`, `curl` connection failure, and empty git revision.
+   - Mutation verification in a scratch copy (never committed) proved the new test kills both E1b review survivors: mutant M2 (removing `exit 1` from the version-mismatch branch) fails 10 of 34 tests (`evidence/E1c/d2-mutant-m2-red.log`), and mutant M3 (guarding with `[ -n "$ACTUAL_REV" ]`) fails all 8 fail-open scenarios (`evidence/E1c/d2-mutant-m3-red.log`).
+3. **Bounded retry for edge propagation delay in staging health check (E1b finding 5 — commit `a1bf5d2`)**:
+   - Updated only the `Staging health check` `run:` block in `.github/workflows/ci.yml` to retry up to 10 attempts (5 s apart) when staging `/status` returns HTTP 200 with a valid JSON object whose non-empty string `.version` still differs from `$REV`, exiting `1` after the final attempt.
+   - HTTP errors, `curl` failures, missing `jq`, empty bodies, invalid JSON, concatenated JSON objects, and missing/non-string `.version` still fail closed immediately on attempt 1 (`curlCalls === 1`).
+   - Added executable retry assertions in `tests/buildProvenance.test.ts`, including "wrong on the first attempt, right on the third" (`exit 0`, 3 `curl` calls, 3 stubbed `sleep 5` calls; confirmed red before the change in `evidence/E1c/d3-red.log`).
+4. **Static-script audit false negatives closed (E1b finding 3 — commit `5b949fa`)**:
+   - `scripts/check-static-script.js` drops the `!line.includes("staticScript(")` exemption and same-line `<script` requirement: it flags any `src=` pointing at `/static/js/` that is not one of the allowed `getStaticScriptCacheKey()` forms (quoted or unquoted), and also inspects multi-line `<script ...>` opening tags that reference `/static/js/` without a same-line `src=`.
+   - Added fixtures in `tests/buildProvenance.test.ts` for same-line `${staticScript("nfc.js")}<script src="/static/js/helpers.js?v=1"></script>` and multi-line split `<script>` tags (both confirmed passing undetected before the fix in `evidence/E1c/d4-red.log`).
+
+## Remaining Follow-Ups Outside Lane E1 Ownership
 
 1. ~~**`package.json` (`deploy` script)**~~: **Done in unit E1b (`3875e07`)** — `REV=$(git rev-parse --short HEAD) && wrangler deploy --define "__BUILD_REVISION__:\"$REV\""` added and pinned by `tests/buildProvenance.test.ts`.
-2. ~~**`templates/pageShell.ts` + `scripts/sync-tailwind-css.mjs` + `scripts/check-static-script.js`**~~: **Done in unit E1b (`01ff7f0`)** — shell `tailwind.css`, `client-error.js`, and `csrf.js` now use content hashes and the `pageShell.ts` audit exemption is removed.
-3. **`.github/workflows/publish-evidence.yml`** (still open, outside E1b ownership): line 56 still runs `node scripts/sync-js-exports.mjs`; it is now redundant and can be removed.
-4. **`AGENTS.md`** (still open, owner approval required — outside E1b ownership): remove the outdated "Lint gotcha" note stating that `lint:build-info` compares `BUILD_REVISION` against `git rev-parse --short HEAD`, and note the removed `[assets]` binding / `public/static/js/` drift from review finding 8.
-5. **Additional items outside E1b ownership**:
-   - `templates/virtualCardPage.ts:235` (embed mode) emits `<link rel="stylesheet" href="/static/css/tailwind.css" />` without a `?v=` cache key; importing `TAILWIND_CSS_HASH` from `pageShell.ts` would complete CSS cache busting for embedded virtual cards too.
-   - Running `node scripts/sync-tailwind-css.mjs` will add `export const TAILWIND_CSS_HASH` to tracked `static/tailwind-css.ts` (currently left untouched because `static/tailwind-css.ts` is outside E1b ownership).
-   - `routes/static.ts` could add `ETag` / `If-None-Match` support for `/static/css/tailwind.css` using `TAILWIND_CSS_HASH`.
+2. ~~**`templates/pageShell.ts` + `scripts/sync-tailwind-css.mjs` + `scripts/check-static-script.js`**~~: **Done in units E1b (`01ff7f0`) and E1c (`0c1be96`, `5b949fa`)**.
+3. ~~**Regenerate tracked `static/tailwind-css.ts` with `TAILWIND_CSS_HASH`**~~: **Done in unit E1c (`0c1be96`)** — `node scripts/sync-tailwind-css.mjs` leaves a clean checkout clean.
+4. **`.github/workflows/publish-evidence.yml`** (owner / other lane): line 56 still runs `node scripts/sync-js-exports.mjs`; it is now redundant and can be removed.
+5. **`AGENTS.md`** (owner approval required): remove the outdated "Lint gotcha" note stating that `lint:build-info` compares `BUILD_REVISION` against `git rev-parse --short HEAD`, and note the removed `[assets]` binding / `public/static/js/` drift from E1 review finding 8.
+6. **Production smoke test (`/status` revision check — E1b info finding 8)**: `scripts/live-smoke-test.mjs` and the `Production smoke test` step in `.github/workflows/ci.yml` only verify `?v=` presence on HTML script tags and do not assert production `/status` `.version === $REV`. (`deploy-production` passes the identical `--define` flag and is gated on `deploy-staging`'s health check, but adding an explicit `/status` revision check for production remains an owner follow-up.)
+7. **`templates/virtualCardPage.ts:235` (E1b finding 4 — owned by unit E2b)**: embed mode still emits `<link rel="stylesheet" href="/static/css/tailwind.css" />` without a `?v=` cache key on an asset served `immutable, max-age=31536000`. It can now import `TAILWIND_CSS_HASH` directly from `../static/tailwind-css.js`; once updated, `scripts/check-static-script.js` can tighten its CSS rule to require `?v=${TAILWIND_CSS_HASH}` on every template rather than exempting empty queries outside `pageShell.ts`.
+8. **`routes/static.ts`** (optional hardening): can add `ETag` / `If-None-Match` support for `/static/css/tailwind.css` using `TAILWIND_CSS_HASH` from `../static/tailwind-css.js`.
