@@ -30,16 +30,18 @@ or let one command start an isolated, throwaway Worker and run the whole suite a
 const REFUSAL_PREAMBLE = `refusing to run the Playwright suite:`;
 
 /**
- * Is this host name loopback? Only literal loopback addresses count — a name that
- * merely resolves to a private address does not. The WHATWG URL parser has already
- * normalised alternative IPv4 spellings (127.1, 2130706433 -> 127.0.0.1) by the time
- * the host name is inspected.
+ * Is this host name loopback? Only literal loopback addresses (127.0.0.0/8,
+ * [::1]) and the exact name "localhost" count — subdomains such as
+ * *.localhost are name-based and resolver-dependent, so they are treated as
+ * remote and require PLAYWRIGHT_ALLOW_REMOTE=1. The WHATWG URL parser has
+ * already normalised alternative IPv4 spellings (127.1, 2130706433 ->
+ * 127.0.0.1) by the time the host name is inspected.
  * @param {string} hostname
  * @returns {boolean}
  */
 export function isLoopbackHostname(hostname) {
   const host = String(hostname).toLowerCase();
-  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "localhost") return true;
   if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true; // 127.0.0.0/8
   return host === "[::1]";
 }
