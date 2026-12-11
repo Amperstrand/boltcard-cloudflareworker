@@ -234,19 +234,22 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.state = "active";
     env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version = 1;
 
-    // Wipe — card becomes terminated, counter reset
+    // Wipe — the card becomes terminated. Ledger FINDING-3: the claims are kept
+    // until the card is reprovisioned, so a recorded tap cannot be replayed.
     const wipeResp = await makeRequest(`/wipe?uid=${UID}`, "GET", null, env);
     expect(wipeResp.status).toBe(200);
-    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(false);
+    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(true);
 
     // Terminated card cannot be tapped
     const blockedTap = virtualTap(UID, 1, k1Hex, keys.k2);
     const blockedResp = await makeRequest(`/?p=${blockedTap.pHex}&c=${blockedTap.cHex}`, "GET", null, env);
     expect(blockedResp.status).toBe(403);
 
-    // Re-provision (terminated → keys_delivered, version 2)
+    // Re-provision (terminated → keys_delivered, version 2). The programmer flow
+    // resets replay protection when it delivers the new keys.
     const reprov = await provisionCard(UID, env);
     expect(reprov.version).toBe(2);
+    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(false);
 
     env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.state = "active";
     env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version = 2;

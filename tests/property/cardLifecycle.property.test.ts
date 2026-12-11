@@ -230,7 +230,9 @@ class TerminateCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
     await doFetch(r, UID, "POST", "/terminate", {});
     m.state = "terminated";
     m.isTerminated = true;
-    m.lastCounter = null; // terminate clears counters in the mock
+    // Terminate KEEPS the counter high-water mark (ledger FINDING-3): a spent
+    // counter stays refused so a recorded tap cannot be replayed. Only the
+    // ResetCommand (key delivery) clears it.
 
     await assertInvariants(m, r, UID);
   }

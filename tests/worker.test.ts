@@ -1,6 +1,7 @@
 import { handleRequest } from "../index.js";
 import { makeReplayNamespace } from "./replayNamespace.js";
 import { TEST_OPERATOR_AUTH } from "./testHelpers.js";
+import { resetReplayProtection } from "../replayProtection.js";
 
 const env: Record<string, unknown> = {
   BOLT_CARD_K1: "55da174c9608993dc27bb3f30a4a7314,0c3b25d92b38ae443229dd59ad34b85d",
@@ -322,7 +323,7 @@ describe("Cloudflare Worker Tests", () => {
       expect((kvEnv.__replayStore as Map<string, number>).get("04996c6a926980")).toBe(5);
     });
 
-    test("wipe resets replay state for reprovisioned cards", async () => {
+    test("wipe keeps replay claims until the card is reprovisioned", async () => {
       const kvEnv = makeKvEnv() as Record<string, unknown>;
 
       (kvEnv.CARD_REPLAY as any).__activate("04996c6a926980", 1);
@@ -337,10 +338,18 @@ describe("Cloudflare Worker Tests", () => {
         kvEnv as unknown as Env
       );
       expect(wipeResponse.status).toBe(200);
-      expect((kvEnv.__replayStore as Map<string, number>).has("04996c6a926980")).toBe(false);
+      // Ledger FINDING-3: wipe terminates the card and terminate keeps the claims,
+      // so a recorded tap cannot be replayed while the card is disabled.
+      expect((kvEnv.__replayStore as Map<string, number>).has("04996c6a926980")).toBe(true);
 
       const blockedTap = await makeRequest(counterThreePath, "GET", null, kvEnv);
       expect(blockedTap.status).toBe(403);
+
+      // The programmer flow resets replay protection when it delivers new keys
+      // (handlers/fetchBoltCardKeys.ts): that is the moment a reprovisioned card
+      // starts from a fresh counter.
+      await resetReplayProtection(kvEnv as unknown as Env, "04996c6a926980");
+      expect((kvEnv.__replayStore as Map<string, number>).has("04996c6a926980")).toBe(false);
     });
   });
 });
