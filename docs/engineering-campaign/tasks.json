@@ -32,7 +32,7 @@
     {"id": "D4", "lane": "D", "title": "Issue #37 QR payment links", "status": "todo"},
     {"id": "D5", "lane": "D", "title": "Issue #14 fiat rail display on POS", "status": "todo"},
     {"id": "D6", "lane": "D", "title": "Issue #15 cardholder PWA caching review", "status": "todo"},
-    {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "review", "port": 8895, "commit": "ba48f25", "review": "queued (deployment configuration): reviews/E1.verdict.md"},
+    {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "reviewed", "port": 8895, "commit": "ba48f25", "review": "APPROVE WITH FOLLOW-UPS (independent; 8 mutants: 7 killed, 1 killed only by the unit tier). Follow-up unit E1b: the manual `npm run deploy` path now ships BUILD_REVISION \"dev\" and constant one-year cache keys (HIGH, live on the trunk, introduced by E1); content-hash keys missing for two shell scripts and the stylesheet; audit regex misses an annotated constant; no post-deploy assertion of the revision; staticScript fallback."},
     {"id": "E2", "lane": "E", "title": "Threat model and security review", "status": "integrated", "commit": "ed17c64", "review": "APPROVE WITH FOLLOW-UPS (reviews/E2.verdict.md); follow-ups = unit E2b"},
     {"id": "E3", "lane": "E", "title": "Dependency and supply-chain review", "status": "todo"},
     {"id": "E4", "lane": "E", "title": "CI test tiers 0-4", "status": "todo"},
@@ -50,6 +50,7 @@
     {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "queued"},
     {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
     {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "queued", "port": 8893},
-    {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "queued", "port": 8893}
+    {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "queued", "port": 8893},
+    {"id": "E1b", "lane": "E", "status": "queued", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "required (deploy script and CI step)"}
   ]
 }
