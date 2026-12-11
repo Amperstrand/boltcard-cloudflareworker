@@ -1,7 +1,6 @@
 import { handleRequest } from "../index.js";
 import { makeReplayNamespace } from "./replayNamespace.js";
 import { TEST_OPERATOR_AUTH } from "./testHelpers.js";
-import { resetReplayProtection } from "../replayProtection.js";
 
 const env: Record<string, unknown> = {
   BOLT_CARD_K1: "55da174c9608993dc27bb3f30a4a7314,0c3b25d92b38ae443229dd59ad34b85d",
@@ -323,7 +322,7 @@ describe("Cloudflare Worker Tests", () => {
       expect((kvEnv.__replayStore as Map<string, number>).get("04996c6a926980")).toBe(5);
     });
 
-    test("wipe keeps replay claims until the card is reprovisioned", async () => {
+    test("wipe keeps replay claims until the card proves its new keys", async () => {
       const kvEnv = makeKvEnv() as Record<string, unknown>;
 
       (kvEnv.CARD_REPLAY as any).__activate("04996c6a926980", 1);
@@ -345,11 +344,31 @@ describe("Cloudflare Worker Tests", () => {
       const blockedTap = await makeRequest(counterThreePath, "GET", null, kvEnv);
       expect(blockedTap.status).toBe(403);
 
-      // The programmer flow resets replay protection when it delivers new keys
-      // (handlers/fetchBoltCardKeys.ts): that is the moment a reprovisioned card
-      // starts from a fresh counter.
-      await resetReplayProtection(kvEnv as unknown as Env, "04996c6a926980");
-      expect((kvEnv.__replayStore as Map<string, number>).has("04996c6a926980")).toBe(false);
+      // Keys are then delivered for version 2. Nothing is cleared at delivery:
+      // it is no proof that the card holds them (unit C2d).
+      const ns = kvEnv.CARD_REPLAY as ReturnType<typeof makeReplayNamespace>;
+      const card = ns.__cardStates.get("04996c6a926980")!;
+      card.state = "keys_delivered";
+      card.latest_issued_version = 2;
+      const activate = (body: object) =>
+        ns.get(ns.idFromName("04996c6a926980")).fetch(
+          new Request("https://do.local/activate", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          })
+        );
+      const hasClaims = () => (kvEnv.__replayStore as Map<string, number>).has("04996c6a926980");
+
+      // An activation that does not prove the new keys keeps the claims...
+      expect((await activate({ active_version: 1 })).status).toBe(200);
+      expect(hasClaims()).toBe(true);
+
+      // ...and the activation that proves the newest keys clears them, in the
+      // same Durable Object write (utils/validateCardTap.ts, handlers/lnurlwHandler.ts).
+      ns.__cardStates.get("04996c6a926980")!.state = "keys_delivered";
+      expect((await activate({ active_version: 2, proves_new_keys: true })).status).toBe(200);
+      expect(hasClaims()).toBe(false);
     });
   });
 });

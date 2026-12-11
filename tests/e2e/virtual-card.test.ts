@@ -245,18 +245,20 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     const blockedResp = await makeRequest(`/?p=${blockedTap.pHex}&c=${blockedTap.cHex}`, "GET", null, env);
     expect(blockedResp.status).toBe(403);
 
-    // Re-provision (terminated → keys_delivered, version 2). The programmer flow
-    // resets replay protection when it delivers the new keys.
+    // Re-provision (terminated → keys_delivered, version 2). Delivering keys
+    // is no proof that the card holds them, so the claims and the counter
+    // stay (lane C2d) until the card's first tap with the new keys.
     const reprov = await provisionCard(UID, env);
     expect(reprov.version).toBe(2);
-    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(false);
+    expect(env.CARD_REPLAY.__counters.get(UID)).toBe(5);
 
-    env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.state = "active";
-    env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version = 2;
-
+    // That tap activates the card and clears the previous keys' claims, so
+    // the re-programmed card's counter may start again below the old mark.
     const tap1 = virtualTap(UID, 1, k1Hex, reprov.keys.k2);
     const after = await makeRequest(`/?p=${tap1.pHex}&c=${tap1.cHex}`, "GET", null, env);
     expect(after.status).toBe(200);
+    expect(env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version).toBe(2);
+    expect(env.CARD_REPLAY.__counters.get(UID)).toBe(1);
   });
 });
 
