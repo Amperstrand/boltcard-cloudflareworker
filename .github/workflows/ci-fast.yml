@@ -1,0 +1,48 @@
+name: "CI Tier 0: Fast"
+
+on:
+  pull_request: {}
+  push:
+    branches: [campaign/integration]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-fast-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  fast:
+    name: "Tier 0: Fast (Lint, Typecheck, Vectors)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/sync-js-exports.mjs
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Lint and structural audits
+        run: npm run lint
+      - name: Conformance vectors
+        run: |
+          mkdir -p test-results/fast
+          npx vitest run tests/ntag424Vectors.test.ts --reporter=default --reporter=json --outputFile=test-results/fast/vectors.json
+      - name: Check vector test results
+        run: node scripts/ci/check-test-results.mjs --report vectors=test-results/fast/vectors.json
+      - name: Upload fast tier reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: ci-fast-reports
+          path: test-results/fast/
+          retention-days: 5
+          if-no-files-found: warn

@@ -5,6 +5,13 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-evidence-${{ github.ref }}
+  cancel-in-progress: false
+
 env:
   # Pinned nak release — replaces the unauthenticated api.github.com
   # /releases/latest lookup that rate-limits and fails the job
@@ -16,24 +23,21 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     needs: []
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@v7
-      - name: Clone ntag424-crypto
-        run: git clone https://github.com/Amperstrand/ntag424-crypto.git ../ntag424-crypto
-      - name: Build ntag424-crypto
-        run: cd ../ntag424-crypto && npm install && npm run build
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 11
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           cache: pnpm
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: "3.12"
 
@@ -53,7 +57,6 @@ jobs:
           fi
 
       - run: pnpm install --frozen-lockfile
-      - run: node scripts/sync-js-exports.mjs
       - run: npx playwright install --with-deps chromium
 
       - name: Run E2E tests
@@ -96,7 +99,7 @@ jobs:
 
       - name: Upload report artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report
           path: test-results/dashboard/
