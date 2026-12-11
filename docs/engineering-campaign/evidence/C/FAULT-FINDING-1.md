@@ -17,7 +17,7 @@ with 400). A CLN REST card settles at the CLN node, not from a DO balance. While
 the config read fails both operations must **fail closed** (5xx), touch no DO
 balance, contact no external service, and consume no tap.
 
-## Actual (pinned by the default run)
+## Actual before the fix (pinned by the default run until unit C3b)
 
 | Scenario | Operation | Result while `/get-config` is down |
 |---|---|---|
@@ -52,7 +52,20 @@ refused and then locked out of that tap.
    - Legitimate non-throwing misses — no `CARD_REPLAY` binding, HTTP `404` (legacy DO), or HTTP `200` with `null` (no `card_config` row) — keep the deterministic-key fallback unchanged.
    - Any DO error — thrown RPC (`unavailable`, `dropResponse`), non-404 HTTP error (e.g. HTTP `500`), or unreadable JSON — logs and rethrows.
 2. `validateCardTap()` (`utils/validateCardTap.ts`) catches `getUidConfig()` errors and returns `{ ok: false, status: 503, error: "Card configuration unavailable" }` before CMAC verification or counter advancement.
-3. `resolveCardIdentity()` (`utils/cardAuth.ts`) and `handleLnurlw()` (`handlers/lnurlwHandler.ts`) already catch and return `500` before any tap claim, counter advance, or payment settlement.
+3. Every caller of `getUidConfig()` now fails closed on a DO config error (no caller still substitutes the deterministic fallback):
+
+| Call site | Used by | Result while `/get-config` errors |
+|---|---|---|
+| `utils/validateCardTap.ts` | `withCardTap()` (POS charge, top-up, refund), `voidHandler`, `balanceCheckHandler` | `503 Card configuration unavailable`, before CMAC check and counter advance |
+| `utils/cardAuth.ts` `resolveCardIdentity()` | `lnurlHandler` (LNURL callback settlement), `lnurlPayHandler`, `twoFactorHandler`, `credentialHandler`, `identityHandler`, `nostrPairingHandler`, `cardDashboardHandler` | `500 Card configuration unavailable` (pre-existing catch) |
+| `handlers/lnurlwHandler.ts:309` `handleLnurlw()` | step-1 tap | `500 Internal error`, before `routeByPaymentMethod()` |
+| `handlers/fetchBoltCardKeys.ts:195` | wipe-key retrieval | `500 Internal error`; no wipe keys issued and no wipe requested (pre-existing catch) |
+| `handlers/loginHandler.ts:98`, `:186` | NFC and UID-only login | `500 Internal error` (pre-existing catch) |
+| `handlers/identifyCardHandler.ts:59` | identify-card diagnostic | already caught; the deterministic scan continues and its result is returned (pre-existing, diagnostic only) |
+
+Behaviour change to note for review: before the fix a DO config error during
+wipe-key retrieval or NFC login silently used the deterministic fallback. Those
+paths now answer 5xx as well.
 
 ## Before / after evidence
 
@@ -69,5 +82,9 @@ Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/C/`:
 ## Verified / not verified
 
 - Verified: in-process workerd fault suite (`fault-1-a`, `fault-1-b`, `fault-1-c`, default and `FAULT_STRICT=1`) and unit tests (`tests/getUidConfig.test.ts`, `tests/validateCardTap.test.ts`).
+- Full tiers at `cea97e2`: unit 2718 pass / 1 skipped, DO 250 pass, integration 95 pass, fault suite 63/63 (default). Logs: `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`, `c3b-fault-default.log`.
+- Residual ordering, outside this unit's ownership: on step 1, `handleLnurlw()` calls `resolveCardVersion()` (`handlers/lnurlwHandler.ts:110-146`) before the config read at `:309`. For a `keys_delivered`, `pending`, `new` or `legacy` card that call can already have activated the card or persisted a discovered K2 when the config read then fails. The tap still answers 500 with no counter advance and no tap row, but that lifecycle write is not rolled back. `fault-1-c` covers an `active` card only.
+- Not covered by a scenario: the `fetchBoltCardKeys`, login and `resolveCardIdentity()` call sites above (the table is from code reading plus the unit tests named above).
 - Not verified: against the deployed Worker; behaviour when `/get-config` is
   merely slow rather than failing.
+- Left as is (not payment routing): `getCardConfig()` in `card/config.ts` still returns `null` on a DO error. It feeds `getCardProgrammingEndpoint()` (`handlers/loginActions.ts:21`) and the `paymentMethod` label of `/card/info` (`handlers/cardDashboardHandler.ts:110`) - display only.

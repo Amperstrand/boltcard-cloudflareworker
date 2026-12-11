@@ -16,8 +16,8 @@ transitions into the `UID_CONFIG` KV namespace under `card_idx:<uid>` via
 
 By design, `indexCard()` catches and logs KV errors instead of failing the
 lifecycle transition (`F-KV-01` verifies that a complete KV outage never blocks
-provisioning, activation, top-ups, POS charges, voids, LNURL callbacks, or
-termination).
+top-up, POS charge, void, LNURL callback or termination; `F-KV-08` shows that
+provisioning, activation and top-up also succeed during an outage).
 
 This produces **DIV-2** (`F-KV-08`):
 
@@ -33,8 +33,10 @@ This produces **DIV-2** (`F-KV-08`):
    existing Durable Object instances, the card is never discovered by repair
    and stays absent from `/operator/cards` until a future state transition
    writes its `card_idx:<uid>` key.
-5. The exact same blind spot occurs if an inactive card's `card_idx:<uid>` key
-   expires after `CARD_INDEX_TTL` (90 days) without a state transition.
+5. By construction the same blind spot occurs if an inactive card's
+   `card_idx:<uid>` key expires after `CARD_INDEX_TTL` (90 days) without a
+   state transition. This case is not covered by a scenario (code reading
+   only).
 
 The impact is **non-financial**: the card's DO state, balance, replay
 protection, taps, POS charges, and direct UID-addressed operations all continue
@@ -117,9 +119,13 @@ new Durable Object class, outbox, or D1 binding.
 - **Monitoring & operational notes:**
   - `indexCard()` (`utils/cardIndex.ts:51`) logs a structured warning
     `Failed to index card` with `{ uidHex, error }` on every dropped index
-    write. Operators investigating a KV incident (or running selective tail /
-    temporary observability per the Workers Logs policy) can identify affected
-    UIDs from that warning.
+    write. **This warning is not retained.** The Worker ships with Workers Logs
+    observability disabled (`[observability] enabled = false` in
+    `wrangler.toml`; AGENTS.md, "Observability"), so the warning is visible
+    only in a live tail session or during temporary, policy-compliant sampling.
+    After an outage that was not instrumented the set of affected UIDs cannot
+    be recovered from telemetry; it has to come from the operator's own
+    provisioning records (pull-payment API responses).
   - Affected cards remain fully functional and directly addressable by UID via
     `/login` (UID-only lookup) and `/operator/cards/batch`; any subsequent
     lifecycle transition (`deliverKeys`, `activateCard`, `requestWipe`,
@@ -133,9 +139,12 @@ new Durable Object class, outbox, or D1 binding.
 
 **Adopt Option C (accept the divergence).**
 
-1. **No financial risk:** `F-KV-01`, `F-KV-04`, and `F-KV-08` prove that a
-   missing or stale KV index entry never alters balance, replay protection,
-   lifecycle enforcement, or payment routing.
+1. **No financial risk:** the DO, not the KV index, decides every money
+   outcome. `F-KV-04` shows a stale `card_idx:<uid>` entry (balance 99999)
+   never overrides DO truth: an over-balance POS charge is refused with 402 and
+   an LNURL callback debits exactly once (its replay gets 409). `F-KV-08` shows
+   a card with no index entry at all still completes a POS charge. `F-KV-01`
+   shows every financial operation and termination succeed while KV is down.
 2. **Proportionality:** Because Cloudflare Durable Objects are non-enumerable,
    closing DIV-2 at the storage layer requires introducing a new global durable
    index (Option A or B) with migrations and a new failure/contention domain.

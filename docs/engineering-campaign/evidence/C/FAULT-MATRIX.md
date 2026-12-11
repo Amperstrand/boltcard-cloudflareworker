@@ -8,9 +8,11 @@ Durable Objects goes away.
 
 Suite: `tests/fault/**` (15 files, **63 tests** after adding `fault-1-c` in unit C3b).
 Unit C3 base: `ba48f25` (`campaign/integration`). Unit C3b updates: FINDING-1 (`95d3cfd`),
-FINDING-5 (`c10425b`), DIV-1 (`48fc7de`), DIV-2 decision (`0935a96`).
+FINDING-5 (`c10425b`), DIV-1 (`48fc7de`), DIV-2 decision (`0935a96`); full-pipeline
+regression for FINDING-5: `tests/integration/cashuRouting.test.ts` (`f59dd7c`, `cea97e2`).
 Raw logs: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/` (`c3b-fault-default.log`,
-`c3b-fault-strict.log`, `c3b-div1-red.log`, `c3b-div1-green.log`,
+`c3b-fault-strict.log`, `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`,
+`c3b-div1-red.log`, `c3b-div1-green.log`,
 `c3b-finding1-red.log`, `c3b-finding1-green.log`, `c3b-finding5-fault-red.log`,
 `c3b-finding5-fault-green.log`, `c3b-finding5-integration-red.log`,
 `c3b-finding5-integration-green.log`).
@@ -19,6 +21,12 @@ Raw logs: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/` (`c3b-fault-def
 |---|---|---|
 | default | `npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2` | **63 / 63 pass** (FINDING-1, FINDING-5, DIV-1 now asserted as fixed behaviour), ~24 s |
 | strict | `FAULT_STRICT=1 npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2` | **10 fail / 53 pass** - only open findings (2, 3, 4, 6) and accepted DIV-2 (`F-KV-08`) |
+| unit | `npm test -- --maxWorkers=2` | **2718 pass / 1 skipped** (121 files pass, 1 skipped) |
+| DO | `npm run test:do -- --maxWorkers=2` | **250 / 250 pass** |
+| integration | `npm run test:integration -- --maxWorkers=2` | **95 / 95 pass** (10 files; includes the 4 `cashuRouting.test.ts` tests) |
+
+All five rows were produced at commit `cea97e2`, the last code change of unit
+C3b; later commits on the branch touch documentation only.
 
 Status words: **green** = the expected durable outcome holds under the fault.
 **FINDING-n** = wrong financial or durable outcome; the default run pins the
@@ -203,8 +211,9 @@ has no `card_idx` key. `/operator/cards/repair` cannot fix it:
 `repairCardIndex()` (`utils/cardIndex.ts:76-136`) only walks keys that already
 exist under `card_idx:`. Accepted under Option C in
 [DECISION-REINDEX.md](DECISION-REINDEX.md): DOs are non-enumerable, the gap is
-non-financial, `indexCard()` logs a structured warning on failure, and a
-durable registry (Option B) is deferred until multi-tenant fleet enumeration is
+non-financial, `indexCard()` logs a structured warning on failure (not
+retained while Workers Logs observability is off), and a durable registry
+(Option B) is deferred until multi-tenant fleet enumeration is
 required.
 
 ## 6. Deliberate behaviours that the faults confirmed (not findings)
@@ -261,10 +270,10 @@ claims the tap while the handler reports the loser's 409.
   commit across a machine power cut relies on the platform and was not tested.
   A crash *between two SQL statements of one transaction* cannot be injected
   with this harness.
-- **KV TTL expiry was not exercised.** Card index entries carry a 7-day TTL
-  (code reading only): a card untouched for 7 days disappears from
-  `/operator/cards`, and repair cannot recover it for the same reason as
-  DIV-2.
+- **KV TTL expiry was not exercised.** Card index entries carry a 90-day TTL
+  (`CARD_INDEX_TTL`, `utils/constants.ts:11`; code reading only): a card with
+  no state transition for 90 days disappears from `/operator/cards`, and
+  repair cannot recover it for the same reason as DIV-2.
 - **No timing claims.** The external-fetch timeout behaviour was observed as
   "still held after the scenario's wait"; no timeout value was measured. CLN
   REST, proxy and Cashu step-1 calls carry no explicit `AbortSignal` (code
@@ -272,11 +281,17 @@ claims the tap while the handler reports the loser's 409.
 - **Restart lane build.** `restart.fault.ts` bundles the Worker with the
   esbuild copy shipped next to the vitest pool, not with wrangler's bundler,
   and binds only the three bindings it needs.
-- `F-EXT-08` covers the Cashu **balance-check** adapter only; the Cashu step-1
-  path is pinned in FINDING-5.
+- `F-EXT-08` covers the Cashu **balance-check** adapter only; the Cashu
+  step-1 path is covered by `fault-5` and
+  `tests/integration/cashuRouting.test.ts` since FINDING-5 was fixed.
 - Refusals after termination were not checked for `proxy` or Cashu cards.
 
 ## 9. Follow-ups for unit C2
+
+Status after unit C3b: FINDING-1 (`95d3cfd`) and FINDING-5 (`c10425b`) fixed;
+DIV-1 fixed (`48fc7de`); DIV-2 decided (`0935a96`,
+[DECISION-REINDEX.md](DECISION-REINDEX.md)). Still open: FINDING-2, FINDING-3,
+FINDING-4, FINDING-6. The list below is the original unit C3 hand-over.
 
 1. FINDING-1, FINDING-2, FINDING-3, FINDING-5, FINDING-6 - see the "suggested
    direction" section of each finding document.
