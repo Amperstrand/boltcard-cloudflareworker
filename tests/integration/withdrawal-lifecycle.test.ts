@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:workers";
 import {
   apiFetch,
   makeUid,
@@ -16,7 +17,7 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     await operatorLogin();
   });
 
-  async function batchAction(uid: string, action: "terminate" | "wipe" | "reprovision") {
+  async function batchAction(uid: string, action: "terminate" | "wipe" | "reprovision" | "activate") {
     const res = await apiFetch("/operator/cards/batch", {
       method: "POST",
       contentType: "application/json",
@@ -255,6 +256,190 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
         aboveHighWaterMark: 200,
         balance: 900,
       });
+    });
+  });
+
+  describe("the programming flow delivers keys without proof of what the card holds (C2c review MEDIUM)", () => {
+    /** An active version-1 card whose counter-2 withdrawal settled (balance 900), then wipe-requested. */
+    async function wipedCardWithSettledClaim() {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+      await batchAction(uid, "wipe");
+      return { uid, keys, settled };
+    }
+
+    it("a card that keeps its version-1 keys: the recorded callback stays refused after the flow", async () => {
+      const { uid, keys, settled } = await wipedCardWithSettledClaim();
+
+      const program = await provisionCard(uid);
+      // The physical card was NOT re-written: it still holds the version-1 keys.
+      const step1 = await cardTap(uid, keys.k1, keys.k2, 8);
+      const activated = await cardData(uid, keys, 100);
+      const recorded = await callback(settled.pHex, settled.cHex, 100);
+      const { balance } = await cardData(uid, keys, 100);
+
+      expect(
+        { program: program.status, step1WithOriginalKeys: step1.status, state: activated.state, activeVersion: activated.activeVersion, recordedCallback: recorded.status, balance },
+        "the claims are cleared when a tap proves the newest keys, not when keys are issued",
+      ).toEqual({ program: 200, step1WithOriginalKeys: 200, state: "active", activeVersion: 1, recordedCallback: 409, balance: 900 });
+    });
+
+    it("a card that was really re-programmed: the tap that proves the version-2 keys clears the old claims", async () => {
+      const { uid, settled } = await wipedCardWithSettledClaim();
+
+      const program = await provisionCard(uid);
+      const v2 = deriveKeys(uid, 2);
+      expect(program.k2.toLowerCase()).toBe(v2.k2);
+      const step1 = await cardTap(uid, v2.k1, v2.k2, 1);
+      // Below the old high-water mark, and on the very counter of the old claim.
+      const below = virtualTap(uid, 2, v2.k1, v2.k2);
+      const belowHighWaterMark = (await callback(below.pHex, below.cHex, 25)).status;
+
+      expect({ step1: step1.status, belowHighWaterMark, balance: (await cardData(uid, v2, 100)).balance }).toEqual({
+        step1: 200,
+        belowHighWaterMark: 200,
+        balance: 875,
+      });
+    });
+  });
+
+  describe("activation through an operator tap: the previous keys' claims (C2 review MEDIUM-2 residual)", () => {
+    /** Funded with a counter-2 withdrawal settled and a step-1 read at counter 3, then terminated and re-provisioned (version 2). */
+    async function reprovisionedCardWithOldClaims() {
+      const { uid, keys } = await fundedCard(1000);
+      const claimed = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(claimed.pHex, claimed.cHex, 50)).status).toBe(200);
+      expect((await cardTap(uid, keys.k1, keys.k2, 3)).status).toBe(200);
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      return { uid, v1: keys, claimed };
+    }
+
+    it("the first tap proves the newest keys: a callback below the old high-water mark settles", async () => {
+      const { uid } = await reprovisionedCardWithOldClaims();
+      const v2 = deriveKeys(uid, 2);
+
+      // The card was re-programmed and its counter starts again at 1.
+      const firstTap = await topUp(uid, 200, v2.k1, v2.k2, 1);
+      const activated = await cardData(uid, v2, 100);
+      const onTheOldClaim = virtualTap(uid, 2, v2.k1, v2.k2);
+      const belowHighWaterMark = (await callback(onTheOldClaim.pHex, onTheOldClaim.cHex, 25)).status;
+
+      expect({ firstTap: firstTap.status, state: activated.state, activeVersion: activated.activeVersion, belowHighWaterMark }).toEqual({
+        firstTap: 200,
+        state: "active",
+        activeVersion: 2,
+        belowHighWaterMark: 200,
+      });
+      expect((await cardData(uid, v2, 100)).balance).toBe(1125);
+    });
+
+    it("the first tap proves the ORIGINAL keys: the recorded withdrawal stays claimed", async () => {
+      const { uid, v1, claimed } = await reprovisionedCardWithOldClaims();
+
+      // The card was not re-programmed: the operator tap matches version 1.
+      const firstTap = await topUp(uid, 200, v1.k1, v1.k2, 1);
+      const activated = await cardData(uid, v1, 100);
+      const recorded = (await callback(claimed.pHex, claimed.cHex, 50)).status;
+
+      expect({ firstTap: firstTap.status, state: activated.state, activeVersion: activated.activeVersion, recorded, balance: (await cardData(uid, v1, 100)).balance }).toEqual({
+        firstTap: 200,
+        state: "active",
+        activeVersion: 1,
+        recorded: 409,
+        balance: 1150,
+      });
+    });
+  });
+
+  describe("the clear of the previous keys' claims is one Durable Object write (C2c review LOW, real Durable Object)", () => {
+    /** The card's Durable Object, driven directly: what a stalled request would write when it resumes. */
+    function replayObject(uid: string) {
+      return env.CARD_REPLAY.get(env.CARD_REPLAY.idFromName(uid.toLowerCase()));
+    }
+
+    it("a late activation write does not erase a claim made after the activation", async () => {
+      const { uid } = await fundedCard(1000);
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      const v2 = deriveKeys(uid, 2);
+
+      // The card's wallet asks again, and settles a withdrawal.
+      expect((await cardTap(uid, v2.k1, v2.k2, 1)).status).toBe(200);
+      const settled = virtualTap(uid, 2, v2.k1, v2.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+
+      // A request that read the card before that activation resumes now and
+      // writes its activation.
+      const late = await replayObject(uid).fetch(new Request("https://card-replay.internal/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active_version: 2, proves_new_keys: true }),
+      }));
+      expect(late.status).toBe(200);
+
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+      expect((await cardData(uid, v2, 100)).balance).toBe(900);
+    });
+
+    it("batch activate has no proof of the card's keys: it never clears the claims", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      expect(await batchResult(await batchAction(uid, "activate"))).toMatchObject({ status: "activated" });
+      // The card was not re-programmed: its version-1 keys no longer authenticate.
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(403);
+
+      // Terminated and re-provisioned once more, the card is tapped with the keys it really holds.
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      expect((await cardTap(uid, keys.k1, keys.k2, 8)).status).toBe(200);
+      expect(await cardData(uid, keys, 100)).toMatchObject({ state: "active", activeVersion: 1 });
+
+      expect(
+        { recorded: (await callback(settled.pHex, settled.cHex, 100)).status, balance: (await cardData(uid, keys, 100)).balance },
+        "the recorded withdrawal must stay claimed: nothing in this sequence proved new keys",
+      ).toEqual({ recorded: 409, balance: 900 });
+    });
+  });
+
+  describe("a card on its first key version has no previous keys (issue #53, C2d)", () => {
+    /** Provisioned (keys_delivered, version 1), no balance: its first callback is refused but consumes the tap. */
+    async function provisionedCardWithConsumedTap() {
+      const uid = makeUid();
+      const { k1, k2 } = await provisionCard(uid);
+      const tap = virtualTap(uid, 1, k1, k2);
+      const first = await callback(tap.pHex, tap.cHex, 500);
+      expect(first.status).toBe(402);
+      return { uid, k1, k2, tap };
+    }
+
+    it("an operator tap that activates the card does not revive the consumed callback", async () => {
+      const { uid, k1, k2, tap } = await provisionedCardWithConsumedTap();
+      await operatorLogin();
+
+      expect((await topUp(uid, 10_000, k1, k2, 1)).status).toBe(200);
+      expect(await cardData(uid, { k1, k2 }, 100)).toMatchObject({ state: "active", balance: 10_000 });
+
+      const replay = await callback(tap.pHex, tap.cHex, 1);
+      expect({ replay: replay.status, balance: (await cardData(uid, { k1, k2 }, 100)).balance }).toEqual({ replay: 409, balance: 10_000 });
+    });
+
+    it("a step-1 tap that activates the card does not revive the consumed callback", async () => {
+      const { uid, k1, k2, tap } = await provisionedCardWithConsumedTap();
+
+      // The card's wallet reads it: the first tap activates the card.
+      const first = await cardTap(uid, k1, k2, 1);
+      expect(first.status).toBe(200);
+      expect(await cardData(uid, { k1, k2 }, 100)).toMatchObject({ state: "active", activeVersion: 1 });
+
+      const replay = await callback(tap.pHex, tap.cHex, 1);
+      expect({ replay: replay.status, balance: (await cardData(uid, { k1, k2 }, 100)).balance }).toEqual({ replay: 409, balance: 0 });
     });
   });
 

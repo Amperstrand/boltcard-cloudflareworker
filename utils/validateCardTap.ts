@@ -4,7 +4,9 @@ import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { getCardState, activateCard, checkAndAdvanceCounter, recordTapRead, setCardK2 } from "../replayProtection.js";
+import { getCardState, checkAndAdvanceCounter, recordTapRead } from "../replayProtection.js";
+import { doStateTransition, doPost, getCardStub, legacyCardState } from "../card/doFacade.js";
+import type { DoRequestBody } from "../durableObjects/cardReplay/routes.js";
 import { logger } from "../utils/logger.js";
 import { isFlagOn } from "./envFlags.js";
 import { CARD_STATE } from "./constants.js";
@@ -32,6 +34,33 @@ interface ValidateCardTapFailure {
 }
 
 export type ValidateCardTapResult = ValidateCardTapSuccess | ValidateCardTapFailure;
+
+/**
+ * Activate a key-delivered card at the version its tap proved, and let the
+ * Durable Object forget the claims of its previous keys in the same write
+ * (POST /activate with proves_new_keys; the rule is the Durable Object's).
+ * Shared by step 1 and the operator taps, so the two cannot diverge.
+ *
+ * The proven K2 is stored first. Once it is, data signed with the previous
+ * keys fails authentication, whether or not a claim still exists for it. If
+ * that store fails the activation still goes ahead, without the clear: a
+ * card blocked below its old high-water mark is the availability residual,
+ * a settled withdrawal paid twice is not.
+ */
+export async function activateCardProvingKeys(env: Env, uidHex: string, activeVersion: number, provenK2: string): Promise<void> {
+  let k2Stored = false;
+  try {
+    k2Stored = (await doPost(getCardStub(env, uidHex), "/set-k2", { K2: provenK2 })).ok;
+  } catch (error: unknown) {
+    logger.warn("Failed to store the proven K2 before activation", { uidHex, version: activeVersion, error: getErrorMessage(error) });
+  }
+  const body: DoRequestBody<"/activate"> & { proves_new_keys?: boolean } = { active_version: activeVersion };
+  if (k2Stored) body.proves_new_keys = true;
+  await doStateTransition(env, uidHex, "/activate", body, "Card activation failed", {
+    legacyFallback: { ...legacyCardState, state: CARD_STATE.ACTIVE, active_version: activeVersion },
+    indexMetadata: { state: CARD_STATE.ACTIVE },
+  });
+}
 
 export async function validateCardTap(request: Request, env: Env, { pHex, cHex, context = "tap" }: ValidateCardTapOptions): Promise<ValidateCardTapResult> {
   if (!pHex || !cHex) {
@@ -74,14 +103,10 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
       buildMacWindowData(request.url, cHex),
     );
     if (cmac_validated) {
+      // Activation and K2 persistence in one step: the Durable Object forgets
+      // the previous keys' claims in the same write when this is the newest version.
       activeVersion = cardState.latest_issued_version;
-      await activateCard(env, uidHex, activeVersion);
-      // Persist K2 so future ACTIVE taps use the correct key without version scanning
-      try {
-        await setCardK2(env, uidHex, keys.k2);
-      } catch (e: unknown) {
-        logger.warn(`${context}: failed to persist K2 after activation`, { uidHex, version: activeVersion, error: getErrorMessage(e) });
-      }
+      await activateCardProvingKeys(env, uidHex, activeVersion, keys.k2);
     } else {
       // Fallback: scan versions for physical cards that can't change keys
       // after server-side reactivation (e.g., deliverKeys advanced the version
@@ -91,14 +116,8 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
         : null;
       if (detectedVersion !== null) {
         activeVersion = detectedVersion;
-        await activateCard(env, uidHex, activeVersion);
-        // Persist K2 so future taps skip version scanning
-        try {
-          const detectedKeys = getDeterministicKeys(uidHex, env, detectedVersion);
-          await setCardK2(env, uidHex, detectedKeys.k2);
-        } catch (e: unknown) {
-          logger.warn(`${context}: failed to persist K2 after version detection`, { uidHex, version: detectedVersion, error: getErrorMessage(e) });
-        }
+        const detectedKeys = getDeterministicKeys(uidHex, env, detectedVersion);
+        await activateCardProvingKeys(env, uidHex, activeVersion, detectedKeys.k2);
       } else {
         return { ok: false, status: 403, error: "Card version mismatch — try again or re-program card" };
       }

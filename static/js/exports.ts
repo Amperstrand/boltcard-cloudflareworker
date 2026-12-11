@@ -4776,7 +4776,8 @@ function validateUid(uid) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: validatedUid })
     }).then(function(r) { return r.json(); }).then(function(json) {
-      if (json.status === 'OK') {
+      // The handler's word for an accepted submission (handleActivateCardSubmit).
+      if (json.status === 'SUCCESS') {
         result.className = 'mt-4 text-sm text-emerald-300';
         result.textContent = 'Card activated successfully! ' + (json.message || '');
       } else {
@@ -4790,7 +4791,7 @@ function validateUid(uid) {
      });
   });
 })();`;
-export const ACTIVATE_JS_HASH = "5d4333367688";
+export const ACTIVATE_JS_HASH = "76286c902dde";
 
 export const ANALYTICS_JS = `// analytics.js — classic script (no import/export)
 // No external dependencies

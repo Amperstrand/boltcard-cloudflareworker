@@ -42,15 +42,20 @@
  *       docs/boltcard-protocol.md (amounts in integer millisatoshis)
  *   - the operator activation form changes the card config only: it never
  *     erases the withdrawal claims, the counter high-water mark or the
- *     lifecycle (the programming flow owns the one legitimate reset, and
- *     only when it delivers keys)
+ *     lifecycle. Neither does the programming flow (unit C2d): delivering
+ *     keys is no proof that the card holds them
  *       AGENTS.md "Witnessed semantics (2026-08-25)" (a settled tap stays
- *       claimed), handlers/fetchBoltCardKeys.ts (programming-flow reset)
+ *       claimed), docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md
  *   - a tap that activates a key-delivered card with the NEWEST issued
  *     keys forgets the claims of the previous key version; a tap with an
- *     older version keeps them — a unit decision of C2c, not yet a quoted
+ *     older version keeps them. The same rule for step 1 and for the
+ *     operator taps, evaluated inside the Durable Object's activation write
  *       docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md (MEDIUM-2
- *       of the C2 review), handlers/lnurlwHandler.ts (step-1 activation)
+ *       and LOW of the C2 review), POST /activate { proves_new_keys }
+ *   - the operator activation form refuses (409) a card that was issued
+ *     keys of a version above 1; otherwise it leaves ledger, lifecycle and
+ *     claims untouched
+ *       docs/engineering-campaign/evidence/C/ACTIVATION-FORM.md (C2R-4)
  *
  * KNOWN DIVERGENCES. Each one is a written FINDING
  * (docs/engineering-campaign/evidence/C/FINDING-<n>.md)
@@ -398,8 +403,24 @@ export class ReferenceCardLedger {
     if (this.lifecycle === "terminated") return reject(403, "card has been terminated");
     if (this.lifecycle === "wipe_requested") return reject(403, "card is pending wipe");
     if (!this.tapProvesCard(cardVersion, auth)) return reject(403, "card authentication failed");
+    const activating = this.lifecycle === "keys_delivered";
     this.authenticateTap(cardVersion);
+    // Same rule as step 1 (withdrawTap): the tap proved the newest issued
+    // keys, so the claims of the previous key version are forgotten.
+    if (activating && cardVersion === this.version && this.forgetsPreviousClaims()) this.claimed.clear();
     return null;
+  }
+
+  /**
+   * POST /experimental/activate/form. The form writes version-1 fake-wallet
+   * keys, so it refuses a card that was issued keys of a newer version
+   * (409). An accepted submission changes the config only.
+   */
+  activationForm(auth: CardAuth): Expect {
+    const session = this.sessionGate(auth);
+    if (session) return session;
+    if (this.version !== 1) return reject(409, "card was issued keys of a newer version");
+    return ACCEPT;
   }
 
   /** POST /operator/topup/apply */
@@ -453,8 +474,10 @@ export class ReferenceCardLedger {
     this.authenticateTap(cardVersion);
     // The tap proved the newest issued keys: the card was re-programmed, so
     // the claims of its previous key version are forgotten. An older
-    // version keeps them (they stop a replay with the old keys).
-    if (activating && cardVersion === this.version) this.claimed.clear();
+    // version keeps them (they stop a replay with the old keys), and so does
+    // the card's first key version (no previous keys: its claims were made
+    // with the keys it holds now).
+    if (activating && cardVersion === this.version && this.forgetsPreviousClaims()) this.claimed.clear();
     return ACCEPT;
   }
 
@@ -593,6 +616,16 @@ export class ReferenceCardLedger {
     if (this.lifecycle !== "terminated") return { accept: true, skipped: true };
     this.deliverKeys();
     return ACCEPT;
+  }
+
+  /**
+   * The Durable Object's condition for forgetting the claims at a proof
+   * activation: the card is on a key version above 1, so it had keys before.
+   * A card on version 1 keeps its claims across its first activation (a
+   * callback refused before that activation stays consumed — issue #53).
+   */
+  private forgetsPreviousClaims(): boolean {
+    return this.version > 1;
   }
 
   private terminate(): void {

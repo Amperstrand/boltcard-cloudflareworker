@@ -12,7 +12,8 @@ import { hexToBytes } from "../cryptoutils.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { logger } from "../utils/logger.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { recordTapRead, getCardState, activateCard, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds, resetReplayProtection } from "../replayProtection.js";
+import { recordTapRead, getCardState, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
+import { activateCardProvingKeys } from "../utils/validateCardTap.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { cmacScanVersions } from "../utils/cmacScan.js";
 import { classifyIssuerKey, getAllIssuerKeyCandidates } from "../utils/keyLookup.js";
@@ -113,25 +114,19 @@ async function resolveCardVersion(uidHex: string, ctr: string, cHex: string, env
     if (activeVersion === null) {
       return { error: errorResponse("Unable to verify card. Version mismatch.", 403) };
     }
+    // Activation stores the proven K2 and clears the claims of the previous
+    // keys in one Durable Object write. When the tap proved the newest issued
+    // keys the card was re-programmed and its counter may start again below
+    // the old high-water mark: the old claims would only block it (see
+    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md). A tap that
+    // proved an older version keeps them: those are what stop a replay with
+    // old keys.
     try {
       const derivedK2 = getDeterministicKeys(uidHex, env, activeVersion).k2;
-      await setCardK2(env, uidHex, derivedK2);
-      await activateCard(env, uidHex, activeVersion);
+      await activateCardProvingKeys(env, uidHex, activeVersion, derivedK2);
     } catch (error: unknown) {
       logger.error("Card activation failed", { action: "card_activation", uidHex, activeVersion, error: getErrorMessage(error) });
       return { error: errorResponse("Card activation failed", 500) };
-    }
-    // The tap proved the newest issued keys, so the card was re-programmed
-    // and its counter may start again below the old high-water mark: the
-    // claims of the previous key version would only block it (see
-    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md). An older
-    // version keeps its claims: those are what stop a replay with old keys.
-    if (activeVersion === cardState.latest_issued_version) {
-      try {
-        await resetReplayProtection(env, uidHex);
-      } catch (error: unknown) {
-        logger.warn("Could not clear the claims of the previous key version", { action: "card_activation", uidHex, activeVersion, error: getErrorMessage(error) });
-      }
     }
     return { activeVersion };
   }

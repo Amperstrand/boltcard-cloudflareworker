@@ -859,6 +859,99 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
   {
+    // The claims of the previous keys are forgotten in the activation write
+    // itself, and only when the tap proved the newest issued keys and the
+    // card is still keys_delivered.
+    name: "/activate: proves_new_keys at the latest version above 1 clears taps, replay_state and k1 challenges",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/k1-issue", { counterValue: 7, maxAgeSec: 60 }),
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+      (ctx) => post("/k1-verify", { k1: k1From(ctx[4]), counterValue: 7, ttlSeconds: 60 }),
+    ],
+  },
+  {
+    // A card on its first key version had no previous keys: its claims were
+    // made with the keys it holds now and stay (issue #53: a callback
+    // refused for balance still consumes the tap, across the first activation).
+    name: "/activate: proves_new_keys on a card's first key version keeps everything",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/k1-issue", { counterValue: 7, maxAgeSec: 60 }),
+      () => post("/activate", { active_version: 1, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+      (ctx) => post("/k1-verify", { k1: k1From(ctx[3]), counterValue: 7, ttlSeconds: 60 }),
+    ],
+  },
+  {
+    name: "/activate: proves_new_keys for a version below the latest keeps them",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/activate", { active_version: 1, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    // The batch activate action has no proof of the card's keys: it omits the flag.
+    name: "/activate: without proves_new_keys (batch activate) keeps them",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    // A late request that read the card before another activation finds it active.
+    name: "/activate: proves_new_keys on an already-active card keeps the claims made after its activation",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    name: "/activate: proves_new_keys after terminate keeps the claims",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/terminate"),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    name: "/activate: proves_new_keys on a card without a row activates and clears nothing that exists",
+    steps: [
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+    ],
+  },
+  {
     name: "/activate: re-activate after terminate clears terminated_at",
     steps: [
       () => post("/activate", { active_version: 2 }),

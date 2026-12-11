@@ -58,8 +58,17 @@ export function handleDeliverKeys(sql: SqlStorage): Response {
   return Response.json({ ...cardState, version: cardState.latest_issued_version });
 }
 
+/**
+ * Body of POST /activate. `proves_new_keys` is sent by the activation paths
+ * that saw the card authenticate with the newest issued keys (a step-1 tap or
+ * an operator tap); the batch activate action, which has no such proof, omits it.
+ */
+interface ActivateBody extends DeliverKeysPayload {
+  proves_new_keys?: boolean;
+}
+
 export async function handleActivate(sql: SqlStorage, request: Request): Promise<Response> {
-  const body = await parseJsonBody<DeliverKeysPayload>(request);
+  const body = await parseJsonBody<ActivateBody>(request);
   if (body === null) {
     return invalidJsonBodyResponse();
   }
@@ -67,6 +76,34 @@ export async function handleActivate(sql: SqlStorage, request: Request): Promise
   if (!Number.isInteger(active_version) || active_version < 1) {
     return Response.json({ error: "Invalid active_version" }, { status: 400 });
   }
+
+  // The claims of a card's previous keys are forgotten here, in the same
+  // write as the activation, and only when
+  //   - the tap proved the NEWEST issued keys,
+  //   - the card is still waiting for its first tap with them, and
+  //   - the card had keys before: the newest version is above 1.
+  // The last condition keeps the claims of a card on its first key version.
+  // Those were made with the keys the card holds now, before it was ever
+  // activated (a callback that arrives before the first tap), and a replay
+  // of a settled one must stay refused. The comparison is against the row as
+  // it is now: a request that read the card earlier and arrives after
+  // another activation finds it active and clears nothing, so a claim made
+  // after that activation survives.
+  if (body.proves_new_keys === true) {
+    const current = sql.exec(
+      `SELECT state, latest_issued_version FROM card_state WHERE singleton = 1`
+    ).toArray()[0] as Record<string, unknown> | undefined;
+    if (
+      current?.state === "keys_delivered" &&
+      Number(current.latest_issued_version) === active_version &&
+      active_version > 1
+    ) {
+      sql.exec("DELETE FROM taps");
+      sql.exec("DELETE FROM k1_challenges");
+      sql.exec("DELETE FROM replay_state WHERE singleton = 1");
+    }
+  }
+
   const now = nowSec();
   const rows = sql.exec(
     `INSERT INTO card_state (
