@@ -283,4 +283,46 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
       expect((await cardData(uid, keys, 100)).balance).toBe(1000);
     });
   });
+
+  describe("a version-2 card resolves its callbacks with version 2 (LOW-2)", () => {
+    /** Funded, terminated, re-provisioned and activated with its version-2 keys. */
+    async function version2Card() {
+      const { uid, keys } = await fundedCard(1000);
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      const v2 = deriveKeys(uid, 2);
+      expect((await cardTap(uid, v2.k1, v2.k2, 1)).status).toBe(200);
+      return { uid, v1: keys, v2 };
+    }
+
+    it("with the stored config: version-2 keys settle, the version-1 keys are refused", async () => {
+      const { uid, v1, v2 } = await version2Card();
+
+      const withV2 = virtualTap(uid, 2, v2.k1, v2.k2);
+      expect((await callback(withV2.pHex, withV2.cHex, 100)).status).toBe(200);
+      const withV1 = virtualTap(uid, 3, v1.k1, v1.k2);
+      expect((await callback(withV1.pHex, withV1.cHex, 100)).status).toBe(403);
+      expect((await cardData(uid, v2, 100)).balance).toBe(900);
+    });
+
+    it("without a stored config: the deterministic fallback uses the card's active version, not version 1", async () => {
+      const { uid, v1, v2 } = await version2Card();
+      const expRes = await apiFetch(`/operator/cards/${uid}/export`);
+      expect(expRes.status).toBe(200);
+      const exported = (await expRes.json()) as { card_config: unknown[] };
+      exported.card_config = [];
+      const restored = await apiFetch(`/operator/cards/${uid}/restore`, {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify(exported),
+      });
+      expect(restored.status).toBe(200);
+
+      const withV2 = virtualTap(uid, 2, v2.k1, v2.k2);
+      expect((await callback(withV2.pHex, withV2.cHex, 100)).status).toBe(200);
+      const withV1 = virtualTap(uid, 3, v1.k1, v1.k2);
+      expect((await callback(withV1.pHex, withV1.cHex, 100)).status).toBe(403);
+      expect((await cardData(uid, v2, 100)).balance).toBe(900);
+    });
+  });
 });
