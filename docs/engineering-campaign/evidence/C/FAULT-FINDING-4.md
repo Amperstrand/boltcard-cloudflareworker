@@ -1,9 +1,9 @@
 # FAULT-FINDING-4 - Concurrent top-ups lose a shift-summary update and duplicate the shift index
 
-- **Status:** open (verified by run, unit C3)
+- **Status:** fixed in `3706639` (ledger F7, unit C2b): every audited operation appends its own KV record and the totals are derived on read, so no read-modify-write can lose an increment. The scenario was rewritten for the new contract by the orchestrator and asserts the fixed behaviour in default mode (two appended records, one summary row with `topupCount 2` / `topupTotal 1500`, reconciliation total 1500, with the original stale read injected).
 - **Severity:** Medium - reporting only; the card ledger is unaffected
-- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-4"`
-- **Strict:** `FAULT_STRICT=1` with the same command fails while the issue is open
+- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-4"` (passes in default mode since the fix)
+- **Strict:** `FAULT_STRICT=1` with the same command passes since the fix
 - **Scenario:** `fault-4` (seed 4401) - `tests/fault/fault-4-shift-summary-lost-update.fault.ts`
 
 ## Fault injected

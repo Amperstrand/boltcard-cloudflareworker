@@ -174,7 +174,7 @@ and the retry consequence is pinned in `fault-2`.
 | `fault-3-a` | 4301 | node paid the invoice but the response was lost: tap recorded failed, reply identical to 'never sent' | **FINDING-3** |
 | `fault-3-b` | 4302 | node paid the invoice but returned an unreadable body: tap recorded failed | **FINDING-3** |
 | `fault-3-c` | 4303 | node accepted the payment but it is still pending: outcome unknown is recorded as a terminal failed | **FINDING-3** |
-| `fault-4` | 4401 | second top-up reads a shift summary older than the first top-up's write | **FINDING-4** |
+| `fault-4` | 4401 | second top-up meets a stale read of the old summary key and is still counted | fixed in `3706639` (asserted in default mode) |
 | `fault-5` | 4501 | Cashu card tap proxies to config.cashu.backend_url and returns 200 withdrawRequest with zero DO ledger | **green (FINDING-5 fixed in `c10425b`)** |
 | `fault-6-a` | 4601 | TOCTOU: POS charge passes /card-state, card is terminated before /debit runs: charge still debits terminated card | **FINDING-6** |
 | `fault-6-b` | 4602 | after terminate, the LNURL callback refuses a terminated card even when an already-spent tap is re-presented | fixed in `1e63ea2` (asserted in default mode) |
@@ -187,7 +187,7 @@ and the retry consequence is pinned in `fault-2`.
 | [FINDING-1](FAULT-FINDING-1.md) | a failed DO config read silently turns a card into a fakewallet card | High | **fixed in `95d3cfd`** | `fault-1-config-read-failover.fault.ts` |
 | [FINDING-2](FAULT-FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | open | `fault-2-ambiguous-retry.fault.ts` |
 | [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | open | `fault-3-external-outcome-unknown.fault.ts` |
-| [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | open | `fault-4-shift-summary-lost-update.fault.ts` |
+| [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | **fixed in `3706639`** | `fault-4-shift-summary-lost-update.fault.ts` |
 | [FINDING-5](FAULT-FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | **fixed in `c10425b`** | `fault-5-cashu-tap-crash.fault.ts` |
 | [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | partly fixed: `fault-6-b` fixed in `1e63ea2`; `fault-6-a` and `fault-6-c` open | `fault-6-terminate-toctou.fault.ts` |
 
