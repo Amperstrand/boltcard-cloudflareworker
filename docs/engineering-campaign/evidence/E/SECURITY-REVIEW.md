@@ -129,3 +129,51 @@ fails until the sync script is run again.
 Raw red / green outputs: `/root/handoffs/boltcard-campaign-2026-12/evidence/E/`
 (`01` … `07`, suffixed `-RED` / `-GREEN`; JSON log lines were filtered from the
 later captures).
+
+## 8. Owner decision — the fiat rail prices at a hard-coded rate when the live rates are unavailable
+
+E2 review F2. Not decided in this unit. Recorded here because
+`docs/engineering-campaign/SECURITY-FINDINGS.md` is outside this lane's
+ownership; the proposed row is at the end of this section.
+
+- **Behaviour (measured, unchanged by this unit).** When `fetchBtcRates()`
+  fails, times out after 5 s or gets an unusable payload it returns `null`,
+  and `getBtcPrice` answers from `FALLBACK_RATES` (EUR 60 000, USD 65 000, …)
+  with a `warn` log (`utils/fiat-rails/currency.ts:26-60`).
+  `handlers/fakeInvoiceHandler.ts` then encodes a payable request:
+  `GET /api/fake-invoice?amount=10000000&rail=payto&currency=EUR` answers
+  `200` with `amount=EUR:6.00` — 10 000 sats at the fallback rate — whether the
+  rate source is down or unreachable. Nothing in the response says the rate was
+  not live. Pinned by one handler-level test with `fetch` mocked to reject
+  (`tests/security/fakeInvoiceFiatRail.test.ts`, "characterizes the open owner
+  decision…"). A contrast run with a mocked live rate of 100 000 produced
+  `amount=EUR:10.00`, so the pin isolates the fallback table.
+- **Why the three "conversion throws" tests do not cover it.** The handler
+  refuses when `convertSatsToCurrency` throws or returns a non-finite or
+  non-positive value, but that function cannot throw in production because
+  `getBtcPrice` falls back first. Those tests pin a defensive branch; this is
+  the reachable failure.
+- **What is at stake.** The endpoint mints a payment request, not a ledger
+  entry (E2-2). A payer who follows the request sends the fallback amount for
+  the sats, and the fallback table is a snapshot that drifts from the market.
+- **Option 1 — fail closed.** `resolveFiatAmount` answers
+  `502 {"status":"ERROR","reason":"Fiat exchange rate unavailable"}` when the
+  live rates are unavailable: no payment request, no fallback. Cost: the fiat
+  rails are unusable during a rate-source outage or from an environment without
+  egress to it.
+- **Option 2 — mark the rate.** Keep the `200` and add
+  `rateSource: "live" | "fallback"` to the JSON so the caller can refuse or
+  warn. Cost: every consumer of `/api/fake-invoice` must read the field; one
+  that ignores it is no better off than today.
+- **Option 3 — keep as is.** Accept that the fakewallet prices at a snapshot
+  during an outage; the `warn` log is the only record.
+
+Consideration for whoever decides, not a decision: the fallback suits a demo
+wallet and does not suit anything that settles real value; of the two changes,
+option 2 is the smaller one and option 1 the safer one.
+
+Proposed row for `docs/engineering-campaign/SECURITY-FINDINGS.md`:
+
+| ID | Severity | Area | Finding | Status | Regression test | Review |
+|---|---|---|---|---|---|---|
+| E2-6 | low | `utils/fiat-rails/currency.ts`, `handlers/fakeInvoiceHandler.ts` | Fiat rails answer `200` with a payable request at a hard-coded stale rate when the live rates are unavailable; the response carries no marker | owner decision (fail closed / mark the rate / keep); behaviour unchanged | `tests/security/fakeInvoiceFiatRail.test.ts` (characterization, never red) | pending |

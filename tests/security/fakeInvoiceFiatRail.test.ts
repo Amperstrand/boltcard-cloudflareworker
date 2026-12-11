@@ -169,4 +169,22 @@ describe("fakeInvoiceHandler fiat rail fail-closed behaviour (OBS-2)", () => {
     const rates = await currencyModule.fetchBtcRates();
     expect(rates).toBeNull();
   });
+
+  it("characterizes the open owner decision: answers 200 at the hard-coded fallback rate when the rate source cannot be reached (E2 review F2)", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockRejectedValue(new TypeError("Failed to fetch"));
+
+    const resp = await handleFakeInvoice(
+      makeRequest("/api/fake-invoice?amount=10000000&rail=payto&currency=EUR&iban=GB33BUKB20201555555555"),
+      TEST_ENV,
+    );
+
+    // 10 000 sats priced at FALLBACK_RATES.EUR (60 000 EUR/BTC) = 6.00 EUR,
+    // not at a live rate; the response carries no marker that says so.
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    expect(resp.status).toBe(200);
+    const body = await resp.json() as Record<string, unknown>;
+    expect(body.pr).toMatch(/^lnbc/);
+    expect(body.description).toContain("amount=EUR:6.00");
+    expect(body.rateSource).toBeUndefined();
+  });
 });
