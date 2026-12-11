@@ -300,6 +300,30 @@ describe("handleLnurlw", () => {
     globalThis.fetch = originalFetch;
   });
 
+  it("proxies to Cashu backend in cashu mode and advances counter", async () => {
+    const env = buildEnv("cashu", {
+      cashu: { backend_url: "https://cashu.example.com/boltcard" },
+    });
+    const replay = env.CARD_REPLAY as unknown as ReturnType<typeof makeReplayNamespace>;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ tag: "withdrawRequest", callback: "https://cashu.example.com/cb" }), { status: 200 })
+    );
+
+    const keys = getDeterministicKeys(UID, { ISSUER_KEY } as any, 1);
+    const req = tapRequest(UID, 2, keys.k1, keys.k2);
+    const res = await handleLnurlw(req, env);
+
+    expect(res.status).toBe(200);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    const proxiedReq = (globalThis.fetch as any).mock.calls[0][0] as Request;
+    expect(proxiedReq.url.startsWith("https://cashu.example.com/boltcard?")).toBe(true);
+    expect(proxiedReq.headers.get("X-BoltCard-CMAC-Validated")).toBe("true");
+    expect(replay.__counters.get(UID)).toBe(2);
+    expect(replay.__taps.has(`${UID}:2`)).toBe(true);
+    globalThis.fetch = originalFetch;
+  });
+
   it("resolves config from deterministic keys when DO config has no K2", async () => {
     const env = buildEnv("fakewallet");
     delete (env.CARD_REPLAY as any).__cardConfigs.get(UID).K2;

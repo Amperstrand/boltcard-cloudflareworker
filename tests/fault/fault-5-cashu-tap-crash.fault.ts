@@ -43,6 +43,7 @@ describe("fault-5: Cashu step-1 tap routes cleanly to Cashu backend", () => {
       const snap = await ctx.assertLedgerWhole(uid);
       expect(snap.balance).toBe(0);
       expect(snap.transactions).toHaveLength(0);
+      expect(snap.lastCounter).toBe(2);
     },
   });
 });
