@@ -11,7 +11,7 @@ import {
   cardInfo,
 } from "./helpers.js";
 
-describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDING-2, FINDING-3)", () => {
+describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDING-2, FINDING-3, FINDING-9)", () => {
   beforeAll(async () => {
     await operatorLogin();
   });
@@ -116,5 +116,32 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     expect(exp.card_state.state).toBe("terminated");
     expect(exp.taps.some((t) => t.counter === 7)).toBe(true);
     expect(exp.replay_state?.last_counter).toBeGreaterThanOrEqual(7);
+  });
+
+  describe("operator activation form (FINDING-9)", () => {
+    it("keeps a settled tap claimed: the recorded callback stays refused and the balance unchanged", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 7, keys.k1, keys.k2);
+
+      const first = await callback(settled.pHex, settled.cHex, 100);
+      expect(first.status).toBe(200);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+
+      // The real form, with the operator session and the CSRF token.
+      const form = await apiFetch("/experimental/activate/form", {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify({ uid }),
+      });
+      expect(form.status).toBe(201);
+
+      const replay = await callback(settled.pHex, settled.cHex, 100);
+      expect(replay.status).toBe(409);
+
+      const info = await cardInfo(uid, keys.k1, keys.k2, 8);
+      const data = (await info.json()) as { balance: number; state: string };
+      expect(data.balance).toBe(900);
+      expect(data.state).toBe("active");
+    });
   });
 });

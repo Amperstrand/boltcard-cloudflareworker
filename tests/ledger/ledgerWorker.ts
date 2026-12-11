@@ -325,6 +325,12 @@ export class LedgerWorker {
     return this.post("/operator/cards/batch", { uids: [uid], action });
   }
 
+  /** POST /experimental/activate/form — the operator activation form (operator session + CSRF). */
+  activateForm(uid: string, auth: "ok" | "noSession" | "badCsrf" = "ok"): Promise<WResponse> {
+    if (auth === "noSession") return this.post("/experimental/activate/form", { uid }, { auth: "none" });
+    return this.post("/experimental/activate/form", { uid }, { csrf: auth === "badCsrf" ? "bad" : "ok" });
+  }
+
   private financial(path: string, card: VirtualCard, counter: number, auth: OpAuth, body: Json): Promise<WResponse> {
     const { p, c } = this.tap(card, counter, auth === "badCmac");
     if (auth === "noSession") return this.post(path, { p, c, ...body }, { auth: "none" });

@@ -15,6 +15,10 @@
  *
  *       LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t FINDING
  *
+ *   A CLOSED finding keeps its scenario as a plain regression test that
+ *   asserts the documented rule in both modes (FINDING-2, FINDING-3,
+ *   FINDING-9).
+ *
  * The scenarios are scripted, so no fast-check seed is needed to replay
  * them. The property runs that exposed them are replayed with the seeds
  * recorded in docs/engineering-campaign/evidence/C/README.md.
@@ -335,8 +339,52 @@ describe(
       },
     );
 
+    it(
+      "FINDING-9 regression: a settled withdrawal stays claimed after the operator activation form (the form changes the card config only)",
+      LONG,
+      async () => {
+        const card = await funded(1000);
+        const recorded = w.tap(card, 7);
+        /** The same recorded callback data, delivered again. */
+        const replay = (): Promise<WResponse> => w.call(`/boltcards/api/v1/lnurl/cb/${recorded.p}?k1=${recorded.c}&amount=100`);
+        const first = await replay();
+        const inService = await replay();
+        // A refused request must not touch the card either.
+        const withoutSession = await w.activateForm(card.uid, "noSession");
+        const badCsrf = await w.activateForm(card.uid, "badCsrf");
+        const form = await w.activateForm(card.uid, "ok");
+        const afterForm = await w.exportState(card.uid);
+        const fin = await stateAfter(card, (await replay()).status);
+
+        expect(
+          {
+            first: first.status,
+            replayInService: inService.status,
+            formWithoutSession: withoutSession.status,
+            formWithBadCsrf: badCsrf.status,
+            form: form.status,
+            replayAfterForm: fin.status,
+            balance: fin.balance,
+            tapClaimPreserved: afterForm.taps.some((t) => t.counter === 7),
+            replayCounterPreserved: Number(afterForm.replay_state?.last_counter ?? 0) >= 7,
+          },
+          "FINDING-9 — the activation form must not erase tap claims or replay_state, and the recorded callback must be refused without debiting",
+        ).toEqual({
+          first: 200,
+          replayInService: 409,
+          formWithoutSession: 302,
+          formWithBadCsrf: 403,
+          form: 201,
+          replayAfterForm: 409,
+          balance: 900,
+          tapClaimPreserved: true,
+          replayCounterPreserved: true,
+        });
+      },
+    );
+
     it("every finding has a reproduction above", () => {
-      const reproduced: FindingId[] = ["F1", "F2", "F3", "F5", "F6", "F7", "F8"];
+      const reproduced: FindingId[] = ["F1", "F2", "F3", "F5", "F6", "F7", "F8", "F9"];
       expect([...ALL_FINDINGS].sort()).toEqual(reproduced.sort());
     });
   },
