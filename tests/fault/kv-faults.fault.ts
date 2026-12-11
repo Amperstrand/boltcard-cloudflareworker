@@ -7,12 +7,11 @@ import { FaultKvController } from "./faultEnv.js";
 // ledger is unaffected and stays whole. KV-side effects are recorded for what
 // they are.
 //
-//   DIV-1  requestWipe does not refresh the card index (AGENTS.md says it does)
+//   DIV-1  FIXED (unit C3b): requestWipe now refreshes the card index to wipe_requested
 //   DIV-2  a card first seen during a KV outage is never indexed and
 //          /operator/cards/repair cannot discover it
 //   FINDING-4 (stale shift summary) lives in fault-4-shift-summary-lost-update.fault.ts
 
-const DIV_DOC = "docs/engineering-campaign/evidence/C/FAULT-MATRIX.md#div-1";
 const DIV2_DOC = "docs/engineering-campaign/evidence/C/FAULT-MATRIX.md#div-2";
 
 async function activeCard(ctx: ScenarioContext): Promise<{ uid: string; k1: string; k2: string }> {
@@ -99,32 +98,11 @@ describe("KV boundary faults (index, audit log, shift summary, rate limits)", ()
 
   runFaultScenario({
     id: "F-KV-03",
-    title: "requestWipe leaves the KV card index at its previous state",
+    title: "requestWipe refreshes the KV card index to wipe_requested",
     seed: 3003,
     expectedDurableOutcome:
       "AGENTS.md: replayProtection calls indexCard() on all 6 state transitions, requestWipe among them. " +
-      "After a wipe request card_idx:<uid> should read wipe_requested.",
-    known: {
-      kind: "divergence",
-      id: "DIV-1",
-      docPath: DIV_DOC,
-      summary:
-        "requestWipe (card/lifecycle.ts:75) passes no indexMetadata, so card_idx:<uid> keeps the previous state until a " +
-        "later transition or a manual repair. Non-financial: the index is not the source of truth.",
-      async observedRun(ctx) {
-        const { uid } = await activeCard(ctx);
-        const wipeResp = await ctx.fetch("/operator/cards/batch", {
-          method: "POST",
-          contentType: "application/json",
-          body: JSON.stringify({ uids: [uid], action: "wipe" }),
-        });
-        expect(wipeResp.status).toBe(200);
-
-        const snap = await ctx.readDurable(uid);
-        expect(snap.state).toBe("wipe_requested");
-        expect(snap.indexedCard?.state).toBe("active");
-      },
-    },
+      "After a wipe request card_idx:<uid> must read wipe_requested.",
     async run(ctx) {
       const { uid } = await activeCard(ctx);
       const wipeResp = await ctx.fetch("/operator/cards/batch", {
