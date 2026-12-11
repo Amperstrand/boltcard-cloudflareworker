@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "75a6d1a", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 118 pass + 1 explicit skip / 11 files, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky). Carries two open items from the C2 review: a recorded callback settles again after the operator activation form (C2R-1, pre-existing) and stale claims can block a card reprovisioned through the dashboard or batch path (C2R-2, introduced by the F3 fix). Both are fix unit C2c; do not deploy this branch.", "evidence": "evidence/integ-75a6d1a" },
+  "known_good": { "branch": "campaign/integration", "commit": "545878c", "gate": "PASS (typecheck, lint, unit 2718 pass + 1 explicit skip / 122 files, DO 250, integration 122 pass + 1 explicit skip / 12 files, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — C3b merged: Cashu tap routing fixed (pre-existing on main), fail-closed config read. Still carries the two open items from the C2 review (C2R-1, C2R-2; fix unit C2c); do not deploy this branch.", "evidence": "evidence/integ-545878c" },
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
@@ -49,7 +49,7 @@
     {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "queued"},
     {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "queued"},
     {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
-    {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "queued", "port": 8893},
+    {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "review", "port": 8893, "commit": "545878c", "review": "independent review queued (payment routing path and fail-closed config read). Lane-reported at its tip: fault suite 63/63, strict 10 fail / 53 pass (findings 2, 3, 4, 6 and the accepted DIV-2 only), unit 2718 + 1 skip, DO 250, integration 95/95 in 10 files with four new full-pipeline Cashu tests"},
     {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "queued", "port": 8893},
     {"id": "E1b", "lane": "E", "status": "queued", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "required (deploy script and CI step)"},
     {"id": "C2c", "lane": "C", "status": "queued", "port": 8893, "title": "Close the C2 review follow-ups: replay claims across activation and reprovisioning (C2R-1, C2R-2, C2R-3)", "review": "required (settlement path)"}
