@@ -264,10 +264,26 @@ describe("CI staging health check step (executed under bash -e)", () => {
     });
     expect(matching.exitCode).toBe(0);
     expect(matching.stdout).toContain("Staging health check passed (200, version=abc1234)");
+    expect(matching.curlCalls).toBe(1);
     expect(matching.curlUrls).toEqual(["https://boltcard-staging.psbt.me/status"]);
   });
 
-  const failCases: Array<{ name: string; options: StagingCheckRunOptions }> = [
+  it("retries on stale version and exits 0 when wrong on the first attempt and right on the third", () => {
+    const res = runStagingHealthCheck(stepScript, {
+      rev: "abc1234",
+      responses: [
+        { status: "200", body: JSON.stringify({ status: "OK", version: "old0001" }) },
+        { status: "200", body: JSON.stringify({ status: "OK", version: "old0001" }) },
+        { status: "200", body: JSON.stringify({ status: "OK", version: "abc1234" }) },
+      ],
+    });
+    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(0);
+    expect(res.stdout).toContain("Staging health check passed (200, version=abc1234)");
+    expect(res.curlCalls).toBe(3);
+    expect(res.sleeps).toEqual(["5", "5", "5"]);
+  });
+
+  const retryExhaustedCases: Array<{ name: string; options: StagingCheckRunOptions }> = [
     {
       name: "dev version",
       options: {
@@ -282,8 +298,23 @@ describe("CI staging health check step (executed under bash -e)", () => {
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "deadbee" }) }],
       },
     },
+  ];
+
+  it.each(retryExhaustedCases)("exits 1 after bounded retries for $name", ({ options }) => {
+    const res = runStagingHealthCheck(stepScript, options);
+    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
+    expect(res.curlCalls).toBe(10);
+    expect(res.sleeps).toHaveLength(10);
+  });
+
+  const immediateFailCases: Array<{
+    name: string;
+    expectedCurlCalls: number;
+    options: StagingCheckRunOptions;
+  }> = [
     {
       name: "missing version",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK" }) }],
@@ -291,6 +322,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "number version",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: 12345 }) }],
@@ -298,6 +330,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "null version",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: null }) }],
@@ -305,6 +338,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "array version",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: ["abc1234"] }) }],
@@ -312,6 +346,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "object version",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: { sha: "abc1234" } }) }],
@@ -319,6 +354,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "invalid JSON",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: "{not valid json" }],
@@ -326,13 +362,28 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "empty body",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: "" }],
       },
     },
     {
+      name: "two concatenated JSON objects",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [
+          {
+            status: "200",
+            body: `${JSON.stringify({ status: "OK", version: "abc1234" })}${JSON.stringify({ status: "OK", version: "abc1234" })}`,
+          },
+        ],
+      },
+    },
+    {
       name: "HTTP 500 with matching version",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "500", body: JSON.stringify({ status: "OK", version: "abc1234" }) }],
@@ -340,6 +391,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "missing jq",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         jqMissing: true,
@@ -348,6 +400,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "curl connection failure",
+      expectedCurlCalls: 1,
       options: {
         rev: "abc1234",
         responses: [{ status: "000", body: "", curlExitCode: 7 }],
@@ -355,6 +408,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
     {
       name: "empty git revision",
+      expectedCurlCalls: 0,
       options: {
         rev: "",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "" }) }],
@@ -362,9 +416,10 @@ describe("CI staging health check step (executed under bash -e)", () => {
     },
   ];
 
-  it.each(failCases)("exits 1 for $name", ({ options }) => {
+  it.each(immediateFailCases)("exits 1 immediately for $name", ({ expectedCurlCalls, options }) => {
     const res = runStagingHealthCheck(stepScript, options);
     expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
+    expect(res.curlCalls).toBe(expectedCurlCalls);
   });
 });
 
