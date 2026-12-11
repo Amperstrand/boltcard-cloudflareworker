@@ -14,9 +14,26 @@ import { logger } from "../utils/logger.js";
 import { isHttpsRequest } from "../utils/cookies.js";
 import { LOGIN_RATE_LIMIT_REQUESTS, LOGIN_RATE_LIMIT_WINDOW } from "../utils/constants.js";
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function sanitizeReturnUrl(raw: string | null, fallback: string): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || CONTROL_CHAR_RE.test(raw)) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(raw, "https://return.invalid");
+    if (parsed.origin !== "https://return.invalid") {
+      return fallback;
+    }
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch {
+    return fallback;
+  }
+}
+
 export function handleOperatorLoginPage(request: Request): Response {
   const url = new URL(request.url);
-  const returnTo: string = url.searchParams.get("return") || "";
+  const returnTo: string = sanitizeReturnUrl(url.searchParams.get("return"), "");
   return htmlResponse(renderOperatorLoginPage({ error: undefined, returnTo }));
 }
 
@@ -49,8 +66,7 @@ export async function handleOperatorLogin(request: Request, env: Env): Promise<R
     return htmlResponse(renderOperatorLoginPage({ error: "Incorrect PIN" }));
   }
 
-  const rawReturn: string = (body.get("return") as string) || "/operator/pos";
-  const returnUrl: string = (rawReturn.startsWith("/") && !rawReturn.startsWith("//")) ? rawReturn : "/operator/pos";
+  const returnUrl: string = sanitizeReturnUrl(body.get("return") as string | null, "/operator/pos");
 
   try {
     const { cookie, shiftId }: { cookie: string; shiftId: string } = createSession(env, isHttpsRequest(request));
