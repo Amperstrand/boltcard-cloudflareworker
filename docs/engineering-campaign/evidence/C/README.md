@@ -84,8 +84,8 @@ Unit C2 replayed the trunk-gate failure seed (`1528104734`) and proved robustnes
 | ID | Summary | Status |
 |---|---|---|
 | [FINDING-1](FINDING-1.md) | Refund credits the card instead of cashing out (debiting) | owner decision |
-| [FINDING-2](FINDING-2.md) | LNURL-withdraw path ignores lifecycle state (`terminated` / `wipe_requested`) | open |
-| [FINDING-3](FINDING-3.md) | `handleTerminate` deletes tap claims and replay state, allowing settled withdrawal replay | open |
+| [FINDING-2](FINDING-2.md) | LNURL-withdraw path ignores lifecycle state (`terminated` / `wipe_requested`) | fixed in `4307c05` |
+| [FINDING-3](FINDING-3.md) | `handleTerminate` deletes tap claims and replay state, allowing settled withdrawal replay | fixed in `b892b58` |
 | [FINDING-4](FINDING-4.md) | Retired | retired |
 | [FINDING-5](FINDING-5.md) | Non-integer amount strings silently truncated by `parseInt` | open |
 | [FINDING-6](FINDING-6.md) | Void endpoint lists and reverses LNURL withdrawals, not only POS charges | open |

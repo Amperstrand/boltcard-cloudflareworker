@@ -1,6 +1,6 @@
 # FINDING-2: LNURL-withdraw path ignores card lifecycle state (`terminated` / `wipe_requested`)
 
-- **Status**: `open`
+- **Status**: `fixed in 4307c05` (red-first test in `98e079a`, integration regressions in `f99f413`)
 - **Severity**: High — terminated and wipe-requested cards can still withdraw funds via LNURL-withdraw
 
 ## What Happens
@@ -29,8 +29,11 @@ A visitor loses their card and asks an operator to lock/terminate it (or mark it
 
 `docs/card-lifecycle-design.md`, `AGENTS.md` ("Card Lifecycle States"), and `utils/validateCardTap.ts`: a `terminated` or `wipe_requested` card is unusable until re-programmed and must be refused with HTTP `403` without debiting the balance.
 
-## Reproduction
+## Reproduction & Verification
 
 ```bash
 LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t "FINDING-2"
 ```
+
+- **Before (`98e079a`)**: FAILED — `terminated: { step1: 403, callback: 200, balance: 900 }`, `wipeRequested: { step1: 200, callback: 200, balance: 900 }`.
+- **After (`4307c05`)**: PASSED — `terminated: { step1: 403, callback: 403, balance: 1000 }`, `wipeRequested: { step1: 403, callback: 403, balance: 1000 }`. Also verified by `tests/integration/withdrawal-lifecycle.test.ts` (including in-flight tap terminated before callback).
