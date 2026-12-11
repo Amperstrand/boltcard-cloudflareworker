@@ -9,6 +9,12 @@ Rule for reading this file: a control marked **control** exists in code and was
 read; **fixed** was changed by this lane with a regression test; **open** is a
 known gap, listed with its owner in `SECURITY-REVIEW.md`.
 
+Unit E2b (follow-ups of the independent review, `reviews/E2.verdict.md`)
+corrected one control that this document stated wrongly: `/card/info` is not
+CMAC-authenticated (§4, §6 A18). §10 adds a verdict for every checklist item
+of the original brief. Posture flags are unchanged: `CARD_INFO_REQUIRE_CMAC`
+ships default OFF.
+
 ## 1. Assets
 
 | Asset | Where | Why it matters |
@@ -40,7 +46,7 @@ Cashu upstreams, LNURL-pay providers, Nostr relays.
 | TB1 | card → reader / wallet | NDEF URL with `p` (AES-ECB of UID+counter under K1) and `c` (CMAC under K2) | SUN verification; audit of record |
 | TB2 | Internet → Worker | any HTTP request | route auth map (§4), `withHostPinning` (default open), scan-pattern 404, rate limit (**open**, §6 A3) |
 | TB3 | wallet / POS → Worker | LNURL-withdraw callback, LNURL-pay callback | k1 = c convention, atomic bolt11 claim |
-| TB4 | cardholder browser → Worker | `p`/`c` from Web NFC | CMAC via `resolveCardIdentity` |
+| TB4 | cardholder browser → Worker | `p`/`c` from Web NFC | CMAC via `resolveCardIdentity`; advisory on `/card/info` by default (§4) |
 | TB5 | operator browser → Worker | PIN, session cookie, CSRF header | `requireOperator`, `withOperatorAuth` double-submit |
 | TB6 | Worker → storage | KV and DO calls | DO is single-threaded per card; KV eventual |
 | TB7 | Worker → third parties | outbound `fetch` | §5 |
@@ -57,14 +63,18 @@ Read from `routes/*.ts` and `index.ts`.
 | Key material, **open by default** | `GET /api/vc/keys?uid=` (`routes/public.ts:35`), `ALL /api/v1/pull-payments/:id/boltcards` (`routes/api.ts:18`) | `withKeyEndpointAuth`: `"operator"` only if `KEY_ENDPOINTS_AUTH=operator` |
 | Operator session | `/operator/pos*`, `/operator/cards*`, `/operator/topup*`, `/operator/refund*`, `/operator/reconciliation*`, `/operator/void*`, `/operator/health/data`, `/operator/pos/menu`, `/api/keys`, `/api/bulk-wipe-keys`, `/api/identify-card`, `/api/identify-issuer-key`, `/api/debug/virtual-card-keys`, `/api/pos/menu`, `/api/receipt/:txnId`, `/debug`, `/test-error`, `/experimental/activate*`, `/experimental/wipe`, `/experimental/bulkwipe`, `/experimental/analytics*` | `withOperatorAuth`: session + CSRF double-submit on mutating methods |
 | Operator session lifecycle | `GET|POST /operator/login`, `POST /operator/logout` | none by design; PIN checked in constant time; logout has no CSRF check |
-| Card tap (CMAC) | `/card/info`, `/api/card/lock`, `/api/card/reactivate`, `/api/balance-check`, `/api/verify-identity`, `/api/identity/profile`, `/api/credential`, `/api/pair-nostr`, `/api/unpair-nostr`, `/2fa` | `resolveCardIdentity` / `validateCardTap` |
+| Card tap (CMAC) | `/api/card/lock`, `/api/card/reactivate`, `/api/balance-check`, `/api/verify-identity`, `/api/identity/profile`, `/api/credential`, `/api/pair-nostr`, `/api/unpair-nostr`, `/2fa` | `resolveCardIdentity` / `validateCardTap`: a failed CMAC is `403` |
+| Card dashboard — **possession of a past `p`, CMAC not verified** | `GET /card/info` (`handlers/cardDashboardHandler.ts`) | `resolveCardIdentity` with `skipCmac: true`, so the failed CMAC is not the gate. Measured (`tests/security/cardInfoCmac.test.ts`): a card that is **not terminated** is still refused with `403` unless some key version in the scan window validates `c` (`detectCardVersion`); a tap signed with an **older** key version is answered in full although the configured key no longer matches; a **terminated** card answers `200` with its balance for any past `p` plus any even-length hex `c`. `reactivationAvailable` is the only field gated on `cmac_validated`. **OWNER DECISION** — §6 A18; `CARD_INFO_REQUIRE_CMAC` (default OFF) prepares the fix |
 | Unauthenticated | `/status`, `/api/fake-invoice`, `/api/decode`, `/api/client-error`, `/login`, static assets, pages, `/nfc-uid`, `/sw-clear` | none |
 
 Response hardening on every path: `X-Content-Type-Options: nosniff`,
 `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`,
 `Permissions-Policy: camera=(), microphone=(), geolocation=()`, CSP
 `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
-Session- and key-bearing responses now carry `Cache-Control: no-store` (**fixed**).
+Session- and key-bearing responses now carry `Cache-Control: no-store`
+(**fixed**), and so do the four cardholder routes that carry balance, tap
+history or a signed credential — `GET /card/info`, `POST /login`,
+`GET /api/credential`, `POST /api/balance-check` (**fixed**, E2b).
 
 ## 5. Outbound requests and privacy classification
 
@@ -99,13 +109,40 @@ account-wide at present; if it is re-enabled, budget for IP and UID retention.
 | A8 | Zero-amount or non-finite fiat payment request | fiat rail fails closed (502 / 400, no `pr`) | **fixed** (E2-2) |
 | A9 | SSRF through configured URLs | HTTPS-only proxy, operator-configured targets, `redirect: "manual"`, header allow-lists | **control**; missing timeouts on two paths (outside ownership) |
 | A10 | Markup injection | `rawHtml` auto-escapes interpolations, zero-`innerHTML` lint, `jsString` for JS contexts | **control**; `style-src 'unsafe-inline'` remains |
-| A11 | Third-party script supply chain | same-origin vendored libraries, sha256 pins, no CDN origins | **fixed** (E2-3); three inline/CDN pages remain outside `templates/` (outside ownership) |
-| A12 | Caching of key- or session-bearing responses | `Cache-Control: no-store` via `withNoStore` | **fixed** (E2-5) |
+| A11 | Third-party script supply chain | same-origin vendored libraries, sha256 pins, no CDN origins | **fixed** (E2-3); three inline/CDN pages remain outside `templates/` (outside ownership); the `public/static/js` mirror is byte-identical to `static/js` and parity-tested (**fixed**, E2b F3) |
+| A12 | Caching of key-, session- or balance-bearing responses | `Cache-Control: no-store` via `withNoStore` | **fixed** (E2-5; four cardholder routes added in E2b F5) |
 | A13 | Resource exhaustion through unauthenticated endpoints | rate limit | **open** (same cause as A3); `/api/fake-invoice` is unauthenticated and can trigger one outbound rate call per isolate per 5 min |
 | A14 | Identity "verified" for an unknown card | demo fallback returns `verified: true, demoMode: true` on 404/403 (`handlers/identityHandler.ts:137-148`) | **open** — demo behaviour; a verifier reading only `verified` is misled |
 | A15 | Service signs caller-chosen role claims | none — `name`, `role`, `dept`, `level` query params are copied into the VC (`handlers/credentialHandler.ts:36-43`) | **open** — attestation integrity of the demo VC feature |
 | A16 | Host header reflected into origin-derived URLs | `ALLOWED_HOSTS` default OFF | **open**, low — bounded by the account host binding |
 | A17 | Replay of the fiat conversion against a hostile rate source | fixed URL, non-finite rates rejected, result must be positive and ≥ 0.01 | **fixed** (E2-2) |
+| A18 | Balance, state and history of a card read without proving possession of it | `/card/info` does not gate on the CMAC (`skipCmac: true`, §4). Not terminated → `403` unless some key version validates `c`; older-version tap → `200` in full; **terminated → `200` with the balance for a past `p` plus any even-length hex `c`**. History and analytics are empty on the terminated path by construction. Every answer is `no-store` (**fixed**, E2b F5) | **OWNER DECISION** — below. `CARD_INFO_REQUIRE_CMAC` default OFF |
+
+**A18 — owner decision, not decided in this unit.** A `p` value is static per
+counter and is broadcast by the card in every NDEF URL, so "possession of a
+past `p`" is true for anyone who has ever relayed the card's URL.
+
+- *Keep today's behaviour* — `CARD_INFO_REQUIRE_CMAC` unset. A cardholder
+  whose card was terminated can still look up its (refundable) balance and
+  state from an old scan; so can anyone who ever saw one `p` of that card.
+- *Option 1 — require the CMAC* — `CARD_INFO_REQUIRE_CMAC` set to `1`, `true`,
+  `on` or `enforce` (`utils/envFlags.ts`). A failed CMAC answers
+  `403 {"status":"ERROR","reason":"CMAC validation failed"}`: the refusal this
+  endpoint already gives for a card that is not terminated and every other
+  card endpoint gives. Balance, history and analytics are withheld whole.
+  Prepared and tested in unit E2b (`tests/security/cardInfoCmac.test.ts`);
+  the flip is a binding, not a code change. Consequence: a terminated card is
+  answered only for a current valid tap, and a tap signed with keys from
+  before a re-key is refused.
+- *Option 2 — withhold in a partial answer* — keep `200` with the state and
+  the non-financial fields, and return `balance: null`, `history: []`,
+  `analytics: null` when the CMAC fails. Not prepared:
+  `static/js/card-dashboard.js:45` renders a missing balance as
+  `0 <currency>`, so the cardholder would read "balance gone"; it needs a
+  change outside this lane and has no response shape today.
+
+Today's default is pinned by 13 characterization tests so that the flip is a
+deliberate change.
 
 ## 7. Third-party code
 
