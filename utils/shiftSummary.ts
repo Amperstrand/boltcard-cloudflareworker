@@ -152,14 +152,25 @@ function mergeLegacySummary(map: Map<string, ShiftSummary>, legacy: ShiftSummary
   existing.voidTotal += legacy.voidTotal;
 }
 
-async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRecord[]> {
+interface ShiftOpRead {
+  records: ShiftOpRecord[];
+  /** True when the listing stopped at MAX_LIST_PAGES before KV said it was complete. */
+  truncated: boolean;
+}
+
+async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRead> {
   const records: ShiftOpRecord[] = [];
+  const seenKeys = new Set<string>();
   const missingMetaKeys: string[] = [];
   let cursor: string | undefined;
+  let truncated = false;
 
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const pageResult = await kv.list<ShiftOpRecord>({ prefix, cursor });
     for (const key of pageResult.keys) {
+      // One key counts once, whatever the pages return.
+      if (seenKeys.has(key.name)) continue;
+      seenKeys.add(key.name);
       if (isShiftOpRecord(key.metadata)) {
         records.push(key.metadata);
       } else {
@@ -169,6 +180,14 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRec
     if (pageResult.list_complete) break;
     cursor = pageResult.cursor;
     if (!cursor) break;
+    if (page === MAX_LIST_PAGES - 1) truncated = true;
+  }
+
+  if (truncated) {
+    logger.warn("Shift summary listing stopped at the page bound; the totals are incomplete", {
+      pages: MAX_LIST_PAGES,
+      records: records.length,
+    });
   }
 
   if (missingMetaKeys.length > 0) {
@@ -184,7 +203,7 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRec
     }
   }
 
-  return records;
+  return { records, truncated };
 }
 
 export async function updateShiftSummary(
@@ -215,7 +234,7 @@ export async function getShiftSummary(env: Env | undefined, shiftId: string): Pr
   if (!env?.UID_CONFIG || !shiftId) return null;
   const kv = env.UID_CONFIG;
   try {
-    const [ops, legacyRaw] = await Promise.all([
+    const [opRead, legacyRaw] = await Promise.all([
       readShiftOps(kv, shiftOpPrefix(shiftId)),
       kv.get(LEGACY_SHIFT_PREFIX + shiftId),
     ]);
@@ -225,7 +244,7 @@ export async function getShiftSummary(env: Env | undefined, shiftId: string): Pr
     if (legacy && legacy.shiftId === shiftId) {
       mergeLegacySummary(map, legacy);
     }
-    for (const op of ops) {
+    for (const op of opRead.records) {
       if (op.shiftId === shiftId) applyOp(map, op);
     }
 
@@ -236,17 +255,23 @@ export async function getShiftSummary(env: Env | undefined, shiftId: string): Pr
   }
 }
 
-export async function listShiftSummaries(env: Env | undefined): Promise<ShiftSummary[]> {
-  if (!env?.UID_CONFIG) return [];
+export interface ShiftSummaryListing {
+  summaries: ShiftSummary[];
+  /** True when the record listing hit its page bound: the totals are incomplete, not zero. */
+  truncated: boolean;
+}
+
+export async function listShiftSummariesWithStatus(env: Env | undefined): Promise<ShiftSummaryListing> {
+  if (!env?.UID_CONFIG) return { summaries: [], truncated: false };
   const kv = env.UID_CONFIG;
   try {
-    const [ops, legacyIndexRaw] = await Promise.all([
+    const [opRead, legacyIndexRaw] = await Promise.all([
       readShiftOps(kv, SHIFT_OP_PREFIX),
       kv.get(LEGACY_SHIFTS_INDEX_KEY),
     ]);
 
     const map = new Map<string, ShiftSummary>();
-    for (const op of ops) {
+    for (const op of opRead.records) {
       applyOp(map, op);
     }
 
@@ -281,12 +306,18 @@ export async function listShiftSummaries(env: Env | undefined): Promise<ShiftSum
       .slice(0, MAX_SHIFT_SUMMARIES);
 
     logger.info("Shift summaries loaded", {
-      opsCount: ops.length,
+      opsCount: opRead.records.length,
       returned: summaries.length,
+      truncated: opRead.truncated,
     });
-    return summaries;
+    return { summaries, truncated: opRead.truncated };
   } catch (e: unknown) {
     logger.warn("Failed to list shift summaries", { error: getErrorMessage(e) });
-    return [];
+    return { summaries: [], truncated: false };
   }
+}
+
+/** The summaries alone, for callers that do not surface the truncation flag (health, reports). */
+export async function listShiftSummaries(env: Env | undefined): Promise<ShiftSummary[]> {
+  return (await listShiftSummariesWithStatus(env)).summaries;
 }

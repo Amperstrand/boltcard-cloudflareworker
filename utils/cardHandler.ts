@@ -55,7 +55,14 @@ export function validateAmount(amount: unknown, env?: Env): number | Response {
 
   if (env?.MAX_TOPUP_AMOUNT) {
     const max = parsePositiveInt(env.MAX_TOPUP_AMOUNT);
-    if (max !== null && parsed > max) {
+    if (max === null) {
+      // A limit that is bound but unreadable must not disappear (C2b review, finding 2).
+      logger.error("MAX_TOPUP_AMOUNT is set but is not a positive integer; refusing the operation", {
+        value: env.MAX_TOPUP_AMOUNT,
+      });
+      return errorResponse("Server is misconfigured: the top-up limit is unreadable", 500);
+    }
+    if (parsed > max) {
       return errorResponse(`Amount exceeds maximum of ${max}`, 400);
     }
   }

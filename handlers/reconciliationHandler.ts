@@ -4,7 +4,7 @@ import { requireOperator } from "../middleware/operatorAuth.js";
 import { getCurrencyLabel } from "../utils/currency.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { renderReconciliationPage } from "../templates/reconciliationPage.js";
-import { listShiftSummaries, type ShiftSummary } from "../utils/shiftSummary.js";
+import { listShiftSummariesWithStatus, type ShiftSummary } from "../utils/shiftSummary.js";
 
 interface VenueTotals {
   topupCount: number;
@@ -33,7 +33,7 @@ export async function handleReconciliationData(request: Request, env: Env): Prom
   if (!auth.authorized) return auth.response;
 
   try {
-    const summaries = await listShiftSummaries(env);
+    const { summaries, truncated } = await listShiftSummariesWithStatus(env);
 
     const totals: VenueTotals = {
       topupCount: 0,
@@ -65,6 +65,8 @@ export async function handleReconciliationData(request: Request, env: Env): Prom
     return jsonResponse({
       summaries,
       venueTotals: totals,
+      // True when the shift-record listing hit its page bound: the totals are incomplete.
+      truncated,
     });
   } catch (e: unknown) {
     return errorResponse("Failed to load reconciliation data", 500);

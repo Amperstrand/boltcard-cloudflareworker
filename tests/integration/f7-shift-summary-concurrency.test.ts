@@ -96,8 +96,9 @@ describe("FINDING-7: conflict-free shift summaries under concurrency", () => {
     }
     const seedCharge = await posCharge(cards[2]!.uid, 300, cards[2]!.k1, cards[2]!.k2, 2);
     expect(seedCharge.status).toBe(200);
-    const seedChargeBody = (await seedCharge.json()) as { transactionId?: number };
-    const voidTargetId = seedChargeBody.transactionId ?? 2;
+    const seedChargeBody = (await seedCharge.json()) as { txnId?: number | null };
+    const voidTargetId = seedChargeBody.txnId;
+    expect(voidTargetId, "the charge answers its transaction id").toBe(2);
 
     const beforeResp = await apiFetch("/operator/reconciliation/data");
     expect(beforeResp.status).toBe(200);

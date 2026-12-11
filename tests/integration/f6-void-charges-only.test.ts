@@ -53,6 +53,7 @@ describe("F6 only POS charges are listed and voidable", () => {
       body: JSON.stringify({ p: pVoidW, c: cVoidW, transactionId: withdrawalTxn!.id }),
     });
     expect(voidWithdrawResp.status).toBe(400);
+    expect(((await voidWithdrawResp.json()) as { error?: string }).error).toBe("Only POS charges can be voided");
 
     const balAfterRefused = (await (await cardInfo(uid, k1, k2, 6)).json()) as { balance: number };
     expect(balAfterRefused.balance).toBe(550);
@@ -113,6 +114,9 @@ describe("F6 only POS charges are listed and voidable", () => {
         body: JSON.stringify({ p: pHex, c: cHex, transactionId: txnId }),
       });
       expect(voidResp.status, `legacy debit id=${txnId}`).toBe(400);
+      expect(((await voidResp.json()) as { error?: string }).error, `legacy debit id=${txnId}`).toBe(
+        "Only POS charges can be voided",
+      );
     }
 
     const bal = (await (await cardInfo(uid, k1, k2, 10)).json()) as { balance: number };

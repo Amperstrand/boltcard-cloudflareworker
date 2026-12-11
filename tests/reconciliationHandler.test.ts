@@ -31,13 +31,19 @@ function makeUnauthedEnv(): Env {
   } satisfies Env;
 }
 
-vi.mock("../utils/shiftSummary.js", () => ({
-  listShiftSummaries: vi.fn(),
-}));
+vi.mock("../utils/shiftSummary.js", () => {
+  const listShiftSummaries = vi.fn();
+  const listShiftSummariesWithStatus = vi.fn(async (env: unknown) => ({
+    summaries: await listShiftSummaries(env as never),
+    truncated: false,
+  }));
+  return { listShiftSummaries, listShiftSummariesWithStatus };
+});
 
-import { listShiftSummaries } from "../utils/shiftSummary.js";
+import { listShiftSummaries, listShiftSummariesWithStatus } from "../utils/shiftSummary.js";
 
 const mockListShiftSummaries = vi.mocked(listShiftSummaries);
+const mockListShiftSummariesWithStatus = vi.mocked(listShiftSummariesWithStatus);
 
 // ─── handleReconciliationPage ─────────────────────────────────────
 
@@ -233,5 +239,32 @@ describe("handleReconciliationData", () => {
     const req = new Request(RECONCILIATION_DATA_URL);
     const resp = await handleReconciliationData(req, env);
     expect(resp.status).toBe(500);
+  });
+});
+
+// The response must say when the shift-record listing stopped at its page bound:
+// a wrong total with no signal is worse than a flagged one.
+describe("shift-record listing bound in the reconciliation data", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("the response says when the listing stopped at the page bound", async () => {
+    mockListShiftSummariesWithStatus.mockResolvedValueOnce({ summaries: [], truncated: true });
+
+    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { truncated?: boolean; summaries: unknown[] };
+    expect(body.truncated).toBe(true);
+    expect(body.summaries).toEqual([]);
+  });
+
+  it("a complete listing reports truncated false", async () => {
+    mockListShiftSummaries.mockResolvedValue([]);
+    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { truncated?: boolean };
+    expect(body.truncated).toBe(false);
   });
 });

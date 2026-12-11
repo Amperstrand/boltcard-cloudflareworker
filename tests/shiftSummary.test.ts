@@ -1,5 +1,11 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { updateShiftSummary, getShiftSummary, listShiftSummaries, type ShiftSummary } from "../utils/shiftSummary.js";
+import {
+  updateShiftSummary,
+  getShiftSummary,
+  listShiftSummaries,
+  listShiftSummariesWithStatus,
+  type ShiftSummary,
+} from "../utils/shiftSummary.js";
 import { createMockKV } from "./testHelpers.js";
 import type { Env } from "../types/core.js";
 
@@ -259,5 +265,50 @@ describe("listShiftSummaries", () => {
     expect(result[0]!.shiftId).toBe("shift-legacy");
     expect(result[0]!.topupCount).toBe(2);
     expect(result[0]!.topupTotal).toBe(1000);
+  });
+});
+
+// The listing of shift records stops at a page bound. Before these tests the totals
+// went missing silently (C2b review, finding 3).
+describe("shift summary listing bound", () => {
+  function neverComplete(kv: KVNamespace): { kv: KVNamespace; calls: () => number } {
+    let calls = 0;
+    const realList = kv.list.bind(kv);
+    Object.assign(kv, {
+      list: async (opts?: { prefix?: string; cursor?: string }) => {
+        calls += 1;
+        const page = await realList(opts as never);
+        // KV never says the listing is complete: every page offers a next cursor.
+        return { ...page, list_complete: false, cursor: `cursor-${calls}` };
+      },
+    });
+    return { kv, calls: () => calls };
+  }
+
+  it("flags a listing that stopped at the page bound", async () => {
+    const kv = createMockKV();
+    await updateShiftSummary(makeEnv(kv), "shift-1", "topup", 100);
+    const bounded = neverComplete(kv);
+
+    const listing = await listShiftSummariesWithStatus(makeEnv(bounded.kv));
+
+    expect(listing.truncated).toBe(true);
+    expect(bounded.calls()).toBe(100);
+    expect(listing.summaries.map((s) => s.shiftId)).toEqual(["shift-1"]);
+    expect(listing.summaries[0]!.topupTotal).toBe(100);
+  });
+
+  it("a complete listing is not flagged", async () => {
+    const env = makeEnv();
+    await updateShiftSummary(env, "shift-1", "topup", 100);
+    const listing = await listShiftSummariesWithStatus(env);
+    expect(listing.truncated).toBe(false);
+    expect(listing.summaries).toHaveLength(1);
+    expect(await listShiftSummaries(env)).toHaveLength(1);
+  });
+
+  it("no binding: an empty listing that is not flagged", async () => {
+    const listing = await listShiftSummariesWithStatus(undefined);
+    expect(listing).toEqual({ summaries: [], truncated: false });
   });
 });
