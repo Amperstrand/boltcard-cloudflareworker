@@ -58,13 +58,16 @@ export async function matchCardIssuer(pHex: string, cHex: string, env: Env): Pro
     const cardState = await getCardState(env, uidHex);
     const latestVersion = cardState?.latest_issued_version || cardState?.active_version || 1;
 
-    const { matchedVersion, attempts } = await cmacScanVersions(
-      uidBytes, ctrBytes, cHex, {
-        k2ForVersion: async (v) => hexToBytes(deriveKeysFromHex(uidHex, candidate.hex, v).k2),
-        highVersion: latestVersion,
-        lowVersion: Math.max(1, latestVersion - VERSION_SCAN_RANGE),
-      }
-    );
+    const validCmacHex = /^[0-9a-fA-F]{16}$/.test(cHex);
+    const { matchedVersion, attempts } = validCmacHex
+      ? await cmacScanVersions(
+          uidBytes, ctrBytes, cHex, {
+            k2ForVersion: async (v) => hexToBytes(deriveKeysFromHex(uidHex, candidate.hex, v).k2),
+            highVersion: latestVersion,
+            lowVersion: Math.max(1, latestVersion - VERSION_SCAN_RANGE),
+          }
+        )
+      : { matchedVersion: null, attempts: [] };
 
     if (matchedVersion !== null) {
       const perCard = getPerCardKeys(uidHex);

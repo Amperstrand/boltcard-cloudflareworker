@@ -1,6 +1,6 @@
 {
   "schema": "bcw-cross-language/1",
-  "generated_at": "2026-12-11T00:08:26+00:00",
+  "generated_at": "2026-12-11T16:15:13+00:00",
   "notes": [
     "Recorded output of independent producers for every case in cases.json. consumers: tests/conformance/crossLanguage.test.ts and tests/conformance/sunNegatives.test.ts.",
     "Producer columns may be null when the producer has no such capability (the Go reference derives no keys; bolty-rs and the Go reference build no MAC window) or was unavailable on the generating host - see provenance.<name>.status.",
@@ -24,8 +24,8 @@
     },
     "bolty": {
       "status": "executed",
-      "source": "bolty-rs crates/bolty-core (picc.rs + derivation.rs + crypto.rs), RustCrypto aes 0.9.1 / cmac 0.8.0",
-      "command": "cargo build --release && bcw-conformance-bolty-producer  (generators/bolty-producer; bolty-core by path from BOLTY_RS_DIR; TAB-separated jobs on stdin)",
+      "source": "bolty-rs crates/bolty-core (picc.rs + derivation.rs + crypto.rs); wrapper builds and encrypts p itself with RustCrypto",
+      "command": "CARGO_NET_OFFLINE=true cargo build --release --offline && bcw-conformance-bolty-producer  (generators/bolty-producer; bolty-core by path from BOLTY_RS_DIR; TAB-separated jobs on stdin)",
       "license": "GPL-3.0-or-later - build-time producer only, linked by path from BOLTY_RS_DIR; no bolty-rs source is committed here",
       "bolty_rs_head": "476ac34693958e31563c0445ccc08970df99e176",
       "source_sha256": {
@@ -34,29 +34,57 @@
         "crypto.rs": "d235314fd65c3182d47150952abf6a44b2b636eda2f1623dd0ac4fca08f38a23"
       },
       "rustc": "rustc 1.99.0 (b940084d7 2026-09-28)",
-      "toolchain": "1.99.0"
+      "toolchain": "1.99.0",
+      "cargo_tree": [
+        "aes v0.9.1",
+        "block-buffer v0.12.2",
+        "block-padding v0.4.2",
+        "bolty-core v0.1.0 (/root/src/bolty-rs/crates/bolty-core)",
+        "byteorder v1.5.1",
+        "cbc v0.2.0",
+        "cipher v0.5.2",
+        "cmac v0.8.0",
+        "cmov v0.5.4",
+        "cpubits v0.1.1",
+        "cpufeatures v0.3.2",
+        "crypto-common v0.2.2",
+        "ctutils v0.4.9",
+        "dbl v0.5.0",
+        "digest v0.11.3",
+        "hash32 v0.3.1",
+        "heapless v0.9.4",
+        "hybrid-array v0.4.16",
+        "inout v0.2.6",
+        "stable_deref_trait v1.2.1",
+        "typenum v1.20.1",
+        "zeroize v1.8.2"
+      ]
     },
     "go": {
       "status": "executed",
-      "source": "boltcard/boltcard crypto/crypto.go (verbatim copy) + github.com/aead/cmac v0.0.0-20160719120800-7af84192f0b1",
-      "command": "go build -o goref.bin . && ./goref.bin  (generators/goref + crypto/crypto.go copied from the reference checkout; job document on stdin)",
+      "source": "boltcard/boltcard crypto/crypto.go (verbatim copy) + github.com/aead/cmac + transcription of lnurlw_request.go check",
+      "command": "GOPROXY=off go build -o goref.bin . && ./goref.bin  (generators/goref + crypto/crypto.go copied from the reference checkout; job document on stdin)",
       "reference_license": "MIT (boltcard/boltcard, crypto/crypto.go and lnurlw/lnurlw_request.go)",
       "reference_git_head": "b8f11ecd63ce884eeaf0185d8ce1846960b64b5f",
       "crypto_go_sha256": "2cd8fabb880b5b94cc61107a81c97631b94e77f8afc2d0cd316c14ab366a803a",
-      "go": "go version go1.22.2 linux/amd64"
+      "go": "go version go1.22.2 linux/amd64",
+      "go_modules": [
+        "bcwgoref",
+        "github.com/aead/cmac v0.0.0-20160719120800-7af84192f0b1"
+      ]
     },
     "worker": {
       "status": "executed",
       "source": "@ntag424/crypto (via cryptoutils.ts), keygenerator.ts, tests/testHelpers.ts virtualTap, static/js/virtual-card-sim.js (aes-js), helpers/aesjsCmac.ts",
-      "command": "BCW_EMIT=1 npx vitest run tests/conformance/tools/workerProducer.test.ts",
-      "tree_dirty": false,
-      "worker_git_head": "4ee3ef5f452d69273c2e8272f9ffe4f980d12c8c",
+      "command": "BCW_EMIT=1 npx vitest run --maxWorkers=2 tests/conformance/tools/workerProducer.test.ts",
+      "tree_dirty": true,
+      "worker_git_head": "fc60e72a5636bcddb62a5602e0833cc317881b11",
       "ntag424_crypto": "1.4.0",
       "virtual_card_sim_sha256": "57eefa2c3fd395f9f7e89dd1cf39535576604da20650047db2a4f21b0d7a0cd4",
       "node": "v22.23.1"
     },
     "cases_sha256": "b1738069acb9e200a6e29ba6f841995b583c6fd168012920a45912e5c20d9860",
-    "published_sha256": "621635a0ecc8e881544109c38b0e264bd2fc0927bc69455a43745edb945b50b9"
+    "published_sha256": "c8d5eda7844aab1574dfbc78a4de743627c9ed36188881d41467d3c82cbc46fd"
   },
   "disagreements": [],
   "cmacs": [
@@ -2209,7 +2237,7 @@
       "k1": "55da174c9608993dc27bb3f30a4a7314",
       "k2": "cbabaa63c48755812cef19c369c80c8d",
       "p": "908aa9cc9a0150dbc42ec2ca06fadf13",
-      "c": "1037a603982e2077",
+      "c": "1237a90b93272473",
       "window_hex": "",
       "kind": "negative",
       "mutation": "c built from the EVEN-index bytes of the full CMAC instead of the odd-index bytes",

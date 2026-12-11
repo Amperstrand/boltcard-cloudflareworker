@@ -28,6 +28,10 @@ export async function handleIdentifyCard(request: Request, env: Env): Promise<Re
     }
   }
 
+  if (!/^[0-9a-fA-F]+$/.test(cHex)) {
+    return errorResponse("Invalid card data", 400);
+  }
+
   const decryption: ExtractResult = extractUIDAndCounter(pHex, env);
   if (!decryption.success) {
     return errorResponse(decryption.error);

@@ -42,8 +42,8 @@ describe("decodeBolt11", () => {
     expect(result.tags.min_final_cltv_expiry).toBe(9);
     expect(result.tags.features).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ bit: 0, name: "var_onion_optin" }),
-        expect.objectContaining({ bit: 6, name: "payment_secret" }),
+        expect.objectContaining({ bit: 8, name: "var_onion_optin" }),
+        expect.objectContaining({ bit: 14, name: "payment_secret" }),
       ])
     );
     expect(result.isExpired).toBe(false);
@@ -153,7 +153,7 @@ describe("decodeBolt11", () => {
     expect(codes).toContain(13);
     expect(codes).toContain(6);
     expect(codes).toContain(16);
-    expect(codes).toContain(9);
+    expect(codes).toContain(5);
     expect(codes).toContain(24);
   });
 
@@ -162,10 +162,10 @@ describe("decodeBolt11", () => {
     const result = decodeBolt11(inv);
 
     if (!result.ok) return;
-    const featuresTag = result.rawTags.find((t: { code: number }) => t.code === 9);
+    const featuresTag = result.rawTags.find((t: { code: number }) => t.code === 5);
     expect(featuresTag).toBeDefined();
     if (!featuresTag) return;
-    expect(featuresTag.rawHex).toBe("41");
+    expect(featuresTag.rawHex).toBe("4100");
     expect(featuresTag.value).toEqual(
       expect.arrayContaining(["var_onion_optin", "payment_secret"])
     );

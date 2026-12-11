@@ -10,8 +10,9 @@
     "verify.js": "5339d8252b033513ca9153db0f16c273f7fb1f71cebeb730fd31f1e891692d0c"
   },
   "restore_verified": true,
-  "conformance_command": "npx vitest run --maxWorkers=4 tests/conformance",
-  "legacy_command": "npx vitest run --maxWorkers=4 tests/cryptoutils.test.ts tests/ntag424Vectors.test.ts tests/keyDerivationSpec.conformance.test.ts tests/crypto-fuzz.test.ts tests/sdm-simulator.test.ts",
+  "apply_method": "os.replace of a sibling file (directory entry only; the shared store inode is never modified)",
+  "conformance_command": "npx vitest run --maxWorkers=2 tests/conformance",
+  "legacy_command": "npx vitest run --maxWorkers=2 tests/cryptoutils.test.ts tests/ntag424Vectors.test.ts tests/keyDerivationSpec.conformance.test.ts tests/crypto-fuzz.test.ts tests/sdm-simulator.test.ts",
   "mutants": [
     {
       "id": "M01",
@@ -46,7 +47,7 @@
       "file": "verify.js",
       "defect": "c length check removed",
       "killed_by_conformance": true,
-      "killed_by_legacy_crypto_tests": true
+      "killed_by_legacy_crypto_tests": false
     },
     {
       "id": "M06",
@@ -145,15 +146,31 @@
       "defect": "hex decoder refuses upper-case letters",
       "killed_by_conformance": true,
       "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "N05",
+      "file": "verify.js",
+      "defect": "verifyCmac accepts odd- OR even-index bytes of full CMAC",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": true
+    },
+    {
+      "id": "N08",
+      "file": "verify.js",
+      "defect": "verifyCmac accepts a missing c (fail-open)",
+      "killed_by_conformance": true,
+      "killed_by_legacy_crypto_tests": false
     }
   ],
   "summary": {
-    "mutants": 19,
-    "killed_by_conformance": 19,
+    "mutants": 21,
+    "killed_by_conformance": 21,
     "survivors": [],
     "killed_by_conformance_only": [
       "M04",
-      "M09"
+      "M05",
+      "M09",
+      "N08"
     ],
     "killed_by_legacy_only": []
   }

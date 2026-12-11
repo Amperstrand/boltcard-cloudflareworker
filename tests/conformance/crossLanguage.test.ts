@@ -12,6 +12,7 @@ import { describe, expect, it } from "vitest";
 import { virtualTap } from "../testHelpers.js";
 import cases from "./fixtures/cases.json";
 import cross from "./fixtures/cross-language.json";
+import published from "./fixtures/published.json";
 import { aesjsCmac } from "./helpers/aesjsCmac.js";
 import { browserSimTap } from "./helpers/browserSim.js";
 import {
@@ -83,15 +84,16 @@ describe("cross-language fixture integrity", () => {
     expect(fixture.disagreements).toEqual([]);
   });
 
-  it("was generated with the Worker side and at least three independent producers executed", () => {
+  it("was generated with the Worker side and all four independent producers executed", () => {
     expect((fixture.provenance.worker as Producer).status).toBe("executed");
     const statusOf = (name: string): string => (fixture.provenance[name] as Producer).status;
     const executed = INDEPENDENT.filter((name) => statusOf(name) === "executed");
-    expect(executed.length).toBeGreaterThanOrEqual(3);
+    expect(executed).toEqual([...INDEPENDENT]);
   });
 
   it("matches the checked-in case list and published constants (a stale fixture fails)", () => {
     expect(fixture.provenance.cases_sha256).toBe(fileDigest(cases));
+    expect(fixture.provenance.published_sha256).toBe(fileDigest(published));
   });
 });
 
@@ -135,17 +137,44 @@ describe("deterministic key derivation across producers", () => {
 });
 
 describe("SUN generation across producers", () => {
-  it.each(fixture.taps.filter((row) => row.uid !== null && row.results.python))("$id", (row) => {
+  it("records every tap case from cases.json with no missing producer rows", () => {
+    expect(fixture.taps.map((row) => row.id)).toEqual([...cases.taps, ...cases.no_uid_taps].map((tap) => tap.id));
+  });
+
+  it.each(fixture.taps.filter((row) => row.uid !== null))("$id", (row) => {
     const input = resolveTap(caseById.get(row.id)!);
     const live = workerSun(input);
-    const python = row.results.python!;
-    expect(live).toMatchObject({ p: python.p, c: python.c, sv2: python.sv2, ks: python.ks, cm: python.cm });
-    for (const name of ["sunpy", "bolty", "go"] as const) {
-      const recorded = row.results[name];
-      if (!recorded) continue;
-      if (recorded.p) expect(live.p, `${name} p`).toBe(recorded.p);
-      if (recorded.c !== null) expect(live.c, `${name} c`).toBe(recorded.c);
+    const python = row.results.python;
+    expect(python, "python row must be non-null").not.toBeNull();
+    expect(live).toMatchObject({ p: python!.p, c: python!.c, sv2: python!.sv2, ks: python!.ks, cm: python!.cm });
+
+    const sunpy = row.results.sunpy;
+    expect(sunpy, "sunpy row must be non-null").not.toBeNull();
+    expect(live.p, "sunpy p").toBe(sunpy!.p);
+    expect(live.c, "sunpy c").toBe(sunpy!.c);
+
+    const bolty = row.results.bolty;
+    expect(bolty, "bolty row must be non-null").not.toBeNull();
+    expect(live.p, "bolty p").toBe(bolty!.p);
+    if (input.windowHex) {
+      expect(bolty!.c, "bolty declares no MAC window").toBeNull();
+    } else {
+      expect(live.c, "bolty c").toBe(bolty!.c);
     }
+
+    const go = row.results.go;
+    expect(go, "go row must be non-null").not.toBeNull();
+    expect(go!.p, "go declares no p builder").toBeUndefined();
+    if (input.windowHex) {
+      expect(go!.c, "go declares no MAC window").toBeNull();
+    } else {
+      expect(live.c, "go c").toBe(go!.c);
+    }
+
+    const worker = row.results.worker;
+    expect(worker, "worker row must be non-null").not.toBeNull();
+    expect(live).toMatchObject({ p: worker!.p, c: worker!.c, sv2: worker!.sv2, ks: worker!.ks, cm: worker!.cm });
+
     if (row.published_c) expect(live.c).toBe(row.published_c);
   });
 
@@ -242,11 +271,29 @@ describe("SUN verdicts: the Worker against independent implementations", () => {
     });
   });
 
-  it("a 16-character non-hex c= makes the Worker throw instead of returning a verdict", () => {
+  it("neg-c-even-bytes carries the even-index bytes (not characters) of the base tap's full CMAC", () => {
+    const negCase = cases.negatives.find((entry) => entry.id === "neg-c-even-bytes");
+    if (!negCase) throw new Error("neg-c-even-bytes missing from cases.json");
+    const baseTap = fixture.taps.find((entry) => entry.id === negCase.base);
+    const negRow = fixture.verdicts.find((entry) => entry.id === "neg-c-even-bytes");
+    if (!baseTap?.results.python?.cm || !negRow) throw new Error("neg-c-even-bytes fixture rows missing");
+    const fullCmac = hexToBytes(baseTap.results.python.cm);
+    const evenBytes = new Uint8Array(8);
+    const oddBytes = new Uint8Array(8);
+    for (let i = 0; i < 8; i++) {
+      evenBytes[i] = fullCmac[i * 2]!;
+      oddBytes[i] = fullCmac[i * 2 + 1]!;
+    }
+    expect(negRow.c).toBe(bytesToHex(evenBytes));
+    expect(negRow.c).not.toBe(bytesToHex(oddBytes));
+    expect(workerVerify(jobOf(negRow))).toMatchObject({ ok: false, stage: "cmac" });
+  });
+
+  it("a 16-character non-hex c= returns a clean refusal verdict without throwing", () => {
     const row = fixture.verdicts.find((entry) => entry.id === "neg-c-nonhex");
     if (!row) throw new Error("neg-c-nonhex missing from fixture");
-    // @ntag424/crypto hexToBytes throws on non-hex input. The HTTP-level
-    // consequence (a 500 instead of 400/403) is recorded in sunNegatives.test.ts.
-    expect(workerVerify(jobOf(row))).toMatchObject({ ok: false, threw: true, stage: "cmac" });
+    const verdict = workerVerify(jobOf(row));
+    expect(verdict).toMatchObject({ ok: false, stage: "cmac" });
+    expect(verdict.threw).toBeUndefined();
   });
 });

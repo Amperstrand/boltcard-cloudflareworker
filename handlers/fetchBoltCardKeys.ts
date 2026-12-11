@@ -177,6 +177,10 @@ async function handleResetFlow(lnurlw: string, env: Env, baseUrl: string): Promi
       return errorResponse("Invalid LNURLW format: missing 'p' or 'c'", 400);
     }
 
+    if (!/^[0-9a-fA-F]+$/.test(cHex)) {
+      return errorResponse("Invalid card data", 400);
+    }
+
     const decryption: ExtractResult = extractUIDAndCounter(pHex, env);
     if (!decryption.success) return errorResponse((decryption as { success: false; error: string }).error, 400);
     const { uidHex }: { uidHex: string } = decryption;

@@ -1,5 +1,5 @@
 /**
- * BOLT 11 decoding against invoices this repository did not make.
+ * BOLT 11 decoding and signing against invoices this repository did not make.
  *
  * The pre-existing tests (tests/bolt11.test.ts, tests/bolt11Decode.test.ts)
  * decode only invoices written by the Worker's own generateFakeBolt11. An
@@ -10,23 +10,25 @@
  *
  *   - BOLT 11 "Examples" (lightning-rfc 11-payment-encoding.md): signed
  *     invoices with their field-by-field breakdown, the hex of the signed
- *     data and of its SHA-256.
+ *     data (prefix + zero-padded data part) and its SHA-256.
  *   - bitcoinjs/bolt11 README: a signed invoice with bitcoinjs's own decoded
  *     fields.
  *
- * All BOLT 11 examples are signed by one key, which the spec prints: a decoder
- * that hashes the signed data as BOLT 11 prescribes recovers that key from
- * every one of them. (Checked in session with noble: the public key of the
- * scalar the spec prints is that key.)
- *
- * Tests marked KNOWN DEFECT pin behaviour that differs from the published
- * values (findings B-F9, B-F10, B-F11 in ORACLE-MATRIX.md). Production code
- * is outside this unit's ownership; whoever fixes the decoder flips those
- * expectations - they fail on purpose the moment the fix lands.
+ * All five published invoices are signed by one key, which the spec prints:
+ * hashing `hrp || zero-padded data part` with SHA-256 and verifying/recovering
+ * without a second prehash recovers that exact key for every one of them.
  */
+import { sha256 } from "@noble/hashes/sha2.js";
+import { hmac } from "@noble/hashes/hmac.js";
+import * as secp from "@noble/secp256k1";
+import { bech32 } from "@scure/base";
 import { describe, expect, it } from "vitest";
-import { decodeBolt11, decodeBolt11Amount } from "../../utils/bolt11.js";
+import { bytesToHex } from "../../cryptoutils.js";
+import { decodeBolt11, decodeBolt11Amount, generateFakeBolt11 } from "../../utils/bolt11.js";
 import published from "./fixtures/published.json";
+
+secp.hashes.sha256 = sha256;
+secp.hashes.hmacSha256 = (key: Uint8Array, data: Uint8Array) => hmac(sha256, key, data);
 
 const README = published.bolt11.bitcoinjs_readme;
 const SPEC = published.bolt11.bolt11_spec;
@@ -36,6 +38,24 @@ function decode(invoice: string) {
   const result = decodeBolt11(invoice);
   if (!result.ok) throw new Error(result.error);
   return result;
+}
+
+function fiveBitToBytesPadded(words: number[]): Uint8Array {
+  let acc = 0;
+  let bits = 0;
+  const out: number[] = [];
+  for (const w of words) {
+    acc = (acc << 5) | w;
+    bits += 5;
+    while (bits >= 8) {
+      bits -= 8;
+      out.push((acc >> bits) & 0xff);
+    }
+  }
+  if (bits > 0) {
+    out.push((acc << (8 - bits)) & 0xff);
+  }
+  return new Uint8Array(out);
 }
 
 const SPEC_INVOICES = [
@@ -63,28 +83,31 @@ describe("bitcoinjs/bolt11 README invoice", () => {
     expect(d.rawTags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 23, value: README.tag_23 })]));
   });
 
-  it("KNOWN DEFECT (B-F9): expire_time 3600 is reported as 28", () => {
-    // readTagInt repacks the 5-bit words into bytes and drops the bits left
-    // over: 3600 = [3, 16, 16] -> 0b00011100 -> 28. The reported value is
-    // never above the true one, and never right above 31.
-    expect(d.expiry).toBe(28);
-    expect(d.expiresAt).not.toBe("2017-06-01T11:57:38.000Z");
+  it("decodes expire_time 3600 from 5-bit base-32 words", () => {
+    expect(d.expiry).toBe(README.expire_time);
+    expect(d.expiresAt).toBe("2017-06-01T11:57:38.000Z");
   });
 
-  it("KNOWN DEFECT (B-F10): the payee recovered from the signature is not the published node key", () => {
-    // The signed message drops the zero padding to a byte boundary that BOLT
-    // 11 prescribes, so the hash is of other data and another key is
-    // recovered. signatureValid is then true by construction: the key is
-    // recovered from the very signature it is checked against.
+  it("recovers the published signing key and validates the signature", () => {
     expect(d.signatureValid).toBe(true);
-    expect(d.payee).not.toBe(README.payee_node_key);
-    expect(d.payee).toBe("02c7123f05f48e90c1e7956668bf4e5305fb624752e77db0a687e5482bc2acd8f1");
+    expect(d.payee).toBe(README.payee_node_key);
   });
 
-  it("KNOWN DEFECT (B-F11): the fallback address (tag 9) is read as features, the features field (tag 5) is unknown", () => {
-    expect(d.rawTags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 9, name: "features" })]));
-    expect(d.rawTags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 5, name: "unknown_tag_5", value: "0800" })]));
-    expect(d.tags.features).toHaveLength(75);
+  it("decodes tag 9 as fallback_address and tag 5 as features", () => {
+    expect(d.tags.fallback_address).toBe(README.fallback_address);
+    expect(d.rawTags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 9, name: "fallback_address", value: README.fallback_address }),
+      ]),
+    );
+    expect(d.tags.features).toEqual([
+      expect.objectContaining({ bit: 15, name: "payment_secret" }),
+    ]);
+    expect(d.rawTags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 5, name: "features", value: ["payment_secret"] }),
+      ]),
+    );
   });
 });
 
@@ -104,6 +127,18 @@ describe("BOLT 11 spec examples", () => {
     expect(d.tags.payment_secret).toBe(SPEC.coffee.payment_secret);
   });
 
+  it("coffee: signed message is 104 bytes (prefix + zero-padded data part) matching published SHA-256", () => {
+    const decoded = bech32.decode(SPEC.coffee.invoice, SPEC.coffee.invoice.length);
+    const dataWords = decoded.words.slice(0, -104);
+    const hrpBytes = new TextEncoder().encode(decoded.prefix);
+    const dataBytes = fiveBitToBytesPadded(dataWords);
+    const msg = new Uint8Array(hrpBytes.length + dataBytes.length);
+    msg.set(hrpBytes, 0);
+    msg.set(dataBytes, hrpBytes.length);
+    expect(msg.length).toBe(SPEC.coffee.signed_data_length);
+    expect(bytesToHex(sha256(msg))).toBe(SPEC.coffee.signed_data_sha256);
+  });
+
   it("hashed description: tag 23 carries the published hash", () => {
     expect(decode(SPEC.hashed_description.invoice).rawTags).toEqual(
       expect.arrayContaining([expect.objectContaining({ code: 23, value: SPEC.hashed_description.description_hash })]),
@@ -116,18 +151,101 @@ describe("BOLT 11 spec examples", () => {
     expect(d.hrp).toBe("lnbc25m");
   });
 
-  it("KNOWN DEFECT (B-F9): expiry 60 is reported as 15", () => {
-    // 60 = [1, 28] -> 0b00001111 -> 15
-    expect(decode(SPEC.coffee.invoice).expiry).toBe(15);
+  it("coffee: decodes expiry 60 from 5-bit base-32 words", () => {
+    expect(decode(SPEC.coffee.invoice).expiry).toBe(SPEC.coffee.expiry);
   });
 
-  it("KNOWN DEFECT (B-F11): the features field b100000100000000 (tag 5) is not decoded", () => {
+  it("coffee: decodes tag 5 features b100000100000000 (bits 8 and 14)", () => {
     const d = decode(SPEC.coffee.invoice);
-    expect(d.tags.features).toBeUndefined();
-    expect(d.rawTags).toEqual(expect.arrayContaining([expect.objectContaining({ code: 5, name: "unknown_tag_5", value: "82" })]));
+    expect(d.tags.features).toEqual([
+      { bit: 8, name: "var_onion_optin" },
+      { bit: 14, name: "payment_secret" },
+    ]);
+    expect(d.rawTags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 5, name: "features", value: ["var_onion_optin", "payment_secret"] }),
+      ]),
+    );
   });
 
-  it.each(SPEC_INVOICES)("KNOWN DEFECT (B-F10): %s: the recovered payee is not the key that signed every spec example", (_name, example) => {
-    expect(decode(example.invoice).payee).not.toBe(PAYEE);
+  it("P2WPKH fallback: decodes tag 9 fallback_address", () => {
+    const d = decode(SPEC.p2wpkh_fallback.invoice);
+    expect(d.tags.fallback_address).toBe(SPEC.p2wpkh_fallback.fallback_address);
+    expect(d.rawTags).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ code: 9, name: "fallback_address", value: SPEC.p2wpkh_fallback.fallback_address }),
+      ]),
+    );
+  });
+
+  it.each(SPEC_INVOICES)("%s: recovers the published signing key and validates the signature", (_name, example) => {
+    const d = decode(example.invoice);
+    expect(d.signatureValid).toBe(true);
+    expect(d.payee).toBe(PAYEE);
+  });
+
+  it("generateFakeBolt11 signs hrp || zero-padded data part with single SHA-256 (independent BOLT 11 verify)", () => {
+    const inv = generateFakeBolt11(25000, { description: "conformance check" });
+    const decoded = bech32.decode(inv, inv.length);
+    const dataWords = decoded.words.slice(0, -104);
+    const sigWords = decoded.words.slice(-104);
+    const hrpBytes = new TextEncoder().encode(decoded.prefix);
+    const dataBytes = fiveBitToBytesPadded(dataWords);
+    const msg = new Uint8Array(hrpBytes.length + dataBytes.length);
+    msg.set(hrpBytes, 0);
+    msg.set(dataBytes, hrpBytes.length);
+    const msgHash = sha256(msg);
+
+    let acc = 0;
+    let bits = 0;
+    const sigBytesArr: number[] = [];
+    for (const w of sigWords) {
+      acc = (acc << 5) | w;
+      bits += 5;
+      while (bits >= 8) {
+        bits -= 8;
+        sigBytesArr.push((acc >> bits) & 0xff);
+      }
+    }
+    const sigBytes = new Uint8Array(sigBytesArr);
+    const recoveredSig = new Uint8Array(65);
+    recoveredSig[0] = sigBytes[64]!;
+    recoveredSig.set(sigBytes.slice(0, 64), 1);
+    const recoveredPubkey = secp.recoverPublicKey(recoveredSig, msgHash, { prehash: false });
+    expect(secp.verify(sigBytes.slice(0, 64), msgHash, recoveredPubkey, { prehash: false })).toBe(true);
+
+    const d = decode(inv);
+    expect(d.signatureValid).toBe(true);
+    expect(d.payee).toBe(bytesToHex(recoveredPubkey));
+    expect(d.expiry).toBe(3600);
+    expect(d.tags.features).toEqual([
+      { bit: 8, name: "var_onion_optin" },
+      { bit: 14, name: "payment_secret" },
+    ]);
+  });
+
+  it("rejects signature when explicit n (tag 19) payee pubkey disagrees with signer", () => {
+    const decoded = bech32.decode(SPEC.coffee.invoice, SPEC.coffee.invoice.length);
+    const dataWords = decoded.words.slice(0, -104);
+    const sigWords = decoded.words.slice(-104);
+    const wrongPayee = new Uint8Array(33);
+    wrongPayee[0] = 0x02;
+    wrongPayee[32] = 0x01;
+    let acc = 0;
+    let bits = 0;
+    const payeeWords: number[] = [];
+    for (const b of wrongPayee) {
+      acc = (acc << 8) | b;
+      bits += 8;
+      while (bits >= 5) {
+        bits -= 5;
+        payeeWords.push((acc >> bits) & 0x1f);
+      }
+    }
+    if (bits > 0) payeeWords.push((acc << (5 - bits)) & 0x1f);
+    const nTag = [19, (payeeWords.length >> 5) & 0x1f, payeeWords.length & 0x1f, ...payeeWords];
+    const forged = bech32.encode(decoded.prefix, [...dataWords, ...nTag, ...sigWords], 1024);
+    const d = decode(forged);
+    expect(d.signatureValid).toBe(false);
   });
 });

@@ -6,11 +6,19 @@
  * building the attack input. Status codes are asserted exactly.
  */
 import { describe, expect, it } from "vitest";
+import { validateCmac } from "../../boltCardHelper.js";
+import { hexToBytes, verifyCmac } from "../../cryptoutils.js";
+import { handleIdentifyCard } from "../../handlers/identifyCardHandler.js";
+import { fetchBoltCardKeys } from "../../handlers/fetchBoltCardKeys.js";
 import { handleRequest } from "../../index.js";
 import type { Env } from "../../types/core.js";
-import { buildCardTestEnv } from "../testHelpers.js";
+import { matchCardIssuer } from "../../utils/cardMatching.js";
+import { validateCardTap } from "../../utils/validateCardTap.js";
+import { buildCardTestEnv, MockKVNamespace } from "../testHelpers.js";
+import { makeReplayNamespace } from "../replayNamespace.js";
 import cases from "./fixtures/cases.json";
 import cross from "./fixtures/cross-language.json";
+import { browserSimTap } from "./helpers/browserSim.js";
 
 interface VerdictRow {
   id: string;
@@ -22,8 +30,13 @@ interface VerdictRow {
 }
 
 const ISSUER_KEY = "00000000000000000000000000000001";
+const ISSUER_KEY_2 = "00000000000000000000000000000002";
 const LANE_B_UID = "04b20000000001";
-const fixture = cross as unknown as { verdicts: VerdictRow[] };
+const LANE_B_UID_2 = "04b20000000002";
+const fixture = cross as unknown as {
+  verdicts: VerdictRow[];
+  derivations: Array<{ id: string; results: { python: { k1: string; k2: string } } }>;
+};
 const rowOf = (id: string): VerdictRow => {
   const row = fixture.verdicts.find((entry) => entry.id === id);
   if (!row) throw new Error(`verdict row ${id} missing from fixture`);
@@ -72,15 +85,77 @@ describe("SUN negatives at the HTTP boundary", () => {
     expect(resp.status).toBe(200);
   });
 
-  it("neg-c-nonhex: KNOWN DEFECT - a 16-character non-hex c= is answered with 500", async () => {
-    // boltCardHelper.validateCmac -> @ntag424/crypto hexToBytes throws on non-hex
-    // input and the tap handler has no catch for it, so the client gets a 500
-    // "Internal error" where p= gets a 400 for the same class of input. The tap
-    // is not accepted, so this is a robustness defect, not a payment one. When
-    // it is fixed this test fails on purpose: change the expectation to 400/403.
+  it("neg-c-nonhex: a 16-character non-hex c= is rejected with 400 Invalid card data (not 500)", async () => {
     const row = rowOf("neg-c-nonhex");
     const resp = await tap(laneBEnv(), row.p, row.c);
-    expect(resp.status).toBe(500);
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
+    expect(JSON.stringify(body)).not.toMatch(/stack|hexToBytes|Internal error/i);
+  });
+
+  it("GET /?p&c rejects 16-character c= with a single non-hex character with 400 (no 500, no stack)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const resp = await tap(laneBEnv(), valid.p, oneNonHex);
+    expect(resp.status).toBe(400);
+    const body = (await resp.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
+    expect(JSON.stringify(body)).not.toMatch(/stack|hexToBytes|Internal error/i);
+  });
+
+  it("validateCmac returns cmac_validated: false (never throws) on 16-character non-hex c", () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const result = validateCmac(hexToBytes(LANE_B_UID), hexToBytes("000001"), oneNonHex, hexToBytes("00".repeat(16)));
+    expect(result.cmac_validated).toBe(false);
+    expect(result.cmac_error).toBeTruthy();
+  });
+
+  it("handleIdentifyCard rejects 16-character non-hex c with 400 (no throw, no 500)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const req = new Request("https://test.local/api/identify-card", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ p: valid.p, c: oneNonHex }),
+    });
+    const resp = await handleIdentifyCard(req, laneBEnv());
+    expect(resp.status).toBe(400);
+    expect(await resp.json()).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
+  });
+
+  it("matchCardIssuer handles 16-character non-hex c without throwing", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const result = await matchCardIssuer(valid.p, oneNonHex, laneBEnv());
+    expect(result.matched).toBe(false);
+    expect(result.cmacValid).toBe(false);
+  });
+
+  it("validateCardTap rejects 16-character non-hex c with 403 in both active and keys_delivered states (no throw)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const req = new Request("https://test.local/operator/pos/charge", { method: "POST" });
+    const activeResult = await validateCardTap(req, laneBEnv(), { pHex: valid.p, cHex: oneNonHex, context: "test" });
+    expect(activeResult).toEqual({ ok: false, status: 403, error: "Card authentication failed" });
+
+    const deliveredEnv = buildCardTestEnv({ uid: LANE_B_UID, issuerKey: ISSUER_KEY, cardState: "keys_delivered" });
+    const deliveredResult = await validateCardTap(req, deliveredEnv, { pHex: valid.p, cHex: oneNonHex, context: "test" });
+    expect(deliveredResult.ok).toBe(false);
+    if (!deliveredResult.ok) expect(deliveredResult.status).toBe(403);
+  });
+
+  it("fetchBoltCardKeys reset flow rejects 16-character non-hex c with 400 (no 500)", async () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const oneNonHex = `${valid.c.slice(0, 15)}g`;
+    const lnurlw = `lnurlw://test.local/?p=${valid.p}&c=${oneNonHex}`;
+    const req = new Request(
+      `https://test.local/api/v1/pull-payments/pp1/boltcards?onExisting=KeepVersion&LNURLW=${encodeURIComponent(lnurlw)}`,
+    );
+    const resp = await fetchBoltCardKeys(req, laneBEnv());
+    expect(resp.status).toBe(400);
+    expect(await resp.json()).toMatchObject({ status: "ERROR", reason: "Invalid card data" });
   });
 
   it("a null PICC block (all-zero plaintext) is rejected at the HTTP boundary", async () => {
@@ -92,6 +167,97 @@ describe("SUN negatives at the HTTP boundary", () => {
     const row = rowOf("nouid-0x40-ctr5");
     const env = buildCardTestEnv({ uid: "04b20000000001", issuerKey: ISSUER_KEY, balance: 500, extraEnv: { BOLT_CARD_K1: row.k1 } });
     expect((await tap(env, row.p, row.c)).status).toBe(400);
+  });
+
+  describe("missing c negatives (HTTP boundary, validateCmac helper, verifyCmac primitive)", () => {
+    const valid = rowOf("tap-laneB-ctr1");
+    const uidBytes = hexToBytes(LANE_B_UID);
+    const ctrBytes = hexToBytes("000001");
+    const k2Bytes = hexToBytes(
+      fixture.derivations.find((entry) => entry.id === "det-laneB-v1")!.results.python.k2,
+    );
+
+    it("HTTP GET /?p=<valid> without c parameter is refused with 400", async () => {
+      const resp = await handleRequest(new Request(`https://test.local/?p=${valid.p}`), laneBEnv());
+      expect(resp.status).toBe(400);
+      expect(await resp.json()).toMatchObject({ status: "ERROR" });
+    });
+
+    it("HTTP GET /?p=<valid>&c= with empty c parameter is refused with 400", async () => {
+      const resp = await tap(laneBEnv(), valid.p, "");
+      expect(resp.status).toBe(400);
+      expect(await resp.json()).toMatchObject({ status: "ERROR" });
+    });
+
+    it.each([
+      ["null", null],
+      ["undefined", undefined],
+      ["empty string", ""],
+    ])("validateCmac refuses missing c (%s)", (_label, missingC) => {
+      const res = validateCmac(uidBytes, ctrBytes, missingC, k2Bytes);
+      expect(res.cmac_validated).toBe(false);
+    });
+
+    it.each([
+      ["null", null as unknown as string],
+      ["undefined", undefined as unknown as string],
+      ["empty string", ""],
+    ])("verifyCmac refuses missing c (%s)", (_label, missingC) => {
+      const res = verifyCmac(uidBytes, ctrBytes, missingC, k2Bytes);
+      expect(res.cmac_validated).toBe(false);
+      expect(res.cmac_error).toBeTruthy();
+    });
+
+    it("verifyCmac directly refuses valid c with trailing suffix (enforces exact 16-char length)", () => {
+      const withSuffix = rowOf("neg-c-valid-with-suffix");
+      const res = verifyCmac(uidBytes, ctrBytes, withSuffix.c, k2Bytes);
+      expect(res.cmac_validated).toBe(false);
+      expect(res.cmac_error).toBeTruthy();
+    });
+  });
+});
+
+describe("ISSUER_KEY-only K1 derivation at the HTTP boundary (no BOLT_CARD_K1)", () => {
+  function buildIssuerKeyOnlyEnv(uid: string, issuerKey: string, version: number, k2: string): Env {
+    const replay = makeReplayNamespace();
+    replay.__activate(uid, version);
+    replay.__cardStates.get(uid.toLowerCase())!.balance = 500;
+    replay.__cardConfigs.set(uid.toLowerCase(), { K2: k2, payment_method: "fakewallet" });
+    return {
+      UID_CONFIG: new MockKVNamespace() as unknown as KVNamespace,
+      CARD_REPLAY: replay as unknown as DurableObjectNamespace,
+      ISSUER_KEY: issuerKey,
+    } as Env;
+  }
+
+  it("issuer ...01: accepts a tap encrypted with K1 derived from ISSUER_KEY alone and rejects issuer ...02", async () => {
+    const k2 = fixture.derivations.find((entry) => entry.id === "det-laneB-v1")!.results.python.k2;
+    const env = buildIssuerKeyOnlyEnv(LANE_B_UID, ISSUER_KEY, 1, k2);
+    expect(env.BOLT_CARD_K1).toBeUndefined();
+
+    const good = rowOf("tap-laneB-ctr1");
+    const okResp = await tap(env, good.p, good.c);
+    expect(okResp.status).toBe(200);
+    expect(await okResp.json()).toMatchObject({ tag: "withdrawRequest", k1: good.c });
+
+    const wrongIssuer = rowOf("neg-p-issuer2-k1");
+    const badResp = await tap(env, wrongIssuer.p, wrongIssuer.c);
+    expect(badResp.status).toBe(400);
+  });
+
+  it("issuer ...02 (K1 absent from dev fallback): derives K1 from ISSUER_KEY and rejects dev-fallback issuer ...01", async () => {
+    const issuer2Keys = fixture.derivations.find((entry) => entry.id === "det-issuer2-v3")!.results.python;
+    const env = buildIssuerKeyOnlyEnv(LANE_B_UID_2, ISSUER_KEY_2, 3, issuer2Keys.k2);
+    expect(env.BOLT_CARD_K1).toBeUndefined();
+
+    const goodTap = browserSimTap({ uid: LANE_B_UID_2, k1: issuer2Keys.k1, k2: issuer2Keys.k2, counter: 1 });
+    const okResp = await tap(env, goodTap.p, goodTap.c);
+    expect(okResp.status).toBe(200);
+    expect(await okResp.json()).toMatchObject({ tag: "withdrawRequest", k1: goodTap.c });
+
+    const devFallbackTap = rowOf("tap-laneB-ctr1");
+    const badResp = await tap(env, devFallbackTap.p, devFallbackTap.c);
+    expect(badResp.status).toBe(400);
   });
 });
 

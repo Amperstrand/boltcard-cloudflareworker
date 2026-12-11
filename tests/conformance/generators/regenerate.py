@@ -67,9 +67,9 @@ EMPTY_JOBS = {"cmac": [], "subkeys": [], "derive": [], "taps": []}
 ALL_TRUE = {"worker": True, "python": True, "sunpy": True, "bolty": True, "go": True}
 PYTHON_COMMAND = "python3 -B tests/conformance/generators/oracle_cryptography.py  (one JSON job document on stdin, one JSON result on stdout)"
 SUNPY_COMMAND = "python3 -B tests/conformance/generators/producer_sunpy.py  (BOLTCARD_RIG_DIR=<checkout containing sun.py>; job document on stdin)"
-BOLTY_COMMAND = "cargo build --release && bcw-conformance-bolty-producer  (generators/bolty-producer; bolty-core by path from BOLTY_RS_DIR; TAB-separated jobs on stdin)"
-GO_COMMAND = "go build -o goref.bin . && ./goref.bin  (generators/goref + crypto/crypto.go copied from the reference checkout; job document on stdin)"
-WORKER_COMMAND = "BCW_EMIT=1 npx vitest run tests/conformance/tools/workerProducer.test.ts"
+BOLTY_COMMAND = "CARGO_NET_OFFLINE=true cargo build --release --offline && bcw-conformance-bolty-producer  (generators/bolty-producer; bolty-core by path from BOLTY_RS_DIR; TAB-separated jobs on stdin)"
+GO_COMMAND = "GOPROXY=off go build -o goref.bin . && ./goref.bin  (generators/goref + crypto/crypto.go copied from the reference checkout; job document on stdin)"
+WORKER_COMMAND = "BCW_EMIT=1 npx vitest run --maxWorkers=2 tests/conformance/tools/workerProducer.test.ts"
 
 
 def sha256_file(path: Path) -> str:
@@ -164,7 +164,7 @@ def materialize_negatives(cases, tap_jobs, py_taps):
         elif kind == "neg-c-bit63":
             c = c[:-2] + f"{int(c[-2:], 16) ^ 0x01:02x}"
         elif kind == "neg-c-even-bytes":
-            c = base["cm"][0::2]
+            c = bytes.fromhex(base["cm"])[0::2].hex()
         elif kind == "neg-p-bit0":
             p = f"{int(p[:2], 16) ^ 0x80:02x}" + p[2:]
         elif kind == "neg-p-bit127":
@@ -240,68 +240,76 @@ def run_bolty(jobs):
         return None, {"status": "unavailable", "reason": f"bolty-core not found under BOLTY_RS_DIR={BOLTY_DIR}"}
     if not (Path(CARGO_BIN)).is_file():
         return None, {"status": "unavailable", "reason": f"cargo not found at CARGO_BIN={CARGO_BIN}"}
-    scratch = Path(tempfile.mkdtemp(prefix="bcw-bolty-producer-"))
-    shutil.copytree(GEN / "bolty-producer", scratch / "crate")
-    cargo_toml = scratch / "crate" / "Cargo.toml"
-    cargo_toml.write_text(cargo_toml.read_text().replace("@BOLTY_CORE_DIR@", str(Path(BOLTY_DIR) / "crates" / "bolty-core")))
-    env = {**os.environ, "RUSTUP_TOOLCHAIN": TOOLCHAIN, "CARGO_TARGET_DIR": CARGO_TARGET_DIR}
-    build = subprocess.run([CARGO_BIN, "build", "--release"], cwd=scratch / "crate", capture_output=True, text=True, env=env)
-    if build.returncode != 0:
-        return None, {"status": "failed", "reason": build.stderr.strip()[-400:]}
-    binary = Path(CARGO_TARGET_DIR) / "release" / "bcw-conformance-bolty-producer"
+    with tempfile.TemporaryDirectory(prefix="bcw-bolty-producer-") as tmpdir:
+        scratch = Path(tmpdir)
+        shutil.copytree(GEN / "bolty-producer", scratch / "crate")
+        cargo_toml = scratch / "crate" / "Cargo.toml"
+        cargo_toml.write_text(cargo_toml.read_text().replace("@BOLTY_CORE_DIR@", str(Path(BOLTY_DIR) / "crates" / "bolty-core")))
+        env = {**os.environ, "RUSTUP_TOOLCHAIN": TOOLCHAIN, "CARGO_TARGET_DIR": CARGO_TARGET_DIR, "CARGO_NET_OFFLINE": "true"}
+        build = subprocess.run([CARGO_BIN, "build", "--release", "--offline"], cwd=scratch / "crate", capture_output=True, text=True, env=env)
+        if build.returncode != 0:
+            return None, {"status": "failed", "reason": build.stderr.strip()[-400:]}
+        tree = subprocess.run([CARGO_BIN, "tree", "--offline", "--prefix", "none"], cwd=scratch / "crate", capture_output=True, text=True, env=env)
+        cargo_deps = sorted({
+            line.removesuffix(" (*)").strip()
+            for line in tree.stdout.splitlines()
+            if line.strip() and not line.strip().startswith("bcw-conformance-bolty-producer ")
+        }) if tree.returncode == 0 else []
+        binary = Path(CARGO_TARGET_DIR) / "release" / "bcw-conformance-bolty-producer"
 
-    def run_lines(lines):
-        proc = subprocess.run([str(binary)], input="\n".join(lines) + "\n", capture_output=True, text=True)
-        if proc.returncode != 0:
-            raise SystemExit(f"bolty producer failed: {proc.stderr.strip()[-400:]}")
-        return [line.split("\t") for line in proc.stdout.strip().splitlines()]
+        def run_lines(lines):
+            proc = subprocess.run([str(binary)], input="\n".join(lines) + "\n", capture_output=True, text=True)
+            if proc.returncode != 0:
+                raise SystemExit(f"bolty producer failed: {proc.stderr.strip()[-400:]}")
+            return [line.split("\t") for line in proc.stdout.strip().splitlines()]
 
-    # X = raw AES-CMAC through bolty-core derivation::aes128_cmac (the known-answer jobs)
-    cmac_jobs = [job for job in jobs["cmac"] if "message" in job]
-    cmac_results = {job["id"]: row[0] for job, row in zip(cmac_jobs, run_lines([f"X\t{job['key']}\t{job['message']}" for job in cmac_jobs]))}
-    lines = []
-    for job in jobs["derive"]:
-        lines.append(f"D\t{job['issuer_key']}\t{job['uid']}\t{job['version']}")
-    for job in jobs["taps"]:
-        if job["uid"] is not None:
-            lines.append(f"P\t{job['k1']}\t{job['uid']}\t{job['counter']}")
-            lines.append(f"C\t{job['k2']}\t{job['uid']}\t{job['counter']}")
-        else:
-            lines.append(f"N\t{job['k1']}\t{job['counter']}")
-            lines.append(f"M\t{job['k2']}\t{job['counter']}")
-    # bolty-rs implements no MAC window: it always evaluates the plain SUN.
-    for job in jobs["verify"]:
-        lines.append(f"V\t{job['k1']}\t{job['k2']}\t{job['p']}\t{job['c']}")
-    rows = run_lines(lines)
+        # X = raw AES-CMAC through bolty-core derivation::aes128_cmac (the known-answer jobs)
+        cmac_jobs = [job for job in jobs["cmac"] if "message" in job]
+        cmac_results = {job["id"]: row[0] for job, row in zip(cmac_jobs, run_lines([f"X\t{job['key']}\t{job['message']}" for job in cmac_jobs]))}
+        lines = []
+        for job in jobs["derive"]:
+            lines.append(f"D\t{job['issuer_key']}\t{job['uid']}\t{job['version']}")
+        for job in jobs["taps"]:
+            if job["uid"] is not None:
+                lines.append(f"P\t{job['k1']}\t{job['uid']}\t{job['counter']}")
+                lines.append(f"C\t{job['k2']}\t{job['uid']}\t{job['counter']}")
+            else:
+                lines.append(f"N\t{job['k1']}\t{job['counter']}")
+                lines.append(f"M\t{job['k2']}\t{job['counter']}")
+        # bolty-rs implements no MAC window: it always evaluates the plain SUN.
+        for job in jobs["verify"]:
+            lines.append(f"V\t{job['k1']}\t{job['k2']}\t{job['p']}\t{job['c']}")
+        rows = run_lines(lines)
 
-    out = {"cmac": cmac_results, "derive": {}, "taps": {}, "verify": {}}
-    i = 0
-    for job in jobs["derive"]:
-        row = rows[i]
-        i += 1
-        out["derive"][job["id"]] = None if row == ["ERR"] else dict(zip(["card_key", "k0", "k1", "k2", "k3", "k4", "card_id"], row))
-    for job in jobs["taps"]:
-        p_row, c_row = rows[i], rows[i + 1]
-        i += 2
-        out["taps"][job["id"]] = {"p": p_row[0], "c": None if job["window_hex"] else c_row[0]}
-    for job in jobs["verify"]:
-        row = rows[i]
-        i += 1
-        if row[0] == "reject":
-            out["verify"][job["id"]] = {"ok": False, "stage": "decrypt" if row[1] == "-" else "cmac", "uid": None if row[1] == "-" else row[1], "ctr": None}
-        else:
-            out["verify"][job["id"]] = {"ok": row[3] == "true", "stage": "cmac", "uid": row[1], "ctr": int(row[2], 16)}
-    provenance = {
-        "status": "executed",
-        "source": "bolty-rs crates/bolty-core (picc.rs + derivation.rs + crypto.rs), RustCrypto aes 0.9.1 / cmac 0.8.0",
-        "command": BOLTY_COMMAND,
-        "license": "GPL-3.0-or-later - build-time producer only, linked by path from BOLTY_RS_DIR; no bolty-rs source is committed here",
-        "bolty_rs_head": git_head(BOLTY_DIR),
-        "source_sha256": {name: sha256_file(Path(BOLTY_DIR) / "crates" / "bolty-core" / "src" / name) for name in ("picc.rs", "derivation.rs", "crypto.rs")},
-        "rustc": tool_version([str(Path(CARGO_BIN).with_name("rustc")), "--version"], env={"RUSTUP_TOOLCHAIN": TOOLCHAIN}),
-        "toolchain": TOOLCHAIN,
-    }
-    return out, provenance
+        out = {"cmac": cmac_results, "derive": {}, "taps": {}, "verify": {}}
+        i = 0
+        for job in jobs["derive"]:
+            row = rows[i]
+            i += 1
+            out["derive"][job["id"]] = None if row == ["ERR"] else dict(zip(["card_key", "k0", "k1", "k2", "k3", "k4", "card_id"], row))
+        for job in jobs["taps"]:
+            p_row, c_row = rows[i], rows[i + 1]
+            i += 2
+            out["taps"][job["id"]] = {"p": p_row[0], "c": None if job["window_hex"] else c_row[0]}
+        for job in jobs["verify"]:
+            row = rows[i]
+            i += 1
+            if row[0] == "reject":
+                out["verify"][job["id"]] = {"ok": False, "stage": "decrypt" if row[1] == "-" else "cmac", "uid": None if row[1] == "-" else row[1], "ctr": None}
+            else:
+                out["verify"][job["id"]] = {"ok": row[3] == "true", "stage": "cmac", "uid": row[1], "ctr": int(row[2], 16)}
+        provenance = {
+            "status": "executed",
+            "source": "bolty-rs crates/bolty-core (picc.rs + derivation.rs + crypto.rs); wrapper builds and encrypts p itself with RustCrypto",
+            "command": BOLTY_COMMAND,
+            "license": "GPL-3.0-or-later - build-time producer only, linked by path from BOLTY_RS_DIR; no bolty-rs source is committed here",
+            "bolty_rs_head": git_head(BOLTY_DIR),
+            "source_sha256": {name: sha256_file(Path(BOLTY_DIR) / "crates" / "bolty-core" / "src" / name) for name in ("picc.rs", "derivation.rs", "crypto.rs")},
+            "rustc": tool_version([str(Path(CARGO_BIN).with_name("rustc")), "--version"], env={"RUSTUP_TOOLCHAIN": TOOLCHAIN}),
+            "toolchain": TOOLCHAIN,
+            "cargo_tree": cargo_deps,
+        }
+        return out, provenance
 
 
 def run_go(jobs):
@@ -310,42 +318,46 @@ def run_go(jobs):
         return None, {"status": "unavailable", "reason": f"crypto/crypto.go not found under GO_REFERENCE_DIR={GO_REF_DIR}"}
     if not Path(GO_BIN).is_file():
         return None, {"status": "unavailable", "reason": f"go not found at GO_BIN={GO_BIN}"}
-    scratch = Path(tempfile.mkdtemp(prefix="bcw-goref-"))
-    module = scratch / "goref"
-    (module / "refcrypto").mkdir(parents=True)
-    shutil.copy(GEN / "goref" / "go.mod.template", module / "go.mod")
-    shutil.copy(GEN / "goref" / "go.sum.template", module / "go.sum")
-    shutil.copy(GEN / "goref" / "main.go", module / "main.go")
-    shutil.copy(GEN / "goref" / "aes.go", module / "aes.go")
-    shutil.copy(ref_crypto, module / "refcrypto" / "crypto.go")
-    env = {**os.environ, "GOFLAGS": "-mod=mod"}
-    build = subprocess.run([GO_BIN, "build", "-o", str(scratch / "goref.bin"), "."], cwd=module, capture_output=True, text=True, env=env)
-    if build.returncode != 0:
-        return None, {"status": "failed", "reason": (build.stdout + build.stderr).strip()[-400:]}
-    proc = subprocess.run([str(scratch / "goref.bin")], input=json.dumps(jobs), capture_output=True, text=True)
-    if proc.returncode != 0:
-        return None, {"status": "failed", "reason": proc.stderr.strip()[-400:]}
-    out = json.loads(proc.stdout)
-    for verify in out["verify"].values():
-        if not verify["ok"] and verify["stage"] == "decrypt":
-            verify["uid"], verify["ctr"] = None, None
-    provenance = {
-        "status": "executed",
-        "source": "boltcard/boltcard crypto/crypto.go (verbatim copy) + github.com/aead/cmac v0.0.0-20160719120800-7af84192f0b1",
-        "command": GO_COMMAND,
-        "reference_license": "MIT (boltcard/boltcard, crypto/crypto.go and lnurlw/lnurlw_request.go)",
-        "reference_git_head": git_head(GO_REF_DIR),
-        "crypto_go_sha256": sha256_file(ref_crypto),
-        "go": tool_version([GO_BIN, "version"]),
-    }
-    return out, provenance
+    with tempfile.TemporaryDirectory(prefix="bcw-goref-") as tmpdir:
+        scratch = Path(tmpdir)
+        module = scratch / "goref"
+        (module / "refcrypto").mkdir(parents=True)
+        shutil.copy(GEN / "goref" / "go.mod.template", module / "go.mod")
+        shutil.copy(GEN / "goref" / "go.sum.template", module / "go.sum")
+        shutil.copy(GEN / "goref" / "main.go", module / "main.go")
+        shutil.copy(GEN / "goref" / "aes.go", module / "aes.go")
+        shutil.copy(ref_crypto, module / "refcrypto" / "crypto.go")
+        env = {**os.environ, "GOFLAGS": "-mod=mod", "GOPROXY": "off"}
+        build = subprocess.run([GO_BIN, "build", "-o", str(scratch / "goref.bin"), "."], cwd=module, capture_output=True, text=True, env=env)
+        if build.returncode != 0:
+            return None, {"status": "failed", "reason": (build.stdout + build.stderr).strip()[-400:]}
+        mods = subprocess.run([GO_BIN, "list", "-m", "all"], cwd=module, capture_output=True, text=True, env=env)
+        go_mods = [line.strip() for line in mods.stdout.splitlines() if line.strip()] if mods.returncode == 0 else []
+        proc = subprocess.run([str(scratch / "goref.bin")], input=json.dumps(jobs), capture_output=True, text=True)
+        if proc.returncode != 0:
+            return None, {"status": "failed", "reason": proc.stderr.strip()[-400:]}
+        out = json.loads(proc.stdout)
+        for verify in out["verify"].values():
+            if not verify["ok"] and verify["stage"] == "decrypt":
+                verify["uid"], verify["ctr"] = None, None
+        provenance = {
+            "status": "executed",
+            "source": "boltcard/boltcard crypto/crypto.go (verbatim copy) + github.com/aead/cmac + transcription of lnurlw_request.go check",
+            "command": GO_COMMAND,
+            "reference_license": "MIT (boltcard/boltcard, crypto/crypto.go and lnurlw/lnurlw_request.go)",
+            "reference_git_head": git_head(GO_REF_DIR),
+            "crypto_go_sha256": sha256_file(ref_crypto),
+            "go": tool_version([GO_BIN, "version"]),
+            "go_modules": go_mods,
+        }
+        return out, provenance
 
 
 def run_worker():
     if os.environ.get("BCW_SKIP_WORKER") == "1":
         return None, {"status": "skipped", "reason": "BCW_SKIP_WORKER=1"}
     proc = subprocess.run(
-        ["npx", "vitest", "run", "--silent=false", "--disableConsoleIntercept", "tests/conformance/tools/workerProducer.test.ts"],
+        ["npx", "vitest", "run", "--maxWorkers=2", "--silent=false", "--disableConsoleIntercept", "tests/conformance/tools/workerProducer.test.ts"],
         cwd=ROOT, capture_output=True, text=True, env={**os.environ, "BCW_EMIT": "1"},
     )
     match = re.search(r"@@BCW_WORKER@@(.*?)@@END@@", proc.stdout, re.S)

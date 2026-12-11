@@ -86,7 +86,9 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
       // Fallback: scan versions for physical cards that can't change keys
       // after server-side reactivation (e.g., deliverKeys advanced the version
       // but the physical card is still at v1).
-      const detectedVersion = await detectCardVersion(uidHex, ctr, cHex, env, cardState.latest_issued_version);
+      const detectedVersion = /^[0-9a-fA-F]{16}$/.test(cHex)
+        ? await detectCardVersion(uidHex, ctr, cHex, env, cardState.latest_issued_version)
+        : null;
       if (detectedVersion !== null) {
         activeVersion = detectedVersion;
         await activateCard(env, uidHex, activeVersion);

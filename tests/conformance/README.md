@@ -1,4 +1,4 @@
-# Conformance suite (lane B, unit B1)
+# Conformance suite (lane B, units B1 + B2)
 
 Code-independent known-answer and cross-language tests for the card-tap crypto
 and the BOLT 11 decoder of this Worker. Every expected value is either a constant printed by a primary
@@ -9,7 +9,8 @@ recording of the Worker itself (`results.worker*`): that column is a
 regression pin, never the expectation the Worker is held to.
 
 Doctrine: **vectors are the oracle** (ntag424-vectors/AGENTS.md). A test here
-never derives its expectation from the Worker.
+never derives its expectation from the Worker, except rows labelled KNOWN DEFECT
+or characterisation.
 
 ## Layout
 
@@ -20,8 +21,8 @@ never derives its expectation from the Worker.
 | `fixtures/cross-language.json` | Recorded output of every producer for every case, with provenance (commits, SHA-256, tool versions) |
 | `generators/oracle_cryptography.py` | Python `cryptography` oracle (OpenSSL AES + CMAC) |
 | `generators/producer_sunpy.py` | Drives `boltcard-rig/sun.py` (pycryptodome) |
-| `generators/bolty-producer/` | Rust producer built against the real `bolty-core` crate (GPL-3.0-or-later; build-time tool only, linked by path, never shipped) |
-| `generators/goref/` | Go producer: the boltcard reference `crypto/crypto.go` copied verbatim, plus `github.com/aead/cmac` at the reference's pin |
+| `generators/bolty-producer/` | Rust producer built against the real `bolty-core` crate (GPL-3.0-or-later; build-time tool only, linked by path, never shipped); wrapper builds and encrypts `p` itself with RustCrypto |
+| `generators/goref/` | Go producer: the boltcard reference `crypto/crypto.go` copied verbatim, plus `github.com/aead/cmac` at the reference's pin and a transcription of the `lnurlw_request.go` check |
 | `generators/regenerate.py` | Runs all producers, writes `cross-language.json`, exits non-zero on any disagreement |
 | `generators/defect_injection.py` | Mutates the Worker's crypto dependency one defect at a time and records which suite kills it |
 | `helpers/workerProducer.ts` | Worker-side outputs (live, and in emit mode) |
@@ -35,12 +36,12 @@ never derives its expectation from the Worker.
 | File | Tests | Asserts |
 |------|-------|---------|
 | `publishedKat.test.ts` | 13 | Published constants reproduced by `@ntag424/crypto` (through `cryptoutils.ts`), `boltCardHelper.ts`, `keygenerator.ts`, the shipped browser simulator and `tests/testHelpers.ts` |
-| `crossLanguage.test.ts` | 108 | The live Worker equals every recorded producer for every case; fixture is fresh (SHA-256 of the case list); verdict deviations occur only on declared rows; every negative rejected; hex-case presentations accepted |
+| `crossLanguage.test.ts` | 110 | The live Worker equals every recorded producer for every case; all four independent producers executed; fixture is fresh (SHA-256 of `cases.json` and `published.json`); non-null rows required except declared capability nulls; `neg-c-even-bytes` verified against even-index bytes of `cm`; verdict deviations occur only on declared rows; every negative rejected; hex-case presentations accepted |
 | `derivationProperties.test.ts` | 31 | DETERMINISTIC.md formulas on an independent CMAC for 12 cases; K1 keyed by the issuer only; ID keyed by issuer and UID; version advance rotates CardKey, K0, K2, K3, K4 and invalidates the other version's taps; version is LE32 |
-| `sunNegatives.test.ts` | 36 | 22 negatives rejected at the HTTP boundary with exact status codes; positives, including hex-case presentations, answered 200 |
-| `counterBoundaries.test.ts` | 9 | Counter 0 / 1 / 0x010000 / 0xFFFFFF, equal and lower counters, no wrap, `REPLAY_ENFORCE` 409 |
+| `sunNegatives.test.ts` | 53 | 22 negatives rejected at the HTTP boundary with exact status codes (including 400 on 16-char non-hex `c` across all callers); missing `c` refused at HTTP, `validateCmac`, and `verifyCmac`; `verifyCmac` suffix length check; `ISSUER_KEY`-only K1 derivation positive and negative at HTTP; positives, including hex-case presentations, answered 200 |
+| `counterBoundaries.test.ts` | 9 | Counter 0 / 1 / 0x010000 / 0xFFFFFF, equal and lower counters, no wrap, `REPLAY_ENFORCE` 409 (runs on in-memory DO mock; real DO oracle is `tests/do/cardReplayDO.real.test.ts`) |
 | `percardFallback.test.ts` | 25 | Per-card key fallback (`ENABLE_PERCARD_FALLBACK`): taps built on the aes-js AES core and an RFC 4493 aes-js CMAC, pinned first to AN12196 Table 5 and the Python oracle, over the whole per-card table; nothing decodes or authenticates without the flag; exactly one K2 of the table, the UID's own, authenticates a tap |
-| `bolt11PublishedKat.test.ts` | 18 | BOLT 11 decoding of invoices made by other implementations (BOLT 11 spec examples, bitcoinjs/bolt11 README). Fields equal to the published ones are pinned; three defects are pinned as KNOWN DEFECT (B-F9, B-F10, B-F11) |
+| `bolt11PublishedKat.test.ts` | 22 | BOLT 11 decoding and encoding against published invoices (BOLT 11 spec examples, bitcoinjs/bolt11 README): exact expiry (3600/60), zero-padded single-SHA-256 signing and payee recovery (`03e7156a…`), tag 5 features (BOLT 9 bits) and tag 9 fallback address, forged tag-19 payee rejection |
 | `tools/workerProducer.test.ts` | 1 skipped | Emit-mode hook; runs only under `regenerate.py` |
 
 Requirement map and per-behaviour oracle status: `docs/engineering-campaign/evidence/B/ORACLE-MATRIX.md`.
@@ -57,12 +58,12 @@ bash <campaign>/bin/gate python3 -B tests/conformance/generators/regenerate.py
 
 Needs `boltcard-rig/sun.py`, a `bolty-rs` checkout (crate + Go reference) and
 the Rust/Go toolchains; paths and tool locations are environment variables
-documented at the top of `regenerate.py`. A producer that is missing is
-recorded as `null` with the reason; the test then requires at least three
-independent producers to have executed. `provenance.<producer>.command` records
-how each producer was run, next to its repo, commit and file digests. `crossLanguage.test.ts` fails on a
-stale fixture (the SHA-256 of `cases.json` is recorded in it), so the case list
-cannot change without a regeneration.
+documented at the top of `regenerate.py`. Builds are enforced offline
+(`CARGO_NET_OFFLINE=true`, `GOPROXY=off`) in temporary directories removed on
+exit, and resolved crate/module lists are recorded in provenance. A producer
+that is missing is recorded as `null` with the reason; `crossLanguage.test.ts`
+requires all four independent producers to have executed and fails on a stale
+fixture (both `cases_sha256` and `published_sha256` are asserted).
 
 ## Defect injection
 
@@ -70,9 +71,9 @@ cannot change without a regeneration.
 bash <campaign>/bin/gate python3 -B tests/conformance/generators/defect_injection.py --out record.json
 ```
 
-Nineteen single-defect mutants are applied to `node_modules/@ntag424/crypto/dist`
-only (git-ignored), restored byte-for-byte and the restore is verified by
-SHA-256. The current record is
+Twenty-one single-defect mutants (M01–M19 plus N05 and N08) are applied to
+`node_modules/@ntag424/crypto/dist` only (git-ignored), restored byte-for-byte
+and the restore is verified by SHA-256. The current record is
 `docs/engineering-campaign/evidence/B/defect-injection.json`.
 
 Those files are pnpm **hard links** shared with the content store and with every
