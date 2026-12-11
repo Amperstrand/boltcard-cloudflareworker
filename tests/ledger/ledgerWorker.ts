@@ -1,7 +1,7 @@
 /**
  * Driver for the ledger model tests: sends real HTTP requests through the
- * full Worker pipeline (`exports.default.fetch`, vitest-pool-workers, real
- * SQLite Durable Object + KV) and exposes the observable state.
+ * Worker's router (vitest-pool-workers, real SQLite Durable Object + KV)
+ * and exposes the observable state.
  *
  * Session handling is explicit (unlike tests/integration/helpers.ts, which
  * keeps a module-level session): the model tests need authenticated,
@@ -11,11 +11,55 @@
  * (`04b3…`, lane C range) and the operator demo PIN of the test config.
  */
 
-import { exports } from "cloudflare:workers";
+import { env } from "cloudflare:workers";
 import { getDeterministicKeys } from "../../keygenerator.js";
 import { virtualTap } from "../testHelpers.js";
+import { handleRequest } from "../../index.js";
+import { getErrorMessage, logger } from "../../utils/logger.js";
+import { jsonResponse } from "../../utils/responses.js";
 import type { Env } from "../../types/core.js";
 import type { Audit } from "./referenceLedger.js";
+
+/**
+ * One request through the Worker's own router entry point.
+ *
+ * `handleRequest(request, env)` (index.ts) is everything `fetch` does for a
+ * request except its wrapper: the request log, the rate limiter (no
+ * RATE_LIMITS binding in the test config), the security headers,
+ * X-Request-Id and the catch that turns an escaped exception into a 500.
+ *
+ * The driver enters HERE, not through `exports.default.fetch`, because in
+ * the workers pool every call through `exports` costs time proportional to
+ * the number of calls already made through it. Measured with a trivial
+ * endpoint (`GET /status`, 100 calls per sample): 20 ms per call at first,
+ * 55 ms after 300 calls, 150 ms after ~900 calls — quadratic in total — and
+ * a long run ends in `RangeError: Maximum call stack size exceeded`. A
+ * direct `handleRequest` stayed at ~16 ms per call for the whole probe.
+ * The wrapper's catch is reproduced below, so an exception that escapes a
+ * handler is the same 500 JSON that `fetch` returns (index.ts fetch).
+ */
+async function fetchThroughWorker(request: Request): Promise<Response> {
+  try {
+    return await handleRequest(request, env);
+  } catch (error: unknown) {
+    logger.error("Unhandled request error", { error: getErrorMessage(error), url: request.url });
+    return jsonResponse({ status: "ERROR", reason: "Internal server error" }, 500);
+  }
+}
+
+/**
+ * Keep the Worker's logger at "error" for a suite, and restore it afterwards.
+ *
+ * The suite issues thousands of requests, and every handler log line travels
+ * through the pool to the reporter; "error" keeps the run's output readable.
+ * The suite reports what it observed itself. (Log volume is not what made
+ * this suite slow — the `exports` path did, see `fetchThroughWorker`.)
+ */
+export async function quietWorkerLogs(): Promise<() => void> {
+  const previous = "info";
+  logger.setLevel("error");
+  return () => logger.setLevel(previous);
+}
 
 /** Synthetic dev issuer key — identical to the vitest.integration.config.js binding. */
 const ISSUER_KEY = "00000000000000000000000000000001";
@@ -112,7 +156,7 @@ export class LedgerWorker {
     if (opts.body !== undefined) headers["Content-Type"] = "application/json";
     else if (opts.form !== undefined) headers["Content-Type"] = "application/x-www-form-urlencoded";
 
-    const resp = await exports.default.fetch(
+    const resp = await fetchThroughWorker(
       new Request(`http://localhost${path}`, {
         method,
         headers,

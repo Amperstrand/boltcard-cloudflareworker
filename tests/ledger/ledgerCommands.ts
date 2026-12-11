@@ -51,7 +51,7 @@ export const MENU: MenuItem[] = [
 ];
 
 /** How a void picks its transaction id (resolved against the model at run time). */
-export type TxnPick = "lastCharge" | "lastEntry" | "next" | "zero" | "negative" | "text";
+export type TxnPick = "lastCharge" | "lastDebit" | "lastEntry" | "next" | "zero" | "negative" | "text";
 
 export type Cmd =
   | { op: "topup"; amount: unknown; auth: OpAuth; deliveries: number }
@@ -171,6 +171,8 @@ const counterArb = fc.integer({ min: 1, max: 5 });
 const bool = fc.boolean();
 const txnPick: fc.Arbitrary<TxnPick> = weighted([
   [8, fc.constant("lastCharge" as TxnPick)],
+  // FINDING-6 path: the last debit whatever its kind (a withdrawal too).
+  [3, fc.constant("lastDebit" as TxnPick)],
   [2, fc.constant("lastEntry" as TxnPick)],
   [1, fc.constant("next" as TxnPick)],
   [1, fc.constantFrom("zero", "negative", "text")],
@@ -373,6 +375,11 @@ export class LedgerWorld {
     const m = this.model;
     const charges = m.unvoidedCharges();
     if (pick === "lastCharge") return charges.length > 0 ? charges[charges.length - 1]!.id : m.nextTransactionId();
+    if (pick === "lastDebit") {
+      // Newest entry the Worker would void today (charge or, F6, withdrawal).
+      const voidable = m.snapshot().entries.filter((e) => m.isVoidable(e));
+      return voidable.length > 0 ? voidable[voidable.length - 1]!.id : m.nextTransactionId();
+    }
     if (pick === "lastEntry") {
       const last: LedgerEntry | undefined = m.snapshot().entries[m.snapshot().entries.length - 1];
       return last ? last.id : m.nextTransactionId();
@@ -416,19 +423,24 @@ export class LedgerWorld {
     }
   }
 
-  /** The void page listing must equal the model's unvoided charges. */
+  /**
+   * The void page listing must equal the model's `voidListing()`. The
+   * Worker reads the last 20 journal rows (handleVoidTransactions:
+   * listTransactions(env, uid, 20)) and keeps the unvoided debits
+   * (`t.amount < 0 && !t.voided_at`) — charges and, today, withdrawals
+   * (FINDING-6).
+   */
   private async checkVoidListing(step: string): Promise<void> {
     const resp = await this.w.voidTransactions(this.card, 1);
-    const expected = this.model.unvoidedCharges().map((e) => ({ id: e.id, amount: e.amount }));
+    const expected = this.model.voidListing();
     if (resp.status !== 200) {
       this.fail(step, `void listing: HTTP ${resp.status} for an authenticated operator`, resp.text);
       return;
     }
     const body = (await resp.json()) as { transactions?: { id: number; amount: number; voided_at: number | null }[] };
     const listed = (body.transactions ?? []).map((t) => ({ id: t.id, amount: t.amount }));
-    const newest = expected.slice(-20).reverse();
-    if (JSON.stringify(listed) !== JSON.stringify(newest)) {
-      this.fail(step, `void listing: listed ${JSON.stringify(listed)} but the model has ${JSON.stringify(newest)} unvoided charges`, "");
+    if (JSON.stringify(listed) !== JSON.stringify(expected)) {
+      this.fail(step, `void listing: listed ${JSON.stringify(listed)} but the model lists ${JSON.stringify(expected)} voidable debits`, "");
     }
   }
 

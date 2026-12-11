@@ -41,7 +41,7 @@
  *       handler error texts ("Amount must be a positive integer"),
  *       docs/boltcard-protocol.md (amounts in integer millisatoshis)
  *
- * KNOWN DIVERGENCES. The Worker contradicts four of these rules today. Each
+ * KNOWN DIVERGENCES. The Worker contradicts seven of these rules today. Each
  * one is a written FINDING (docs/engineering-campaign/evidence/C/FINDING-<n>.md)
  * with a committed reproduction in tests/ledger/ledgerFindings.ts. The model
  * keeps the DOCUMENTED rule as its default and can "acknowledge" a finding
@@ -60,6 +60,20 @@
  *       an already-settled tap debits again after terminate → re-activate
  *   F5  non-integer amount strings are silently truncated instead of
  *       rejected ("5.5" → 5, "1e3" → 1)
+ *   F6  a void reverses an LNURL withdrawal too (the void page lists
+ *       withdrawals as voidable "charges"), crediting the card for value
+ *       that already left it
+ *   F7  the reconciliation shift summary is a non-atomic KV
+ *       read-modify-write: concurrent audited operations overwrite each
+ *       other's increment and the dashboard UNDER-reports (cross-card
+ *       rule — characterized by {@link reconDeltaPossible}, not by a
+ *       per-card model rule)
+ *   F8  the operator state-restore endpoint binds the financial columns
+ *       verbatim: a float, a text or an above-cap balance is imported and
+ *       persists (float arithmetic, "text + n" coercion, charges that do
+ *       not decrease a balance above 2^53) — operator-only path, no
+ *       per-card model rule (the random sequences restore only genuine
+ *       exports)
  *
  * The model never reads the Worker's answer to decide its own next state:
  * every operation returns a prediction ({@link Expect}) and mutates the
@@ -72,9 +86,17 @@ export const MAX_BALANCE_DOCS = 2147483647;
 /** utils/constants.ts VERSION_SCAN_RANGE — versions a key-delivered card may tap with. */
 export const VERSION_SCAN_RANGE_DOCS = 10;
 
-export type FindingId = "F1" | "F2" | "F3" | "F5";
+export type FindingId = "F1" | "F2" | "F3" | "F5" | "F6" | "F7" | "F8";
 
-export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5"];
+/** F4 is not used: the number was retired before this unit landed. */
+export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6", "F7", "F8"];
+
+/**
+ * The findings the per-card model can acknowledge through `ack` (each
+ * switches exactly one model rule). F7 and F8 are path findings: they are
+ * characterized where they occur, not by a model rule.
+ */
+export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6"];
 
 export type EntryKind = "topup" | "charge" | "withdrawal" | "refund" | "void";
 
@@ -223,9 +245,32 @@ export class ReferenceCardLedger {
     return this.nextId;
   }
 
-  /** Unvoided charges, oldest first — what the void page lists. */
+  /** Unvoided charges, oldest first — the documented void candidates. */
   unvoidedCharges(): LedgerEntry[] {
     return this.entries.filter((e) => e.kind === "charge" && !e.voided);
+  }
+
+  /**
+   * Whether the Worker lets an operator void `e` today. Documented rule:
+   * a charge only. As implemented, the Durable Object voids ANY debit
+   * (balanceHandlers.ts handleVoid: `amount >= 0` is the only kind check),
+   * which includes LNURL withdrawals — FINDING-6.
+   */
+  isVoidable(e: LedgerEntry): boolean {
+    return !e.voided && e.amount < 0 && (e.kind === "charge" || this.acknowledges("F6"));
+  }
+
+  /**
+   * What the void page lists (handleVoidTransactions): the LAST 20 journal
+   * rows — not the last 20 charges — newest first, filtered to the rows
+   * the Worker considers voidable.
+   */
+  voidListing(): { id: number; amount: number }[] {
+    return this.entries
+      .slice(-20)
+      .reverse()
+      .filter((e) => this.isVoidable(e))
+      .map((e) => ({ id: e.id, amount: e.amount }));
   }
 
   /** Sum of all journal entries — must equal {@link balance} at all times. */
@@ -238,6 +283,12 @@ export class ReferenceCardLedger {
    * balance = top-ups - withdrawals - charges - refunds + voids. A refund is a
    * cash-out (negative entry) unless F1 is acknowledged, in which case the
    * Worker's credit (+entry) is summed with its own sign.
+   *
+   * Charges are GROSS: a voided charge stays in `charges` and is reversed by
+   * its `voids` row (the Durable Object keeps the charge row, flagged
+   * `voided_at`, and inserts a credit row `void:<id>` — balanceHandlers.ts
+   * handleVoid; the reconciliation dashboard counts both as well). Skipping
+   * the voided charge but keeping its void row double-counted the reversal.
    */
   documentedIdentity(): { topups: number; withdrawals: number; charges: number; refunds: number; voids: number; value: number } {
     let topups = 0;
@@ -246,7 +297,6 @@ export class ReferenceCardLedger {
     let refunds = 0;
     let voids = 0;
     for (const e of this.entries) {
-      if (e.voided) continue;
       if (e.kind === "topup") topups += e.amount;
       else if (e.kind === "withdrawal") withdrawals += -e.amount;
       else if (e.kind === "charge") charges += -e.amount;
@@ -448,6 +498,7 @@ export class ReferenceCardLedger {
     if (!entry) return reject(400, "transaction not found");
     if (entry.voided) return reject(400, "transaction already voided");
     if (entry.amount >= 0) return reject(400, "only charges can be voided");
+    if (!this.isVoidable(entry)) return reject(400, "only charges can be voided");
     entry.voided = true;
     // NOTE: no MAX_BALANCE cap — a void that lifts the balance above
     // MAX_BALANCE is possible (see NUMERIC-AUDIT.md, observation O3).
@@ -528,6 +579,35 @@ export function parseAmountAsImplemented(raw: unknown): number | null {
   if (typeof raw !== "number" && typeof raw !== "string") return null;
   const n = parseInt(String(raw), 10);
   return isPositiveInteger(n) ? n : null;
+}
+
+/**
+ * F7 rule, kept in ONE labelled place: the reconciliation delta after
+ * audited operations.
+ *
+ * Documented: the shift summary counts EVERY accepted top-up / charge /
+ * refund / void, so the venue delta equals the model's audit exactly —
+ * true for any delivery pattern. As implemented the summary is updated by
+ * `updateShiftSummary` (utils/shiftSummary.ts) with a plain KV
+ * get → mutate → put and KV has no compare-and-swap, so two operations
+ * that overlap read the same summary and the later put drops the other's
+ * increment. Concurrent delivery may therefore UNDER-report (never
+ * over-report), by an amount that depends on scheduling.
+ */
+export function reconDeltaPossible(
+  delta: Audit,
+  model: Audit,
+  concurrency: "serial" | "concurrent",
+  ackF7: boolean,
+): boolean {
+  if (JSON.stringify(delta) === JSON.stringify(model)) return true;
+  if (concurrency !== "concurrent" || !ackF7) return false;
+  return (Object.keys(model) as (keyof Audit)[]).every((k) => {
+    const d = delta[k];
+    const m = model[k];
+    // Under-reporting only: the surviving increments are a subset.
+    return d.count >= Math.min(1, m.count) && d.count <= m.count && d.total >= Math.min(1, m.count) && d.total <= m.total;
+  });
 }
 
 /** Rendering helper for failure messages. */

@@ -14,7 +14,7 @@
  *   LEDGER_STRESS=1        include the opt-in 1000-operation stress batch
  */
 export interface LedgerEnv {
-  /** fast-check seed; null = fresh random seed (printed on every failure). */
+  /** fast-check seed; null = one fresh random seed per run (in every suite title and failure message). */
   seed: number | null;
   strict: boolean;
   numRuns: number | null;

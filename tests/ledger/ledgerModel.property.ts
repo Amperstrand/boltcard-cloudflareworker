@@ -7,11 +7,11 @@
  * tests/integration/ledger/ledgerModel.test.ts.
  */
 
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import fc from "fast-check";
-import { ALL_FINDINGS, AUTH_OK, MAX_BALANCE_DOCS, ReferenceCardLedger, parseAmountDocumented, type FindingId } from "./referenceLedger.js";
-import { LedgerWorker, financialSnapshot, ledgerUid, auditDelta, auditToString, reconTotals, type VirtualCard, type WResponse } from "./ledgerWorker.js";
-import { AMOUNT_BOUNDARIES, commandsArb, LedgerWorld, type Cmd } from "./ledgerCommands.js";
+import { AUTH_OK, CARD_RULE_FINDINGS, MAX_BALANCE_DOCS, ReferenceCardLedger, parseAmountDocumented, reconDeltaPossible, type FindingId } from "./referenceLedger.js";
+import { LedgerWorker, financialSnapshot, ledgerUid, auditDelta, auditToString, quietWorkerLogs, reconTotals, type VirtualCard, type WResponse } from "./ledgerWorker.js";
+import { AMOUNT_BOUNDARIES, commandsArb, LedgerWorld } from "./ledgerCommands.js";
 import { LEDGER_ENV } from "./ledgerEnv.js";
 import { MAX_BALANCE } from "../../utils/constants.js";
 
@@ -23,35 +23,50 @@ function randomSeed(): number {
   return buf[0]! % 2147483647;
 }
 
+/**
+ * ONE seed drives every randomized test of the run, so a run is replayed
+ * with a single `LEDGER_SEED=<seed>`. It is part of every suite title: the
+ * default reporter hides console output of passing tests, but the titles
+ * are printed (`--reporter=verbose`).
+ */
+const SEED = LEDGER_ENV.seed ?? randomSeed();
+const SUITE = `ledger model, seed ${SEED}${LEDGER_ENV.strict ? ", LEDGER_STRICT" : ""}`;
+
 function withSeed(seed: number, e: unknown): Error {
   const message = e instanceof Error ? e.message : String(e);
   return new Error(`seed=${seed}  (replay: LEDGER_SEED=${seed} bash tests/ledger/run-ledger-model.sh)\n${message}`, { cause: e });
 }
 
 let w: LedgerWorker;
+let restoreLogs: () => void;
 
 beforeAll(async () => {
+  restoreLogs = await quietWorkerLogs();
   w = new LedgerWorker();
   await w.login();
 });
 
-async function newWorld(seed: number, ack: readonly FindingId[] = ALL_FINDINGS): Promise<LedgerWorld> {
+afterAll(() => {
+  restoreLogs();
+});
+
+async function newWorld(seed: number, ack: readonly FindingId[] = CARD_RULE_FINDINGS): Promise<LedgerWorld> {
   const model = new ReferenceCardLedger({ version: 1, ack });
   const world = new LedgerWorld(w, ledgerUid(), model, String(seed));
   await world.setup();
   return world;
 }
 
-describe("ledger model vs the real Durable Object", () => {
+describe(`${SUITE}: model vs the real Durable Object`, () => {
   it("pins the constants the model duplicates from the documentation", () => {
     expect(MAX_BALANCE).toBe(MAX_BALANCE_DOCS);
   });
 
   it(
-    "random command sequences keep every invariant (characterization: F1 F2 F3 F5 acknowledged)",
+    `random command sequences keep every invariant (characterization: ${CARD_RULE_FINDINGS.join(" ")} acknowledged)`,
     LONG,
     async () => {
-      const seed = LEDGER_ENV.seed ?? randomSeed();
+      const seed = SEED;
       try {
         await fc.assert(
           fc.asyncProperty(commandsArb, async (cmds) => {
@@ -98,7 +113,7 @@ async function fundedCard(): Promise<VirtualCard> {
   return card;
 }
 
-describe("amount boundaries", () => {
+describe(`${SUITE}: amount boundaries`, () => {
 
   for (const endpoint of ["top-up", "withdrawal callback"] as const) {
     it(
@@ -249,7 +264,7 @@ function ledgerIdentity(final: { balance: number; journal: JournalTriple[] }): b
 
 /** The model's final state after `ops` in the given order, starting from `from`. */
 function replayFrom(from: ReferenceCardLedger, cardVersion: number, ops: Cop[]): { balance: number; journal: JournalTriple[] } {
-  const m = new ReferenceCardLedger({ version: 1, ack: ALL_FINDINGS });
+  const m = new ReferenceCardLedger({ version: 1, ack: CARD_RULE_FINDINGS });
   m.restore(from.snapshot());
   for (const op of ops) predict(m, cardVersion, op);
   return { balance: m.balance, journal: m.entries.map((e) => [e.id, e.amount, e.voided]) };
@@ -274,19 +289,19 @@ function shuffled<T>(items: T[], next: () => number): T[] {
   return a;
 }
 
-describe("concurrency on one card (Durable Object = serial executor)", () => {
+describe(`${SUITE}: concurrency on one card (Durable Object = serial executor)`, () => {
   it(
     "10-50 concurrent requests: final state equals SOME serial order of the model, ledger identity intact",
     LONG,
     async () => {
-      const seed = LEDGER_ENV.seed ?? randomSeed();
+      const seed = SEED;
       const batch = fc.tuple(fc.integer({ min: 10, max: 50 }), fc.integer({ min: 0, max: 2 ** 31 - 1 }));
       try {
         await fc.assert(
           fc.asyncProperty(batch, async ([n, salt]) => {
             const card = await w.provision(ledgerUid());
             expect((await w.topup(card, 1, 5000, "ok")).status).toBe(200);
-            const base = new ReferenceCardLedger({ version: 1, ack: ALL_FINDINGS });
+            const base = new ReferenceCardLedger({ version: 1, ack: CARD_RULE_FINDINGS });
             base.topup(5000, AUTH_OK, 1);
 
             // Order-independent by construction: top-ups, withdrawals on distinct
@@ -337,7 +352,7 @@ describe("concurrency on one card (Durable Object = serial executor)", () => {
   );
 
   it("6 conflicting requests: the outcome is one of the 720 serial orders (exact linearizability check)", LONG, async () => {
-    const seed = LEDGER_ENV.seed ?? randomSeed();
+    const seed = SEED;
     const opsArb = fc.tuple(
       fc.integer({ min: 50, max: 400 }),
       fc.integer({ min: 50, max: 400 }),
@@ -349,7 +364,7 @@ describe("concurrency on one card (Durable Object = serial executor)", () => {
         fc.asyncProperty(opsArb, async ([a, b, c, dupes]) => {
           const card = await w.provision(ledgerUid());
           expect((await w.topup(card, 1, 500, "ok")).status).toBe(200);
-          const base = new ReferenceCardLedger({ version: 1, ack: ALL_FINDINGS });
+          const base = new ReferenceCardLedger({ version: 1, ack: CARD_RULE_FINDINGS });
           base.topup(500, AUTH_OK, 1);
           // Withdrawals on one counter (first wins), charges that may or may not fit.
           const ops: Cop[] = [
@@ -385,7 +400,7 @@ describe("concurrency on one card (Durable Object = serial executor)", () => {
 /** A mixed concurrent batch over several cards; returns the per-card models. */
 async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): Promise<void> {
   const models = cards.map((card) => {
-    const m = new ReferenceCardLedger({ version: 1, ack: ALL_FINDINGS });
+    const m = new ReferenceCardLedger({ version: 1, ack: CARD_RULE_FINDINGS });
     m.topup(10000, AUTH_OK, 1);
     return m;
   });
@@ -445,13 +460,26 @@ async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): 
     }),
     { topup: { count: 0, total: 0 }, pos_charge: { count: 0, total: 0 }, refund: { count: 0, total: 0 }, void: { count: 0, total: 0 } },
   );
-  expect(delta, `reconciliation delta [${auditToString(delta)}]`).toEqual(modelAudit);
-  // Reconciled view: outstanding (top-ups) minus what the cards withdrew == what the cards hold.
+  // FINDING-7: under concurrent delivery the shift summary loses
+  // increments (non-atomic KV read-modify-write), so the characterization
+  // only bounds the delta from above; the documented rule (exact equality)
+  // is asserted under LEDGER_STRICT=1.
+  expect(
+    reconDeltaPossible(delta, modelAudit, "concurrent", !LEDGER_ENV.strict),
+    `INVARIANT reconciliation: venue delta [${auditToString(delta)}] vs model audit [${auditToString(modelAudit)}]` +
+      (LEDGER_ENV.strict ? "" : " (not even an under-report of the true totals)"),
+  ).toBe(true);
+  if (!LEDGER_ENV.strict && JSON.stringify(delta) !== JSON.stringify(modelAudit)) {
+    console.warn(`[ledger model] FINDING-7 observed: reconciliation reports ${auditToString(delta)} for ${auditToString(modelAudit)} of audited operations`);
+  }
+  // Ledger identity over the batch: top-ups minus what the cards withdrew
+  // == what the cards hold (worker journals were matched to the models just
+  // above, so this holds for the Worker's balances too).
   const withdrawn = models.reduce((s, m) => s + m.withdrawn, 0);
   expect(outstanding - withdrawn).toBe(totalBalance);
 }
 
-describe("concurrency batch sanity across several cards (not a load test)", () => {
+describe(`${SUITE}: concurrency batch sanity across several cards (not a load test)`, () => {
   for (const [cardsN, perCard, label] of [
     [2, 5, "10 concurrent"],
     [4, 25, "100 concurrent"],
@@ -463,26 +491,25 @@ describe("concurrency batch sanity across several cards (not a load test)", () =
         const started = Date.now();
         const cards: VirtualCard[] = [];
         for (let i = 0; i < cardsN; i++) cards.push(await w.provision(ledgerUid()));
-        await mixedBatch(cards, perCard, LEDGER_ENV.seed ?? 20261211);
-        console.info(`batch ${label}: ${Date.now() - started} ms`);
+        await mixedBatch(cards, perCard, SEED);
+        // stderr: stdout of a passing test is not shown by the reporter.
+        console.warn(`[ledger model] batch ${label}: ${Date.now() - started} ms`);
       },
     );
   }
 
-  // Opt-in: ~9 minutes on the reference host (0.5 s per request through the
-  // full pipeline), too slow for the default tier. LEDGER_STRESS=1 enables it.
+  // Opt-in heavy batch: ~1000 requests in flight, about 20 s on the reference
+  // host (it took ~9 minutes through the pool's `exports` path, see
+  // fetchThroughWorker in ledgerWorker.ts). LEDGER_STRESS=1 enables it.
   it.skipIf(!LEDGER_ENV.stress)(
-    "1000 concurrent mixed operations over 5 cards reconcile with the model (opt-in: LEDGER_STRESS=1 — about 9 minutes)",
+    "1000 concurrent mixed operations over 5 cards reconcile with the model (opt-in: LEDGER_STRESS=1 — about 20 seconds)",
     LONG,
     async () => {
       const started = Date.now();
       const cards: VirtualCard[] = [];
       for (let i = 0; i < 5; i++) cards.push(await w.provision(ledgerUid()));
-      await mixedBatch(cards, 200, LEDGER_ENV.seed ?? 20261211);
-      console.info(`batch 1000 concurrent: ${Date.now() - started} ms`);
+      await mixedBatch(cards, 200, SEED);
+      console.warn(`[ledger model] batch 1000 concurrent: ${Date.now() - started} ms`);
     },
   );
 });
-
-/** Command sequences shared with the finding reproductions. */
-export type { Cmd };
