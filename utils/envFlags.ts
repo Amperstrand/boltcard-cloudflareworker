@@ -18,8 +18,7 @@ export function isFlagOn(value: string | undefined | null): boolean {
 // past `p` alone, and a CMAC that fails for the configured key is accepted
 // while some key version in the scan window validates it. Truthy makes
 // /card/info refuse with 403 unless the CMAC validates, like every other
-// card endpoint. Read by name until types/core.ts declares the binding.
+// card endpoint. The binding is declared in types/core.ts.
 export function cardInfoRequiresCmac(env: Env): boolean {
-  const binding: unknown = Reflect.get(env, "CARD_INFO_REQUIRE_CMAC");
-  return typeof binding === "string" && isFlagOn(binding);
+  return isFlagOn(env.CARD_INFO_REQUIRE_CMAC);
 }
