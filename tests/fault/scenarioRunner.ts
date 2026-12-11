@@ -72,8 +72,8 @@ export interface ScenarioContext {
   operatorLogin: () => Promise<void>;
   provisionCard: (uid: string, query?: string) => Promise<{ k1: string; k2: string; status: number }>;
   activateCardByTap: (uid: string, k1: string, k2: string, counter: number) => Promise<Response>;
-  topUp: (uid: string, amount: number, k1: string, k2: string, counter: number, opts?: Partial<ScenarioRequestOptions>) => Promise<Response>;
-  posCharge: (uid: string, amount: number, k1: string, k2: string, counter: number, opts?: Partial<ScenarioRequestOptions>) => Promise<Response>;
+  topUp: (uid: string, amount: number, k1: string, k2: string, counter: number, opts?: Partial<ScenarioRequestOptions>, idempotencyKey?: string) => Promise<Response>;
+  posCharge: (uid: string, amount: number, k1: string, k2: string, counter: number, opts?: Partial<ScenarioRequestOptions>, idempotencyKey?: string) => Promise<Response>;
   refund: (uid: string, amount: number | null, k1: string, k2: string, counter: number, fullRefund?: boolean) => Promise<Response>;
   voidTxn: (uid: string, transactionId: number, k1: string, k2: string, counter: number) => Promise<Response>;
   lnurlCallback: (pHex: string, k1OrC: string, pr: string | null, amount?: number, opts?: Partial<ScenarioRequestOptions>) => Promise<Response>;
@@ -260,21 +260,23 @@ export function runFaultScenario(def: FaultScenarioDef): void {
         const { pHex, cHex } = _virtualTap(uid, counter, k1, k2);
         return dispatch(`/?p=${pHex}&c=${cHex}`, { useRealEnv: true });
       },
-      async topUp(uid: string, amount: number, k1: string, k2: string, counter: number, opts = {}) {
+      // `idempotencyKey` (optional, 7th argument) is the operator page's
+      // per-submission key (FAULT-FINDING-2); omitted → today's request body.
+      async topUp(uid: string, amount: number, k1: string, k2: string, counter: number, opts = {}, idempotencyKey?: string) {
         const { pHex, cHex } = _virtualTap(uid, counter, k1, k2);
         return dispatch("/operator/topup/apply", {
           method: "POST",
           contentType: "application/json",
-          body: JSON.stringify({ p: pHex, c: cHex, amount }),
+          body: JSON.stringify({ p: pHex, c: cHex, amount, ...(idempotencyKey !== undefined ? { idempotencyKey } : {}) }),
           ...opts,
         });
       },
-      async posCharge(uid: string, amount: number, k1: string, k2: string, counter: number, opts = {}) {
+      async posCharge(uid: string, amount: number, k1: string, k2: string, counter: number, opts = {}, idempotencyKey?: string) {
         const { pHex, cHex } = _virtualTap(uid, counter, k1, k2);
         return dispatch("/operator/pos/charge", {
           method: "POST",
           contentType: "application/json",
-          body: JSON.stringify({ p: pHex, c: cHex, amount }),
+          body: JSON.stringify({ p: pHex, c: cHex, amount, ...(idempotencyKey !== undefined ? { idempotencyKey } : {}) }),
           ...opts,
         });
       },

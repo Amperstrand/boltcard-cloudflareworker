@@ -1,9 +1,9 @@
 # FAULT-FINDING-6 - A terminated card can still be debited
 
-- **Status:** partly fixed — `fault-6-b` is fixed in `1e63ea2` (unit C2, verified by run on the trunk: default mode asserts the fixed behaviour, 403 and balance 700); `fault-6-a` and `fault-6-c` are still open (verified by run, unit C3)
+- **Status:** fixed — `fault-6-b` in `1e63ea2` (unit C2); `fault-6-a` and `fault-6-c` in `d835700` (unit C3c, verified by run: default mode asserts the fixed behaviour, 403 and balance 1000)
 - **Severity:** High - termination is not enforced where money moves
-- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-6-a"` (also `fault-6-c`); `fault-6-b` now passes in default mode
-- **Strict:** `FAULT_STRICT=1` with the same command fails for `fault-6-a` and `fault-6-c` while they are open; `fault-6-b` passes
+- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-6"` — all three pass in default mode
+- **Strict:** `FAULT_STRICT=1` with the same command passes
 - **Scenarios:** `fault-6-a` (4601), `fault-6-b` (4602), `fault-6-c` (4603) - `tests/fault/fault-6-terminate-toctou.fault.ts`
 
 Termination *is* enforced on the operator handlers and on the step-1 tap: with a

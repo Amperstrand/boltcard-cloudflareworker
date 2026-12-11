@@ -169,27 +169,27 @@ and the retry consequence is pinned in `fault-2`.
 | `fault-1-a` | 4101 | operator top-up on a Cashu card fails closed (5xx) without crediting DO or advancing counter while /get-config is unavailable | **green (FINDING-1 fixed in `95d3cfd`)** |
 | `fault-1-b` | 4102 | LNURL callback on a CLN REST card fails closed (5xx) without burning the tap while /get-config is unavailable | **green (FINDING-1 fixed in `95d3cfd`)** |
 | `fault-1-c` | 4103 | DO /get-config HTTP 500 also fails closed on step-1 tap and top-up without advancing the counter | **green (FINDING-1 fixed in `95d3cfd`)** |
-| `fault-2-a` | 4201 | top-up committed but response lost, operator retries the same request: card is credited twice | **FINDING-2** |
-| `fault-2-b` | 4202 | POS charge committed but response lost, operator retries the same request: cardholder is debited twice | **FINDING-2** |
-| `fault-3-a` | 4301 | node paid the invoice but the response was lost: tap recorded failed, reply identical to 'never sent' | **FINDING-3** |
-| `fault-3-b` | 4302 | node paid the invoice but returned an unreadable body: tap recorded failed | **FINDING-3** |
-| `fault-3-c` | 4303 | node accepted the payment but it is still pending: outcome unknown is recorded as a terminal failed | **FINDING-3** |
+| `fault-2-a` | 4201 | top-up committed but response lost, operator retries the same submission: card is credited exactly once | **green (FINDING-2 fixed in `0bbc4a5`)** |
+| `fault-2-b` | 4202 | POS charge committed but response lost, operator retries the same submission: cardholder is debited exactly once | **green (FINDING-2 fixed in `0bbc4a5`)** |
+| `fault-3-a` | 4301 | node paid the invoice but the response was lost: tap recorded unknown (transmitted), wallet reply unchanged | **green (FINDING-3 fixed in `2e98fc2`)** |
+| `fault-3-b` | 4302 | node paid the invoice but returned an unreadable body: tap recorded unknown (transmitted) | **green (FINDING-3 fixed in `2e98fc2`)** |
+| `fault-3-c` | 4303 | node accepted the payment but it is still pending: tap recorded unknown (transmitted), not a terminal failed | **green (FINDING-3 fixed in `2e98fc2`)** |
 | `fault-4` | 4401 | second top-up meets a stale read of the old summary key and is still counted | fixed in `3706639` (asserted in default mode) |
 | `fault-5` | 4501 | Cashu card tap proxies to config.cashu.backend_url and returns 200 withdrawRequest with zero DO ledger | **green (FINDING-5 fixed in `c10425b`)** |
-| `fault-6-a` | 4601 | TOCTOU: POS charge passes /card-state, card is terminated before /debit runs: charge still debits terminated card | **FINDING-6** |
+| `fault-6-a` | 4601 | TOCTOU: POS charge passes /card-state, card is terminated before /debit runs: charge still debits terminated card | fixed in `d835700` (asserted in default mode) |
 | `fault-6-b` | 4602 | after terminate, the LNURL callback refuses a terminated card even when an already-spent tap is re-presented | fixed in `1e63ea2` (asserted in default mode) |
-| `fault-6-c` | 4603 | sequential bypass: /lnurlp/cb ignores terminated card state and resolves a fresh invoice | **FINDING-6** |
+| `fault-6-c` | 4603 | sequential bypass: /lnurlp/cb ignores terminated card state and resolves a fresh invoice | fixed in `d835700` (asserted in default mode) |
 
 ## 4. Findings
 
 | ID | One line | Severity | Status | Repro file |
 |---|---|---|---|---|
 | [FINDING-1](FAULT-FINDING-1.md) | a failed DO config read silently turns a card into a fakewallet card | High | **fixed in `95d3cfd`** | `fault-1-config-read-failover.fault.ts` |
-| [FINDING-2](FAULT-FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | open | `fault-2-ambiguous-retry.fault.ts` |
-| [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | open | `fault-3-external-outcome-unknown.fault.ts` |
+| [FINDING-2](FAULT-FINDING-2.md) | after an ambiguous 500, retrying the same operator request applies it twice | High | **fixed in `0bbc4a5`** for requests that carry an idempotency key (the operator pages generate one per submission); a retry without a key still applies twice | `fault-2-ambiguous-retry.fault.ts` |
+| [FINDING-3](FAULT-FINDING-3.md) | a payment that settled at the node is recorded `failed`, like one never sent | High | **fixed in `2e98fc2`** | `fault-3-external-outcome-unknown.fault.ts` |
 | [FINDING-4](FAULT-FINDING-4.md) | concurrent top-ups lose a shift-summary update and duplicate the shift index | Medium | **fixed in `3706639`** | `fault-4-shift-summary-lost-update.fault.ts` |
 | [FINDING-5](FAULT-FINDING-5.md) | every healthy Cashu card tap returns 500 and never reaches the Cashu backend | High | **fixed in `c10425b`** | `fault-5-cashu-tap-crash.fault.ts` |
-| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | partly fixed: `fault-6-b` fixed in `1e63ea2`; `fault-6-a` and `fault-6-c` open | `fault-6-terminate-toctou.fault.ts` |
+| [FINDING-6](FAULT-FINDING-6.md) | a terminated card can still be debited | High | **fixed**: `fault-6-b` in `1e63ea2`; `fault-6-a` and `fault-6-c` in `d835700` | `fault-6-terminate-toctou.fault.ts` |
 
 Severities are the author's assessment; they were not reviewed by the owner.
 
@@ -292,6 +292,15 @@ Status after unit C3b: FINDING-1 (`95d3cfd`) and FINDING-5 (`c10425b`) fixed;
 DIV-1 fixed (`48fc7de`); DIV-2 decided (`0935a96`,
 [DECISION-REINDEX.md](DECISION-REINDEX.md)). Still open: FINDING-2, FINDING-3,
 FINDING-4, FINDING-6. The list below is the original unit C3 hand-over.
+
+Status after unit C3c (`campaign/C3c-payment-intents`): FINDING-2 (`0bbc4a5`),
+FINDING-3 (`2e98fc2`) and FINDING-6 a/c (`d835700`) fixed; FINDING-6 is now
+closed. Still open: FINDING-4. Strict mode fails for `fault-4` and for the
+accepted DIV-2 (`F-KV-08`) only. Three pins in other lanes' scenarios moved
+with the settlement model, deliberately: `F-EXT-02` (`failed` → `unknown`:
+the Worker cannot prove a rejected `fetch` never left), `F-EXT-04`,
+`F-EXT-05`, `F-RST-02`, `F-RST-03` (`pending` → `paying` + `transmitted = 1`
+for an in-flight tap) — see [PAYMENT-INTENTS.md](PAYMENT-INTENTS.md) §5.
 
 1. FINDING-1, FINDING-2, FINDING-3, FINDING-5, FINDING-6 - see the "suggested
    direction" section of each finding document.

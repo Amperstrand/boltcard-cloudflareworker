@@ -300,6 +300,173 @@ describe("CardReplayDO real SQLite", () => {
     });
   });
 
+  describe("lifecycle gate on /credit and /debit (FAULT-FINDING-6a)", () => {
+    it("refuses a debit on a terminated card and leaves the ledger untouched", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400, note: "pos-1" });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card has been terminated. Re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+      expect((await json(await doGet(stub, "/transactions"))).transactions).toHaveLength(1);
+    });
+
+    it("refuses a credit on a terminated card and leaves the ledger untouched", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      const res = await doPost(stub, "/credit", { amount: 500 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card has been terminated. Re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+      expect((await json(await doGet(stub, "/transactions"))).transactions).toHaveLength(1);
+    });
+
+    it("refuses a wipe-requested card with the pending-wipe reason", async () => {
+      await doPost(stub, "/activate", { active_version: 1 });
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/request-wipe");
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card is pending wipe. Complete wipe and re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+    });
+
+    it("refuses a lifecycle state it does not know (allow-list)", async () => {
+      await doPost(stub, "/import-state", {
+        version: 1,
+        card_state: { state: "archived", latest_issued_version: 1, active_version: 1, balance: 1000 },
+      });
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card is not available for this operation." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+    });
+
+    it("serves the card again after re-activation", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      await doPost(stub, "/activate", { active_version: 1 });
+      const res = await doPost(stub, "/credit", { amount: 100 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).balance).toBe(1100);
+    });
+
+    it("serves a card that has no card_state row yet (treated as new)", async () => {
+      const res = await doPost(stub, "/credit", { amount: 100 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).balance).toBe(100);
+    });
+  });
+
+  describe("idempotency key on /credit and /debit (FAULT-FINDING-2)", () => {
+    const KEY = "3f1e2d4c-0000-4000-8000-000000000001";
+    const balance = async () => (await json(await doGet(stub, "/balance"))).balance as number;
+    const journal = async () => (await json(await doGet(stub, "/transactions"))).transactions as Record<string, unknown>[];
+
+    it("credit: the same key twice applies once and answers with the original transaction", async () => {
+      const first = await json(await doPost(stub, "/credit", { amount: 1000, note: "topup:s1", idempotencyKey: KEY }));
+      expect(first).toEqual({ ok: true, balance: 1000, transaction: { id: 1, amount: 1000, balance_after: 1000, created_at: expect.any(Number) } });
+      expect(first.idempotentReplay).toBeUndefined();
+
+      const retryRes = await doPost(stub, "/credit", { amount: 1000, note: "topup:s1", idempotencyKey: KEY });
+      expect(retryRes.status).toBe(200);
+      expect(await json(retryRes)).toEqual({ ok: true, balance: 1000, transaction: first.transaction, idempotentReplay: true });
+
+      expect(await balance()).toBe(1000);
+      const rows = await journal();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.idempotency_key).toBe(KEY);
+    });
+
+    it("credit: different keys are different operations", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: "key-a" });
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: "key-b" });
+      expect(await balance()).toBe(2000);
+      expect(await journal()).toHaveLength(2);
+    });
+
+    it("credit: a key reused for another amount is refused 409 and applies nothing", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      const res = await doPost(stub, "/credit", { amount: 500, idempotencyKey: KEY });
+      expect(res.status).toBe(409);
+      expect(await json(res)).toEqual({ ok: false, reason: "Idempotency key already used for a different operation" });
+      expect(await balance()).toBe(1000);
+    });
+
+    it("debit: the same key twice debits once; the retry is answered even after the balance dropped", async () => {
+      await doPost(stub, "/credit", { amount: 500 });
+      const first = await json(await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:1", idempotencyKey: "key-debit" }));
+      expect(first).toMatchObject({ ok: true, balance: 100, transaction: { id: 2, amount: -400, balance_after: 100 } });
+      expect(await balance()).toBe(100);
+
+      const retry = await json(await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:1", idempotencyKey: "key-debit" }));
+      expect(retry).toEqual({ ok: true, balance: 100, transaction: first.transaction, idempotentReplay: true });
+      expect(await balance()).toBe(100);
+      expect(await journal()).toHaveLength(2);
+
+      // The unkeyed repeat of the same debit is refused: the balance really is 100.
+      const unkeyed = await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:1" });
+      expect(unkeyed.status).toBe(400);
+      expect((await json(unkeyed)).reason).toBe("Insufficient balance");
+    });
+
+    it("a key shared between a credit and a debit names another operation (409)", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      const res = await doPost(stub, "/debit", { counter: 3, amount: 1000, idempotencyKey: KEY });
+      expect(res.status).toBe(409);
+      expect(await balance()).toBe(1000);
+    });
+
+    it("a refused operation records no key — the retried request is re-evaluated", async () => {
+      await doPost(stub, "/credit", { amount: 100 });
+      const refused = await doPost(stub, "/debit", { counter: 3, amount: 150, note: "pos:1", idempotencyKey: "key-retry" });
+      expect(refused.status).toBe(400);
+      expect((await json(refused)).reason).toBe("Insufficient balance");
+
+      await doPost(stub, "/credit", { amount: 1000 });
+      const applied = await json(await doPost(stub, "/debit", { counter: 3, amount: 150, note: "pos:1", idempotencyKey: "key-retry" }));
+      expect(applied).toMatchObject({ ok: true, balance: 950 });
+      expect(applied.idempotentReplay).toBeUndefined();
+    });
+
+    it("a malformed key is refused 400 and applies nothing", async () => {
+      expect((await doPost(stub, "/credit", { amount: 100, idempotencyKey: "" })).status).toBe(400);
+      expect((await doPost(stub, "/credit", { amount: 100, idempotencyKey: 42 })).status).toBe(400);
+      expect((await doPost(stub, "/credit", { amount: 100, idempotencyKey: "x".repeat(129) })).status).toBe(400);
+      expect((await doPost(stub, "/debit", { counter: 3, amount: 100, idempotencyKey: true })).status).toBe(400);
+      expect(await balance()).toBe(0);
+      expect(await journal()).toHaveLength(0);
+    });
+
+    it("a null key means no key: today's behaviour", async () => {
+      const first = await json(await doPost(stub, "/credit", { amount: 100, idempotencyKey: null }));
+      const second = await json(await doPost(stub, "/credit", { amount: 100, idempotencyKey: null }));
+      expect(first.idempotentReplay).toBeUndefined();
+      expect(second.idempotentReplay).toBeUndefined();
+      expect(await balance()).toBe(200);
+    });
+
+    it("the replay is answered before the lifecycle gate; an unrecorded key meets the gate", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      await doPost(stub, "/terminate");
+      const replayRes = await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      expect(replayRes.status).toBe(200);
+      expect((await json(replayRes)).idempotentReplay).toBe(true);
+      const blocked = await doPost(stub, "/credit", { amount: 1000, idempotencyKey: "key-never-recorded" });
+      expect(blocked.status).toBe(403);
+      expect(await balance()).toBe(1000);
+    });
+
+    it("a void writes no key (its compensating row is unkeyed)", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      const debit = await json(await doPost(stub, "/debit", { counter: 3, amount: 400, idempotencyKey: "key-voided" }));
+      const res = await doPost(stub, "/void", { transactionId: debit.transaction.id });
+      expect(res.status).toBe(200);
+      const keys = (await journal()).map((t) => t.idempotency_key);
+      expect(keys).toEqual([null, "key-voided", null]);
+    });
+  });
+
   describe("tap recording and claim-tap", () => {
     it("record-tap advances counter and creates tap", async () => {
       const res = await doPost(stub, "/record-tap", {

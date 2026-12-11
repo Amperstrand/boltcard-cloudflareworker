@@ -193,6 +193,37 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
+  // /mark-transmitted (FAULT-FINDING-3, PAYMENT-INTENTS.md §2): written by the
+  // Worker before it hands a payment request to the backend.
+  {
+    name: "/mark-transmitted: marks the tap paying + transmitted in one write",
+    steps: [
+      () => post("/record-tap", { counterValue: 6, bolt11: "lnbc6", amountMsat: 6000 }),
+      () => post("/update-tap-status", { counter: 6, status: "paying" }),
+      () => post("/mark-transmitted", { counter: 6 }),
+      () => get("/export-state"),
+      () => post("/update-tap-status", { counter: 6, status: "unknown" }),
+      () => get("/export-state"),
+    ],
+  },
+  {
+    // A tap that was never recorded is not created by the marker.
+    name: "/mark-transmitted: unknown tap answers updated:false, creates nothing",
+    steps: [() => post("/mark-transmitted", { counter: 6 }), () => get("/export-state")],
+  },
+  {
+    name: "/mark-transmitted: invalid counter rejected 400",
+    steps: [() => post("/mark-transmitted", { counter: 2.5 }), () => post("/mark-transmitted", {})],
+  },
+  {
+    name: "/update-tap-status: `unknown` is a valid non-terminal status; invalid one still 400",
+    steps: [
+      () => post("/record-tap", { counterValue: 6 }),
+      () => post("/update-tap-status", { counter: 6, status: "unknown" }),
+      () => post("/update-tap-status", { counter: 6, status: "settled-externally" }),
+    ],
+  },
+
   // /claim-tap
   {
     name: "/claim-tap: no-row claim with bolt11 inserts and claims",
@@ -249,12 +280,15 @@ export const CONTRACT_CASES: ContractCase[] = [
       () => post("/update-tap-status", { counter: 14, status: "failed" }),
       () => post("/record-tap", { counterValue: 15 }),
       () => post("/update-tap-status", { counter: 15, status: "expired" }),
+      () => post("/record-tap", { counterValue: 16 }),
+      () => post("/update-tap-status", { counter: 16, status: "unknown" }),
       () => post("/claim-tap", { counter: 10 }),
       () => post("/claim-tap", { counter: 11 }),
       () => post("/claim-tap", { counter: 12 }),
       () => post("/claim-tap", { counter: 13 }),
       () => post("/claim-tap", { counter: 14 }),
       () => post("/claim-tap", { counter: 15 }),
+      () => post("/claim-tap", { counter: 16 }),
     ],
   },
   {
@@ -774,6 +808,150 @@ export const CONTRACT_CASES: ContractCase[] = [
       () => post("/credit", { amount: 0 }),
       () => post("/credit", { amount: -5 }),
       () => post("/credit", { amount: 2.5 }),
+    ],
+  },
+
+  // /credit + /debit: lifecycle gate (FAULT-FINDING-6a) — the allow-list is
+  // enforced where the balance is written, so a card terminated between the
+  // handler's /card-state check and the write is still refused.
+  {
+    name: "/debit: terminated card refused 403, balance and journal untouched",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/debit", { counter: 1, amount: 400, note: "pos-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: terminated card refused 403, balance and journal untouched",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/credit", { amount: 500 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/debit: wipe-requested card refused 403",
+    steps: [
+      () => post("/activate", { active_version: 1 }),
+      () => post("/credit", { amount: 1000 }),
+      () => post("/request-wipe"),
+      () => post("/debit", { counter: 1, amount: 400 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/credit: re-activated after terminate is served again",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/credit", { amount: 100 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // An allow-list: a state string planted through a state import is refused
+    // like the two documented blocked states, with a reason that does not echo it.
+    name: "/debit: planted unknown lifecycle state refused 403 (allow-list)",
+    steps: [
+      () => post("/import-state", { version: 1, card_state: { state: "archived", latest_issued_version: 1, active_version: 1, balance: 1000 } }),
+      () => post("/debit", { counter: 1, amount: 400 }),
+      () => get("/balance"),
+    ],
+  },
+
+  // /credit + /debit: idempotency key (FAULT-FINDING-2, PAYMENT-INTENTS.md
+  // §1) — one applied operation per key; a repeat of the key is answered with
+  // the original result; a refused operation records no key.
+  {
+    name: "/credit: same idempotency key twice returns the original transaction, one row",
+    steps: [
+      () => post("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-credit-1" }),
+      () => post("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-credit-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: different idempotency keys are two operations",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-2" }),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-3" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: key reused for a different amount refused 409, nothing applied",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-4" }),
+      () => post("/credit", { amount: 500, idempotencyKey: "key-credit-4" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/debit: same idempotency key twice debits once and returns the original transaction",
+    steps: [
+      () => post("/credit", { amount: 2000 }),
+      () => post("/debit", { counter: 3, amount: 400, note: "pos-1", idempotencyKey: "key-debit-1" }),
+      () => post("/debit", { counter: 3, amount: 400, note: "pos-1", idempotencyKey: "key-debit-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    // After the first debit the balance is 100: an unkeyed repeat would be
+    // "Insufficient balance"; the replay is still the original success.
+    name: "/debit: replay of an applied key is answered even when the balance has dropped",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 400, idempotencyKey: "key-debit-2" }),
+      () => post("/debit", { counter: 3, amount: 400, idempotencyKey: "key-debit-2" }),
+      () => post("/debit", { counter: 3, amount: 400 }),
+    ],
+  },
+  {
+    name: "/debit: a key shared with a credit names another operation (409)",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-shared" }),
+      () => post("/debit", { counter: 3, amount: 1000, idempotencyKey: "key-shared" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/debit: a refused operation records no key — the retry is re-evaluated",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { counter: 3, amount: 150, idempotencyKey: "key-retry" }),
+      () => post("/credit", { amount: 1000 }),
+      () => post("/debit", { counter: 3, amount: 150, idempotencyKey: "key-retry" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/credit + /debit: malformed idempotency key refused 400, nothing applied",
+    steps: [
+      () => post("/credit", { amount: 100, idempotencyKey: "" }),
+      () => post("/credit", { amount: 100, idempotencyKey: 42 }),
+      () => post("/credit", { amount: 100, idempotencyKey: "x".repeat(129) }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // The replay reports an operation that is already done: it is answered
+    // even once the card is terminated. An unrecorded key meets the gate.
+    name: "/credit: replay is answered before the lifecycle gate; an unrecorded key meets it",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-before-gate" }),
+      () => post("/terminate"),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-before-gate" }),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-after-gate" }),
+      () => get("/balance"),
     ],
   },
 

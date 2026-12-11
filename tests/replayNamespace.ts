@@ -1,6 +1,7 @@
 import type { CardConfig } from "../types/core.js";
 import { MAX_BALANCE } from "../utils/constants.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "../durableObjects/cardReplay/bodyParse.js";
+import { idempotentReplayResponse, lifecycleRefusal, storedIdempotencyKey } from "../durableObjects/cardReplay/balanceHandlers.js";
 import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportNumericFields, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
 import type { CardExportData } from "../durableObjects/cardReplay/routes.js";
 
@@ -29,6 +30,8 @@ interface TapRecord {
   request_url: string | null;
   created_at: number;
   updated_at: number;
+  /** 1 once a payment request was handed to the backend (FAULT-FINDING-3). */
+  transmitted?: number | null;
 }
 
 interface Transaction {
@@ -39,6 +42,8 @@ interface Transaction {
   created_at: number;
   note: string | null;
   voided_at?: number | null;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotency_key?: string | null;
 }
 
 interface K1Challenge {
@@ -279,7 +284,8 @@ export const makeReplayNamespace = (
         const limit = Number.isFinite(requestedLimit)
           ? Math.max(1, Math.min(requestedLimit, 200))
           : 50;
-        // Real DO: SELECT * (7 columns incl. voided_at) ORDER BY id DESC.
+        // Real DO: SELECT * (8 columns incl. voided_at, idempotency_key)
+        // ORDER BY id DESC.
         const txs = (transactions.get(idStr) || [])
           .slice()
           .sort((a, b) => b.id - a.id)
@@ -292,6 +298,7 @@ export const makeReplayNamespace = (
             created_at: t.created_at,
             note: t.note,
             voided_at: t.voided_at ?? null,
+            idempotency_key: t.idempotency_key ?? null,
           }));
         return Response.json({ transactions: txs });
       }
@@ -301,17 +308,31 @@ export const makeReplayNamespace = (
           counter: number;
           amount: number;
           note: string;
+          idempotencyKey?: string | null;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counter, amount, note } = body;
+        const { counter, amount, note, idempotencyKey } = body;
         if (!Number.isInteger(amount) || amount <= 0) {
           return Response.json(
             { ok: false, reason: "Amount must be a positive integer" },
             { status: 400 }
           );
         }
+
+        // Real DO (balanceHandlers.handleDebit): payment-intent replay FIRST —
+        // the real handler's own answer builder (FAULT-FINDING-2) — then the
+        // lifecycle gate, where the balance is written (FAULT-FINDING-6a).
+        const debitReplay = idempotentReplayResponse(
+          (transactions.get(idStr) || []).find((t) => t.idempotency_key != null && t.idempotency_key === idempotencyKey),
+          idempotencyKey,
+          -amount
+        );
+        if (debitReplay) return debitReplay;
+
+        const debitRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
+        if (debitRefusal) return debitRefusal;
 
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
@@ -334,6 +355,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: note || null,
           voided_at: null,
+          idempotency_key: storedIdempotencyKey(idempotencyKey),
         };
         transactions.set(idStr, [...existing, transaction]);
 
@@ -355,17 +377,31 @@ export const makeReplayNamespace = (
         const body = await parseJsonBody<{
           amount: number;
           note: string;
+          idempotencyKey?: string | null;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { amount, note } = body;
+        const { amount, note, idempotencyKey } = body;
         if (!Number.isInteger(amount) || amount <= 0) {
           return Response.json(
             { ok: false, reason: "Amount must be a positive integer" },
             { status: 400 }
           );
         }
+
+        // Real DO (balanceHandlers.handleCredit): payment-intent replay first
+        // (FAULT-FINDING-2), then the same lifecycle gate as /debit
+        // (FAULT-FINDING-6a).
+        const creditReplay = idempotentReplayResponse(
+          (transactions.get(idStr) || []).find((t) => t.idempotency_key != null && t.idempotency_key === idempotencyKey),
+          idempotencyKey,
+          amount
+        );
+        if (creditReplay) return creditReplay;
+
+        const creditRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
+        if (creditRefusal) return creditRefusal;
 
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
@@ -388,6 +424,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: note || null,
           voided_at: null,
+          idempotency_key: storedIdempotencyKey(idempotencyKey),
         };
         transactions.set(idStr, [...existing, transaction]);
 
@@ -443,6 +480,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: `void:${transactionId}`,
           voided_at: null,
+          idempotency_key: null,
         };
         transactions.set(idStr, [...existing, newTransaction]);
 
@@ -821,6 +859,28 @@ export const makeReplayNamespace = (
         return Response.json({ claimed: true });
       }
 
+      // Real DO (tapHandlers.handleMarkTransmitted): written before the
+      // payment request is sent — parity by construction of the statement
+      // (status 'paying' + transmitted 1 in one write; FAULT-FINDING-3).
+      if (request.method === "POST" && url.pathname === "/mark-transmitted") {
+        const body = await parseJsonBody<{ counter: number }>(request);
+        if (body === null) {
+          return invalidJsonBodyResponse();
+        }
+        const { counter } = body;
+        if (counter == null || !Number.isInteger(counter)) {
+          return Response.json({ error: "Invalid counter" }, { status: 400 });
+        }
+        const tap = taps.get(`${idStr}:${counter}`);
+        if (!tap) {
+          return Response.json({ updated: false });
+        }
+        tap.transmitted = 1;
+        tap.status = "paying";
+        tap.updated_at = Math.floor(Date.now() / 1000);
+        return Response.json({ updated: true });
+      }
+
       if (request.method === "POST" && url.pathname === "/update-tap-status") {
         const body = await parseJsonBody<{
           counter: number;
@@ -837,7 +897,7 @@ export const makeReplayNamespace = (
           return Response.json({ error: "Missing counter or status" }, { status: 400 });
         }
 
-        const validStatuses = ["read", "pending", "paying", "completed", "failed", "expired"];
+        const validStatuses = ["read", "pending", "paying", "completed", "failed", "expired", "unknown"];
         if (!validStatuses.includes(status)) {
           return Response.json({ error: `Invalid status: ${status}` }, { status: 400 });
         }
@@ -914,9 +974,21 @@ export const makeReplayNamespace = (
         if (!Number.isFinite(rawLimit)) rawLimit = 50;
         const limit = Math.max(1, Math.min(rawLimit, 200));
 
+        // Real DO: SELECT names its columns — `transmitted` is NOT among them
+        // (it is export-state only), so the projection must not carry it.
         const tapRows = Array.from(taps.entries())
           .filter(([key]) => key.startsWith(`${idStr}:`))
-          .map(([, t]) => t)
+          .map(([, t]) => ({
+            counter: t.counter,
+            bolt11: t.bolt11,
+            status: t.status,
+            payment_hash: t.payment_hash,
+            amount_msat: t.amount_msat,
+            user_agent: t.user_agent,
+            request_url: t.request_url,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+          }))
           .sort((a, b) => b.counter - a.counter)
           .slice(0, limit);
 
@@ -1051,6 +1123,7 @@ export const makeReplayNamespace = (
             request_url: t.request_url,
             created_at: t.created_at,
             updated_at: t.updated_at,
+            transmitted: t.transmitted ?? null,
           }))
           .sort((a, b) => a.counter - b.counter);
         const cardTxns = (transactions.get(idStr) || [])
@@ -1064,6 +1137,7 @@ export const makeReplayNamespace = (
             created_at: t.created_at,
             note: t.note,
             voided_at: t.voided_at ?? null,
+            idempotency_key: t.idempotency_key ?? null,
           }));
         // Route-written configs export the RAW card_config row — the real
         // DO round-trips the stored config_json string verbatim (reserved
@@ -1255,6 +1329,9 @@ export const makeReplayNamespace = (
               request_url: (t.request_url as string) || null,
               created_at: Number(t.created_at) || 0,
               updated_at: Number(t.updated_at) || 0,
+              // Real DO: the import INSERT names its columns; a restored tap
+              // carries no transmission marker.
+              transmitted: null,
             });
           }
         }
@@ -1276,6 +1353,9 @@ export const makeReplayNamespace = (
               created_at: Number(t.created_at) || 0,
               note: (t.note as string) || null,
               voided_at: t.voided_at != null ? Number(t.voided_at) : null,
+              // Real DO: the import INSERT names its columns and does not
+              // restore idempotency keys (PAYMENT-INTENTS.md §1).
+              idempotency_key: null,
             };
           });
           transactions.set(idStr, txns);

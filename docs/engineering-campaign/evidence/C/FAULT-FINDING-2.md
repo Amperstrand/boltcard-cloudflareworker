@@ -1,9 +1,9 @@
 # FAULT-FINDING-2 - After an ambiguous 500, retrying the same operator request applies it twice
 
-- **Status:** open (verified by run, unit C3)
+- **Status:** fixed in `0bbc4a5` (unit C3c, verified by run: default mode asserts the fixed behaviour — the retry is answered with the original result, the card is credited/debited once)
 - **Severity:** High - double credit / double debit on the card ledger
-- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-2-a"` (and `-t "fault-2-b"`)
-- **Strict:** `FAULT_STRICT=1` with the same command fails while the issue is open
+- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-2-a"` (and `-t "fault-2-b"`) — passes in default mode
+- **Strict:** `FAULT_STRICT=1` with the same command passes
 - **Scenarios:** `fault-2-a` (seed 4201), `fault-2-b` (seed 4202) - `tests/fault/fault-2-ambiguous-retry.fault.ts`
 
 ## Fault injected

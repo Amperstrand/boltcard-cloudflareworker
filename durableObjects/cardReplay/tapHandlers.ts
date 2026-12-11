@@ -2,7 +2,10 @@ import type { CheckCounterPayload, ClaimTapNoBolt11Payload, ClaimTapPayload, DoC
 import { nowSec } from "./types.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
 
-const VALID_TAP_STATUSES = ["read", "pending", "paying", "completed", "failed", "expired"];
+// `unknown` (FAULT-FINDING-3): the payment request was sent and no usable
+// answer came back — the payment may or may not have been made. NON-terminal:
+// it is never produced for a request that was refused or never sent.
+const VALID_TAP_STATUSES = ["read", "pending", "paying", "completed", "failed", "expired", "unknown"];
 
 export async function handleCheck(sql: SqlStorage, request: Request, readOnly: boolean): Promise<Response> {
   const body = await parseJsonBody<CheckCounterPayload>(request);
@@ -151,6 +154,32 @@ export async function handleUpdateTapStatus(sql: SqlStorage, request: Request): 
     now,
     bolt11 ?? null,
     amountMsat ?? null,
+    counter
+  ).toArray();
+
+  return Response.json({ updated: updated.length > 0 });
+}
+
+/**
+ * POST /mark-transmitted (FAULT-FINDING-3, PAYMENT-INTENTS.md §2). Written
+ * by the Worker BEFORE it hands a payment request to the backend. One
+ * statement, so the tap says "request sent, no outcome yet" (status `paying`,
+ * transmitted = 1) or nothing at all — there is no state in between for a
+ * crash to land on.
+ */
+export async function handleMarkTransmitted(sql: SqlStorage, request: Request): Promise<Response> {
+  const body = await parseJsonBody<{ counter: number }>(request);
+  if (body === null) {
+    return invalidJsonBodyResponse();
+  }
+  const { counter } = body;
+  if (counter == null || !Number.isInteger(counter)) {
+    return Response.json({ error: "Invalid counter" }, { status: 400 });
+  }
+
+  const updated = sql.exec(
+    `UPDATE taps SET transmitted = 1, status = 'paying', updated_at = ? WHERE counter = ? RETURNING counter`,
+    nowSec(),
     counter
   ).toArray();
 

@@ -3,7 +3,7 @@ import { logger, getErrorMessage } from "../utils/logger.js";
 import { initCardReplaySchema } from "./cardReplay/schema.js";
 import { handleActivate, handleDeliverKeys, handleDiscover, handleGetCardState, handleMarkPending, handleRequestWipe, handleTerminate } from "./cardReplay/cardStateHandlers.js";
 import { handleGetConfig, handleSetConfig, handleSetK2 } from "./cardReplay/configHandlers.js";
-import { handleAnalytics, handleCheck, handleClaimTap, handleListTaps, handleRecordRead, handleRecordTap, handleUpdateTapStatus } from "./cardReplay/tapHandlers.js";
+import { handleAnalytics, handleCheck, handleClaimTap, handleListTaps, handleMarkTransmitted, handleRecordRead, handleRecordTap, handleUpdateTapStatus } from "./cardReplay/tapHandlers.js";
 import { handleK1Issue, handleK1Verify } from "./cardReplay/k1ChallengeHandlers.js";
 import { handleCredit, handleDebit, handleGetBalance, handleListTransactions, handleReset, handleVoid } from "./cardReplay/balanceHandlers.js";
 import { handleExportState, handleImportState } from "./cardReplay/stateExportHandlers.js";
@@ -46,6 +46,10 @@ export class CardReplayStore extends DurableObject<Env> {
 
       if (request.method === "POST" && url.pathname === "/update-tap-status") {
         return handleUpdateTapStatus(this.sql, request);
+      }
+
+      if (request.method === "POST" && url.pathname === "/mark-transmitted") {
+        return handleMarkTransmitted(this.sql, request);
       }
 
       if (request.method === "POST" && url.pathname === "/claim-tap") {

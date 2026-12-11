@@ -11,6 +11,12 @@ export const cardTapWithAmountSchema = v.object({
   amount: v.union([v.string(), v.number()]),
 });
 
+/**
+ * Payment intents (FAULT-FINDING-2): the operator page's per-submission
+ * idempotency key. Optional — a request without it keeps today's behaviour.
+ */
+export const idempotencyKeySchema = v.optional(v.pipe(v.string(), v.minLength(1), v.maxLength(128)));
+
 export const posChargeBodySchema = v.object({
   p: v.string(),
   c: v.string(),
@@ -19,12 +25,14 @@ export const posChargeBodySchema = v.object({
     v.pipe(v.array(v.object({ name: v.pipe(v.string(), v.maxLength(200)), price: v.optional(v.number()), qty: v.optional(v.number()) })), v.maxLength(100))
   ),
   terminalId: v.optional(v.pipe(v.string(), v.maxLength(256))),
+  idempotencyKey: idempotencyKeySchema,
 });
 
 export const topupBodySchema = v.object({
   p: v.string(),
   c: v.string(),
   amount: v.union([v.string(), v.number()]),
+  idempotencyKey: idempotencyKeySchema,
 });
 
 export const refundBodySchema = v.object({

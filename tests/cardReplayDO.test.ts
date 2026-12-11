@@ -1,5 +1,7 @@
 // @ts-expect-error -- better-sqlite3 has no type declarations
 import Database from "better-sqlite3";
+import { initCardReplaySchema } from "../durableObjects/cardReplay/schema.js";
+import { handleCredit, handleDebit } from "../durableObjects/cardReplay/balanceHandlers.js";
 
 interface DoDb {
   pragma(pragma: string): void;
@@ -41,7 +43,8 @@ function createDoDb(): DoDb {
     user_agent TEXT,
     request_url TEXT,
     created_at INTEGER NOT NULL,
-    updated_at INTEGER NOT NULL
+    updated_at INTEGER NOT NULL,
+    transmitted INTEGER
   )`);
   db.exec(`CREATE TABLE IF NOT EXISTS card_state (
     singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -781,5 +784,116 @@ describe("CardReplayDO SQL logic", () => {
 
       db2.close();
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// In-place schema upgrade (FAULT-FINDING-2). The inline DDL in createDoDb()
+// IS the pre-change schema: the real initCardReplaySchema must upgrade it
+// without losing the rows the old code wrote, and the real handlers must then
+// serve keyed operations on the upgraded database.
+// ---------------------------------------------------------------------------
+
+/** Adapts a better-sqlite3 database to the SqlStorage surface the real handlers use. */
+function asSqlStorage(db: DoDb): SqlStorage {
+  const exec = (query: string, ...bindings: unknown[]) => {
+    const statement = db.prepare(query);
+    let rows: Record<string, string | number | null>[];
+    try {
+      rows = statement.all(...bindings);
+    } catch (e) {
+      // better-sqlite3 refuses all() on a statement that returns no data
+      // (DDL, UPDATE); workerd's exec runs it. Any real error still throws.
+      if (!(e instanceof Error) || !/does not return data/.test(e.message)) throw e;
+      statement.run(...bindings);
+      rows = [];
+    }
+    let index = 0;
+    return {
+      toArray: () => rows,
+      one: () => rows[0],
+      next: () => (index < rows.length ? { done: false, value: rows[index++] } : { done: true }),
+    } as unknown as SqlStorageCursor<Record<string, string | number | null>>;
+  };
+  return { exec } as unknown as SqlStorage;
+}
+
+const doRequest = (path: string, body: unknown): Request =>
+  new Request(`https://card-replay.internal${path}`, { method: "POST", body: JSON.stringify(body) });
+
+const columnNames = (db: DoDb): (string | number | null | undefined)[] =>
+  db.prepare("PRAGMA table_info(transactions)").all().map((c) => c.name);
+
+const indexNames = (db: DoDb): (string | number | null | undefined)[] =>
+  db.prepare("PRAGMA index_list(transactions)").all().map((i) => i.name);
+
+describe("in-place schema upgrade: pre-change database → initCardReplaySchema", () => {
+  it("starts from a database that does not have the new column", () => {
+    const db = createDoDb();
+    expect(columnNames(db)).not.toContain("idempotency_key");
+    expect(indexNames(db)).not.toContain("transactions_idempotency_key");
+    db.close();
+  });
+
+  it("adds the idempotency column and the partial unique index; rows the old code wrote survive", () => {
+    const db = createDoDb();
+    db.prepare("INSERT INTO transactions (counter, amount, balance_after, created_at, note) VALUES (NULL, 1000, 1000, 1, 'topup:old')").run();
+    db.prepare("INSERT INTO transactions (counter, amount, balance_after, created_at, note) VALUES (3, -400, 600, 2, 'pos:old')").run();
+
+    initCardReplaySchema(asSqlStorage(db));
+
+    expect(columnNames(db)).toEqual(expect.arrayContaining(["voided_at", "idempotency_key"]));
+    expect(indexNames(db)).toContain("transactions_idempotency_key");
+    expect(db.prepare("SELECT id, counter, amount, balance_after, note, idempotency_key FROM transactions ORDER BY id").all()).toEqual([
+      { id: 1, counter: null, amount: 1000, balance_after: 1000, note: "topup:old", idempotency_key: null },
+      { id: 2, counter: 3, amount: -400, balance_after: 600, note: "pos:old", idempotency_key: null },
+    ]);
+    db.close();
+  });
+
+  it("is idempotent: a second run changes nothing and throws nothing", () => {
+    const db = createDoDb();
+    initCardReplaySchema(asSqlStorage(db));
+    const columns = columnNames(db);
+    const indexes = indexNames(db);
+    initCardReplaySchema(asSqlStorage(db));
+    expect(columnNames(db)).toEqual(columns);
+    expect(indexNames(db)).toEqual(indexes);
+    db.close();
+  });
+
+  it("lets one row per key through and refuses a second at the storage level; unkeyed rows never collide", () => {
+    const db = createDoDb();
+    initCardReplaySchema(asSqlStorage(db));
+    const insert = "INSERT INTO transactions (counter, amount, balance_after, created_at, note, idempotency_key) VALUES (NULL, 1, 1, 1, NULL, ?)";
+    db.prepare(insert).run("dup");
+    expect(() => db.prepare(insert).run("dup")).toThrow();
+    db.prepare(insert).run(null);
+    db.prepare(insert).run(null);
+    expect(db.prepare("SELECT COUNT(*) AS n FROM transactions").get()!.n).toBe(3);
+    db.close();
+  });
+
+  it("serves keyed credits and debits on the upgraded database: one applied operation per key", async () => {
+    const db = createDoDb();
+    initCardReplaySchema(asSqlStorage(db));
+    const sql = asSqlStorage(db);
+
+    const first = (await (await handleCredit(sql, doRequest("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-1" }))).json()) as Record<string, unknown>;
+    expect(first).toMatchObject({ ok: true, balance: 1000 });
+    const replay = (await (await handleCredit(sql, doRequest("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-1" }))).json()) as Record<string, unknown>;
+    expect(replay).toEqual({ ok: true, balance: 1000, transaction: first.transaction, idempotentReplay: true });
+
+    const conflict = await handleCredit(sql, doRequest("/credit", { amount: 500, note: "topup", idempotencyKey: "key-1" }));
+    expect(conflict.status).toBe(409);
+
+    const debit = await handleDebit(sql, doRequest("/debit", { counter: 3, amount: 400, note: "pos", idempotencyKey: "key-2" }));
+    expect(await debit.json()).toMatchObject({ ok: true, balance: 600 });
+
+    expect(db.prepare("SELECT id, amount, idempotency_key FROM transactions ORDER BY id").all()).toEqual([
+      { id: 1, amount: 1000, idempotency_key: "key-1" },
+      { id: 2, amount: -400, idempotency_key: "key-2" },
+    ]);
+    db.close();
   });
 });

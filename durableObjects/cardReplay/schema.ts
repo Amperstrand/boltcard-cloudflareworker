@@ -17,9 +17,15 @@ export function initCardReplaySchema(sql: SqlStorage): void {
       user_agent TEXT,
       request_url TEXT,
       created_at INTEGER NOT NULL,
-      updated_at INTEGER NOT NULL
+      updated_at INTEGER NOT NULL,
+      transmitted INTEGER
     )
   `);
+  // Settlement record (FAULT-FINDING-3, PAYMENT-INTENTS.md §2): 1 once a
+  // payment request for this tap has been handed to the outbound call, NULL
+  // before — written BEFORE the call, so a crash leaves "sent, no outcome"
+  // distinguishable from "nothing sent". Additive and in-place.
+  try { sql.exec(`ALTER TABLE taps ADD COLUMN transmitted INTEGER`); } catch (_e: unknown) {}
   sql.exec(`
     CREATE TABLE IF NOT EXISTS card_state (
       singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -58,10 +64,22 @@ export function initCardReplaySchema(sql: SqlStorage): void {
       amount INTEGER NOT NULL,
       balance_after INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
-      note TEXT
+      note TEXT,
+      idempotency_key TEXT
     )
   `);
   try { sql.exec(`ALTER TABLE transactions ADD COLUMN voided_at INTEGER`); } catch (_e: unknown) {}
+  // Payment intents (FAULT-FINDING-2, PAYMENT-INTENTS.md §1): the operator
+  // page's per-submission idempotency key lives on the transaction it
+  // produced — one applied operation per key. Additive: an existing database
+  // gains the column in place. The partial unique index covers keyed rows
+  // only, so rows written before the migration (no key) never collide.
+  try { sql.exec(`ALTER TABLE transactions ADD COLUMN idempotency_key TEXT`); } catch (_e: unknown) {}
+  sql.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS transactions_idempotency_key
+      ON transactions (idempotency_key)
+      WHERE idempotency_key IS NOT NULL
+  `);
   // K1_FRESH (audit #13): server-stored withdraw challenges — 16 random
   // bytes hex per issue, single-use (deleted on verify), TTL-checked by the
   // caller (Go default 60s). Keyed by k1 so wallet re-queries of step 1

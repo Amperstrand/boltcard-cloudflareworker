@@ -77,8 +77,11 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
     title: "CLN REST network error before transmission (outcome 1: not transmitted)",
     seed: 5002,
     expectedDurableOutcome:
-      "CLN REST fetch throws before transmission: wallet gets 500, tap recorded failed, 0 external settlements, DO balance 0; " +
-      "retry of the same tap returns 409 (first-callback-wins) and still produces 0 external settlements.",
+      "CLN REST fetch rejects (ground truth: nothing was transmitted): wallet gets 500, 0 external settlements, DO balance 0; " +
+      "retry of the same tap returns 409 (first-callback-wins) and still produces 0 external settlements. The tap is recorded " +
+      "`unknown` with transmitted=1: from inside the Worker a connection that failed before the request left and a connection " +
+      "lost AFTER the node paid are the same event, and the record does not claim to know which it was " +
+      "(unit C3c, PAYMENT-INTENTS.md §2).",
     async run(ctx) {
       const { uid, k1, k2 } = await setupAdapterCard(ctx, (k2) => ({
         K2: k2,
@@ -99,7 +102,11 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
 
       const snap = await ctx.assertLedgerWhole(uid);
       expect(snap.balance).toBe(0);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("failed");
+      // The Worker cannot prove the request never left (see above), so this is
+      // NOT recorded with the terminal `failed`.
+      const unsentTap = snap.taps.find((t) => t.counter === 2) as { status: string; transmitted?: number | null };
+      expect(unsentTap.status).toBe("unknown");
+      expect(unsentTap.transmitted).toBe(1);
 
       // Even after CLN recovers, replaying the consumed counter gets 409.
       ctx.external.setBehaviour("clnrest", { type: "success" });
@@ -156,7 +163,8 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
     seed: 5004,
     expectedDurableOutcome:
       "When CLN REST settles (201 complete) and DO /update-tap-status subsequently fails, wallet still gets 200 OK, " +
-      "external settlement count is 1, tap remains pending (never overwritten to failed), and callback replay still gets 409 " +
+      "external settlement count is 1, tap remains `paying` with transmitted=1 — the pre-call marker outlives the failed " +
+      "status write, so the row is never overwritten to failed — and callback replay still gets 409 " +
       "so the invoice is never paid twice.",
     async run(ctx) {
       const { uid, k1, k2 } = await setupAdapterCard(ctx, (k2) => ({
@@ -177,7 +185,11 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
 
       const snap = await ctx.assertLedgerWhole(uid);
       expect(snap.balance).toBe(0);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("pending");
+      const stuckTap = snap.taps.find((t) => t.counter === 2) as { status: string; transmitted?: number | null };
+      // "Sent, no outcome recorded": the marker written before the call is the
+      // last write that landed.
+      expect(stuckTap.status).toBe("paying");
+      expect(stuckTap.transmitted).toBe(1);
 
       ctx.fault.doCtrl.clearRules();
       const replay = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1ext04", 1000);
@@ -191,7 +203,8 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
     title: "CLN REST held in-flight: no outbound timeout signal, yet concurrent duplicate callback is blocked before egress",
     seed: 5005,
     expectedDurableOutcome:
-      "While CLN REST fetch is held in-flight, the tap is already durably pending in DO so a concurrent duplicate callback " +
+      "While CLN REST fetch is held in-flight, the tap is already durably `paying` with transmitted=1 in DO (the marker is " +
+      "written before the outbound call) so a concurrent duplicate callback " +
       "immediately returns 409 without reaching CLN REST. Once released, the original settles exactly once (total 1). " +
       "Documents that clnrest fetch carries no explicit AbortSignal.",
     async run(ctx) {
@@ -209,8 +222,10 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
       const firstPromise = ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1ext05", 1000);
       await arrived.promise;
 
-      // Tap is already pending in DO while the upstream HTTP request is in-flight.
-      expect((await ctx.readDurable(uid)).taps.find((t) => t.counter === 2)?.status).toBe("pending");
+      // Tap is already `paying` + transmitted in DO while the upstream HTTP request is in-flight.
+      const inflightTap = (await ctx.readDurable(uid)).taps.find((t) => t.counter === 2) as { status: string; transmitted?: number | null };
+      expect(inflightTap.status).toBe("paying");
+      expect(inflightTap.transmitted).toBe(1);
 
       // A concurrent duplicate callback for the same tap must NOT reach CLN REST.
       const dupResp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1ext05", 1000);

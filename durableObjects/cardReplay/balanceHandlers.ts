@@ -1,17 +1,123 @@
 import type { CreditPayload, DebitPayload } from "./types.js";
 import { nowSec } from "./types.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
-import { MAX_BALANCE } from "../../utils/constants.js";
+import { CARD_STATE, MAX_BALANCE, canWithdraw } from "../../utils/constants.js";
+
+/**
+ * Lifecycle gate shared by /credit and /debit (FAULT-FINDING-6a). The handler
+ * checks the card state before it calls the Durable Object; this is the same
+ * allow-list (canWithdraw) enforced where the balance is actually written, so a
+ * card terminated between the two still cannot be debited or credited. A card
+ * without a card_state row is `new`.
+ */
+export function lifecycleRefusal(state: string | null | undefined): Response | null {
+  const cardStateName = state ?? CARD_STATE.NEW;
+  if (canWithdraw(cardStateName)) return null;
+  if (cardStateName === CARD_STATE.TERMINATED) {
+    return Response.json({ ok: false, reason: "Card has been terminated. Re-activate to use." }, { status: 403 });
+  }
+  if (cardStateName === CARD_STATE.WIPE_REQUESTED) {
+    return Response.json({ ok: false, reason: "Card is pending wipe. Complete wipe and re-activate to use." }, { status: 403 });
+  }
+  return Response.json({ ok: false, reason: "Card is not available for this operation." }, { status: 403 });
+}
+
+function getCardLifecycleState(sql: SqlStorage): string | null {
+  const rows = sql.exec(`SELECT state FROM card_state WHERE singleton = 1`).toArray();
+  return (rows[0]?.state as string | undefined) ?? null;
+}
+
+/** Longest idempotency key the Durable Object accepts (the page sends a UUID). */
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 128;
+
+/** The columns `/credit` and `/debit` return for the transaction they wrote. */
+export interface AppliedTransaction {
+  id: number;
+  amount: number;
+  balance_after: number;
+  created_at: number;
+}
+
+/**
+ * Payment-intent replay (FAULT-FINDING-2, PAYMENT-INTENTS.md §1).
+ *
+ * `original` is the transaction that already carries the key (none when the
+ * key is new) and `signedAmount` the operation the request asks for now, signed
+ * like a journal entry. Returns:
+ *   - null when there is no key (today's behaviour, byte for byte) or the key
+ *     is new — the caller applies the operation;
+ *   - 400 when the key is present but not a 1..128 character string — the
+ *     operation is refused rather than applied unprotected;
+ *   - 409 when the key already names a different operation (other amount or
+ *     direction) — nothing is applied;
+ *   - 200 with the ORIGINAL result plus `idempotentReplay: true` when the key
+ *     names this very operation — nothing is applied a second time.
+ *
+ * Refusals record no key (a refused operation changes nothing, so a retry is
+ * re-evaluated); only applied operations reach this lookup as `original`.
+ * Exported so the unit-test mirror answers with the real handler's own logic.
+ */
+export function idempotentReplayResponse(
+  original: AppliedTransaction | undefined,
+  rawKey: unknown,
+  signedAmount: number
+): Response | null {
+  if (rawKey === undefined || rawKey === null) return null;
+  if (typeof rawKey !== "string" || rawKey.length === 0 || rawKey.length > MAX_IDEMPOTENCY_KEY_LENGTH) {
+    return Response.json({ ok: false, reason: "Invalid idempotency key" }, { status: 400 });
+  }
+  if (!original) return null;
+  if (original.amount !== signedAmount) {
+    return Response.json({ ok: false, reason: "Idempotency key already used for a different operation" }, { status: 409 });
+  }
+  return Response.json({
+    ok: true,
+    balance: original.balance_after,
+    transaction: {
+      id: original.id,
+      amount: original.amount,
+      balance_after: original.balance_after,
+      created_at: original.created_at,
+    },
+    idempotentReplay: true,
+  });
+}
+
+/** The key to store on the row being written: a valid key, else null (exported for the unit-test mirror). */
+export function storedIdempotencyKey(rawKey: unknown): string | null {
+  return typeof rawKey === "string" && rawKey.length > 0 && rawKey.length <= MAX_IDEMPOTENCY_KEY_LENGTH ? rawKey : null;
+}
+
+function appliedTransactionByKey(sql: SqlStorage, rawKey: unknown): AppliedTransaction | undefined {
+  const rows = sql.exec(
+    `SELECT id, amount, balance_after, created_at FROM transactions WHERE idempotency_key = ?`,
+    rawKey
+  ).toArray();
+  return rows[0] as AppliedTransaction | undefined;
+}
 
 export async function handleDebit(sql: SqlStorage, request: Request): Promise<Response> {
   const body = await parseJsonBody<DebitPayload>(request);
   if (body === null) {
     return invalidJsonBodyResponse();
   }
-  const { counter, amount, note } = body;
+  const { counter, amount, note, idempotencyKey } = body;
   if (!Number.isInteger(amount) || amount <= 0) {
     return Response.json({ ok: false, reason: "Amount must be a positive integer" }, { status: 400 });
   }
+
+  // Before the lifecycle and balance checks: a retry is answered with the
+  // original result even when the balance has moved on, or the card has been
+  // terminated, since — the replay reports an operation that is already done.
+  const replay = idempotentReplayResponse(
+    idempotencyKey === undefined || idempotencyKey === null ? undefined : appliedTransactionByKey(sql, idempotencyKey),
+    idempotencyKey,
+    -amount
+  );
+  if (replay) return replay;
+
+  const refused = lifecycleRefusal(getCardLifecycleState(sql));
+  if (refused) return refused;
 
   const currentBalance: number = getCurrentBalance(sql);
   if (currentBalance < amount) {
@@ -28,14 +134,15 @@ export async function handleDebit(sql: SqlStorage, request: Request): Promise<Re
   );
 
   const rows = sql.exec(
-    `INSERT INTO transactions (counter, amount, balance_after, created_at, note)
-     VALUES (?, ?, ?, ?, ?)
+    `INSERT INTO transactions (counter, amount, balance_after, created_at, note, idempotency_key)
+     VALUES (?, ?, ?, ?, ?, ?)
      RETURNING id, amount, balance_after, created_at`,
     Number.isInteger(counter) ? counter : null,
     -amount,
     newBalance,
     createdAt,
-    note || null
+    note || null,
+    storedIdempotencyKey(idempotencyKey)
   ).toArray();
 
   return Response.json({ ok: true, balance: newBalance, transaction: rows[0] });
@@ -46,10 +153,21 @@ export async function handleCredit(sql: SqlStorage, request: Request): Promise<R
   if (body === null) {
     return invalidJsonBodyResponse();
   }
-  const { amount, note } = body;
+  const { amount, note, idempotencyKey } = body;
   if (!Number.isInteger(amount) || amount <= 0) {
     return Response.json({ ok: false, reason: "Amount must be a positive integer" }, { status: 400 });
   }
+
+  // Before the lifecycle and balance checks — see handleDebit.
+  const replay = idempotentReplayResponse(
+    idempotencyKey === undefined || idempotencyKey === null ? undefined : appliedTransactionByKey(sql, idempotencyKey),
+    idempotencyKey,
+    amount
+  );
+  if (replay) return replay;
+
+  const refused = lifecycleRefusal(getCardLifecycleState(sql));
+  if (refused) return refused;
 
   const currentBalance: number = getCurrentBalance(sql);
   if (currentBalance + amount > MAX_BALANCE) {
@@ -70,13 +188,14 @@ export async function handleCredit(sql: SqlStorage, request: Request): Promise<R
   const actualBalance = (balanceRows[0]?.balance as number) ?? newBalance;
 
   const txnRows = sql.exec(
-    `INSERT INTO transactions (counter, amount, balance_after, created_at, note)
-     VALUES (NULL, ?, ?, ?, ?)
+    `INSERT INTO transactions (counter, amount, balance_after, created_at, note, idempotency_key)
+     VALUES (NULL, ?, ?, ?, ?, ?)
      RETURNING id, amount, balance_after, created_at`,
     amount,
     actualBalance,
     createdAt,
-    note || null
+    note || null,
+    storedIdempotencyKey(idempotencyKey)
   ).toArray();
 
   return Response.json({ ok: true, balance: actualBalance, transaction: txnRows[0] });
