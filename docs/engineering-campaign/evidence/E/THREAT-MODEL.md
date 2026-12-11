@@ -1,0 +1,145 @@
+# THREAT-MODEL — Boltcard Cloudflare Worker
+
+Lane E2, branch `campaign/E2-threat-model`, base `d5270cc`. Defensive model of
+the Worker as it exists after this lane's fixes. Audit of record for the tap /
+withdraw crypto and the LNURL flow: `docs/security-audit-2026-11-13.md`; this
+document does not re-judge it and does not change its default-OFF posture flags.
+
+Rule for reading this file: a control marked **control** exists in code and was
+read; **fixed** was changed by this lane with a regression test; **open** is a
+known gap, listed with its owner in `SECURITY-REVIEW.md`.
+
+## 1. Assets
+
+| Asset | Where | Why it matters |
+|---|---|---|
+| Card keys K0–K4, per version | derived from `ISSUER_KEY`; served by key endpoints | possession of K1/K2 lets anyone forge taps for that card |
+| Issuer key | secret `ISSUER_KEY` (or public dev `0000…0001`) | derives every card's keys |
+| Card balance / ledger | Durable Object per card (SQLite), one instance per UID | money; all debit/credit paths are inside the single-threaded DO |
+| Replay counter / bolt11 claim | same DO | first-callback-wins claim prevents double spend (audit of record) |
+| Operator session | `op_session` HMAC cookie, 12 h, `HttpOnly; SameSite=Strict; Secure` on https | full control: top-up (creates balance), terminate, wipe, batch |
+| Operator PIN | secret `OPERATOR_PIN`, 4+ digits, constant-time compare | only factor for the operator role |
+| Session secret | secret `OPERATOR_SESSION_SECRET` | public dev fallback when unset and not flagged production |
+| Cardholder profile / enrollment / Nostr pairing | KV `UID_CONFIG` (`card_nostr:<uid>`, identity records) | personal data, linked to a card UID |
+| Audit log, shift summaries | KV (`audit_log:`, `shift:`) | financial reporting |
+| VC issuer signing keys | KV `vc_issuer_keys` | the service's attestation identity (did:key) |
+| Rate source | `GET https://api.coinbase.com/v2/exchange-rates?currency=BTC` | fiat-rail amounts |
+
+## 2. Actors
+
+Internet client (no credentials) · cardholder with an NTAG 424 card · wallet /
+POS speaking LNURL-withdraw and LNURL-pay · operator with the PIN · deployed
+configuration (vars and secrets, treated as an actor because it can switch
+controls off) · third parties: Coinbase, the operator's CLN node, proxy and
+Cashu upstreams, LNURL-pay providers, Nostr relays.
+
+## 3. Trust boundaries
+
+| # | Boundary | What crosses it | Control on the Worker side |
+|---|---|---|---|
+| TB1 | card → reader / wallet | NDEF URL with `p` (AES-ECB of UID+counter under K1) and `c` (CMAC under K2) | SUN verification; audit of record |
+| TB2 | Internet → Worker | any HTTP request | route auth map (§4), `withHostPinning` (default open), scan-pattern 404, rate limit (**open**, §6 A3) |
+| TB3 | wallet / POS → Worker | LNURL-withdraw callback, LNURL-pay callback | k1 = c convention, atomic bolt11 claim |
+| TB4 | cardholder browser → Worker | `p`/`c` from Web NFC | CMAC via `resolveCardIdentity` |
+| TB5 | operator browser → Worker | PIN, session cookie, CSRF header | `requireOperator`, `withOperatorAuth` double-submit |
+| TB6 | Worker → storage | KV and DO calls | DO is single-threaded per card; KV eventual |
+| TB7 | Worker → third parties | outbound `fetch` | §5 |
+| TB8 | configuration → code | env bindings | **open**: fail-open defaults gated on `WORKER_ENV` (§6 A1–A3) |
+| TB9 | browser → page scripts | HTML + `<script>` | CSP `script-src 'self'`, vendored libraries (§6 A11) |
+
+## 4. Entry points and the auth they require
+
+Read from `routes/*.ts` and `index.ts`.
+
+| Class | Routes | Mechanism |
+|---|---|---|
+| Card surface (host-pinnable) | `GET /?p&c`, `/boltcards/api/v1/lnurl/cb*`, `/lnurlp/cb` | CMAC or deferred-to-upstream; `ALLOWED_HOSTS` default OFF |
+| Key material, **open by default** | `GET /api/vc/keys?uid=` (`routes/public.ts:35`), `ALL /api/v1/pull-payments/:id/boltcards` (`routes/api.ts:18`) | `withKeyEndpointAuth`: `"operator"` only if `KEY_ENDPOINTS_AUTH=operator` |
+| Operator session | `/operator/pos*`, `/operator/cards*`, `/operator/topup*`, `/operator/refund*`, `/operator/reconciliation*`, `/operator/void*`, `/operator/health/data`, `/operator/pos/menu`, `/api/keys`, `/api/bulk-wipe-keys`, `/api/identify-card`, `/api/identify-issuer-key`, `/api/debug/virtual-card-keys`, `/api/pos/menu`, `/api/receipt/:txnId`, `/debug`, `/test-error`, `/experimental/activate*`, `/experimental/wipe`, `/experimental/bulkwipe`, `/experimental/analytics*` | `withOperatorAuth`: session + CSRF double-submit on mutating methods |
+| Operator session lifecycle | `GET|POST /operator/login`, `POST /operator/logout` | none by design; PIN checked in constant time; logout has no CSRF check |
+| Card tap (CMAC) | `/card/info`, `/api/card/lock`, `/api/card/reactivate`, `/api/balance-check`, `/api/verify-identity`, `/api/identity/profile`, `/api/credential`, `/api/pair-nostr`, `/api/unpair-nostr`, `/2fa` | `resolveCardIdentity` / `validateCardTap` |
+| Unauthenticated | `/status`, `/api/fake-invoice`, `/api/decode`, `/api/client-error`, `/login`, static assets, pages, `/nfc-uid`, `/sw-clear` | none |
+
+Response hardening on every path: `X-Content-Type-Options: nosniff`,
+`X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`,
+`Permissions-Policy: camera=(), microphone=(), geolocation=()`, CSP
+`default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`.
+Session- and key-bearing responses now carry `Cache-Control: no-store` (**fixed**).
+
+## 5. Outbound requests and privacy classification
+
+| Destination | Trigger | Data sent | Classification |
+|---|---|---|---|
+| Coinbase exchange rates (`utils/fiat-rails/currency.ts`) | fiat rail of `/api/fake-invoice`; cached 5 min; `AbortSignal.timeout(5000)` | constant URL, no headers, no body, no amount, no currency, no UID | non-sensitive metadata (egress IP, timing); pinned by `tests/security/fakeInvoiceFiatRail.test.ts` |
+| CLN REST (`handlers/lnurlHandler.ts:201`) | clnrest cards | invoice, amount, node credentials | payment data, first-party node |
+| Proxy / Cashu upstream (`handlers/proxyHandler.ts`) | proxy and cashu cards | `p`, `c`, body, `X-BoltCard-UID`, selected request headers | card identifiers; HTTPS enforced, `redirect: "manual"`, header allow-lists; operator-configured |
+| Cashu backend (`handlers/balanceCheckHandler.ts:26`) | balance check | `p`, `c` | card identifiers; no explicit timeout (outside ownership) |
+| LNURL-pay providers (`utils/lightningAddress.ts`) | POS cards | amount, callback URL | payment data |
+| Nostr relays `wss://relay.damus.io`, `wss://nos.lol` (`utils/nostrRelay.ts`) | VC issue for a paired card | pubkey of the paired npub | identity linkage metadata; 5 s timeout, 1 h KV cache |
+
+Browser-side data: `op_session` (HttpOnly), `op_csrf` (readable by same-origin
+scripts by design of the double-submit pattern), `virtual_boltcard` in
+localStorage holding a virtual card's K1/K2 (development tool).
+
+Logs: `index.ts:78-83` logs the client IP (`CF-Connecting-IP`) at `info` on
+every request and handlers log `uidHex`. Workers Logs ingestion is disabled
+account-wide at present; if it is re-enabled, budget for IP and UID retention.
+
+## 6. Abuse cases
+
+| # | Abuse case | Control | Status |
+|---|---|---|---|
+| A1 | Operator access through the test-session binding | shape validation in `getTestOperatorSession`; ignored when `WORKER_ENV=production` | **fixed** (E2-1); root cause — the flag is unset — **open** (OBS-3) |
+| A2 | Forged `op_session` cookie signed with the public dev secret | requires `OPERATOR_SESSION_SECRET`; enforced only under `WORKER_ENV=production` | **open** — see `MIGRATION-WORKER-ENV.md` §4 Step 0 |
+| A3 | Online PIN brute force | `checkRateLimit` on `/operator/login` | **open** — `RATE_LIMITS` is not bound (`wrangler.toml:10-12`), so the limiter fails open; 4-digit PIN |
+| A4 | CSRF on operator mutations | double-submit `op_csrf` vs `X-CSRF-Token`, timing-safe; skipped only for a valid test session | **control**; `/operator/logout` unprotected (low) |
+| A5 | Open redirect after a valid login | `sanitizeReturnUrl` on GET and POST | **fixed** (E2-4) |
+| A6 | Tap replay / double spend | atomic bolt11 claim, counter advance | **control** (audit of record); `REPLAY_ENFORCE` default OFF by decision |
+| A7 | Key disclosure for any UID | `KEY_ENDPOINTS_AUTH=operator` | **open by decision** — a UID is public to anyone who has seen the card; with a private `ISSUER_KEY` this endpoint is a key oracle |
+| A8 | Zero-amount or non-finite fiat payment request | fiat rail fails closed (502 / 400, no `pr`) | **fixed** (E2-2) |
+| A9 | SSRF through configured URLs | HTTPS-only proxy, operator-configured targets, `redirect: "manual"`, header allow-lists | **control**; missing timeouts on two paths (outside ownership) |
+| A10 | Markup injection | `rawHtml` auto-escapes interpolations, zero-`innerHTML` lint, `jsString` for JS contexts | **control**; `style-src 'unsafe-inline'` remains |
+| A11 | Third-party script supply chain | same-origin vendored libraries, sha256 pins, no CDN origins | **fixed** (E2-3); three inline/CDN pages remain outside `templates/` (outside ownership) |
+| A12 | Caching of key- or session-bearing responses | `Cache-Control: no-store` via `withNoStore` | **fixed** (E2-5) |
+| A13 | Resource exhaustion through unauthenticated endpoints | rate limit | **open** (same cause as A3); `/api/fake-invoice` is unauthenticated and can trigger one outbound rate call per isolate per 5 min |
+| A14 | Identity "verified" for an unknown card | demo fallback returns `verified: true, demoMode: true` on 404/403 (`handlers/identityHandler.ts:137-148`) | **open** — demo behaviour; a verifier reading only `verified` is misled |
+| A15 | Service signs caller-chosen role claims | none — `name`, `role`, `dept`, `level` query params are copied into the VC (`handlers/credentialHandler.ts:36-43`) | **open** — attestation integrity of the demo VC feature |
+| A16 | Host header reflected into origin-derived URLs | `ALLOWED_HOSTS` default OFF | **open**, low — bounded by the account host binding |
+| A17 | Replay of the fiat conversion against a hostile rate source | fixed URL, non-finite rates rejected, result must be positive and ≥ 0.01 | **fixed** (E2-2) |
+
+## 7. Third-party code
+
+| Component | Version / provenance | Risk and control |
+|---|---|---|
+| `static/js/vendor-aes-js.js` | aes-js 3.1.2, MIT, sha256 `579277f6…9bf103d` | served same-origin; digest pinned by `tests/security/vendoredAssets.test.ts` |
+| `static/js/vendor-qrcodejs.js` | qrcodejs 1.0.0, MIT, sha256 `c541ef06…8484f36` | same |
+| `aes-js` | 3.1.2 (dev dependency, server-side crypto helpers in tests) | pinned |
+| `@noble/hashes` / `@noble/secp256k1` | 2.5.0 / 3.2.0 | exact pins; hash injection requirement documented in AGENTS.md |
+| `@ntag424/crypto` | git dependency at tag `v1.4.0` | tag, not commit hash — a moved tag would be silently accepted (outside ownership) |
+| `@scure/base`, `itty-router`, `valibot` | `^1`, 5.0.24, `^1.6.0` | no script delivered to browsers |
+| CI | `.github/workflows/gitleaks.yml` present | no lockfile-integrity or dependency-vulnerability gate observed (not audited in depth) |
+
+Vendored digests are checked by a unit test, not at build time; the registry
+ETag is computed from the file as it is, so a modified file still ships — the
+test is what stops it.
+
+## 8. Severity for this lane's defects
+
+Scale from `docs/engineering-campaign/SECURITY-FINDINGS.md`. Likelihood and
+difficulty are this lane's judgement, stated with the reasoning.
+
+| ID | Defect | Severity | Likelihood | Difficulty | Status |
+|---|---|---|---|---|---|
+| E2-1 | Any truthy `__TEST_OPERATOR_SESSION` authorizes the operator surface and skips CSRF | high — unauthenticated privileged write (top-up creates balance, terminate, wipe) if the binding is present; the deployed config does not set it | low — needs a binding of that name; a string value was enough | none — every request is an operator | fixed, `tests/security/testSessionBypass.test.ts` |
+| E2-2 | Fiat rail answers `200` with a payable request for `0.00` (sub-cent amounts, any rate) or a non-finite amount | medium — wrong amount presented as a payment request; the ledger is not debited by this endpoint | medium — `amount=1` msat reproduces it on every rail, no credentials | trivial | fixed, `tests/security/fakeInvoiceFiatRail.test.ts` |
+| E2-3 | Four script tags and one loader point at `cdn.jsdelivr.net` / `cdn.tailwindcss.com` under `script-src 'self'` | low — blocked by the CSP today; dead code that would become live if the CSP were relaxed | n/a | n/a | fixed, `tests/security/cdnOrigin.test.ts` |
+| E2-4 | `return` target `/\\evil.example`, `/\t/evil.example` passes the `startsWith("/") && !startsWith("//")` check; CR/LF variants return `500` | low — phishing of an operator who has just entered a valid PIN on the real page | low-medium — needs the operator to follow a crafted link and log in | low | fixed, `tests/security/operatorLoginRedirect.test.ts` |
+| E2-5 | No `Cache-Control` on session / key responses; CSP without `form-action` | info | n/a | n/a | fixed, `tests/security/responseHeadersAndCaching.test.ts` |
+
+## 9. Cross-references
+
+- `docs/security-audit-2026-11-13.md` — audit of record (#9, #10, #13, #18, #20); posture unchanged here.
+- `docs/engineering-campaign/SECURITY-FINDINGS.md` — OBS-2, OBS-3, OBS-5 are this lane's E2-2, E2-1/A1–A3, E2-3; OBS-4 and OBS-6 belong to lane B2 and are not touched.
+- `docs/engineering-campaign/evidence/B/ORACLE-MATRIX.md` — crypto conformance; no overlap with this lane's changes.
+- `docs/KEY-RECOVERY.md` — decommissioned-service recovery; unaffected.
+- `MIGRATION-WORKER-ENV.md` — the plan that turns the dormant guards on.

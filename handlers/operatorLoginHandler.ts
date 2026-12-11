@@ -9,26 +9,44 @@ import {
   createSession,
   buildExpiredCookie,
 } from "../middleware/operatorAuth.js";
+import { withNoStore } from "../middleware/withOperatorAuth.js";
 import { checkRateLimit } from "../rateLimiter.js";
 import { logger } from "../utils/logger.js";
 import { isHttpsRequest } from "../utils/cookies.js";
 import { LOGIN_RATE_LIMIT_REQUESTS, LOGIN_RATE_LIMIT_WINDOW } from "../utils/constants.js";
 
+const CONTROL_CHAR_RE = /[\x00-\x1f\x7f]/;
+
+function sanitizeReturnUrl(raw: string | null, fallback: string): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.includes("\\") || CONTROL_CHAR_RE.test(raw)) {
+    return fallback;
+  }
+  try {
+    const parsed = new URL(raw, "https://return.invalid");
+    if (parsed.origin !== "https://return.invalid") {
+      return fallback;
+    }
+    return parsed.pathname + parsed.search + parsed.hash;
+  } catch {
+    return fallback;
+  }
+}
+
 export function handleOperatorLoginPage(request: Request): Response {
   const url = new URL(request.url);
-  const returnTo: string = url.searchParams.get("return") || "";
-  return htmlResponse(renderOperatorLoginPage({ error: undefined, returnTo }));
+  const returnTo: string = sanitizeReturnUrl(url.searchParams.get("return"), "");
+  return withNoStore(htmlResponse(renderOperatorLoginPage({ error: undefined, returnTo })));
 }
 
 export async function handleOperatorLogin(request: Request, env: Env): Promise<Response> {
   if (!validatePinConfig(env)) {
     logger.error("Operator login attempted but OPERATOR_PIN not configured");
-    return errorResponse("Operator PIN not configured", 500);
+    return withNoStore(errorResponse("Operator PIN not configured", 500));
   }
 
   const rateLimit: Awaited<ReturnType<typeof checkRateLimit>> = await checkRateLimit(request, env, { maxRequests: LOGIN_RATE_LIMIT_REQUESTS, windowSeconds: LOGIN_RATE_LIMIT_WINDOW });
   if (!rateLimit.allowed) {
-    return errorResponse("Too many login attempts. Try again later.", 429);
+    return withNoStore(errorResponse("Too many login attempts. Try again later.", 429));
   }
 
   let body: FormData;
@@ -36,21 +54,20 @@ export async function handleOperatorLogin(request: Request, env: Env): Promise<R
     body = await request.formData();
   } catch (e: unknown) {
     logger.warn("FormData parse failed on login", { error: getErrorMessage(e) });
-    return errorResponse("Invalid form data", 400);
+    return withNoStore(errorResponse("Invalid form data", 400));
   }
 
   const pin: string | null = body.get("pin") as string | null;
   if (!pin) {
-    return htmlResponse(renderOperatorLoginPage({ error: "PIN is required" }));
+    return withNoStore(htmlResponse(renderOperatorLoginPage({ error: "PIN is required" })));
   }
 
   if (!checkPin(pin, env)) {
     logger.warn("Operator login failed — wrong PIN");
-    return htmlResponse(renderOperatorLoginPage({ error: "Incorrect PIN" }));
+    return withNoStore(htmlResponse(renderOperatorLoginPage({ error: "Incorrect PIN" })));
   }
 
-  const rawReturn: string = (body.get("return") as string) || "/operator/pos";
-  const returnUrl: string = (rawReturn.startsWith("/") && !rawReturn.startsWith("//")) ? rawReturn : "/operator/pos";
+  const returnUrl: string = sanitizeReturnUrl(body.get("return") as string | null, "/operator/pos");
 
   try {
     const { cookie, shiftId }: { cookie: string; shiftId: string } = createSession(env, isHttpsRequest(request));
@@ -58,10 +75,10 @@ export async function handleOperatorLogin(request: Request, env: Env): Promise<R
 
     const resp: Response = redirect(returnUrl);
     resp.headers.append("Set-Cookie", cookie);
-    return resp;
+    return withNoStore(resp);
   } catch (error: unknown) {
     logger.error("Session creation failed", { error: getErrorMessage(error) });
-    return errorResponse("Session error", 500);
+    return withNoStore(errorResponse("Session error", 500));
   }
 }
 
@@ -70,5 +87,5 @@ export function handleOperatorLogout(request: Request, env: Env): Response {
   logger.info("Operator logged out");
   const resp: Response = redirect("/operator/login");
   resp.headers.append("Set-Cookie", buildExpiredCookie(isHttpsRequest(request)));
-  return resp;
+  return withNoStore(resp);
 }

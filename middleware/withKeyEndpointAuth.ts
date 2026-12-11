@@ -1,6 +1,6 @@
 import type { IRequest } from "itty-router";
 import type { Env } from "../types/core.js";
-import { withOperatorAuth, type AuthedHandler, type AppRouter } from "./withOperatorAuth.js";
+import { withOperatorAuth, withNoStore, type AuthedHandler, type AppRouter } from "./withOperatorAuth.js";
 
 // Audit 2026-11-13 finding #20 (docs/security-audit-2026-11-13.md): the
 // key-material endpoints (/api/vc/keys, the pull-payments boltcard issuer)
@@ -23,7 +23,8 @@ export function withKeyEndpointAuth(
       const authed = handler as unknown as AuthedHandler;
       return withOperatorAuth(authed)(request, env);
     }
-    return handler(request, env);
+    // Key material must never be stored by browsers or shared caches, open or gated.
+    return withNoStore(await handler(request, env));
   };
 }
 

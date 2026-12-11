@@ -1,6 +1,5 @@
 (function() {
   var VC_KEY = 'virtual_boltcard';
-  var AES_JS_URL = 'https://cdn.jsdelivr.net/npm/aes-js@3.1.2/index.js';
 
   function loadVC() {
     try {
@@ -216,21 +215,9 @@
     return { p: pHex, c: cHex };
   }
 
-  var aesJsPromise = null;
   function ensureAesJs() {
     if (window.aesjs) return Promise.resolve();
-    if (aesJsPromise) return aesJsPromise;
-    aesJsPromise = new Promise(function(resolve, reject) {
-      var script = document.createElement('script');
-      script.src = AES_JS_URL;
-      script.onload = function() { resolve(); };
-      script.onerror = function() {
-        aesJsPromise = null;
-        reject(new Error('Failed to load aes-js library'));
-      };
-      document.head.appendChild(script);
-    });
-    return aesJsPromise;
+    return Promise.reject(new Error('aes-js library not loaded'));
   }
 
   function formatSerial(uidHex) {
