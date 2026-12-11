@@ -1,4 +1,5 @@
 import type { Env } from "../types/core.js";
+import { isValidCmacHex } from "../boltCardHelper.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { cmacScanVersions } from "./cmacScan.js";
@@ -19,6 +20,9 @@ export async function detectCardVersion(
   env: Env,
   latestVersion: number,
 ): Promise<number | null> {
+  if (!isValidCmacHex(cHex)) {
+    return null;
+  }
   const uidBytes = hexToBytes(uidHex);
   const ctrBytes = hexToBytes(ctr);
   const lowVersion = Math.max(1, latestVersion - VERSION_SCAN_RANGE);
