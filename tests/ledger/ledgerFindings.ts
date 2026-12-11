@@ -28,7 +28,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { env } from "cloudflare:workers";
 import { LedgerWorker, financialSnapshot, ledgerUid, auditDelta, auditToString, quietWorkerLogs, reconTotals, type ExportData, type VirtualCard, type WResponse } from "./ledgerWorker.js";
 import { LEDGER_ENV } from "./ledgerEnv.js";
-import { ALL_FINDINGS, emptyAudit, reconDeltaPossible, type FindingId } from "./referenceLedger.js";
+import { ALL_FINDINGS, emptyAudit, type FindingId } from "./referenceLedger.js";
 import { getShiftSummary, updateShiftSummary } from "../../utils/shiftSummary.js";
 
 const LONG = { timeout: 180_000 };
@@ -208,11 +208,11 @@ describe(
     );
 
     it(
-      "FINDING-7 reproduction: every audited operation reaches the shift summary, concurrent or not — as implemented concurrent increments overwrite each other",
+      "FINDING-7 regression: every audited operation reaches the shift summary without lost updates under concurrency",
       LONG,
       async () => {
-        // (a) The unit of the defect, against the real function and the real KV
-        //     binding: n increments issued together.
+        // (a) Direct function test against the real KV binding: n concurrent
+        //     increments must match n sequential increments exactly.
         const n = 10;
         const unit = 7;
         const concurrentId = `lane-c-f7-concurrent-${ledgerUid()}`;
@@ -222,24 +222,16 @@ describe(
         const concurrent = await getShiftSummary(env, concurrentId);
         const serial = await getShiftSummary(env, serialId);
         const counted = { count: concurrent?.topupCount ?? 0, total: concurrent?.topupTotal ?? 0 };
-        console.warn(
-          `[ledger model] FINDING-7 (a): ${n} concurrent increments of ${unit} counted as ${JSON.stringify(counted)}; ${n} sequential ones as ${JSON.stringify({ count: serial?.topupCount, total: serial?.topupTotal })}`,
-        );
-        // Control: delivered one after the other, every increment is counted.
         expect({ count: serial?.topupCount, total: serial?.topupTotal }, "control: sequential increments are counted exactly").toEqual({
           count: n,
           total: n * unit,
         });
-        if (STRICT) {
-          expect(counted, because("FINDING-7", "10 increments are 10 counted top-ups", "concurrent increments are lost")).toEqual({ count: n, total: n * unit });
-        } else {
-          expect(counted.count, `${because("FINDING-7", "10 increments are 10 counted top-ups", "concurrent increments are lost")} (counted ${counted.count})`).toBeGreaterThanOrEqual(1);
-          expect(counted.count, because("FINDING-7", "10 increments are 10 counted top-ups", "concurrent increments are lost")).toBeLessThan(n);
-          expect(counted.total, "each surviving increment adds exactly its amount").toBe(counted.count * unit);
-        }
+        expect(counted, "FINDING-7 — 10 concurrent increments must equal 10 counted top-ups").toEqual({
+          count: n,
+          total: n * unit,
+        });
 
-        // (b) The same defect through the HTTP pipeline: the reconciliation
-        //     dashboard under-reports a concurrent batch. Two cards, five
+        // (b) The same invariant through the HTTP pipeline: two cards, five
         //     top-ups each, all in flight together.
         const cards = [await w.provision(ledgerUid()), await w.provision(ledgerUid())];
         for (const card of cards) expect((await w.topup(card, 1, 1000, "ok")).status).toBe(200);
@@ -249,23 +241,15 @@ describe(
         );
         responses.forEach((r) => expect(r.status, "every concurrent top-up is accepted").toBe(200));
         const delta = auditDelta(reconTotals(await w.reconciliation()), before);
-        // The per-card ledgers are exact in every mode.
         for (const [ci, card] of cards.entries()) {
           expect(financialSnapshot(await w.exportState(card.uid)).balance, `card ${ci} ledger`).toBe(1000 + 5 * (100 + ci));
         }
         const model = emptyAudit();
         model.topup = { count: 10, total: 1010 };
-        // Strict: the documented rule (exact). Default: today's rule — the
-        // delta may only UNDER-report (reconDeltaPossible).
-        const ok = reconDeltaPossible(delta, model, "concurrent", !STRICT);
-        if (!STRICT && JSON.stringify(delta) !== JSON.stringify(model)) {
-          console.warn(`[ledger model] FINDING-7 (b): ten concurrent top-ups report as ${auditToString(delta)} in the reconciliation dashboard`);
-        }
         expect(
-          ok,
-          because("FINDING-7", "the reconciliation delta equals the ten accepted top-ups (1010)", "the reconciliation delta under-reports the concurrent top-ups") +
-            ` Observed ${auditToString(delta)}.`,
-        ).toBe(true);
+          delta,
+          `FINDING-7 — reconciliation delta must equal the ten accepted top-ups (1010); observed ${auditToString(delta)}`,
+        ).toEqual(model);
       },
     );
 
