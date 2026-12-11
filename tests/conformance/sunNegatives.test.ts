@@ -133,12 +133,17 @@ describe("SUN negatives at the HTTP boundary", () => {
     expect(result.cmacValid).toBe(false);
   });
 
-  it("validateCardTap rejects 16-character non-hex c with 400 (no throw)", async () => {
+  it("validateCardTap rejects 16-character non-hex c with 403 in both active and keys_delivered states (no throw)", async () => {
     const valid = rowOf("tap-laneB-ctr1");
     const oneNonHex = `${valid.c.slice(0, 15)}g`;
     const req = new Request("https://test.local/operator/pos/charge", { method: "POST" });
-    const result = await validateCardTap(req, laneBEnv(), { pHex: valid.p, cHex: oneNonHex, context: "test" });
-    expect(result).toEqual({ ok: false, status: 400, error: "Invalid card data" });
+    const activeResult = await validateCardTap(req, laneBEnv(), { pHex: valid.p, cHex: oneNonHex, context: "test" });
+    expect(activeResult).toEqual({ ok: false, status: 403, error: "Card authentication failed" });
+
+    const deliveredEnv = buildCardTestEnv({ uid: LANE_B_UID, issuerKey: ISSUER_KEY, cardState: "keys_delivered" });
+    const deliveredResult = await validateCardTap(req, deliveredEnv, { pHex: valid.p, cHex: oneNonHex, context: "test" });
+    expect(deliveredResult.ok).toBe(false);
+    if (!deliveredResult.ok) expect(deliveredResult.status).toBe(403);
   });
 
   it("fetchBoltCardKeys reset flow rejects 16-character non-hex c with 400 (no 500)", async () => {
