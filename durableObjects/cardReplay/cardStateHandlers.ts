@@ -122,8 +122,6 @@ export function handleTerminate(sql: SqlStorage): Response {
       RETURNING ${CARD_STATE_COLS}`,
     now
   );
-  sql.exec("DELETE FROM taps");
-  sql.exec("DELETE FROM replay_state WHERE singleton = 1");
   return Response.json(rows.toArray()[0]);
 }
 
