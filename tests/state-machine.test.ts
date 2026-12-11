@@ -11,7 +11,7 @@ import { handleBalanceCheck } from "../handlers/balanceCheckHandler.js";
 import { handleIdentifyCard } from "../handlers/identifyCardHandler.js";
 import { handleTerminateAction, handleRequestWipeAction } from "../handlers/loginActions.js";
 import { getCardState, terminateCard, activateCard, requestWipe, deliverKeys, discoverCard, markPending } from "../replayProtection.js";
-import { CARD_STATE, isCardUsable, isCardTerminated, canAutoActivate, canTransact } from "../utils/constants.js";
+import { CARD_STATE, isCardUsable, isCardTerminated, canAutoActivate, canTransact, canWithdraw } from "../utils/constants.js";
 import type { Env, SessionPayload } from "../types/core.js";
 
 const UID = "04a39493cc8680";
@@ -50,8 +50,9 @@ function makeRequest(path: string, method: string = "GET", body: Record<string, 
 //   auto-activates keys_delivered on CMAC match; requires K2 config.
 // resolveCardIdentity: used by lock/reactivate/cardInfo; rejects no-config (404),
 //   optionally validates CMAC, requires requireState for state-dependent checks.
-// handleLnurlw: only rejects terminated (403); auto-discovers new/pending;
-//   keys_delivered auto-activates on CMAC match.
+// handleLnurlw / handleLnurlpPayment: allow-list (canWithdraw) — refuse
+//   terminated, wipe_requested and any unknown state (403); auto-discovers
+//   new/pending; keys_delivered auto-activates on CMAC match.
 // handleLnurlpPayment: callback — decrypts p, validates CMAC, checks replay.
 // handleTerminateAction: requires active or wipe_requested state.
 // handleRequestWipeAction: requires active state.
@@ -750,5 +751,14 @@ describe("Card State Machine: State Predicate Validation", () => {
     expect(canTransact(CARD_STATE.PENDING)).toBe(false);
     expect(canTransact(CARD_STATE.WIPE_REQUESTED)).toBe(false);
     expect(canTransact(CARD_STATE.TERMINATED)).toBe(false);
+  });
+
+  it("canWithdraw is an allow-list: every known state except wipe_requested and terminated, and nothing else", () => {
+    for (const state of Object.values(CARD_STATE)) {
+      expect(canWithdraw(state), state).toBe(state !== CARD_STATE.WIPE_REQUESTED && state !== CARD_STATE.TERMINATED);
+    }
+    expect(canWithdraw(PLANTED_STATE)).toBe(false);
+    expect(canWithdraw("")).toBe(false);
+    expect(canWithdraw("ACTIVE")).toBe(false);
   });
 });

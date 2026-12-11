@@ -17,7 +17,7 @@ import { getRequestOrigin } from "../utils/validation.js";
 import { cmacScanVersions } from "../utils/cmacScan.js";
 import { classifyIssuerKey, getAllIssuerKeyCandidates } from "../utils/keyLookup.js";
 import type { ClassifyResult } from "../utils/keyLookup.js";
-import { CARD_STATE, PAYMENT_METHOD, VERSION_SCAN_RANGE, MISSING_PARAMS_MSG, TAP_RATE_LIMIT_REQUESTS, TAP_RATE_LIMIT_WINDOW } from "../utils/constants.js";
+import { CARD_STATE, PAYMENT_METHOD, VERSION_SCAN_RANGE, MISSING_PARAMS_MSG, TAP_RATE_LIMIT_REQUESTS, TAP_RATE_LIMIT_WINDOW, canWithdraw } from "../utils/constants.js";
 import { checkRateLimit } from "../rateLimiter.js";
 import { detectCardVersion } from "../utils/versionDetection.js";
 import { isFlagOn } from "../utils/envFlags.js";
@@ -310,11 +310,14 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
     return errorResponse("Card state unavailable", 503);
   }
 
-  if (cardState.state === CARD_STATE.TERMINATED) {
-    return errorResponse("Card has been terminated. Re-activate to use.", 403);
-  }
-  if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
-    return errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403);
+  if (!canWithdraw(cardState.state)) {
+    if (cardState.state === CARD_STATE.TERMINATED) {
+      return errorResponse("Card has been terminated. Re-activate to use.", 403);
+    }
+    if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
+      return errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403);
+    }
+    return errorResponse("Card is not available for withdrawal.", 403);
   }
 
   const versionResult = await resolveCardVersion(uidHex, ctr, cHex, env, cardState);
