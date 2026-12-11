@@ -452,9 +452,17 @@ async function stopTree(/** @type {import("./lib.mjs").DevState} */ state) {
  * @returns {Promise<{ outcome: "stopped" | "not-running" | "stale-cleared", state?: import("./lib.mjs").DevState, signalled?: number } | { outcome: "refused" | "failed", state: import("./lib.mjs").DevState, message: string }>}
  */
 export async function stopEnvironment({ repoRoot = REPO_ROOT, envName = DEFAULT_ENV_NAME } = {}) {
-  const paths = envPaths(repoRoot, envName);
+  const resolvedEnv = normalizeEnvName(envName);
+  const paths = envPaths(repoRoot, resolvedEnv);
   const state = readStateFile(paths.stateFile);
   if (!state) return { outcome: "not-running" };
+  if (state.env !== resolvedEnv) {
+    return {
+      outcome: "refused",
+      state,
+      message: `state file ${paths.stateFile} belongs to DEV_ENV "${state.env}", not "${resolvedEnv}"; nothing was signalled.`,
+    };
+  }
   const result = await stopTree(state);
   if (!result.ok && !("stale" in result)) return { outcome: "refused", state, message: result.error };
   rmSync(paths.stateFile, { force: true });
@@ -470,15 +478,26 @@ export async function stopEnvironment({ repoRoot = REPO_ROOT, envName = DEFAULT_
  * @param {{ repoRoot?: string, envName?: string }} [options]
  */
 export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAULT_ENV_NAME } = {}) {
-  const paths = envPaths(repoRoot, envName);
+  const resolvedEnv = normalizeEnvName(envName);
+  const paths = envPaths(repoRoot, resolvedEnv);
   const state = readStateFile(paths.stateFile);
+  const startCmd = resolvedEnv === DEFAULT_ENV_NAME ? "npm run dev" : `DEV_ENV=${resolvedEnv} npm run dev`;
   if (!state) {
     return {
+      env: resolvedEnv,
       running: false,
       health: "down",
       reason: existsSync(paths.stateFile)
         ? `not running: ${paths.stateFile} exists but is not a readable state file. It can be deleted by hand.`
-        : "not started: no state file. Start it with `npm run dev`.",
+        : `not started: no state file. Start it with \`${startCmd}\`.`,
+    };
+  }
+  if (state.env !== resolvedEnv) {
+    return {
+      env: resolvedEnv,
+      running: false,
+      health: "down",
+      reason: `not running: ${paths.stateFile} belongs to DEV_ENV "${state.env}", not "${resolvedEnv}".`,
     };
   }
   const commandLine = cmdline(state.pid);
@@ -487,6 +506,7 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
   const answering = probe.status === 200;
   if (!alive || !isManagedRoot(commandLine, state)) {
     return {
+      env: resolvedEnv,
       running: false,
       state,
       health: answering ? "foreign" : "down",
@@ -496,6 +516,7 @@ export async function statusEnvironment({ repoRoot = REPO_ROOT, envName = DEFAUL
     };
   }
   return {
+    env: resolvedEnv,
     running: true,
     state,
     cmdline: commandLine,
@@ -532,25 +553,22 @@ function printState(state) {
   console.log(`NODE_VERSION=${state.node_version}`);
 }
 
-async function cmdStart() {
-  const result = await startEnvironment();
-  if (!result.ok) {
-    console.error(`dev: DEV_ENV "${result.state.env}" did not come up on port ${result.state.port}: ${result.error}`);
-    if (!result.stopped) console.error("dev: its wrangler process could NOT be stopped — run `npm run dev:stop`.");
-    console.error(`--- last ${result.logTail.length} log lines of ${result.state.log_path} ---`);
-    for (const line of result.logTail) console.error(`  ${line}`);
-    return 1;
-  }
+async function cmdStart(/** @type {string} */ envName) {
+  const result = await startEnvironment({ env: { ...process.env, DEV_ENV: envName } });
+  if (!result.ok) return cmdStartReportFailure(result);
   console.error(`dev: DEV_ENV "${result.state.env}" listening on port ${result.state.port} (${result.source}); log: ${result.state.log_path}`);
   console.log(`WORKER_URL=http://${DEV_HOST}:${result.state.port}`);
   console.log(JSON.stringify(result.status, null, 2));
   return 0;
 }
 
-async function cmdStatus() {
-  const status = await statusEnvironment();
+async function cmdStatus(/** @type {string} */ envName) {
+  const status = await statusEnvironment({ envName });
+  if (status.env !== envName || (status.state && status.state.env !== envName)) {
+    throw new DevEnvError(`internal error: status inspected DEV_ENV "${status.env}" instead of "${envName}".`);
+  }
   if (!status.state) {
-    console.log(`DEV_ENV=${normalizeEnvName(process.env.DEV_ENV)}`);
+    console.log(`DEV_ENV=${status.env}`);
     console.log("RUNNING=false");
     console.log(`REASON=${status.reason}`);
     return 1;
@@ -564,8 +582,7 @@ async function cmdStatus() {
   return status.running && status.health === "healthy" ? 0 : 1;
 }
 
-async function cmdStop() {
-  const envName = normalizeEnvName(process.env.DEV_ENV);
+async function cmdStop(/** @type {string} */ envName) {
   const result = await stopEnvironment({ envName });
   switch (result.outcome) {
     case "not-running":
@@ -588,9 +605,8 @@ async function cmdStop() {
   }
 }
 
-async function cmdReset() {
-  const envName = normalizeEnvName(process.env.DEV_ENV);
-  const result = await resetEnvironment();
+async function cmdReset(/** @type {string} */ envName) {
+  const result = await resetEnvironment({ env: { ...process.env, DEV_ENV: envName } });
   if (!result.ok) return cmdStartReportFailure(result);
   console.error(`dev: reset DEV_ENV "${envName}" (storage deleted and recreated)`);
   console.log(`WORKER_URL=http://${DEV_HOST}:${result.state.port}`);
@@ -600,15 +616,15 @@ async function cmdReset() {
 
 /** @param {{ ok: false, state: import("./lib.mjs").DevState, error: string, stopped: boolean, logTail: string[] }} result */
 function cmdStartReportFailure(result) {
+  const stopCmd = result.state.env === DEFAULT_ENV_NAME ? "npm run dev:stop" : `DEV_ENV=${result.state.env} npm run dev:stop`;
   console.error(`dev: DEV_ENV "${result.state.env}" did not come up on port ${result.state.port}: ${result.error}`);
-  if (!result.stopped) console.error("dev: its wrangler process could NOT be stopped — run `npm run dev:stop`.");
+  if (!result.stopped) console.error(`dev: its wrangler process could NOT be stopped — run \`${stopCmd}\`.`);
   console.error(`--- last ${result.logTail.length} log lines of ${result.state.log_path} ---`);
   for (const line of result.logTail) console.error(`  ${line}`);
   return 1;
 }
 
-function cmdLogs(/** @type {string | undefined} */ raw) {
-  const envName = normalizeEnvName(process.env.DEV_ENV);
+function cmdLogs(/** @type {string} */ envName, /** @type {string | undefined} */ raw) {
   const lines = raw === undefined ? DEFAULT_LOG_LINES : Number(raw);
   if (!Number.isInteger(lines) || lines < 0 || lines > 1_000_000) {
     console.error(`dev: "logs" takes a number of lines (got "${raw}").`);
@@ -627,23 +643,23 @@ function cmdLogs(/** @type {string | undefined} */ raw) {
 /** @param {string[]} argv */
 async function main(argv) {
   const [subcommand = "start", ...rest] = argv;
+  if (subcommand === "help" || subcommand === "--help" || subcommand === "-h") {
+    console.error(USAGE);
+    return 0;
+  }
   process.chdir(REPO_ROOT);
+  const envName = normalizeEnvName(process.env.DEV_ENV);
   switch (subcommand) {
     case "start":
-      return cmdStart();
+      return cmdStart(envName);
     case "status":
-      return cmdStatus();
+      return cmdStatus(envName);
     case "stop":
-      return cmdStop();
+      return cmdStop(envName);
     case "reset":
-      return cmdReset();
+      return cmdReset(envName);
     case "logs":
-      return cmdLogs(rest[0]);
-    case "help":
-    case "--help":
-    case "-h":
-      console.error(USAGE);
-      return 0;
+      return cmdLogs(envName, rest[0]);
     default:
       console.error(`dev: unknown subcommand "${subcommand}".\n\n${USAGE}`);
       return 2;
