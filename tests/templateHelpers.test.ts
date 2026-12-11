@@ -1,5 +1,6 @@
 import { _buildErrorPayload, errorResponse } from "../utils/responses.js";
 import { renderTailwindPage } from "../templates/pageShell.js";
+import { TAILWIND_CSS } from "../static/tailwind-css.js";
 import { NFC_JS, VIRTUAL_CARD_SIM_JS } from "../static/js/exports.js";
 import { renderBulkWipePage } from "../templates/bulkWipePage.js";
 import { renderActivatePage, renderActivateCardPage } from "../templates/activatePage.js";
@@ -234,6 +235,44 @@ describe("staticScript content-addressed cache busting", () => {
       expect(staticScript("helpers.js").html).toBe(beforeTag);
       expect(getStaticScriptCacheKey("helpers.js")).toBe(getStaticJsHash("helpers.js"));
       expect(getStaticScriptCacheKey("unknown-asset.js")).toBe("deadbeef");
+    } finally {
+      initDeployInfo(prevRev, prevFp ? prevFp.split(",") : []);
+    }
+  });
+
+  test("pageShell emits content hashes for tailwind.css, client-error.js, and csrf.js without defer", async () => {
+    const cssDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(TAILWIND_CSS));
+    const expectedCssHash = Array.from(new Uint8Array(cssDigest), (b) => b.toString(16).padStart(2, "0"))
+      .join("")
+      .slice(0, 12);
+    const clientErrorHash = getStaticJsHash("client-error.js");
+    const csrfHash = getStaticJsHash("csrf.js");
+    expect(expectedCssHash).toMatch(/^[0-9a-f]{12}$/);
+    expect(clientErrorHash).toMatch(/^[0-9a-f]{12}$/);
+    expect(csrfHash).toMatch(/^[0-9a-f]{12}$/);
+
+    const prevRev = getDeployRevision();
+    const prevFp = getJsFingerprint();
+    try {
+      initDeployInfo("cafebabe", prevFp ? prevFp.split(",") : []);
+      const htmlWithCsrf = renderTailwindPage({
+        title: "Shell Hash Test",
+        content: "<p>body</p>",
+        csrf: true,
+      });
+
+      expect(htmlWithCsrf).toContain('<meta name="deploy-revision" content="cafebabe" />');
+      expect(htmlWithCsrf).toContain(`<link rel="stylesheet" href="/static/css/tailwind.css?v=${expectedCssHash}" />`);
+      expect(htmlWithCsrf).toContain(`<script src="/static/js/client-error.js?v=${clientErrorHash}"></script>`);
+      expect(htmlWithCsrf).toContain(`<script src="/static/js/csrf.js?v=${csrfHash}"></script>`);
+      expect(htmlWithCsrf).not.toContain("?v=cafebabe");
+
+      const htmlWithoutCsrf = renderTailwindPage({
+        title: "Shell Hash Test No CSRF",
+        content: "<p>body</p>",
+        csrf: false,
+      });
+      expect(htmlWithoutCsrf).not.toContain("/static/js/csrf.js");
     } finally {
       initDeployInfo(prevRev, prevFp ? prevFp.split(",") : []);
     }

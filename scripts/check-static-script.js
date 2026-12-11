@@ -1,105 +1,172 @@
 #!/usr/bin/env node
-// Audit gate: ensure all /static/js/ script tags use staticScript() helper.
-// Run via: node scripts/check-static-script.js
-//
-// Purpose: prevent raw <script src="/static/js/..."> tags that bypass cache busting.
-// All static JS must be loaded via staticScript("file.js") from rawTemplate.ts.
-
 import { readdirSync, readFileSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
+import { fileURLToPath } from "url";
 
-const TEMPLATES_DIR = join(import.meta.dirname, "..", "templates");
-const HANDLERS_DIR = join(import.meta.dirname, "..", "handlers");
-const ALLOWED_RAW = new Set([
-  // pageShell.ts is the shell — it uses deployVersion directly for its own scripts
-  "pageShell.ts",
-]);
+const DEFAULT_ROOT = join(import.meta.dirname, "..");
 
-let violations = [];
+function hasValidContentHashedScriptSrc(rest, quote, assetFile) {
+  const allowed = [
+    `src=${quote}/static/js/${assetFile}?v=\${encodeURIComponent(getStaticScriptCacheKey("${assetFile}"))}${quote}`,
+    `src=${quote}/static/js/${assetFile}?v=\${encodeURIComponent(getStaticScriptCacheKey('${assetFile}'))}${quote}`,
+    `src=${quote}/static/js/${assetFile}?v=\${getStaticScriptCacheKey("${assetFile}")}${quote}`,
+    `src=${quote}/static/js/${assetFile}?v=\${getStaticScriptCacheKey('${assetFile}')}${quote}`,
+  ];
+  return allowed.some((prefix) => rest.startsWith(prefix));
+}
 
-function checkFile(dir, file) {
-  if (ALLOWED_RAW.has(file)) return;
-  const content = readFileSync(join(dir, file), "utf8");
-  const lines = content.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    // Match: /static/js/SOMETHING inside a script src attribute
-    // but NOT via staticScript() call
-    if (line.includes('"/static/js/') && line.includes("<script") && !line.includes("staticScript(")) {
-      violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
+function hasValidTailwindCssQuery(query) {
+  return (
+    query === "?v=${encodeURIComponent(TAILWIND_CSS_HASH)}" ||
+    query === "?v=${TAILWIND_CSS_HASH}"
+  );
+}
+
+export function auditStaticScriptsFromMap({
+  templateFiles,
+  handlerFiles,
+  registryContent,
+  syncContent,
+}) {
+  const violations = [];
+  const usedFiles = new Set();
+
+  function checkFile(file, content) {
+    const lines = content.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+
+      if (line.includes("/static/js/") && line.includes("<script") && !line.includes("staticScript(")) {
+        const matches = [...line.matchAll(/src=(["'])\/static\/js\/([^"'?<>]+)/g)];
+        if (matches.length === 0) {
+          violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
+        } else {
+          for (const match of matches) {
+            const quote = match[1];
+            const assetFile = match[2];
+            const rest = line.slice(match.index);
+            if (!hasValidContentHashedScriptSrc(rest, quote, assetFile)) {
+              violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
+              break;
+            }
+          }
+        }
+      }
+
+      if (line.includes("/static/css/tailwind.css")) {
+        const matches = [...line.matchAll(/href=(["'])\/static\/css\/tailwind\.css([^"']*)\1/g)];
+        if (matches.length === 0) {
+          violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
+        } else {
+          for (const match of matches) {
+            const query = match[2];
+            if ((query.length > 0 || file === "pageShell.ts") && !hasValidTailwindCssQuery(query)) {
+              violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    for (const match of content.matchAll(/staticScript\(["']([a-z0-9-]+\.js)["']\)/g)) {
+      usedFiles.add(match[1]);
+    }
+    for (const match of content.matchAll(/getStaticScriptCacheKey\(["']([a-z0-9-]+\.js)["']\)/g)) {
+      usedFiles.add(match[1]);
     }
   }
-}
 
-// Check templates
-for (const file of readdirSync(TEMPLATES_DIR).filter((f) => f.endsWith(".ts"))) {
-  checkFile(TEMPLATES_DIR, file);
-}
-
-// Check handlers (testErrorHandler.ts has a standalone HTML page)
-for (const file of readdirSync(HANDLERS_DIR).filter((f) => f.endsWith(".ts"))) {
-  checkFile(HANDLERS_DIR, file);
-}
-
-if (violations.length > 0) {
-  console.error(`staticScript audit: ${violations.length} violation(s) found\n`);
-  for (const v of violations) {
-    console.error(v);
+  for (const [file, content] of Object.entries(templateFiles)) {
+    checkFile(file, content);
   }
-  console.error(
-    "\nFix: use staticScript(\"file.js\") from utils/rawTemplate.js instead of raw <script> tags."
+  for (const [file, content] of Object.entries(handlerFiles)) {
+    checkFile(file, content);
+  }
+
+  const registryFiles = new Set(
+    [...registryContent.matchAll(/"([a-z0-9-]+\.js)":\s*\{/g)].map((m) => m[1])
   );
-  process.exit(1);
-}
+  const syncFiles = new Set(
+    [...syncContent.matchAll(/"([a-z0-9-]+\.js)",/g)].map((m) => m[1])
+  );
 
-console.log("staticScript audit: all script tags use staticScript(). OK.");
-
-const REGISTRY_FILE = join(import.meta.dirname, "..", "static", "js", "registry.ts");
-const SYNC_FILE = join(import.meta.dirname, "..", "scripts", "sync-js-exports.mjs");
-
-const registryContent = readFileSync(REGISTRY_FILE, "utf8");
-const syncContent = readFileSync(SYNC_FILE, "utf8");
-
-const registryFiles = new Set(
-  [...registryContent.matchAll(/"([a-z0-9-]+\.js)":\s*\{/g)].map((m) => m[1])
-);
-
-const syncFiles = new Set(
-  [...syncContent.matchAll(/"([a-z0-9-]+\.js)",/g)].map((m) => m[1])
-);
-
-const usedFiles = new Set();
-function collectStaticScriptRefs(dir, file) {
-  const content = readFileSync(join(dir, file), "utf8");
-  for (const match of content.matchAll(/staticScript\("([a-z0-9-]+\.js)"\)/g)) {
-    usedFiles.add(match[1]);
+  const registryIssues = [];
+  for (const f of usedFiles) {
+    if (!registryFiles.has(f)) {
+      registryIssues.push(`  ${f} used via staticScript()/getStaticScriptCacheKey() but MISSING from registry.ts`);
+    }
+    if (!syncFiles.has(f)) {
+      registryIssues.push(`  ${f} used via staticScript()/getStaticScriptCacheKey() but MISSING from sync-js-exports.mjs FILE_ORDER`);
+    }
   }
-}
-for (const file of readdirSync(TEMPLATES_DIR).filter((f) => f.endsWith(".ts"))) {
-  collectStaticScriptRefs(TEMPLATES_DIR, file);
-}
-for (const file of readdirSync(HANDLERS_DIR).filter((f) => f.endsWith(".ts"))) {
-  collectStaticScriptRefs(HANDLERS_DIR, file);
+
+  for (const f of registryFiles) {
+    if (!syncFiles.has(f)) {
+      registryIssues.push(`  ${f} in registry.ts but MISSING from sync-js-exports.mjs FILE_ORDER`);
+    }
+  }
+  for (const f of syncFiles) {
+    if (!registryFiles.has(f)) {
+      registryIssues.push(`  ${f} in sync-js-exports.mjs FILE_ORDER but MISSING from registry.ts`);
+    }
+  }
+
+  return {
+    ok: violations.length === 0 && registryIssues.length === 0,
+    violations,
+    registryIssues,
+  };
 }
 
-const registryIssues = [];
-for (const f of usedFiles) {
-  if (!registryFiles.has(f)) registryIssues.push(`  ${f} used via staticScript() but MISSING from registry.ts`);
-  if (!syncFiles.has(f)) registryIssues.push(`  ${f} used via staticScript() but MISSING from sync-js-exports.mjs FILE_ORDER`);
+export function auditStaticScripts(options = {}) {
+  const rootDir = options.rootDir ?? DEFAULT_ROOT;
+  const templatesDir = join(rootDir, "templates");
+  const handlersDir = join(rootDir, "handlers");
+
+  const templateFiles = {};
+  for (const file of readdirSync(templatesDir).filter((f) => f.endsWith(".ts")).sort()) {
+    templateFiles[file] = readFileSync(join(templatesDir, file), "utf8");
+  }
+
+  const handlerFiles = {};
+  for (const file of readdirSync(handlersDir).filter((f) => f.endsWith(".ts")).sort()) {
+    handlerFiles[file] = readFileSync(join(handlersDir, file), "utf8");
+  }
+
+  const registryContent = readFileSync(join(rootDir, "static", "js", "registry.ts"), "utf8");
+  const syncContent = readFileSync(join(rootDir, "scripts", "sync-js-exports.mjs"), "utf8");
+
+  return auditStaticScriptsFromMap({
+    templateFiles,
+    handlerFiles,
+    registryContent,
+    syncContent,
+  });
 }
 
-for (const f of registryFiles) {
-  if (!syncFiles.has(f)) registryIssues.push(`  ${f} in registry.ts but MISSING from sync-js-exports.mjs FILE_ORDER`);
-}
-for (const f of syncFiles) {
-  if (!registryFiles.has(f)) registryIssues.push(`  ${f} in sync-js-exports.mjs FILE_ORDER but MISSING from registry.ts`);
-}
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const result = auditStaticScripts();
+  if (result.violations.length > 0) {
+    console.error(`staticScript audit: ${result.violations.length} violation(s) found\n`);
+    for (const v of result.violations) {
+      console.error(v);
+    }
+    console.error(
+      '\nFix: use staticScript("file.js") (or getStaticScriptCacheKey("file.js") for non-deferred shell scripts) and TAILWIND_CSS_HASH for tailwind.css.'
+    );
+    process.exit(1);
+  }
 
-if (registryIssues.length > 0) {
-  console.error(`\nRegistry completeness audit: ${registryIssues.length} issue(s) found`);
-  for (const issue of registryIssues) console.error(issue);
-  process.exit(1);
-}
+  console.log("staticScript audit: all script tags and shell CSS use content-hash cache keys. OK.");
 
-console.log("Registry completeness audit: all staticScript() refs present in registry and sync. OK.");
-process.exit(0);
+  if (result.registryIssues.length > 0) {
+    console.error(`\nRegistry completeness audit: ${result.registryIssues.length} issue(s) found`);
+    for (const issue of result.registryIssues) console.error(issue);
+    process.exit(1);
+  }
+
+  console.log("Registry completeness audit: all staticScript() refs present in registry and sync. OK.");
+  process.exit(0);
+}

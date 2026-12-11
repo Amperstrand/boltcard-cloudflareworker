@@ -2,6 +2,8 @@ import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
 import { getStaticJsHashes } from "../static/js/registry.js";
+import { TAILWIND_CSS } from "../static/tailwind-css.js";
+import { TAILWIND_CSS_HASH } from "../templates/pageShell.js";
 import { handleStatus } from "../handlers/statusHandler.js";
 import type { Env } from "../types/core.js";
 import {
@@ -11,7 +13,12 @@ import {
   jsName,
   normalizeAssetContent,
 } from "../scripts/sync-js-exports.mjs";
+import {
+  buildTailwindCssModule,
+  computeTailwindCssHash,
+} from "../scripts/sync-tailwind-css.mjs";
 import { auditBuildInfo, auditBuildInfoFromMap } from "../scripts/check-build-info.js";
+import { auditStaticScripts, auditStaticScriptsFromMap } from "../scripts/check-static-script.js";
 
 function makeCleanFixtureFiles(): Record<string, string> {
   const alphaRaw = "console.log('alpha');\n";
@@ -217,5 +224,88 @@ describe("manual deploy script provenance", () => {
     expect(revStepIndex).toBeGreaterThan(-1);
     expect(deployStepIndex).toBeGreaterThan(revStepIndex);
     expect(smokeStepIndex).toBeGreaterThan(deployStepIndex);
+  });
+});
+
+async function sha256Prefix12(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
+}
+
+describe("shell asset content hashes and static-script audit", () => {
+  it("computes TAILWIND_CSS_HASH matching the served CSS bytes and sync-tailwind-css output", async () => {
+    const expected = await sha256Prefix12(TAILWIND_CSS);
+    const diskCss = readFileSync(new URL("../public/static/css/tailwind.css", import.meta.url), "utf8");
+    expect(TAILWIND_CSS_HASH).toBe(expected);
+    expect(computeTailwindCssHash(TAILWIND_CSS)).toBe(expected);
+    expect(computeTailwindCssHash(diskCss)).toBe(expected);
+
+    const sampleCss = "body { color: #10b981; }";
+    const sampleHash = await sha256Prefix12(sampleCss);
+    const moduleSource = buildTailwindCssModule(sampleCss);
+    expect(moduleSource).toContain(`export const TAILWIND_CSS = \`${sampleCss}\`;`);
+    expect(moduleSource).toContain(`export const TAILWIND_CSS_HASH = "${sampleHash}";`);
+  });
+
+  it("passes static-script audit on the repository checkout with no pageShell exemption", () => {
+    const result = auditStaticScripts();
+    expect(result.violations).toEqual([]);
+    expect(result.registryIssues).toEqual([]);
+    expect(result.ok).toBe(true);
+  });
+
+  it("fails static-script audit if pageShell reverts client-error.js, csrf.js, or tailwind.css to deployVersion", () => {
+    const realPageShell = readFileSync(new URL("../templates/pageShell.ts", import.meta.url), "utf8");
+    const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
+    const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
+
+    const base = {
+      handlerFiles: {},
+      registryContent,
+      syncContent,
+    };
+
+    const revertedClientError = realPageShell.replace(
+      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
+      'src="/static/js/client-error.js?v=${deployVersion}"'
+    );
+    expect(revertedClientError).not.toBe(realPageShell);
+    const r1 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": revertedClientError } });
+    expect(r1.ok).toBe(false);
+    expect(r1.violations.some((v: string) => v.includes("pageShell.ts:") && v.includes("client-error.js"))).toBe(true);
+
+    const revertedCsrf = realPageShell.replace(
+      'src="/static/js/csrf.js?v=${encodeURIComponent(getStaticScriptCacheKey("csrf.js"))}"',
+      'src="/static/js/csrf.js?v=${deployVersion}"'
+    );
+    expect(revertedCsrf).not.toBe(realPageShell);
+    const r2 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": revertedCsrf } });
+    expect(r2.ok).toBe(false);
+    expect(r2.violations.some((v: string) => v.includes("pageShell.ts:") && v.includes("csrf.js"))).toBe(true);
+
+    const revertedCss = realPageShell.replace(
+      'href="/static/css/tailwind.css?v=${encodeURIComponent(TAILWIND_CSS_HASH)}"',
+      'href="/static/css/tailwind.css?v=${deployVersion}"'
+    );
+    expect(revertedCss).not.toBe(realPageShell);
+    const r3 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": revertedCss } });
+    expect(r3.ok).toBe(false);
+    expect(r3.violations.some((v: string) => v.includes("pageShell.ts:") && v.includes("tailwind.css"))).toBe(true);
+
+    const mismatchedKey = realPageShell.replace(
+      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
+      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("csrf.js"))}"'
+    );
+    const r4 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": mismatchedKey } });
+    expect(r4.ok).toBe(false);
+    expect(r4.violations.some((v: string) => v.includes("client-error.js"))).toBe(true);
+
+    const unregisteredRef = realPageShell.replace(
+      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
+      'src="/static/js/ghost-script.js?v=${encodeURIComponent(getStaticScriptCacheKey("ghost-script.js"))}"'
+    );
+    const r5 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": unregisteredRef } });
+    expect(r5.ok).toBe(false);
+    expect(r5.registryIssues.some((v: string) => v.includes("ghost-script.js"))).toBe(true);
   });
 });
