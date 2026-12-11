@@ -4,27 +4,39 @@ Dispositions: `implemented` · `verified` · `obsolete` · `postponed` · `block
 `in progress` · `open`. An issue is only marked implemented or verified when a test on the integration
 branch demonstrates it. Nothing is closed automatically because a branch contains an attempt.
 
-| # | Title | State at campaign start | Disposition | Evidence / note |
-|---|---|---|---|---|
-| 64 | worker local-rig contract | open | in progress | The contract itself was verified in October (lifecycle probe 25/25, local browser suite green). Still open because the rig contract hard-codes port 8787 and the browser suite cannot start from a clean checkout. A1 landed on the integration branch (Playwright server port follows the target, suite fails closed without one, `npm run dev` + `npm run test:e2e:local`); F1 (virtual PC/SC in-repo) closes the remaining gap. |
-| 65 | boltcard vertical test rig — local offline verification lane (cross-link) | open | in progress | Round-trip acceptance PASS on 2026-10-18 (emulated card → pcscd → bolty-rs verify → local Worker 200 / tamper 403). The rig lives outside the repository (`boltcard-rig`); F1 brings it in so it is reproducible from a clean checkout. |
-| 69 | Known-good stamp main@4565f3b | open | superseded | Superseded by `BASELINE.md` at f6c4cbe (2637 vitest + 129 browser tests green). Propose closing with a pointer to the new stamp once the integration branch is green. |
-| 52 | proxy.psbt.me — revive or retire | open | owner decision | Parked by the campaign. A migration/retirement options note is prepared without touching live infrastructure. |
-| 50 | Bulk-dismiss 13 dev-scope Dependabot alerts | open | owner decision | Needs owner UI action. E3 reviews each alert and records which are runtime, dev-only, build-pipeline or unreachable. |
-| 37 | QR code payment links (no NFC) | open | open | D4. |
-| 36 | card expiry / age-out for unused balances | open | owner decision (policy) + D3 | Any implementation must be flag-gated, default off, with auditable transitions and no silent balance loss. |
-| 35 | audit trail CSV/JSON export for accounting | open | open | C5. |
-| 34 | operator shift handoff / close-of-shift report | open | open | C6. |
-| 33 | USB keyboard-wedge input to POS terminal | open | open | `pos.js` has a UI toggle but no keyboard listener (AGENTS.md). D1. |
-| 16 | real Lightning integration (CLN/LND) | open, historically postponed | postponed (product decision) | Local contract tests of the adapters are in scope (B3); activating production Lightning is not. |
-| 15 | cardholder PWA with push notifications | open | open | D6. |
-| 14 | fiat rail display on POS terminal | open | open | Fiat-rail code and unit tests exist; the gap between the issue and the implementation is being established (D5). |
-| 3 | SSH 2FA via NTAG424 NFC card | open | open | Threat model first; compare with established standards (FIDO2/WebAuthn, TOTP) before any implementation. Low priority. |
+State at 2026-12-11 23:00Z, on `campaign/integration` (known-good `4fd7f89` plus the orchestrator's commits).
+The open list was re-read from GitHub at 22:43Z: the fourteen issues below and one pull request (#113).
 
-## Pull requests open at campaign start
+| # | Title | Disposition | Evidence / note |
+|---|---|---|---|
+| 64 | worker local-rig contract | in progress — worker side verified | A local, offline Worker starts from a clean checkout with `npm run dev` (unit A1: `dev:up`, `dev:down`, `dev:status`, `dev:reset`, free-port selection, health check), and the browser suite runs against it without the hard-coded port 8787 (`npm run test:e2e:local`: 129 pass / 0 fail / 0 flaky in every gate since; clean-clone proof in `evidence/CLEAN-CHECKOUT.md`). The contract table in the issue still names a LAN address and port 8787 and was not rewritten. **Not re-run:** the bolty-rs verification leg (the external rig in `/root/src/boltcard-rig` needs the bolty-rs binaries built). |
+| 65 | boltcard vertical test rig — local offline verification lane | in progress — card, reader and Worker legs verified in-repo | Unit F1 brought the rig into the repository (`tools/vpcsc`): a virtual NTAG 424 over vsmartcard `vpcd`, a lane-private `pcscd`, and a round-trip of 15 phases including nine error models against a local Worker, re-verified by the orchestrator (`evidence/F/H0-INVENTORY.md`, `docs/HARDWARE-TESTING.md`). It proves NDEF reading through the real reader stack; it does not run bolty-rs and does not model key change. See bolty-rs#101. |
+| 69 | Known-good stamp main@4565f3b | superseded | `BASELINE.md` at f6c4cbe and the campaign's known-good record supersede the stamp: every known-good commit on `campaign/integration` has passed the full integration gate (typecheck, lint, unit, Durable Object, integration, vectors, fault suite, browser). Propose closing with a pointer to `tasks.json` (`known_good`). |
+| 52 | proxy.psbt.me — revive or retire | owner decision | Parked by the campaign; no options note was written and no live infrastructure was touched. Relevant since: the relay paths gained fault scenarios (external-service failures) and a Cashu card tap that answered 500 on every healthy card was fixed (FAULT-FINDING-5, also on main). |
+| 50 | Bulk-dismiss 13 dev-scope Dependabot alerts | owner decision | Needs owner UI action. The dependency review (unit E3) did not run in this window; see `DEPENDENCY-REVIEW.md` for what is and is not recorded. |
+| 37 | QR code payment links (no NFC) | open | Not started. The mission's constraints still apply: safe authorization, expiration and operation-specific semantics before any implementation. |
+| 36 | card expiry / age-out for unused balances | owner decision (policy) | Not started. Any implementation must be flag-gated, default off, with auditable transitions and no silent balance loss. |
+| 35 | audit trail CSV/JSON export for accounting | open — a route exists, untested | `GET /operator/audit/export` is registered behind the operator session, and no test refers to it by path or by handler name (`ROUTE-INVENTORY.md`). A consistent snapshot, totals reconciled against the ledger and CSV formula-injection protection are not established. |
+| 34 | operator shift handoff / close-of-shift report | in progress | `GET /operator/shift/report` exists and is untested (`ROUTE-INVENTORY.md`). The shift summary itself lost updates under concurrent top-ups (ledger finding F7); unit C2b is fixing it. |
+| 33 | USB keyboard-wedge input to POS terminal | open | Not started (unit D1 is queued). `pos.js` has a UI toggle but no keyboard listener. Any implementation must reuse the shared tap input handling rather than add a second parser. |
+| 16 | real Lightning integration (CLN/LND) | postponed (product decision) | No adapter contract tests with fake external services were added in this window (unit B3 not started). Activating production Lightning is out of scope. Two adapter facts were established: a payment that settles at the node is recorded `failed` like one never sent (FAULT-FINDING-3, open), and the CLN REST pay call has no timeout (follow-up). |
+| 15 | cardholder PWA with push notifications | open | Not started. The review of offline caching of financial operations has not been done. |
+| 14 | fiat rail display on POS terminal | in progress | The fiat-rail safety defect found by the security lane is fixed (E2-2: no payable request for 0.00 or a non-finite amount). The hard-coded fallback rate is an owner decision (OWNER-8). Whether the POS display meets the issue was not assessed. |
+| 3 | SSH 2FA via NTAG424 NFC card | open | Not started. Threat model first; compare with established standards (FIDO2/WebAuthn, TOTP) before any implementation. |
+
+Issues that were not in the historical list and matter for the owner's reading of this one: none were opened by the
+campaign. Findings are recorded in `SECURITY-FINDINGS.md`, not as GitHub issues, because they contain security detail.
+
+## Pull requests
 
 | # | Title | Disposition | Note |
 |---|---|---|---|
-| 113 | bump the dev-minor group (4 updates) | review | E3 |
-| 114 | bump valibot 1.5.0 → 1.6.0 | review | E3 |
-| 115 | bump @noble/hashes 2.4.0 → 2.5.0 | review | E3 (runtime dependency) |
+| 113 | bump the dev-minor group (4 updates) | open — review | Still open at 22:43Z. Unit E3 (dependency review) did not run in this window. |
+| 114 | bump valibot 1.5.0 → 1.6.0 | merged upstream | Merged by the owner into `main` (79e372b) on 2026-12-11; the integration branch merged it at d5270cc and it passes the full gate. |
+| 115 | bump @noble/hashes 2.4.0 → 2.5.0 | merged upstream | Same merge (79e372b); a runtime dependency, covered by the conformance and vectors tiers. |
+
+## Cross-repository
+
+| Repo | # | Title | Disposition | Note |
+|---|---|---|---|---|
+| Amperstrand/bolty-rs | 101 | boltcard vertical test rig | in progress | The rig it describes lives outside this repository; the card, reader and Worker legs are now reproducible from this checkout (`tools/vpcsc`). The bolty-rs verify leg was not re-run in this campaign. |
