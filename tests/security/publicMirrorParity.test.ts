@@ -1,5 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
+import { TAILWIND_CSS } from "../../static/tailwind-css.js";
+import { BOLT_ICON_SVG, MANIFEST_JSON } from "../../static/pwa-assets.js";
 
 const SOURCE_DIR = new URL("../../static/js/", import.meta.url);
 const MIRROR_DIR = new URL("../../public/static/js/", import.meta.url);
@@ -29,5 +31,23 @@ describe("public/static/js mirrors static/js byte for byte (E2 review F3)", () =
     const mirrorFiles = readdirSync(MIRROR_DIR);
     const missing = listFiles(SOURCE_DIR).filter((file) => !mirrorFiles.includes(file));
     expect(missing).toEqual([]);
+  });
+});
+
+// The mirror also holds the three non-script assets a restored [assets] binding
+// would serve in place of the Worker routes. They must be what the Worker serves.
+// Icon and manifest are compared without trailing whitespace: the constants are
+// built in code and the files end with a newline.
+describe("the mirrored stylesheet, icon and manifest are the ones the Worker serves (E2b review, L2)", () => {
+  it("the mirrored stylesheet equals the stylesheet constant", () => {
+    const mirrored = readFileSync(new URL("../css/tailwind.css", MIRROR_DIR), "utf8");
+    expect(mirrored).toBe(TAILWIND_CSS);
+  });
+
+  it("the mirrored icon and manifest equal the served constants", () => {
+    const icon = readFileSync(new URL("../icons/bolt.svg", MIRROR_DIR), "utf8");
+    const manifest = readFileSync(new URL("../manifest.webmanifest", MIRROR_DIR), "utf8");
+    expect(icon.trimEnd()).toBe(BOLT_ICON_SVG.trimEnd());
+    expect(manifest.trimEnd()).toBe(MANIFEST_JSON.trimEnd());
   });
 });

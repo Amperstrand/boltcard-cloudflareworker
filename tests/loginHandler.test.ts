@@ -250,6 +250,35 @@ describe("POST /login (handleLoginVerify)", () => {
       const json = (await response.json()) as Record<string, any>;
       expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
     });
+
+    test("gate unset and no operator session (the real default): the UID-only login still answers", async () => {
+      // The test above runs with an operator session present. This one pins the default itself:
+      // neither the binding nor a session, as on a deployment that sets neither (E2b review, L1).
+      const defaultEnv = { ...env, CARD_REPLAY: makeReplayNamespace() } as Env;
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, defaultEnv);
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
+      expect(json.cmacValid).toBe(false);
+    });
+
+    test("gate on, a decryptable p with a non-validating c and no session: keys are still returned (OWNER-12)", async () => {
+      // Characterization of the current behaviour, not a requirement. The gate covers the UID-only
+      // path only; this path is the key-recovery flow of docs/KEY-RECOVERY.md. Whether it must
+      // refuse under the gate is the owner's decision (SECURITY-FINDINGS.md, OWNER-12).
+      const gatedEnv = {
+        ...env,
+        CARD_REPLAY: makeReplayNamespace() as unknown as DurableObjectNamespace,
+        KEY_ENDPOINTS_AUTH: "operator",
+      } as Env;
+      const response = await makeRequest("/login", "POST", { p: VALID_P, c: "0".repeat(16) }, gatedEnv);
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.cmacValid).toBe(false);
+      for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
+        expect(json[key]).toMatch(/^[0-9a-f]{32}$/);
+      }
+    });
   });
 
   test("privileged actions reject without operator auth", async () => {
