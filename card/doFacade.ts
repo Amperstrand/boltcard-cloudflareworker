@@ -106,6 +106,26 @@ export async function doSafeGet<K extends DoGetRoutes>(
   return response.json() as Promise<DoResponseBody<K>>;
 }
 
+export async function doStrictGet<K extends DoGetRoutes>(
+  env: Env,
+  uidHex: string,
+  path: PathWithOptionalQuery<K>,
+  onNotFound: DoResponseBody<K>,
+  errorMsg: string | ((status: number) => string),
+  onNoBinding: DoResponseBody<K> = onNotFound,
+): Promise<DoResponseBody<K>> {
+  if (!env?.CARD_REPLAY) return onNoBinding;
+  const stub = getCardStub(env, uidHex);
+  const response = await doGet(stub, path);
+  if (response.status === 404) return onNotFound;
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
+    const fallbackMsg = typeof errorMsg === "function" ? errorMsg(response.status) : errorMsg;
+    throw new Error(String(payload.reason || payload.error || fallbackMsg));
+  }
+  return response.json() as Promise<DoResponseBody<K>>;
+}
+
 export async function doOptionalGet<K extends DoGetRoutes>(
   env: Env, uidHex: string, path: PathWithOptionalQuery<K>, fallback: DoResponseBody<K>
 ): Promise<DoResponseBody<K>> {

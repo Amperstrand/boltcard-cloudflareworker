@@ -79,7 +79,7 @@ export async function resolveCardIdentity(
     config = await getUidConfig(uidHex, env, activeVersion) as CardConfig | null;
   } catch (e: unknown) {
     logger.error(`${context}: getUidConfig failed`, { uidHex, error: getErrorMessage(e) });
-    return { ok: false, status: 500, error: "Card configuration unavailable" };
+    return { ok: false, status: 503, error: "Card configuration unavailable" };
   }
 
   if (!config || !config.K2) {

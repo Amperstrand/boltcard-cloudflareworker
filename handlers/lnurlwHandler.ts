@@ -324,7 +324,13 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
   if (versionResult.error) return versionResult.error;
   const { activeVersion } = versionResult;
 
-  const config = (await getUidConfig(uidHex, env, activeVersion!)) as CardConfig | null;
+  let config: CardConfig | null;
+  try {
+    config = (await getUidConfig(uidHex, env, activeVersion!)) as CardConfig | null;
+  } catch (error: unknown) {
+    logger.error("Card config check failed", { action: "card_tap", uidHex, error: getErrorMessage(error) });
+    return errorResponse("Card configuration unavailable", 503);
+  }
   logger.info("Card config loaded", {
     action: "card_tap",
     uidHex,
