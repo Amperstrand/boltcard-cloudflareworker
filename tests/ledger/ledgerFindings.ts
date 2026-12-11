@@ -182,7 +182,7 @@ describe(
     );
 
     it(
-      "FINDING-6 reproduction: only charges are voidable — as implemented the void page lists withdrawals and voiding one credits the card",
+      "FINDING-6 regression: only POS charges are listed on the void page and voidable; voiding a withdrawal is refused with 400",
       LONG,
       async () => {
         const card = await funded(1000);
@@ -194,14 +194,16 @@ describe(
         const voided = await w.void(card, 5, 2, "ok");
         const fin = await stateAfter(card, voided.status);
 
-        expectFinding(
-          "FINDING-6",
-          "the void page lists charges only and a void of a withdrawal is refused (400, balance untouched)",
-          "handleVoidTransactions keeps every unvoided debit (`t.amount < 0 && !t.voided_at`) and handleVoid voids any negative row: the withdrawn 250 is credited back",
-          { withdrawal: 200, listed: [], voidStatus: 400, balance: 750, journal: [1000, -250] },
-          { withdrawal: 200, listed: [{ id: 2, amount: -250 }], voidStatus: 200, balance: 1000, journal: [1000, -250, 250] },
+        expect(
           { withdrawal: withdrawal.status, listed, voidStatus: fin.status, balance: fin.balance, journal: fin.journal },
-        );
+          "FINDING-6 — the void page lists charges only and a void of a withdrawal is refused (400, balance untouched)",
+        ).toEqual({
+          withdrawal: 200,
+          listed: [],
+          voidStatus: 400,
+          balance: 750,
+          journal: [1000, -250],
+        });
       },
     );
 
