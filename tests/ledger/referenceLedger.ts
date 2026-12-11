@@ -98,7 +98,7 @@ export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6",
  * switches exactly one model rule). F7 and F8 are path findings: they are
  * characterized where they occur, not by a model rule.
  */
-export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F3", "F5", "F6"];
+export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F5", "F6"];
 
 export type EntryKind = "topup" | "charge" | "withdrawal" | "refund" | "void";
 
@@ -572,7 +572,6 @@ export class ReferenceCardLedger {
 
   private terminate(): void {
     this.lifecycle = "terminated";
-    if (this.acknowledges("F3")) this.claimed.clear();
   }
 
   private deliverKeys(): void {

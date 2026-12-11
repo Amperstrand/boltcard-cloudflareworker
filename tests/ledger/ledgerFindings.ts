@@ -117,7 +117,7 @@ describe(
     );
 
     it(
-      "FINDING-3 reproduction: a settled withdrawal stays claimed after terminate — as implemented terminate deletes the claims and the recorded callback settles again",
+      "FINDING-3 regression: a settled withdrawal stays claimed after terminate (handleTerminate preserves taps and replay_state)",
       LONG,
       async () => {
         const card = await funded(1000);
@@ -127,19 +127,28 @@ describe(
         const first = await replay();
         const inService = await replay();
         await w.batch(card.uid, "terminate");
+        const afterTerminate = await w.exportState(card.uid);
         const fin = await stateAfter(card, (await replay()).status);
 
-        expectFinding(
-          "FINDING-3",
-          "a settled tap stays claimed: the same callback is refused (409) and debits nothing, whatever the card's lifecycle state",
-          "handleTerminate deletes the tap claims (`DELETE FROM taps; DELETE FROM replay_state`, cardStateHandlers.ts:125-126) and the callback has no lifecycle gate (FINDING-2), so the recorded callback settles a second time on the terminated card",
-          { first: 200, replayInService: 409, replayAfterTerminate: 409, balance: 900 },
-          { first: 200, replayInService: 409, replayAfterTerminate: 200, balance: 800 },
-          { first: first.status, replayInService: inService.status, replayAfterTerminate: fin.status, balance: fin.balance },
-        );
+        expect(
+          {
+            first: first.status,
+            replayInService: inService.status,
+            replayAfterTerminate: fin.status,
+            balance: fin.balance,
+            tapClaimPreserved: afterTerminate.taps.some((t) => t.counter === 7),
+            replayCounterPreserved: Number(afterTerminate.replay_state?.last_counter ?? 0) >= 7,
+          },
+          "FINDING-3 — terminate must preserve tap claims and replay_state, and the recorded callback must be refused without debiting",
+        ).toEqual({
+          first: 200,
+          replayInService: 409,
+          replayAfterTerminate: 403,
+          balance: 900,
+          tapClaimPreserved: true,
+          replayCounterPreserved: true,
+        });
 
-        // The boundary of the finding: once the card holds new keys, the
-        // recorded data fails the CMAC and is refused.
         await w.batch(card.uid, "reprovision");
         expect((await replay()).status, "recorded callback after re-provision").toBe(403);
       },
