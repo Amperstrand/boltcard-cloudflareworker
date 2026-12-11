@@ -712,4 +712,84 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(r5.ok).toBe(false);
     expect(r5.registryIssues.some((v: string) => v.includes("ghost-script.js"))).toBe(true);
   });
+
+  it("flags a raw /static/js/ script tag on the same line as a staticScript() call", () => {
+    const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
+    const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
+    const base = { handlerFiles: {}, registryContent, syncContent };
+
+    const sameLineBypass = [
+      "export function renderSample() {",
+      '  return `${staticScript("nfc.js")}<script src="/static/js/helpers.js?v=1"></script>`;',
+      "}",
+      "",
+    ].join("\n");
+    const res = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineBypass } });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v: string) => v.includes("sample.ts:2:") && v.includes("helpers.js"))).toBe(true);
+
+    const sameLineAllowed = [
+      "export function renderSample() {",
+      '  return `${staticScript("nfc.js")}<script src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"></script>`;',
+      "}",
+      "",
+    ].join("\n");
+    const allowedRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineAllowed } });
+    expect(allowedRes.violations).toEqual([]);
+    expect(allowedRes.ok).toBe(true);
+  });
+
+  it("flags a raw /static/js/ script tag split across lines while allowing a valid multi-line content-hashed tag", () => {
+    const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
+    const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
+    const base = { handlerFiles: {}, registryContent, syncContent };
+
+    const splitTag = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src="/static/js/helpers.js?v=1"',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const splitRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "split.ts": splitTag } });
+    expect(splitRes.ok).toBe(false);
+    expect(splitRes.violations.some((v: string) => v.includes("split.ts:3:") && v.includes("helpers.js"))).toBe(true);
+
+    const splitUnquoted = [
+      "export function renderSample() {",
+      "  return `<script",
+      "    src=/static/js/helpers.js",
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const unquotedRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "unquoted.ts": splitUnquoted } });
+    expect(unquotedRes.ok).toBe(false);
+    expect(unquotedRes.violations.some((v: string) => v.includes("unquoted.ts:3:") && v.includes("helpers.js"))).toBe(true);
+
+    const splitDynamic = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src=${"/static/js/helpers.js"}',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const dynamicRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "dynamic.ts": splitDynamic } });
+    expect(dynamicRes.ok).toBe(false);
+    expect(dynamicRes.violations.some((v: string) => v.includes("dynamic.ts:3:") && v.includes("helpers.js"))).toBe(true);
+
+    const splitValid = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const validRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "valid.ts": splitValid } });
+    expect(validRes.violations).toEqual([]);
+    expect(validRes.ok).toBe(true);
+  });
 });

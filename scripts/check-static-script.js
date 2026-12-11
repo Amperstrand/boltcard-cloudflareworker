@@ -6,6 +6,9 @@ import { fileURLToPath } from "url";
 const DEFAULT_ROOT = join(import.meta.dirname, "..");
 
 function hasValidContentHashedScriptSrc(rest, quote, assetFile) {
+  if ((quote !== '"' && quote !== "'") || !assetFile) {
+    return false;
+  }
   const allowed = [
     `src=${quote}/static/js/${assetFile}?v=\${encodeURIComponent(getStaticScriptCacheKey("${assetFile}"))}${quote}`,
     `src=${quote}/static/js/${assetFile}?v=\${encodeURIComponent(getStaticScriptCacheKey('${assetFile}'))}${quote}`,
@@ -13,6 +16,14 @@ function hasValidContentHashedScriptSrc(rest, quote, assetFile) {
     `src=${quote}/static/js/${assetFile}?v=\${getStaticScriptCacheKey('${assetFile}')}${quote}`,
   ];
   return allowed.some((prefix) => rest.startsWith(prefix));
+}
+
+function lineNumberAt(content, offset) {
+  let line = 1;
+  for (let i = 0; i < offset; i++) {
+    if (content.charCodeAt(i) === 10) line++;
+  }
+  return line;
 }
 
 function hasValidTailwindCssQuery(query) {
@@ -33,23 +44,28 @@ export function auditStaticScriptsFromMap({
 
   function checkFile(file, content) {
     const lines = content.split("\n");
+    const flaggedScriptLines = new Set();
+
+    function flagScriptLine(lineNum) {
+      if (!flaggedScriptLines.has(lineNum)) {
+        flaggedScriptLines.add(lineNum);
+        violations.push(`  ${file}:${lineNum}: ${lines[lineNum - 1].trim()}`);
+      }
+    }
+
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
 
-      if (line.includes("/static/js/") && line.includes("<script") && !line.includes("staticScript(")) {
-        const matches = [...line.matchAll(/src=(["'])\/static\/js\/([^"'?<>]+)/g)];
-        if (matches.length === 0) {
-          violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
-        } else {
-          for (const match of matches) {
-            const quote = match[1];
-            const assetFile = match[2];
-            const rest = line.slice(match.index);
-            if (!hasValidContentHashedScriptSrc(rest, quote, assetFile)) {
-              violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
-              break;
-            }
-          }
+      const srcMatches = [
+        ...line.matchAll(/\bsrc[ \t]*=[ \t]*(?:(["'`])\/static\/js\/([^"'`?<>]*)|\/static\/js\/([^\s"'`?<>]*))/g),
+      ];
+      for (const match of srcMatches) {
+        const quote = match[1];
+        const assetFile = match[2];
+        const rest = line.slice(match.index);
+        if (!quote || !hasValidContentHashedScriptSrc(rest, quote, assetFile)) {
+          flagScriptLine(i + 1);
+          break;
         }
       }
 
@@ -66,6 +82,16 @@ export function auditStaticScriptsFromMap({
             }
           }
         }
+      }
+    }
+
+    for (const tagMatch of content.matchAll(/<script\b[^>]*>/gi)) {
+      const tag = tagMatch[0];
+      const staticJsIdx = tag.indexOf("/static/js/");
+      if (staticJsIdx === -1) continue;
+      const hasSameLineStaticJsSrc = /\bsrc[ \t]*=[ \t]*(?:["'`]\/static\/js\/|\/static\/js\/)/.test(tag);
+      if (!hasSameLineStaticJsSrc) {
+        flagScriptLine(lineNumberAt(content, tagMatch.index + staticJsIdx));
       }
     }
 
