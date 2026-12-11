@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "545878c", "gate": "PASS (typecheck, lint, unit 2718 pass + 1 explicit skip / 122 files, DO 250, integration 122 pass + 1 explicit skip / 12 files, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — C3b merged: Cashu tap routing fixed (pre-existing on main), fail-closed config read. Still carries the two open items from the C2 review (C2R-1, C2R-2; fix unit C2c); do not deploy this branch.", "evidence": "evidence/integ-545878c" },
+  "known_good": { "branch": "campaign/integration", "commit": "30207b8", "gate": "PASS (typecheck, lint, unit 2726 pass + 1 explicit skip / 122 files, DO 250, integration 122 pass + 1 explicit skip / 12 files, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — E1b merged: the manual deploy path injects the revision. Still carries the two open items from the C2 review (C2R-1, C2R-2; fix unit C2c running); do not deploy this branch.", "evidence": "evidence/integ-30207b8" },
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
@@ -32,7 +32,7 @@
     {"id": "D4", "lane": "D", "title": "Issue #37 QR payment links", "status": "todo"},
     {"id": "D5", "lane": "D", "title": "Issue #14 fiat rail display on POS", "status": "todo"},
     {"id": "D6", "lane": "D", "title": "Issue #15 cardholder PWA caching review", "status": "todo"},
-    {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "reviewed", "port": 8895, "commit": "ba48f25", "review": "APPROVE WITH FOLLOW-UPS (independent; 8 mutants: 7 killed, 1 killed only by the unit tier). Follow-up unit E1b: the manual `npm run deploy` path now ships BUILD_REVISION \"dev\" and constant one-year cache keys (HIGH, live on the trunk, introduced by E1); content-hash keys missing for two shell scripts and the stylesheet; audit regex misses an annotated constant; no post-deploy assertion of the revision; staticScript fallback."},
+    {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "reviewed", "port": 8895, "commit": "ba48f25", "review": "APPROVE WITH FOLLOW-UPS (independent; 8 mutants: 7 killed, 1 killed only by the unit tier). Follow-up unit E1b: the manual `npm run deploy` path now ships BUILD_REVISION \"dev\" and constant one-year cache keys (HIGH, live on the trunk, introduced by E1); content-hash keys missing for two shell scripts and the stylesheet; audit regex misses an annotated constant; no post-deploy assertion of the revision; staticScript fallback. Follow-ups 1, 2, 3, 4 and 7 closed by unit E1b (merged 30207b8); AGENTS.md lint notes still need the owner."},
     {"id": "E2", "lane": "E", "title": "Threat model and security review", "status": "integrated", "commit": "ed17c64", "review": "APPROVE WITH FOLLOW-UPS (reviews/E2.verdict.md); follow-ups = unit E2b"},
     {"id": "E3", "lane": "E", "title": "Dependency and supply-chain review", "status": "todo"},
     {"id": "E4", "lane": "E", "title": "CI test tiers 0-4", "status": "todo"},
@@ -51,7 +51,7 @@
     {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
     {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "review", "port": 8893, "commit": "545878c", "review": "independent review queued (payment routing path and fail-closed config read). Lane-reported at its tip: fault suite 63/63, strict 10 fail / 53 pass (findings 2, 3, 4, 6 and the accepted DIV-2 only), unit 2718 + 1 skip, DO 250, integration 95/95 in 10 files with four new full-pipeline Cashu tests"},
     {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "queued", "port": 8893},
-    {"id": "E1b", "lane": "E", "status": "queued", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "required (deploy script and CI step)"},
+    {"id": "E1b", "lane": "E", "status": "review", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "independent review queued behind the C3b review (deploy script and CI step). Orchestrator verified before merging: deploy-script quoting and syntax, CI step fails closed, literal callers only, regex has no false match. Lane-reported at its tip: unit 2723 + 1 skip, DO 250, integration 118 + 1 skip", "commit": "30207b8"},
     {"id": "C2c", "lane": "C", "status": "queued", "port": 8893, "title": "Close the C2 review follow-ups: replay claims across activation and reprovisioning (C2R-1, C2R-2, C2R-3)", "review": "required (settlement path)"}
   ]
 }
