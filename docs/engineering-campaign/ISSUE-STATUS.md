@@ -4,8 +4,8 @@ Dispositions: `implemented` · `verified` · `obsolete` · `postponed` · `block
 `in progress` · `open`. An issue is only marked implemented or verified when a test on the integration
 branch demonstrates it. Nothing is closed automatically because a branch contains an attempt.
 
-State at 2026-12-11 23:00Z, on `campaign/integration` (known-good `4fd7f89` plus the orchestrator's commits).
-The open list was re-read from GitHub at 22:43Z: the fourteen issues below and one pull request (#113).
+State at 2026-12-11 23:50Z, on `campaign/integration` (known-good `34d50ec`).
+The open list was re-read from GitHub at 22:43Z: the fourteen issues below and three pull requests (#113 open; #114 and #115 merged).
 
 | # | Title | Disposition | Evidence / note |
 |---|---|---|---|
@@ -13,7 +13,7 @@ The open list was re-read from GitHub at 22:43Z: the fourteen issues below and o
 | 65 | boltcard vertical test rig — local offline verification lane | in progress — card, reader and Worker legs verified in-repo | Unit F1 brought the rig into the repository (`tools/vpcsc`): a virtual NTAG 424 over vsmartcard `vpcd`, a lane-private `pcscd`, and a round-trip of 15 phases including nine error models against a local Worker, re-verified by the orchestrator (`evidence/F/H0-INVENTORY.md`, `docs/HARDWARE-TESTING.md`). It proves NDEF reading through the real reader stack; it does not run bolty-rs and does not model key change. See bolty-rs#101. |
 | 69 | Known-good stamp main@4565f3b | superseded | `BASELINE.md` at f6c4cbe and the campaign's known-good record supersede the stamp: every known-good commit on `campaign/integration` has passed the full integration gate (typecheck, lint, unit, Durable Object, integration, vectors, fault suite, browser). Propose closing with a pointer to `tasks.json` (`known_good`). |
 | 52 | proxy.psbt.me — revive or retire | owner decision | Parked by the campaign; no options note was written and no live infrastructure was touched. Relevant since: the relay paths gained fault scenarios (external-service failures) and a Cashu card tap that answered 500 on every healthy card was fixed (FAULT-FINDING-5, also on main). |
-| 50 | Bulk-dismiss 13 dev-scope Dependabot alerts | owner decision | Needs owner UI action. The dependency review (unit E3) did not run in this window; see `DEPENDENCY-REVIEW.md` for what is and is not recorded. |
+| 50 | Bulk-dismiss 13 dev-scope Dependabot alerts | owner decision | Needs owner UI action; automation lacks the scope. The dependency review (unit E3) ran: `pnpm audit` reports 0 runtime and 2 dev-only high advisories (`zod` through `@cloudflare/vitest-pool-workers`, `ws` through miniflare and wrangler); the earlier `undici` and `sharp` advisories are resolved by the overrides in `pnpm-workspace.yaml`. See `DEPENDENCY-REVIEW.md`. |
 | 37 | QR code payment links (no NFC) | open | Not started. The mission's constraints still apply: safe authorization, expiration and operation-specific semantics before any implementation. |
 | 36 | card expiry / age-out for unused balances | owner decision (policy) | Not started. Any implementation must be flag-gated, default off, with auditable transitions and no silent balance loss. |
 | 35 | audit trail CSV/JSON export for accounting | open — a route exists, untested | `GET /operator/audit/export` is registered behind the operator session, and no test refers to it by path or by handler name (`ROUTE-INVENTORY.md`). A consistent snapshot, totals reconciled against the ledger and CSV formula-injection protection are not established. |
@@ -31,7 +31,7 @@ campaign. Findings are recorded in `SECURITY-FINDINGS.md`, not as GitHub issues,
 
 | # | Title | Disposition | Note |
 |---|---|---|---|
-| 113 | bump the dev-minor group (4 updates) | open — review | Still open at 22:43Z. Unit E3 (dependency review) did not run in this window. |
+| 113 | bump the dev-minor group (4 updates) | deferred by experiment | Still open on GitHub. Unit E3 merged it on a throwaway branch and ran every tier: all green except `npm run typecheck`, which fails in `playwright.config.ts` because `wrangler@4.166.0` hoists `@types/node@18`. Unit E4 prepares the typing fix on the integration branch; it has to reach `main` before this PR can merge. The browser suite also needs Chromium r1255 installed or cached. |
 | 114 | bump valibot 1.5.0 → 1.6.0 | merged upstream | Merged by the owner into `main` (79e372b) on 2026-12-11; the integration branch merged it at d5270cc and it passes the full gate. |
 | 115 | bump @noble/hashes 2.4.0 → 2.5.0 | merged upstream | Same merge (79e372b); a runtime dependency, covered by the conformance and vectors tiers. |
 
