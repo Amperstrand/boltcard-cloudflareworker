@@ -35,7 +35,6 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
 | C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | review (7 findings reproduced; trunk merge reverted after a fresh-seed failure of the property test; returns through C2 with the model made seed-robust) | Model tests green or every violation is a written finding with a reproduction and seed |
-| C2 | C1 finding documents; seed-robust model; fix F2 and F3 (withdrawal lifecycle) | running | Strict reproductions for F2/F3 green after the fix; >= 3 seeds + 200 runs green |
 | C2b | Fix F5 F6 F7 F8; refund-semantics decision package (F1) | queued (held until C2 lands) | Each fix red-first; strict reproductions green; F1 = owner decision document |
 | C2 | C1 finding documents; seed-robust model; fix F2 and F3 (withdrawal lifecycle) | running | Strict reproductions for F2/F3 green after the fix; at least 3 seeds and a 200-run pass green
 | C3 | Fault-injection harness at service boundaries (DO/KV unavailable, stale reads, restart, reset connections, lost external responses, duplicate callbacks) | todo | Each injected failure has a deterministic reproduction and a documented recovery outcome |
