@@ -76,7 +76,7 @@ jobs:
               cat "$BODY_FILE" || true
               exit 1
             fi
-            if ! ACTUAL_REV=$(jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].version | type) == "string" and (.[0].version | length) > 0 and (.[0].version | contains("\n") | not) then .[0].version else error("invalid") end' "$BODY_FILE" 2>/dev/null); then
+            if ! ACTUAL_REV=$(jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].version | type) == "string" and (.[0].version | length) > 0 and (.[0].version | explode | all(. >= 32 and . != 127)) then .[0].version else error("invalid") end' "$BODY_FILE" 2>/dev/null); then
               echo "Staging health check failed on attempt $ATTEMPT/$MAX_ATTEMPTS: unreadable /status body or missing jq"
               cat "$BODY_FILE" || true
               exit 1
