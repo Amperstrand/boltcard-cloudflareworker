@@ -89,39 +89,30 @@ describe(
     );
 
     it(
-      "FINDING-2 reproduction: the LNURL-withdraw path honours the lifecycle state — as implemented a terminated or wipe-requested card still withdraws",
+      "FINDING-2 regression: the LNURL-withdraw path honours the lifecycle state (terminated and wipe-requested cards are refused with 403)",
       LONG,
       async () => {
-        // Terminated card: step 1 refuses it, the callback does not.
         const dead = await funded(1000);
         await w.batch(dead.uid, "terminate");
         const deadStep1 = await w.withdrawTap(dead, 3);
         const deadCallback = await w.withdrawCallback(dead, 4, "100", null);
         const deadState = await stateAfter(dead, deadCallback.status);
-        // Wipe-requested card: neither step refuses it.
         const wiping = await funded(1000);
         await w.batch(wiping.uid, "wipe");
         const wipeStep1 = await w.withdrawTap(wiping, 3);
         const wipeCallback = await w.withdrawCallback(wiping, 4, "100", null);
         const wipeState = await stateAfter(wiping, wipeCallback.status);
 
-        expectFinding(
-          "FINDING-2",
-          "a terminated or wipe-requested card can neither start nor settle a withdrawal (403, balance untouched)",
-          "a terminated card still settles a callback, and a wipe-requested card passes step 1 and the callback",
-          {
-            terminated: { step1: 403, callback: 403, balance: 1000 },
-            wipeRequested: { step1: 403, callback: 403, balance: 1000 },
-          },
-          {
-            terminated: { step1: 403, callback: 200, balance: 900 },
-            wipeRequested: { step1: 200, callback: 200, balance: 900 },
-          },
+        expect(
           {
             terminated: { step1: deadStep1.status, callback: deadState.status, balance: deadState.balance },
             wipeRequested: { step1: wipeStep1.status, callback: wipeState.status, balance: wipeState.balance },
           },
-        );
+          "FINDING-2 — a terminated or wipe-requested card can neither start nor settle a withdrawal (403, balance untouched)",
+        ).toEqual({
+          terminated: { step1: 403, callback: 403, balance: 1000 },
+          wipeRequested: { step1: 403, callback: 403, balance: 1000 },
+        });
       },
     );
 

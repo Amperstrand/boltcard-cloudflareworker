@@ -98,7 +98,7 @@ export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6",
  * switches exactly one model rule). F7 and F8 are path findings: they are
  * characterized where they occur, not by a model rule.
  */
-export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6"];
+export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F3", "F5", "F6"];
 
 export type EntryKind = "topup" | "charge" | "withdrawal" | "refund" | "void";
 
@@ -423,7 +423,7 @@ export class ReferenceCardLedger {
   /** GET /?p=..&c=.. — LNURL-withdraw request (step 1). No financial effect. */
   withdrawTap(cardVersion: number, auth: Pick<CardAuth, "cmac">): Expect {
     if (this.lifecycle === "terminated") return reject(403, "card has been terminated");
-    if (this.lifecycle === "wipe_requested" && !this.acknowledges("F2")) {
+    if (this.lifecycle === "wipe_requested") {
       return reject(403, "card is pending wipe");
     }
     if (!this.tapProvesCard(cardVersion, { session: true, csrf: true, cmac: auth.cmac })) {
@@ -448,7 +448,7 @@ export class ReferenceCardLedger {
     if (!opts.hasPr && !hasExplicitAmount) {
       return reject(400, "missing pr or amount parameter");
     }
-    if (!this.usable() && !this.acknowledges("F2")) {
+    if (!this.usable()) {
       return reject(403, this.lifecycle === "terminated" ? "card has been terminated" : "card is pending wipe");
     }
     if (!auth.cmac || cardVersion !== this.k2Version) return reject(403, "card authentication failed");
