@@ -216,6 +216,42 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(json.k4).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  describe("UID-only login under the KEY_ENDPOINTS_AUTH gate", () => {
+    // Audit #20's gate covers /api/vc/keys and the pull-payment issuer. The
+    // UID-only login derives the same key set from the UID alone, so the gate
+    // must cover it too; the default (unset or "open") keeps the bench posture.
+    test("gate on, no operator session: 401 and no key material", async () => {
+      const gatedEnv = {
+        ...env,
+        CARD_REPLAY: makeReplayNamespace() as unknown as DurableObjectNamespace,
+        KEY_ENDPOINTS_AUTH: "operator",
+      } as Env;
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, gatedEnv);
+      expect(response.status).toBe(401);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.error).toMatch(/operator authentication required/i);
+      for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
+        expect(json[key]).toBeUndefined();
+      }
+    });
+
+    test("gate on, operator session present: the UID-only login still answers", async () => {
+      const gatedEnv = { ...makeEnv(), KEY_ENDPOINTS_AUTH: "operator" } as Env;
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, gatedEnv);
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
+      expect(json.cmacValid).toBe(false);
+    });
+
+    test("gate off (default): unchanged, the keys are returned", async () => {
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, makeEnv());
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
+    });
+  });
+
   test("privileged actions reject without operator auth", async () => {
     const replay = makeReplayNamespace();
     replay.__activate(ACTION_UID, 2);
