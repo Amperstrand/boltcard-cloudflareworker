@@ -3,6 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { renderBulkWipePage } from "../../templates/bulkWipePage.js";
 import { renderDebugConsolePage } from "../../templates/debugConsolePage.js";
 import { renderVirtualCardPage } from "../../templates/virtualCardPage.js";
+import { TAILWIND_CSS_HASH } from "../../static/tailwind-css.js";
 
 const TEMPLATES_DIR = new URL("../../templates/", import.meta.url);
 const STATIC_JS_DIR = new URL("../../static/js/", import.meta.url);
@@ -69,5 +70,8 @@ describe("CSP script-src 'self' compliance: zero non-self script origins (OBS-5)
     expect(vcEmbedHtml).not.toMatch(CDN_HOST_RE);
     expect(vcEmbedHtml).toContain("/static/js/vendor-aes-js.js");
     expect(vcEmbedHtml).toContain("/static/css/tailwind.css");
+    // routes/static.ts serves the stylesheet immutable for a year, so the URL
+    // has to change with the content (E2 review F4).
+    expect(vcEmbedHtml).toContain(`/static/css/tailwind.css?v=${TAILWIND_CSS_HASH}`);
   });
 });

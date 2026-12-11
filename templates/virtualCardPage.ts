@@ -1,5 +1,6 @@
 import { rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
+import { TAILWIND_CSS_HASH } from "../static/tailwind-css.js";
 
 export function renderVirtualCardContent(opts?: { embed?: boolean }): string {
   const embed = opts?.embed === true;
@@ -232,7 +233,7 @@ export function renderVirtualCardPage(opts?: { embed?: boolean }): string {
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Virtual Card</title>
-    <link rel="stylesheet" href="/static/css/tailwind.css" />
+    <link rel="stylesheet" href="/static/css/tailwind.css?v=${encodeURIComponent(TAILWIND_CSS_HASH)}" />
     <style>body { background-color: #111827; color: #f3f4f6; margin: 0; }</style>
   </head>
   <body class="p-3 font-sans antialiased">
