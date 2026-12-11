@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeAll } from "vitest";
+import { env } from "cloudflare:workers";
 import {
   apiFetch,
   makeUid,
@@ -16,7 +17,7 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     await operatorLogin();
   });
 
-  async function batchAction(uid: string, action: "terminate" | "wipe" | "reprovision") {
+  async function batchAction(uid: string, action: "terminate" | "wipe" | "reprovision" | "activate") {
     const res = await apiFetch("/operator/cards/batch", {
       method: "POST",
       contentType: "application/json",
@@ -350,6 +351,60 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
         recorded: 409,
         balance: 1150,
       });
+    });
+  });
+
+  describe("the clear of the previous keys' claims is one Durable Object write (C2c review LOW, real Durable Object)", () => {
+    /** The card's Durable Object, driven directly: what a stalled request would write when it resumes. */
+    function replayObject(uid: string) {
+      return env.CARD_REPLAY.get(env.CARD_REPLAY.idFromName(uid.toLowerCase()));
+    }
+
+    it("a late activation write does not erase a claim made after the activation", async () => {
+      const { uid } = await fundedCard(1000);
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      const v2 = deriveKeys(uid, 2);
+
+      // The card's wallet asks again, and settles a withdrawal.
+      expect((await cardTap(uid, v2.k1, v2.k2, 1)).status).toBe(200);
+      const settled = virtualTap(uid, 2, v2.k1, v2.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+
+      // A request that read the card before that activation resumes now and
+      // writes its activation.
+      const late = await replayObject(uid).fetch(new Request("https://card-replay.internal/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ active_version: 2, proves_new_keys: true }),
+      }));
+      expect(late.status).toBe(200);
+
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+      expect((await cardData(uid, v2, 100)).balance).toBe(900);
+    });
+
+    it("batch activate has no proof of the card's keys: it never clears the claims", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      expect(await batchResult(await batchAction(uid, "activate"))).toMatchObject({ status: "activated" });
+      // The card was not re-programmed: its version-1 keys no longer authenticate.
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(403);
+
+      // Terminated and re-provisioned once more, the card is tapped with the keys it really holds.
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      expect((await cardTap(uid, keys.k1, keys.k2, 8)).status).toBe(200);
+      expect(await cardData(uid, keys, 100)).toMatchObject({ state: "active", activeVersion: 1 });
+
+      expect(
+        { recorded: (await callback(settled.pHex, settled.cHex, 100)).status, balance: (await cardData(uid, keys, 100)).balance },
+        "the recorded withdrawal must stay claimed: nothing in this sequence proved new keys",
+      ).toEqual({ recorded: 409, balance: 900 });
     });
   });
 

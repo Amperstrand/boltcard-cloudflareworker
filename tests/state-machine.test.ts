@@ -830,15 +830,15 @@ describe("Card State Machine: a late activation request does not erase claims ma
   it("step 1: the withdrawal settled after the activation stays claimed", async () => {
     const base = await reprovisionedCard();
 
-    const lateRequest = stepOne(stallingFirstActivate(base, async () => {
+    const lateStatus = (await stepOne(stallingFirstActivate(base, async () => {
       // The card's wallet asks again while the first request waits, and settles a withdrawal.
       expect((await stepOne(base, 2, 1)).status).toBe(200);
       expect((await withdrawal(base, 2, 2)).status).toBe(200);
-    }), 2, 1);
+    }), 2, 1)).status;
 
     const replay = await withdrawal(base, 2, 2);
     expect(
-      { lateRequest: (await lateRequest).status, replay: replay.status, balance: balanceOf(base) },
+      { lateRequest: lateStatus, replay: replay.status, balance: balanceOf(base) },
       "a claim made after the activation must survive a late activation request",
     ).toEqual({ lateRequest: 200, replay: 409, balance: INITIAL_BALANCE - 10000 });
   });
@@ -846,15 +846,15 @@ describe("Card State Machine: a late activation request does not erase claims ma
   it("operator tap: the withdrawal settled after the activation stays claimed", async () => {
     const base = await reprovisionedCard();
 
-    const lateRequest = topUp(stallingFirstActivate(base, async () => {
+    const lateStatus = (await topUp(stallingFirstActivate(base, async () => {
       // Another terminal tops the card up while the first request waits; the wallet then settles a withdrawal.
       expect((await topUp(base, 2, 1)).status).toBe(200);
       expect((await withdrawal(base, 2, 2)).status).toBe(200);
-    }), 2, 1);
+    }), 2, 1)).status;
 
     const replay = await withdrawal(base, 2, 2);
     expect(
-      { lateRequest: (await lateRequest).status, replay: replay.status, balance: balanceOf(base) },
+      { lateRequest: lateStatus, replay: replay.status, balance: balanceOf(base) },
       "a claim made after the activation must survive a late activation request",
     ).toEqual({ lateRequest: 200, replay: 409, balance: INITIAL_BALANCE + 200 - 10000 });
   });

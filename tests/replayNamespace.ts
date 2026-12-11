@@ -487,16 +487,32 @@ export const makeReplayNamespace = (
       }
 
       if (request.method === "POST" && url.pathname === "/activate") {
-        const body = await parseJsonBody<{ active_version: number }>(request);
+        const body = await parseJsonBody<{ active_version: number; proves_new_keys?: boolean }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { active_version } = body;
+        const { active_version, proves_new_keys } = body;
         // Real DO (cardStateHandlers.handleActivate): integer >= 1 or 400.
         if (!Number.isInteger(active_version) || (active_version as number) < 1) {
           return Response.json({ error: "Invalid active_version" }, { status: 400 });
         }
         const current = cardStates.get(idStr) || getDefaultState();
+        // Real DO: the claims of the previous keys are forgotten in the
+        // activation write, only when the tap proved the newest issued keys
+        // and the card is still keys_delivered (taps, k1 challenges and the
+        // counter high-water mark). Without the flag, or for any other
+        // state or version, everything stays.
+        if (proves_new_keys === true && cardStates.has(idStr)
+          && current.state === "keys_delivered"
+          && current.latest_issued_version === active_version) {
+          counters.delete(idStr);
+          k1Challenges.delete(idStr);
+          for (const key of [...taps.keys()]) {
+            if (key.startsWith(`${idStr}:`)) {
+              taps.delete(key);
+            }
+          }
+        }
         const now = Math.floor(Date.now() / 1000);
         const newState: CardState = {
           ...current,
