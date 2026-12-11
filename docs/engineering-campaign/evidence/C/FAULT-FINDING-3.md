@@ -1,9 +1,9 @@
 # FAULT-FINDING-3 - A payment that settled at the node is recorded as `failed`, identical to one that was never sent
 
-- **Status:** open (verified by run, unit C3)
+- **Status:** fixed in `2e98fc2` (unit C3c, verified by run: default mode asserts the fixed behaviour — the tap is recorded `unknown` with `transmitted = 1`; model and its limits in [PAYMENT-INTENTS.md](PAYMENT-INTENTS.md) §2 and §5)
 - **Severity:** High - external money moved, durable record says it did not
-- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-3-a"` (also `fault-3-b`, `fault-3-c`)
-- **Strict:** `FAULT_STRICT=1` with the same command fails while the issue is open
+- **Repro:** `npx vitest run --config tests/fault/vitest.fault.config.js -t "fault-3-a"` (also `fault-3-b`, `fault-3-c`) — passes in default mode
+- **Strict:** `FAULT_STRICT=1` with the same command passes
 - **Scenarios:** `fault-3-a` (4301), `fault-3-b` (4302), `fault-3-c` (4303) - `tests/fault/fault-3-external-outcome-unknown.fault.ts`
 
 ## Fault injected (CLN REST adapter, fake external service)

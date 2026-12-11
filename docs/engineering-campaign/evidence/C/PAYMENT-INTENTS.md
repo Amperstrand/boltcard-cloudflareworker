@@ -85,9 +85,9 @@ and would write a second audit entry for every absorbed retry.
 
 | # | Outcome | What the Worker can know | What it records (tap row) | Wallet reply | What cardholder and operator see | What reconciles it |
 |---|---|---|---|---|---|---|
-| 1 | Request not transmitted | The failure happened before the outbound call was invoked (missing or invalid backend configuration, unsupported method), or the transmission marker could not be written | `status = failed`, `transmitted` empty | the refusal it gets today (400 / 500) | `failed` — nothing could have been paid | nothing to reconcile |
-| 2 | Transmitted, rejected by the node | The node answered and its reply carries the node's own error object (a JSON `code`) | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
-| 3 | Accepted, outcome unknown | The call was invoked and no usable answer came back: the connection failed, the node answered "pending", the body could not be read, or the status was an error without a node error object | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed" or 202 "Payment not completed", as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
+| 1 | Request not transmitted | The failure happened before the outbound call was invoked (missing or invalid backend configuration, unsupported method), the transmission marker could not be written, or `fetch` rejected with something other than a `TypeError` (not a network failure — the request never reached the network layer) | `status = failed`, `transmitted` empty | the refusal it gets today (400 / 500) | `failed` — nothing could have been paid | nothing to reconcile |
+| 2 | Transmitted, rejected by the node | The node answered with an error status (non-201), whatever the body looks like | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
+| 3 | Accepted, outcome unknown | The call was invoked and no usable answer came back: the connection failed, or the node answered 201 "pending" or with a body that could not be read | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed" or 202 "Payment not completed", as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
 | 4 | Accepted and settled | The node answered 201 with `status: "complete"` | `status = completed`, `transmitted = 1` | 200 OK | `completed` | nothing to reconcile |
 | 5 | Settled but local persistence failed | The node answered 201 complete, then the final tap write failed | the row stays `paying` with `transmitted = 1` | 200 OK (the wallet is paid) | `paying` — non-terminal, in flight | MANUAL: the node shows it paid; the record needs correcting |
 
@@ -188,3 +188,60 @@ Listed in the unit report; summarised here.
 - Tap records: new status `unknown`, new column `transmitted` in the state export.
 - Manual top-up from the login page on a terminated or wipe-requested card is now
   refused (it reached `/credit` without a card tap).
+
+---
+
+## 5. As built (unit C3c)
+
+Commits on `campaign/C3c-payment-intents`: design `ee39d99`; FINDING-6 a/c `d835700`;
+FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
+
+### Idempotency (`0bbc4a5`)
+
+- `transactions.idempotency_key` + partial unique index
+  `transactions_idempotency_key ... WHERE idempotency_key IS NOT NULL`. A database
+  written by the previous code is upgraded in place by `initCardReplaySchema`
+  (pinned by the in-place upgrade tests in `tests/cardReplayDO.test.ts`).
+- The replay is answered BEFORE the lifecycle and balance checks, and only after the
+  key is validated: a retry reports an operation that is already done, so it gets the
+  original result even if the balance has moved on or the card was terminated since.
+  A key that was never recorded (the operation was refused) meets those checks again.
+- The operator pages keep one key per form submission across failed attempts and
+  take a new one after a success or a 409. An API client that sends no key gets
+  today's behaviour byte for byte.
+
+### Settlement (`2e98fc2`)
+
+- The marker is its own Durable Object route, `POST /mark-transmitted {counter}`: one
+  statement sets `transmitted = 1` and `status = 'paying'`. It does not reuse
+  `/update-tap-status`, so a failure of the final status write leaves exactly
+  outcome 5 and a failure of the marker leaves exactly outcome 1.
+- Fakewallet cards record no transmission: the "backend" is the Durable Object's own
+  balance, there is no external call to lose, and the outcome is always known.
+
+### Two registered expectations that the as-built model changes
+
+1. **The "never transmitted" twin of `fault-3-a`** (`network_error`, ground truth:
+   nothing left) was registered to stay `failed`. It cannot: from inside the Worker
+   it is the same event as "the node paid and the answer was lost" (both are `fetch`
+   rejecting with a `TypeError`). Recording it `failed` would keep exactly the false
+   record FINDING-3 is about, for the other case. Both are `unknown` with
+   `transmitted = 1`; the ground truth is still asserted by the harness
+   (`settledExternally` 0). Same change, deliberately, for `F-EXT-02`.
+2. **A non-201 with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
+   `failed`: an error status is the node's refusal. Caveat: a proxy that answers 5xx
+   after the node processed the request would be recorded as a refusal. Direct
+   connections to CLN REST signal acceptance with 201 only.
+
+`F-EXT-04`, `F-EXT-05` and `F-RST-02`/`F-RST-03` were pinned on `pending` for an
+in-flight or unsettled tap; they now assert `paying` + `transmitted = 1`, which is
+the point of the marker: a crash mid-payment is distinguishable from a payment that
+never started.
+
+### Follow-ups (not in this unit)
+
+- `handlers/loginActions.ts:133` carries the same `amountMsat` rounding bug in the
+  manual top-up path (file not owned by this unit).
+- Reconciliation of `unknown` taps and the regtest measurement of a repeated `pay`
+  (section 2) wait on the owner decisions listed there.
+- A state restore drops idempotency keys (section 1, "What remains manual").
