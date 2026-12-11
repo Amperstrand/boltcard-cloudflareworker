@@ -11,7 +11,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
 | A1 | dev-env: one-command local environment, fail-closed Playwright, `test:e2e:local` | integrated (6fd6ba1); review = REQUEST CHANGES (11 findings, 1 high) → fix-up A1b | `npm run dev` non-interactive with port/storage isolation and concurrent envs; `npx playwright test` without a base URL runs zero tests; local suite green; benchmark recorded in `evidence/A/benchmark.md` |
-| A1b | Fix-up for the independent review of A1: `dev:status` ignores `DEV_ENV` (high), orphaned Worker after launcher death, swallowed Ctrl-C during start, hard-killed runner, `*.localhost`, explicit default port, raw env reads in four specs, CONTRIBUTING URL, CLI wiring tests | running (unit A1b) | Every finding fixed with a regression test; the two surviving mutants killed; details in `evidence/REVIEWS.md` |
+| A1b | Fix-up for the independent review of A1: `dev:status` ignores `DEV_ENV` (high), orphaned Worker after launcher death, swallowed Ctrl-C during start, hard-killed runner, `*.localhost`, explicit default port, raw env reads in four specs, CONTRIBUTING URL, CLI wiring tests | integrated (b9988f7, gate PASS) | Every finding fixed with a regression test; the two surviving mutants killed; details in `evidence/REVIEWS.md` |
 | A2 | Isolated Workers per Playwright worker via wrangler `createTestHarness()` (pilot), then parallel shards | todo | Research shows `createTestHarness()` is already exported by the installed wrangler and is the documented replacement for a shared `wrangler dev`; `workers: 1` stays the default until memory is measured on this host |
 | A3 | Coverage tooling and ratchet | todo | Research: `@vitest/coverage-istanbul` 4.1.12 is the provider that works with the installed pool (V8 is listed as unsupported in Cloudflare's known issues). Also evaluate migrating the deprecated `@cloudflare/vitest-pool-workers` 0.23.0 to `@cloudflare/vitest-plugin` as an isolated change |
 | A4 | Local evidence manifests and dashboard (extends `scripts/render-test-dashboard.mjs`) | todo | Every run writes a manifest with commit, runtime, lockfile hash, profile, provider, seed; dashboard separates pass / fail / skip / not-implemented / simulator-only / physical |
@@ -33,7 +33,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | cut off by the unit time limit (4 commits on campaign/C-ledger-model, not pushed, docs missing; orchestrator verifying) | Model tests green or every violation is a written finding with a reproduction and seed |
+| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | review (7 findings reproduced; trunk merge reverted after a fresh-seed failure of the property test; returns through C2 with the model made seed-robust) | Model tests green or every violation is a written finding with a reproduction and seed |
 | C2 | Fix findings from C1 (each with independent review) | todo | Regression test fails before the fix and passes after |
 | C3 | Fault-injection harness at service boundaries (DO/KV unavailable, stale reads, restart, reset connections, lost external responses, duplicate callbacks) | todo | Each injected failure has a deterministic reproduction and a documented recovery outcome |
 | C4 | Event simulation (multi-operator venue, hundreds to thousands of cards, busy periods, shift changes, outages) with independent reconciliation | todo | Seeded runs reconcile to zero discrepancy; any discrepancy becomes a regression |
@@ -62,7 +62,7 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| E1 | Reproducible build provenance: replace the self-referential `BUILD_REVISION` stamp; evaluate content-hash cache busting | done (lane finished clean; merge pending) | Clean checkout passes lint without interleaved sync commits; deployed revision stays knowable |
+| E1 | Reproducible build provenance: replace the self-referential `BUILD_REVISION` stamp; evaluate content-hash cache busting | review (merged ba48f25, gate PASS; independent review queued — deployment configuration) | Clean checkout passes lint without interleaved sync commits; deployed revision stays knowable |
 | E2 | Threat model and security review (sessions, CSRF, CSP, validation, redirects, outbound requests, secrets, logging, rate limiting, debug/virtual endpoints, dev defaults) | review (merged ed17c64, gate PASS; independent review queued) | `SECURITY-FINDINGS.md`; each confirmed defect has a regression test, severity, root cause, fix and independent review |
 | E3 | Dependency and supply-chain review: Dependabot #113 #114 #115 individually, lockfile integrity, lifecycle scripts, Actions pinning, SBOM | todo | `DEPENDENCY-REVIEW.md` with a decision per update |
 | E4 | CI test tiers 0–4: PR speed, caching, skip and empty-suite detection, browser tests against a local Worker, least-privilege permissions | todo | No silent test loss; normal PR feedback fast |
