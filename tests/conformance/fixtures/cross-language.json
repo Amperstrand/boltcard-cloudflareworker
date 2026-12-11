@@ -1,6 +1,6 @@
 {
   "schema": "bcw-cross-language/1",
-  "generated_at": "2026-12-10T23:46:30+00:00",
+  "generated_at": "2026-12-11T00:08:26+00:00",
   "notes": [
     "Recorded output of independent producers for every case in cases.json. consumers: tests/conformance/crossLanguage.test.ts and tests/conformance/sunNegatives.test.ts.",
     "Producer columns may be null when the producer has no such capability (the Go reference derives no keys; bolty-rs and the Go reference build no MAC window) or was unavailable on the generating host - see provenance.<name>.status.",
@@ -49,14 +49,14 @@
       "status": "executed",
       "source": "@ntag424/crypto (via cryptoutils.ts), keygenerator.ts, tests/testHelpers.ts virtualTap, static/js/virtual-card-sim.js (aes-js), helpers/aesjsCmac.ts",
       "command": "BCW_EMIT=1 npx vitest run tests/conformance/tools/workerProducer.test.ts",
-      "tree_dirty": true,
-      "worker_git_head": "ee9d30e6e27dc978fdac4a6c84c662e8c45a9e96",
+      "tree_dirty": false,
+      "worker_git_head": "4ee3ef5f452d69273c2e8272f9ffe4f980d12c8c",
       "ntag424_crypto": "1.4.0",
       "virtual_card_sim_sha256": "57eefa2c3fd395f9f7e89dd1cf39535576604da20650047db2a4f21b0d7a0cd4",
       "node": "v22.23.1"
     },
     "cases_sha256": "b1738069acb9e200a6e29ba6f841995b583c6fd168012920a45912e5c20d9860",
-    "published_sha256": "c5edd48358ae0fe8cb42a16d255f6fccd756984cf8477fa2bd854f7ce46ebe54"
+    "published_sha256": "621635a0ecc8e881544109c38b0e264bd2fc0927bc69455a43745edb945b50b9"
   },
   "disagreements": [],
   "cmacs": [
