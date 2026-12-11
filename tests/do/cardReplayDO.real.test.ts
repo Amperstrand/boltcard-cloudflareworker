@@ -180,24 +180,32 @@ describe("CardReplayDO real SQLite", () => {
       expect(res.status).toBe(400);
     });
 
-    it("terminate clears taps and counters", async () => {
+    it("terminate preserves tap claims and the counter high-water mark", async () => {
       await doPost(stub, "/deliver-keys");
       await doPost(stub, "/activate", { active_version: 1 });
       await doPost(stub, "/check", { counterValue: 5 });
-      await doPost(stub, "/record-tap", { counterValue: 5, bolt11: "lnbc100" });
+      // Counter 6 has not been seen, so the claim is recorded (a repeat of 5 would
+      // be refused as a replay and would record nothing).
+      const claimed = await json(await doPost(stub, "/record-tap", { counterValue: 6, bolt11: "lnbc100" }));
+      expect(claimed.tapRecorded).toBe(true);
 
       const res = await doPost(stub, "/terminate");
       const data = await json(res);
       expect(data.state).toBe("terminated");
       expect(data.terminated_at).toBeGreaterThan(0);
 
+      // Ledger FINDING-3: a settled tap stays claimed after terminate, so a
+      // recorded callback cannot be settled twice. The claims are cleared by
+      // the wipe paths (reprovisioning), not by terminate.
       const counterTaps = json(await doGet(stub, "/list-taps")).then(d =>
         d.taps.filter((t: Record<string, any>) => t.counter !== null)
       );
-      expect(await counterTaps).toHaveLength(0);
+      expect(await counterTaps).toHaveLength(1);
 
-      const checkRes = await doPost(stub, "/check", { counterValue: 1 });
-      expect((await json(checkRes)).accepted).toBe(true);
+      const checkRes = await doPost(stub, "/check", { counterValue: 6 });
+      expect((await json(checkRes)).accepted).toBe(false);
+      const nextRes = await doPost(stub, "/check", { counterValue: 7 });
+      expect((await json(nextRes)).accepted).toBe(true);
     });
 
     it("request-wipe transitions to wipe_requested", async () => {

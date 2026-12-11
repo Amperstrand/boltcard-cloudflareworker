@@ -145,11 +145,11 @@ const T: Record<string, Record<string, Transition>> = {
   },
 
   // "wipe_requested" = card pending wipe/re-programming.
-  // handleLnurlw does NOT check wipe_requested (only checks terminated),
-  // but validateCardTap rejects wipe_requested.
+  // handleLnurlw rejects wipe_requested (ledger FINDING-2), and so does
+  // validateCardTap for every operator mutation.
   [CARD_STATE.WIPE_REQUESTED]: {
-    tap:          { status: 200, note: "handleLnurlw only rejects terminated; wipe_requested passes through to config + CMAC" },
-    callback:     { status: 200, note: "callback processes with valid tap params" },
+    tap:          { status: 403, note: "handleLnurlw rejects wipe_requested (ledger FINDING-2: a card pending wipe must not withdraw)" },
+    callback:     { status: 403, note: "handleLnurlpPayment rejects wipe_requested (ledger FINDING-2)" },
     topup:        { status: 403, note: "validateCardTap rejects wipe_requested" },
     posCharge:    { status: 403, note: "validateCardTap rejects wipe_requested" },
     refund:       { status: 403, note: "validateCardTap rejects wipe_requested" },
@@ -165,7 +165,7 @@ const T: Record<string, Record<string, Transition>> = {
   // "terminated" = card permanently disabled until re-activated.
   [CARD_STATE.TERMINATED]: {
     tap:          { status: 403, note: "handleLnurlw rejects terminated" },
-    callback:     { status: 200, note: "callback uses resolveCardIdentity (no state check); processes payment" },
+    callback:     { status: 403, note: "handleLnurlpPayment rejects terminated (ledger FINDING-2); the tap is never settled for a disabled card" },
     topup:        { status: 403, note: "validateCardTap rejects terminated" },
     posCharge:    { status: 403, note: "validateCardTap rejects terminated" },
     refund:       { status: 403, note: "validateCardTap rejects terminated" },

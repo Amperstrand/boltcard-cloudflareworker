@@ -202,7 +202,10 @@ describe("CardReplayDO SQL logic", () => {
       expect(row!.active_version).toBe(1);
     });
 
-    it("terminate clears taps and counters", () => {
+    // Mirrors the SQL of cardStateHandlers.handleTerminate. This is an inline
+    // copy of those statements (not a call), so it documents the shape only;
+    // tests/do/mockConformance.test.ts checks the real handler against the mock.
+    it("terminate preserves taps and the counter high-water mark", () => {
       const now = nowSec();
       db.prepare("INSERT INTO replay_state (singleton, last_counter) VALUES (1, ?)").run(5);
       db.prepare(
@@ -222,15 +225,14 @@ describe("CardReplayDO SQL logic", () => {
            latest_issued_version = 0,
            terminated_at = excluded.terminated_at`
       ).run(now);
-      db.exec("DELETE FROM taps");
-      db.exec("DELETE FROM replay_state WHERE singleton = 1");
+      // handleTerminate no longer deletes taps or replay_state (ledger FINDING-3).
 
       const state = db.prepare("SELECT * FROM card_state WHERE singleton = 1").get();
       expect(state!.state).toBe("terminated");
       const taps = db.prepare("SELECT COUNT(*) as count FROM taps").get();
-      expect(taps!.count).toBe(0);
+      expect(taps!.count).toBe(1);
       const counter = db.prepare("SELECT * FROM replay_state WHERE singleton = 1").get();
-      expect(counter).toBeUndefined();
+      expect(counter!.last_counter).toBe(5);
     });
 
     it("request-wipe updates state", () => {

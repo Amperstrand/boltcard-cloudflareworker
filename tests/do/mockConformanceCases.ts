@@ -869,15 +869,16 @@ export const CONTRACT_CASES: ContractCase[] = [
 
   // /terminate
   {
-    // Terminate wipes taps AND replay_state: the same counter is accepted
-    // again and /list-taps shows ONLY the terminated pseudo-row (fresh
-    // terminate leaves no other lifecycle timestamps set).
-    name: "/terminate: clears taps + replay_state, emits only terminated event",
+    // Terminate PRESERVES tap claims and replay_state (ledger FINDING-3): the
+    // already-used counter stays refused after terminate, the next counter is
+    // accepted, and /list-taps still shows the earlier rows.
+    name: "/terminate: preserves taps + replay_state, emits only terminated event",
     steps: [
       () => post("/check", { counterValue: 5 }),
       () => post("/record-read", { counterValue: 5 }),
       () => post("/terminate"),
       () => post("/check", { counterValue: 5 }),
+      () => post("/check", { counterValue: 6 }),
       () => get("/list-taps"),
     ],
   },

@@ -525,12 +525,9 @@ export const makeReplayNamespace = (
           balance: current.balance ?? 0,
         };
         cardStates.set(idStr, newState);
-        counters.delete(idStr);
-        for (const key of [...taps.keys()]) {
-          if (key.startsWith(`${idStr}:`)) {
-            taps.delete(key);
-          }
-        }
+        // Real DO (cardStateHandlers.handleTerminate): terminate PRESERVES the tap
+        // claims and the counter high-water mark (ledger FINDING-3), so a recorded
+        // callback cannot be settled twice. Only the wipe paths clear them.
         return Response.json(newState);
       }
 
