@@ -755,4 +755,33 @@ describe("handleLnurlw", () => {
       expect(body.tag).toBe("withdrawRequest");
     });
   });
+
+  it("returns 503 Card configuration unavailable when DO /get-config fails", async () => {
+    const baseEnv = buildEnv("fakewallet");
+    const baseReplay = baseEnv.CARD_REPLAY as unknown as ReturnType<typeof makeReplayNamespace>;
+    const failingReplay = {
+      ...baseReplay,
+      get(id: DurableObjectId) {
+        const stub = baseReplay.get(id);
+        return {
+          async fetch(req: Request) {
+            if (new URL(req.url).pathname === "/get-config") {
+              throw new Error("DO unavailable");
+            }
+            return stub.fetch(req);
+          },
+        };
+      },
+    } as unknown as DurableObjectNamespace;
+    const env = { ...baseEnv, CARD_REPLAY: failingReplay };
+
+    const keys = getDeterministicKeys(UID, { ISSUER_KEY } as any, 1);
+    const req = tapRequest(UID, 2, keys.k1, keys.k2);
+    const res = await handleLnurlw(req, env);
+
+    expect(res.status).toBe(503);
+    const body = (await res.json()) as Record<string, any>;
+    expect(body.reason).toBe("Card configuration unavailable");
+    expect(baseReplay.__counters.get(UID) ?? 0).toBe(0);
+  });
 });
