@@ -1,12 +1,20 @@
 import { defineConfig } from "vitest/config";
 import { cloudflareTest } from "@cloudflare/vitest-pool-workers";
 
+const faultStrict = process.env.FAULT_STRICT === "1";
+
 export default defineConfig({
+  define: {
+    __FAULT_STRICT__: JSON.stringify(faultStrict),
+  },
   test: {
     globals: true,
     testTimeout: 30000,
     projects: [
       {
+        define: {
+          __FAULT_STRICT__: JSON.stringify(faultStrict),
+        },
         test: {
           name: "fault-workerd",
           globals: true,

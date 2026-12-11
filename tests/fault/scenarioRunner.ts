@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env as cfEnv } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { it } from "vitest";
+import { afterAll, it } from "vitest";
 import worker from "../../index.js";
 import type { Env } from "../../types/core.js";
 import { virtualTap as _virtualTap } from "../testHelpers.js";
@@ -29,6 +29,10 @@ export function createSeededRng(seed: number): () => number {
   };
 }
 
+/**
+ * Synthetic UID, deterministic in (seed, salt). Fixed 7-byte body so the
+ * NTAG424 SUN input is always 16 bytes (D-007: lane C prefix 04B3).
+ */
 export function seededUid(seed: number, salt = 0): string {
   const rng = createSeededRng((seed ^ (salt * 0x9e3779b1)) >>> 0);
   const bytes: string[] = ["04", "b3"];
@@ -41,6 +45,7 @@ export function seededUid(seed: number, salt = 0): string {
 export interface SessionState {
   sessionCookie: string;
   csrfToken: string;
+  shiftId: string;
 }
 
 export interface ScenarioRequestOptions {
@@ -74,15 +79,31 @@ export interface ScenarioContext {
   lnurlCallback: (pHex: string, k1OrC: string, pr: string | null, amount?: number, opts?: Partial<ScenarioRequestOptions>) => Promise<Response>;
   lnurlPayCallback: (pHex: string, cHex: string, amount: number) => Promise<Response>;
   configureCardDirectly: (uid: string, config: Record<string, unknown>) => Promise<void>;
+  readCardConfig: (uid: string) => Promise<Record<string, unknown> | null>;
   readDurable: (uid: string) => Promise<DurableCardSnapshot>;
   assertLedgerWhole: (uid: string) => Promise<DurableCardSnapshot>;
   reproCommand: string;
 }
 
-export interface OpenFindingRef {
-  findingId: string;
+export type KnownKind = "finding" | "divergence";
+
+/**
+ * A scenario whose EXPECTED outcome (def.run) is currently violated.
+ *
+ * Default mode runs `observedRun`: a positive pin of today's behaviour. It
+ * passes only while the exact defect reproduces, and fails the moment the
+ * behaviour changes in ANY other way (unlike it.fails, which would also pass
+ * on an unrelated harness failure).
+ *
+ * FAULT_STRICT=1 runs `def.run` instead, so the documented/expected outcome
+ * is asserted and the suite goes red while the issue is open.
+ */
+export interface KnownIssue {
+  kind: KnownKind;
+  id: string;
   docPath: string;
   summary: string;
+  observedRun: (ctx: ScenarioContext) => Promise<void>;
 }
 
 export interface FaultScenarioDef {
@@ -90,18 +111,22 @@ export interface FaultScenarioDef {
   title: string;
   seed: number;
   expectedDurableOutcome: string;
-  openFinding?: OpenFindingRef;
+  known?: KnownIssue;
   envOverrides?: Partial<Env>;
   run: (ctx: ScenarioContext) => Promise<void>;
 }
 
-const recordedFindings: Array<{ scenarioId: string; title: string; finding: OpenFindingRef; repro: string }> = [];
+const recordedKnown = new Map<string, { scenarioId: string; title: string; issue: KnownIssue; repro: string }>();
+let reporterRegistered = false;
 
-export function getRecordedOpenFindings() {
-  return recordedFindings;
+export function getRecordedKnownIssues() {
+  return [...recordedKnown.values()];
 }
 
+declare const __FAULT_STRICT__: boolean | undefined;
+
 function isStrictMode(): boolean {
+  if (typeof __FAULT_STRICT__ !== "undefined") return __FAULT_STRICT__;
   const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
   return proc?.env?.FAULT_STRICT === "1";
 }
@@ -110,22 +135,32 @@ export function buildReproCommand(id: string): string {
   return `npx vitest run --config tests/fault/vitest.fault.config.js -t "${id}"`;
 }
 
+function registerReporter(): void {
+  if (reporterRegistered) return;
+  reporterRegistered = true;
+  afterAll(() => {
+    const open = getRecordedKnownIssues();
+    if (open.length === 0) return;
+    console.log(`\n[tests/fault] ${open.length} known issue(s) pinned by observed behaviour in this run (FAULT_STRICT=1 asserts the expected outcome instead):`);
+    for (const k of open.values()) {
+      const r = recordedKnown.get(k.scenarioId)!;
+      console.log(`  ${r.issue.id} (${r.issue.kind})  ${r.scenarioId}  ${r.issue.docPath}\n      ${r.issue.summary}\n      strict: FAULT_STRICT=1 ${r.repro}`);
+    }
+  });
+}
+
 export function runFaultScenario(def: FaultScenarioDef): void {
   const repro = buildReproCommand(def.id);
-  const testName = def.openFinding
-    ? `${def.id} [seed=${def.seed}] [${def.openFinding.findingId}]: ${def.title}`
+  const label = def.known
+    ? `${def.id} [seed=${def.seed}] [${def.known.id}]: ${def.title}`
     : `${def.id} [seed=${def.seed}]: ${def.title}`;
 
-  if (def.openFinding) {
-    recordedFindings.push({
-      scenarioId: def.id,
-      title: def.title,
-      finding: def.openFinding,
-      repro,
-    });
+  registerReporter();
+  if (def.known && !recordedKnown.has(def.id)) {
+    recordedKnown.set(def.id, { scenarioId: def.id, title: def.title, issue: def.known, repro });
   }
 
-  const execute = async () => {
+  const execute = (run: (ctx: ScenarioContext) => Promise<void>) => async () => {
     const baseEnv = cfEnv as unknown as Env;
     const fault = createFaultEnv(baseEnv, def.envOverrides);
     const external = new FakeExternalPaymentService();
@@ -133,7 +168,7 @@ export function runFaultScenario(def: FaultScenarioDef): void {
 
     const rng = createSeededRng(def.seed);
     let uidSalt = 1;
-    const session: SessionState = { sessionCookie: "", csrfToken: "" };
+    const session: SessionState = { sessionCookie: "", csrfToken: "", shiftId: "" };
 
     const dispatch = async (path: string, opts: ScenarioRequestOptions = {}): Promise<Response> => {
       const { method = "GET", headers = {}, body = null, contentType, signal, useRealEnv = false, skipWaitUntil = false } = opts;
@@ -285,6 +320,11 @@ export function runFaultScenario(def: FaultScenarioDef): void {
           throw new Error(`Failed to set DO card_config for ${uid}: HTTP ${resp.status}`);
         }
       },
+      async readCardConfig(uid: string) {
+        const id = fault.realEnv.CARD_REPLAY.idFromName(uid.toLowerCase());
+        const resp = await fault.realEnv.CARD_REPLAY.get(id).fetch(new Request("https://card-replay.internal/get-config"));
+        return (await resp.json()) as Record<string, unknown> | null;
+      },
       readDurable(uid: string) {
         return readDurableState(fault.realEnv, uid);
       },
@@ -296,7 +336,7 @@ export function runFaultScenario(def: FaultScenarioDef): void {
     };
 
     try {
-      await def.run(ctx);
+      await run(ctx);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       const wrapped = new Error(
@@ -312,9 +352,9 @@ export function runFaultScenario(def: FaultScenarioDef): void {
     }
   };
 
-  if (def.openFinding && !isStrictMode()) {
-    it.fails(testName, execute);
+  if (def.known && !isStrictMode()) {
+    it(`${label} — pins observed behaviour while ${def.known.id} is open`, execute(def.known.observedRun));
   } else {
-    it(testName, execute);
+    it(label, execute(def.run));
   }
 }

@@ -1,4 +1,4 @@
-import { sleep } from "./faultEnv.js";
+import { sleep, type Deferred } from "./faultEnv.js";
 
 export type ExternalAdapter = "clnrest" | "proxy" | "cashu" | "lnurlpay";
 
@@ -10,6 +10,7 @@ export type ExternalBehaviour =
   | { type: "expired_invoice"; reason?: string }
   | { type: "pending_status" }
   | { type: "delayed_settlement"; ms: number; preimage?: string; pr?: string }
+  | { type: "hold"; arrived: Deferred<void>; release: Deferred<void>; settles?: boolean }
   | { type: "network_error"; message?: string }
   | { type: "timeout"; maxWaitMs?: number }
   | { type: "malformed_body"; settledExternally?: boolean; status?: number }
@@ -218,6 +219,12 @@ export class FakeExternalPaymentService {
     if (behaviour.type === "delayed_settlement") {
       record.transmitted = true;
       await waitAbortable(behaviour.ms, signal);
+    } else if (behaviour.type === "hold") {
+      // Upstream stays silent until the test releases it: measures whether the
+      // Worker has a patience timeout of its own.
+      record.transmitted = true;
+      behaviour.arrived.resolve();
+      await behaviour.release.promise;
     } else if (behaviour.type === "duplicate_request" && behaviour.delayMs) {
       record.transmitted = true;
       await sleep(behaviour.delayMs);
@@ -299,7 +306,13 @@ export class FakeExternalPaymentService {
       }
       case "success":
       case "delayed_settlement":
-      case "duplicate_request": {
+      case "duplicate_request":
+      case "hold": {
+        if (behaviour.type === "hold" && behaviour.settles === false) {
+          record.rejectedExternally = true;
+          record.responseStatus = 500;
+          return Response.json({ code: 999, message: "Held payment rejected on release" }, { status: 500 });
+        }
         markSettled();
         record.responseStatus = 201;
         const preimage =
