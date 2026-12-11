@@ -10,12 +10,12 @@ Suite: `tests/fault/**` (15 files, **63 tests** after adding `fault-1-c` in unit
 Unit C3 base: `ba48f25` (`campaign/integration`). Unit C3b updates: FINDING-1 (`95d3cfd`),
 FINDING-5 (`c10425b`), DIV-1 (`48fc7de`), DIV-2 decision (`0935a96`); full-pipeline
 regression for FINDING-5: `tests/integration/cashuRouting.test.ts` (`f59dd7c`, `cea97e2`).
-Raw logs: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/` (`c3b-fault-default.log`,
-`c3b-fault-strict.log`, `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`,
-`c3b-div1-red.log`, `c3b-div1-green.log`,
-`c3b-finding1-red.log`, `c3b-finding1-green.log`, `c3b-finding5-fault-red.log`,
-`c3b-finding5-fault-green.log`, `c3b-finding5-integration-red.log`,
-`c3b-finding5-integration-green.log`).
+Unit C3d review follow-ups: 503 on config-read failure in `handleLnurlw` and `cardAuth` (`5af59ef`),
+Cashu unit case + replay-counter assertion (`f6e3dd6`), fail-closed unit tests (`cf19f70`),
+`doStrictGet` helper (`ddf289f`).
+Raw logs: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/` (`c3d-low2-red.log`,
+`c3d-low2-green.log`, `c3d-low3-teeth-red.log`, `c3d-low3-green.log`, `c3d-low4-green.log`,
+`c3d-info1-before.log`, `c3d-info1-after.log`, plus C3b logs `c3b-*`).
 
 | Mode | Command | Result |
 |---|---|---|

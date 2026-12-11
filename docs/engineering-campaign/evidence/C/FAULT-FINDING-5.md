@@ -107,8 +107,8 @@ restored (4 passed).
 
 ## Verified / not verified
 
-- Verified: in-process workerd fault suite (`fault-5`, default and `FAULT_STRICT=1`) and full-pipeline integration suite (`tests/integration/cashuRouting.test.ts`, 4/4 pass).
-- Full tiers at `cea97e2`: unit 2718 pass / 1 skipped, DO 250 pass, integration 95 pass, fault suite 63/63 (default). Logs: `c3b-unit.log`, `c3b-test-do.log`, `c3b-test-integration.log`, `c3b-fault-default.log`.
+- Verified: in-process workerd fault suite (`fault-5`, default and `FAULT_STRICT=1`), full-pipeline integration suite (`tests/integration/cashuRouting.test.ts`, 4/4 pass), and unit test (`tests/lnurlwHandler.test.ts` Cashu case added in unit C3d `f6e3dd6`).
+- Unit C3d (`f6e3dd6`): added a Cashu unit test to `tests/lnurlwHandler.test.ts` (asserting relay to `cashu.backend_url`, counter advance to 2, and tap-row write) and `expect(snap.lastCounter).toBe(2)` to `tests/fault/fault-5-cashu-tap-crash.fault.ts`. Defect-injection teeth check (`c3d-low3-teeth-red.log`, `HEAD=5af59ef` with `checkReplayAndRecordTap` temporarily removed in the Cashu branch) confirmed both tests fail; green log: `c3d-low3-green.log`.
 - Not verified: against the deployed Worker or a live lnforward Cashu backend.
 - Unchanged and not covered by a scenario (code reading only): a Cashu card
   with no `cashu.backend_url` is refused before any counter advance - 400
