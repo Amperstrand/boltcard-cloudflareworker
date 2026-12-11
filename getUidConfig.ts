@@ -3,7 +3,7 @@ import { getErrorMessage } from "./utils/logger.js";
 import type { CardConfig, Env } from "./types/core.js";
 import { logger } from './utils/logger.js';
 import { getDeterministicKeys } from "./keygenerator.js";
-import { getCardStub, doGet } from "./card/doFacade.js";
+import { doStrictGet } from "./card/doFacade.js";
 import { PAYMENT_METHOD } from "./utils/constants.js";
 
 
@@ -65,16 +65,13 @@ export async function getUidConfig(uidHex: string, env: Env, version: number = 1
   if (env?.CARD_REPLAY) {
     let doConfig: CardConfig | null;
     try {
-      const stub = getCardStub(env, normalizedUid);
-      const response = await doGet(stub, "/get-config");
-      if (response.status === 404) {
-        doConfig = null;
-      } else if (!response.ok) {
-        const payload = await response.json().catch(() => ({})) as Record<string, unknown>;
-        throw new Error(String(payload.reason || payload.error || `Card config unavailable (HTTP ${response.status})`));
-      } else {
-        doConfig = await response.json() as CardConfig | null;
-      }
+      doConfig = await doStrictGet(
+        env,
+        normalizedUid,
+        "/get-config",
+        null,
+        (status) => `Card config unavailable (HTTP ${status})`,
+      );
     } catch (error: unknown) {
       logger.error("Error retrieving UID config from DO", {
         uidHex: normalizedUid,
