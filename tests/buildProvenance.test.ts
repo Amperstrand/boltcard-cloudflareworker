@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { readFileSync } from "node:fs";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
 import { getStaticJsHashes } from "../static/js/registry.js";
 import { handleStatus } from "../handlers/statusHandler.js";
@@ -193,5 +194,28 @@ describe("build-info audit (clean checkout without sync)", () => {
     const result = auditBuildInfoFromMap({ files, fileOrder: ["alpha.js", "beta.js"] });
     expect(result.ok).toBe(false);
     expect(result.issues.some((msg: string) => msg.includes("getStaticJsHash"))).toBe(true);
+  });
+});
+
+describe("manual deploy script provenance", () => {
+  it("computes REV and passes --define __BUILD_REVISION__ to wrangler deploy in package.json", () => {
+    const pkg = JSON.parse(
+      readFileSync(new URL("../package.json", import.meta.url), "utf8")
+    ) as { scripts?: Record<string, string> };
+    const deployScript = pkg.scripts?.deploy;
+    expect(typeof deployScript).toBe("string");
+
+    const steps = deployScript!.split("&&").map((s) => s.trim());
+    const deployStepIndex = steps.findIndex((s) => /\bwrangler\s+deploy\b/.test(s));
+    expect(deployStepIndex).toBeGreaterThan(-1);
+
+    const wranglerStep = steps[deployStepIndex]!;
+    expect(wranglerStep).toContain('--define "__BUILD_REVISION__:\\"$REV\\""');
+
+    const revStepIndex = steps.findIndex((s) => s === "REV=$(git rev-parse --short HEAD)");
+    const smokeStepIndex = steps.findIndex((s) => s === "npm run live:smoke");
+    expect(revStepIndex).toBeGreaterThan(-1);
+    expect(deployStepIndex).toBeGreaterThan(revStepIndex);
+    expect(smokeStepIndex).toBeGreaterThan(deployStepIndex);
   });
 });
