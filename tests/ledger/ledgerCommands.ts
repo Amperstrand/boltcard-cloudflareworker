@@ -301,11 +301,17 @@ export class LedgerWorld {
           this.w.withdrawTap(this.card, cmd.counter, cmd.auth === "badCmac"));
         break;
       case "withdrawCallback":
-        await this.deliver(label, cmd.deliveries, cmd.auth, () => m.withdrawCallback(this.card.version, cmd.counter, cmd.amount, toCardAuth(cmd.auth)), async () => {
-          const n = typeof cmd.amount === "number" && Number.isInteger(cmd.amount) && cmd.amount > 0 && cmd.amount <= 1000 ? cmd.amount : null;
-          const pr = cmd.withPr ? ((n !== null ? await this.w.fakeInvoice(n) : null) ?? "lnbc1syntheticinvoice") : null;
-          return this.w.withdrawCallback(this.card, cmd.counter, stringifyAmount(cmd.amount), pr, cmd.auth === "badCmac");
-        });
+        await this.deliver(
+          label,
+          cmd.deliveries,
+          cmd.auth,
+          () => m.withdrawCallback(this.card.version, cmd.counter, cmd.amount, toCardAuth(cmd.auth), { hasPr: cmd.withPr }),
+          async () => {
+            const n = typeof cmd.amount === "number" && Number.isInteger(cmd.amount) && cmd.amount > 0 && cmd.amount <= 1000 ? cmd.amount : null;
+            const pr = cmd.withPr ? ((n !== null ? await this.w.fakeInvoice(n) : null) ?? "lnbc1syntheticinvoice") : null;
+            return this.w.withdrawCallback(this.card, cmd.counter, stringifyAmount(cmd.amount), pr, cmd.auth === "badCmac");
+          },
+        );
         break;
       case "lock":
         await this.deliver(label, 1, cmd.auth, () => m.lock(toCardAuth(cmd.auth), this.card.version), () =>

@@ -437,7 +437,17 @@ export class ReferenceCardLedger {
    * GET /boltcards/api/v1/lnurl/cb/{p}?k1={c}&pr=..&amount=..
    * First callback wins — the tap is consumed whether it settles or fails.
    */
-  withdrawCallback(cardVersion: number, counter: number, rawAmount: unknown, auth: Pick<CardAuth, "cmac">): Expect {
+  withdrawCallback(
+    cardVersion: number,
+    counter: number,
+    rawAmount: unknown,
+    auth: Pick<CardAuth, "cmac">,
+    opts: { hasPr?: boolean } = {},
+  ): Expect {
+    const hasExplicitAmount = rawAmount !== undefined && rawAmount !== "";
+    if (!opts.hasPr && !hasExplicitAmount) {
+      return reject(400, "missing pr or amount parameter");
+    }
     if (!this.usable() && !this.acknowledges("F2")) {
       return reject(403, this.lifecycle === "terminated" ? "card has been terminated" : "card is pending wipe");
     }
