@@ -1098,7 +1098,6 @@ export const NFC_GATE_JS_HASH = "79dfa4f2cda9";
 
 export const VIRTUAL_CARD_SIM_JS = `(function() {
   var VC_KEY = 'virtual_boltcard';
-  var AES_JS_URL = 'https://cdn.jsdelivr.net/npm/aes-js@3.1.2/index.js';
 
   function loadVC() {
     try {
@@ -1314,21 +1313,9 @@ export const VIRTUAL_CARD_SIM_JS = `(function() {
     return { p: pHex, c: cHex };
   }
 
-  var aesJsPromise = null;
   function ensureAesJs() {
     if (window.aesjs) return Promise.resolve();
-    if (aesJsPromise) return aesJsPromise;
-    aesJsPromise = new Promise(function(resolve, reject) {
-      var script = document.createElement('script');
-      script.src = AES_JS_URL;
-      script.onload = function() { resolve(); };
-      script.onerror = function() {
-        aesJsPromise = null;
-        reject(new Error('Failed to load aes-js library'));
-      };
-      document.head.appendChild(script);
-    });
-    return aesJsPromise;
+    return Promise.reject(new Error('aes-js library not loaded'));
   }
 
   function formatSerial(uidHex) {
@@ -1493,7 +1480,7 @@ export const VIRTUAL_CARD_SIM_JS = `(function() {
     addFloatingButton();
   }
 })();`;
-export const VIRTUAL_CARD_SIM_JS_HASH = "c76e99e5f58c";
+export const VIRTUAL_CARD_SIM_JS_HASH = "7c8730666387";
 
 export const VIRTUAL_CARD_WIDGET_JS = `// virtual-card-widget.js — unified virtual card simulator
 // Consolidates crypto + UI from virtual-card.js, virtual-card-page.js, virtual-card-sim.js

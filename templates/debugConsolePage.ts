@@ -184,7 +184,6 @@ export function renderDebugConsolePage({ host, baseUrl }: { host: string; baseUr
     </div>
 
     ${staticScript("vendor-qrcodejs.js")}
-    <script src="https://cdn.jsdelivr.net/npm/aes-js@3.1.2/index.js"></script>
   
     ${staticScript("helpers.js")}
     ${staticScript("card-info.js")}
