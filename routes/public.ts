@@ -1,6 +1,8 @@
 import type { AppRouter } from "../middleware/withOperatorAuth.js";
+import { withNoStore } from "../middleware/withOperatorAuth.js";
 import { withKeyEndpointAuth } from "../middleware/withKeyEndpointAuth.js";
 import { withHostPinning } from "../middleware/withHostPinning.js";
+import type { Env } from "../types/core.js";
 import { redirect, errorResponse } from "../utils/responses.js";
 import { handleStatus } from "../handlers/statusHandler.js";
 import { handleLnurlw } from "../handlers/lnurlwHandler.js";
@@ -22,22 +24,28 @@ import { handlePairingPage, handlePairNostr, handleUnpairNostr } from "../handle
 import { handleVerifyPage } from "../handlers/verifyPageHandler.js";
 
 export function registerPublicRoutes(router: AppRouter): void {
+  // Cardholder answers carry balance, tap history or a freshly signed
+  // credential, on URLs that carry the tap itself: no browser or shared cache
+  // may keep them (E2 review F5).
+  const noStore = (handler: (request: Request, env: Env) => Promise<Response> | Response) =>
+    async (request: Request, env: Env): Promise<Response> => withNoStore(await handler(request, env));
+
   router.get("/status", (request, env) => handleStatus(request, env));
   router.get("/api/fake-invoice", (request, env) => handleFakeInvoice(request, env));
   router.all("/boltcards/api/v1/lnurl/cb*", withHostPinning((request, env) => handleLnurlpPayment(request, env)));
   router.get("/2fa", (request, env) => handleTwoFactor(request, env));
   router.get("/login", (request) => handleLoginPage(request));
-  router.post("/login", (request, env) => handleLoginVerify(request, env));
+  router.post("/login", noStore((request, env) => handleLoginVerify(request, env)));
   router.get("/pos", () => redirect("/operator/pos"));
   router.get("/lnurlp/cb", withHostPinning((request, env) => handleLnurlPayCallback(request, env)));
   router.get("/api/verify-identity", (request, env) => handleIdentityVerify(request, env));
   router.post("/api/identity/profile", (request, env) => handleIdentityProfileUpdate(request, env));
   router.get("/api/vc/keys", withKeyEndpointAuth((request, env) => handleVirtualCardKeys(request, env)));
-  router.post("/api/balance-check", (request, env) => handleBalanceCheck(request, env));
+  router.post("/api/balance-check", noStore((request, env) => handleBalanceCheck(request, env)));
   router.post("/api/client-error", (request, env) => handleClientError(request, env));
 
   router.get("/credential", (request) => handleCredentialPage(request));
-  router.get("/api/credential", (request, env) => handleCredentialIssue(request, env));
+  router.get("/api/credential", noStore((request, env) => handleCredentialIssue(request, env)));
   router.get("/api/credential/issuer", (request, env) => handleCredentialIssuer(request, env));
   router.post("/api/verify-credential", (request, env) => handleCredentialVerify(request, env));
   router.post("/api/client-log", (request, env) => handleClientLog(request, env));
@@ -55,7 +63,7 @@ export function registerPublicRoutes(router: AppRouter): void {
   router.get("/identity", (request) => handleIdentityPage(request));
   router.get("/card", (request, env) => handleCardPage(request, env));
   router.get("/virtual", (request) => handleVirtualCardPage(request));
-  router.get("/card/info", (request, env) => handleCardInfo(request, env));
+  router.get("/card/info", noStore((request, env) => handleCardInfo(request, env)));
   router.post("/api/card/lock", (request, env) => handleCardLock(request, env));
   router.post("/api/card/reactivate", (request, env) => handleCardReactivate(request, env));
 
