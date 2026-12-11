@@ -82,14 +82,15 @@
  *       not decrease a balance above 2^53) — operator-only path, no
  *       per-card model rule (the random sequences restore only genuine
  *       exports)
- *   F9  the operator activation form resets replay protection, erasing the
+ *   F9  the operator activation form reset replay protection, erasing the
  *       withdrawal claims, so the recorded callback of a settled tap
- *       settles a second time on a live version-1 card (found by the
- *       independent review of unit C2) — no per-card model rule: the form
- *       reaches the card through the Durable Object, not the model
+ *       settled a second time on a live version-1 card (found by the
+ *       independent review of unit C2; fixed) — no per-card model rule:
+ *       the form changes neither ledger, lifecycle nor claims
  *
- * F2, F3 and the F9 reproduction are REGRESSION tests: they assert the
- * documented rule directly and fail the moment the Worker diverges again.
+ * F2, F3 and F9 are CLOSED: their reproduction is a REGRESSION test that
+ * asserts the documented rule directly and fails the moment the Worker
+ * diverges again.
  *
  * The model never reads the Worker's answer to decide its own next state:
  * every operation returns a prediction ({@link Expect}) and mutates the
