@@ -114,22 +114,31 @@ describe("parsePositiveInt properties", () => {
     expect(parsePositiveInt([])).toBeNull();
   });
 
-  test("handles strings with + prefix by parsing the number", () => {
+  test("rejects strings with + prefix", () => {
     fc.assert(
       fc.property(fc.integer({ min: 1, max: 100000 }), (n) => {
-        expect(parsePositiveInt(`+${n}`)).toBe(n);
+        expect(parsePositiveInt(`+${n}`)).toBeNull();
       }),
     );
   });
 
-  test("returns null for strings that parseInt cannot turn into a positive integer", () => {
+  test("rejects non-integer, exponent, and trailing-text strings", () => {
     fc.assert(
       fc.property(
-        fc.constantFrom("abc", "x1", "e10", "#42", "0x1", "--5", "", "NaN", "Infinity"),
+        fc.constantFrom("abc", "x1", "e10", "#42", "0x1", "--5", "", "NaN", "Infinity", "5.5", "1.0", "1e3", "1E3", "50abc", "1_000", "1,000", "9007199254740992"),
         (s) => {
           expect(parsePositiveInt(s)).toBeNull();
         },
       ),
+    );
+  });
+
+  test("accepts surrounding whitespace and leading zeros for positive decimal digits", () => {
+    fc.assert(
+      fc.property(fc.integer({ min: 1, max: 100000 }), (n) => {
+        expect(parsePositiveInt(`  ${n}  `)).toBe(n);
+        expect(parsePositiveInt(`00${n}`)).toBe(n);
+      }),
     );
   });
 });

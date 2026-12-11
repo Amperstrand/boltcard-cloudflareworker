@@ -428,20 +428,19 @@ describe("ledger model: numeric audit pins (NUMERIC-AUDIT.md)", () => {
     expect((await callback(card, "&pr=lnbc7p1psynthetic")).balance).toBe(998);
   });
 
-  it("an amount beyond the safe-integer range never reaches a ledger row: it is stored on the tap row and the debit is refused", LONG, async () => {
-    const cases: [string, number][] = [
-      ["9007199254740993", 9007199254740992],
-      ["12345678901234567890", 12345678901234567000],
-      ["99999999999999999999", 100000000000000000000],
+  it("an amount beyond the safe-integer range is rejected with 400 before claiming a tap or touching the ledger", LONG, async () => {
+    const cases: string[] = [
+      "9007199254740992",
+      "9007199254740993",
+      "12345678901234567890",
+      "99999999999999999999",
     ];
-    for (const [amount, stored] of cases) {
+    for (const amount of cases) {
       const card = await funded(1000);
       const r = await callback(card, `&amount=${amount}`);
-      expect(r.status, amount).toBe(402);
+      expect(r.status, amount).toBe(400);
       expect([r.balance, r.journal], amount).toEqual([1000, [1000]]);
-      // The bind in handleRecordTap accepts the unrounded parse; only the
-      // balance comparison keeps it out of `transactions.amount`.
-      expect(r.tap, amount).toEqual({ status: "failed", amount_msat: stored });
+      expect(r.tap, amount).toEqual({ status: "read", amount_msat: null });
     }
   });
 
