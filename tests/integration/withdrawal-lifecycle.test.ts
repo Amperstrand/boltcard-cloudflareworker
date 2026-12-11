@@ -304,6 +304,55 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     });
   });
 
+  describe("activation through an operator tap: the previous keys' claims (C2 review MEDIUM-2 residual)", () => {
+    /** Funded with a counter-2 withdrawal settled and a step-1 read at counter 3, then terminated and re-provisioned (version 2). */
+    async function reprovisionedCardWithOldClaims() {
+      const { uid, keys } = await fundedCard(1000);
+      const claimed = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(claimed.pHex, claimed.cHex, 50)).status).toBe(200);
+      expect((await cardTap(uid, keys.k1, keys.k2, 3)).status).toBe(200);
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      return { uid, v1: keys, claimed };
+    }
+
+    it("the first tap proves the newest keys: a callback below the old high-water mark settles", async () => {
+      const { uid } = await reprovisionedCardWithOldClaims();
+      const v2 = deriveKeys(uid, 2);
+
+      // The card was re-programmed and its counter starts again at 1.
+      const firstTap = await topUp(uid, 200, v2.k1, v2.k2, 1);
+      const activated = await cardData(uid, v2, 100);
+      const onTheOldClaim = virtualTap(uid, 2, v2.k1, v2.k2);
+      const belowHighWaterMark = (await callback(onTheOldClaim.pHex, onTheOldClaim.cHex, 25)).status;
+
+      expect({ firstTap: firstTap.status, state: activated.state, activeVersion: activated.activeVersion, belowHighWaterMark }).toEqual({
+        firstTap: 200,
+        state: "active",
+        activeVersion: 2,
+        belowHighWaterMark: 200,
+      });
+      expect((await cardData(uid, v2, 100)).balance).toBe(1125);
+    });
+
+    it("the first tap proves the ORIGINAL keys: the recorded withdrawal stays claimed", async () => {
+      const { uid, v1, claimed } = await reprovisionedCardWithOldClaims();
+
+      // The card was not re-programmed: the operator tap matches version 1.
+      const firstTap = await topUp(uid, 200, v1.k1, v1.k2, 1);
+      const activated = await cardData(uid, v1, 100);
+      const recorded = (await callback(claimed.pHex, claimed.cHex, 50)).status;
+
+      expect({ firstTap: firstTap.status, state: activated.state, activeVersion: activated.activeVersion, recorded, balance: (await cardData(uid, v1, 100)).balance }).toEqual({
+        firstTap: 200,
+        state: "active",
+        activeVersion: 1,
+        recorded: 409,
+        balance: 1150,
+      });
+    });
+  });
+
   describe("a lifecycle state the Worker does not know (LOW-1)", () => {
     it("planted through a state restore: step 1 and callback are refused with 403, the balance is untouched", async () => {
       const { uid, keys } = await fundedCard(1000);
