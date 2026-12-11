@@ -75,5 +75,6 @@ export async function terminateCard(env: Env, uidHex: string): Promise<CardState
 export async function requestWipe(env: Env, uidHex: string): Promise<CardStateRow> {
   return doStateTransition(env, uidHex, "/request-wipe", {}, "Wipe request failed", {
     legacyFallback: { ...legacyCardState, state: CARD_STATE.NEW },
+    indexMetadata: { state: CARD_STATE.WIPE_REQUESTED },
   });
 }
