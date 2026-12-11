@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "b9988f7", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky in 129 s) — E1 and A1b merged; the C1 merge is not on the trunk (fresh-seed gate failure, returns through C2)", "evidence": "evidence/integ-b9988f7" },
+  "known_good": { "branch": "campaign/integration", "commit": "dfef199", "gate": "PASS (typecheck, lint, unit 2715 pass + 1 explicit skip / 122 files, DO 250, integration 91, vectors, browser 129 pass / 0 fail / 15 skip / 0 flaky) — C3 fault-injection harness merged (tests and docs only)", "evidence": "evidence/integ-dfef199" },
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
@@ -21,7 +21,7 @@
     {"id": "B5", "lane": "B", "title": "Vectors LOCK provenance correction", "status": "todo"},
     {"id": "C1", "lane": "C", "title": "Independent reference ledger and model-based tests", "status": "review (code on campaign/C-ledger-model @2df8868, pushed; trunk merge reverted after a fresh-seed property-test failure; returns through unit C2 with the model made seed-robust)", "branch": "campaign/C-ledger-model", "port": 8893},
     {"id": "C2", "lane": "C", "title": "C1 finding documents; make the ledger model seed-robust; fix F2 (withdrawal lifecycle) and F3 (claims deleted on terminate); further findings in C2b", "status": "running", "port": 8893},
-    {"id": "C3", "lane": "C", "title": "Fault-injection harness", "status": "todo"},
+    {"id": "C3", "lane": "C", "title": "Fault-injection harness", "status": "integrated", "commit": "dfef199", "review": "harness only (tests and docs); findings are lane-assessed, orchestrator confirmed FINDING-5 by code reading; fixes in C3b, C4, C2, C2b"},
     {"id": "C4", "lane": "C", "title": "Event simulation with independent reconciliation", "status": "todo"},
     {"id": "C5", "lane": "C", "title": "Issue #35 accounting audit export", "status": "todo"},
     {"id": "C6", "lane": "C", "title": "Issue #34 operator shift handoff", "status": "todo"},
@@ -48,6 +48,7 @@
     {"id": "O4", "lane": "O", "title": "Final report, AGENTS.md proposal, cleanup", "status": "todo"},
     {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "queued"},
     {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "queued"},
-    {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"}
+    {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
+    {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "queued", "port": 8893}
   ]
 }
