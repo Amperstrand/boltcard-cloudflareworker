@@ -110,15 +110,21 @@ Ordered by what they would let an attacker do.
 - **Default-deny environment flag** (unset ⇒ production) is the structural fix for OBS-3 and was not attempted: it flips the default for local dev and two test tiers and needs config changes outside this lane.
 - **Logout CSRF** and the **identity demo fallback** are recorded, not changed.
 - **Not verified by execution:** the DO and integration tiers under a top-level `WORKER_ENV = "production"`; Wrangler's handling of an `[env.production]` block that reuses the top-level worker name.
+- **Flaky assertion observed, not in this lane's files.** `tests/e2e/virtual-card.test.ts:144-145` failed in 1 of 3 full unit-tier runs (`expected 'payment' to be 'completed'`). It picks the first history entry with `counter === 1`; `utils/history.ts:48-52` sorts by `created_at` then counter, so when the tap and the callback straddle a timestamp boundary the payment transaction sorts ahead of the tap row. Standalone and in the two reruns it passes. The test's own comment notes the ordering dependence. Fix belongs to whoever owns that file: select the tap row by `status`/`bolt11`, as lines 121-124 already do against the mock namespace.
 
 ## 6. Reproducing
 
 ```sh
+node scripts/sync-js-exports.mjs               # lint:build-info needs the stamp at the current HEAD
 npx vitest run tests/security                      # 7 files, all green
 npx vitest run tests/operatorAuth.test.ts tests/operatorLoginHandler.test.ts tests/fiatRailsCurrency.test.ts
 npm run lint && npm run typecheck
 npm test && npm run test:do && npm run test:integration
 ```
+
+The pre-commit hook stamps `utils/buildInfo.ts` with the commit it runs in,
+so immediately after a commit the stamp names the parent and `lint:build-info`
+fails until the sync script is run again.
 
 Raw red / green outputs: `/root/handoffs/boltcard-campaign-2026-12/evidence/E/`
 (`01` … `07`, suffixed `-RED` / `-GREEN`; JSON log lines were filtered from the
