@@ -73,7 +73,16 @@ export function extractUIDAndCounter(pHex: string, env: Env): ExtractResult {
   };
 }
 
-const CMAC_HEX_RE = /^[0-9a-fA-F]{16}$/;
+export const CMAC_HEX_RE = /^[0-9a-fA-F]{16}$/;
+export const EVEN_HEX_RE = /^(?:[0-9a-fA-F]{2})+$/;
+
+export function isValidCmacHex(cHex: string | null | undefined): cHex is string {
+  return typeof cHex === "string" && CMAC_HEX_RE.test(cHex);
+}
+
+export function isEvenHex(hex: string | null | undefined): hex is string {
+  return typeof hex === "string" && EVEN_HEX_RE.test(hex);
+}
 
 export function validateCmac(
   uidBytes: Uint8Array,
@@ -86,7 +95,7 @@ export function validateCmac(
     return { cmac_validated: false, cmac_error: null };
   }
 
-  if (!CMAC_HEX_RE.test(cHex)) {
+  if (!isValidCmacHex(cHex)) {
     return { cmac_validated: false, cmac_error: "CMAC validation failed" };
   }
 

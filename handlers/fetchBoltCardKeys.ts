@@ -1,7 +1,7 @@
 import { getDeterministicKeys } from "../keygenerator.js";
 import type { CardStateRow, Env, MarkPendingResult } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
-import { decodeAndValidate, extractUIDAndCounter } from "../boltCardHelper.js";
+import { decodeAndValidate, extractUIDAndCounter, isEvenHex } from "../boltCardHelper.js";
 import type { ExtractResult } from "../boltCardHelper.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
@@ -181,7 +181,7 @@ async function handleResetFlow(lnurlw: string, env: Env, baseUrl: string): Promi
       return errorResponse("Invalid LNURLW format: missing 'p' or 'c'", 400);
     }
 
-    if (!/^[0-9a-fA-F]+$/.test(cHex)) {
+    if (!isEvenHex(cHex)) {
       return errorResponse("Invalid card data", 400);
     }
 

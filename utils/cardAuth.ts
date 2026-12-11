@@ -1,4 +1,4 @@
-import { extractUIDAndCounter, validateCmacWithPercardFallback, buildMacWindowData } from "../boltCardHelper.js";
+import { extractUIDAndCounter, validateCmacWithPercardFallback, buildMacWindowData, isEvenHex } from "../boltCardHelper.js";
 import type { CardStateRow, CardConfig, Env } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
@@ -48,8 +48,7 @@ export async function resolveCardIdentity(
   // throw inside verifyCmac's hexToBytes and surface as an "Internal error"
   // 500 (audit finding #9) — the p= path already answered 400 for the same
   // input class. Same bucket, no new failure taxonomy.
-  const HEX_RE = /^(?:[0-9a-fA-F]{2})+$/;
-  if (!HEX_RE.test(pHex) || !HEX_RE.test(cHex)) {
+  if (!isEvenHex(pHex) || !isEvenHex(cHex)) {
     return { ok: false, status: 400, error: "Invalid card data" };
   }
 

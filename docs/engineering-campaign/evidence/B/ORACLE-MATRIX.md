@@ -1,13 +1,14 @@
-# B - Conformance oracle matrix (units B1 + B2)
+# B - Conformance oracle matrix (units B1 + B2 + B2b)
 
 Scope: the card-tap crypto of this Worker - `p` decrypt, `c` CMAC, deterministic
 key derivation, counter rule - and its BOLT 11 decoder/encoder, held against constants
 printed by primary documents and against implementations that do not live in
 this repository.
 
-Suite: `tests/conformance/**` (7 test files, **263 tests, all passing**, plus
+Suite: `tests/conformance/**` (9 test files, **328 tests, all passing**, plus
 one intentionally skipped emit-mode hook). Base of the lane: `f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d`;
-B2 builds on `campaign/integration` (`49075a3`).
+B2 builds on `campaign/integration` (`49075a3`); B2b (the follow-ups of the B2
+review) builds on `bcfbe48`.
 
 Status words: **PASS** = equals a published constant. **AGREE** = equals the
 independent producers (no published constant exists for the case).
@@ -24,6 +25,9 @@ implementation has no such capability.
 | boltcard.org DETERMINISTIC.md | `https://raw.githubusercontent.com/boltcard/boltcard/main/docs/DETERMINISTIC.md`, fetched 2026-12-10 | test vector (UID `04a39493cc8680`) lifted |
 | BOLT 11 (lightning-rfc `11-payment-encoding.md`) | `https://github.com/lightningnetwork/lightning-rfc/blob/master/11-payment-encoding.md`, fetched 2026-12-10 | five examples of the "Examples" section lifted by script; tag numbers `p`(1) `9`(5) `x`(6) `f`(9) `d`(13) `s`(16) `n`(19) `h`(23) `c`(24) |
 | bitcoinjs/bolt11 README | `https://github.com/bitcoinjs/bolt11`, raw file sha256 `4b6ac103dab8a577b24614756f00b678e600331f2935f1fd09b155cb0aa76d19`, fetched 2026-12-10 | one signed invoice and bitcoinjs's decoded fields lifted |
+| Core Lightning `devtools/bolt11-cli` | offline build v26.06.6 of a pinned checkout (commit recorded in `fixtures/bolt11-oracles.json`), run locally | encoded the seven feature vectors of row 33 and the tag-19 invoice of row 38; its `decode` prints the feature bit numbers, payee and amounts |
+| python-bolt11 | 2.2.0, run locally | prints each feature flag name and whether it is required (even bit) or supported (odd bit); flags it does not know as `extra_<n>` |
+| LDK `lightning-invoice/src/de.rs` | pinned checkout (commit recorded in the fixture) | a unit test states "Feature bits 9, 15, and 99 are set" for the invoice it carries; `bolt11-cli` decodes that invoice to the same bits |
 | ntag424-vectors | vendored `tests/conformance/ntag424-vectors/`, upstream commit `3c35b1ead9cd560bd7f526c943706c2b2e8d8ebd` (see LOCK), `vectors.json` sha256 `522cab963c3f7db1ab9249c0d4e207b43abc0b4061323fd5c55755959a4ff65f` | byte-identical before and after this unit; consumed by the pre-existing `tests/ntag424Vectors.test.ts` |
 
 ### B.2 Producers (all executed, zero disagreements)
@@ -78,9 +82,14 @@ Columns: W = Worker (`@ntag424/crypto`), S = shipped browser simulator
 | 30 | BOLT 11 on published invoices: network, amount (also `decodeBolt11Amount`), timestamp, payment_hash, payment_secret, description, tag 23, min_final_cltv_expiry, upper-case input | = published | N/A | N/A | N/A | N/A | N/A | N/A | PASS | `bolt11PublishedKat.test.ts` |
 | 31 | BOLT 11 `x` expiry 3600 and 60 on published invoices | **3600 and 60** | | | | | | | **PASS** (fixed in B2) | `bolt11PublishedKat.test.ts`; finding B-F9 resolved |
 | 32 | BOLT 11 payee recovered from the signature (`03e7156a…`), `signatureValid: true`, forged tag-19 rejected, `generateFakeBolt11` independently verified | **= published** | | | | | | | **PASS** (fixed in B2) | `bolt11PublishedKat.test.ts` (includes coffee 104-byte signed message SHA-256 `047e24bf…`); finding B-F10 resolved |
-| 33 | BOLT 11 features (tag 5, BOLT 9 bits) and fallback address (tag 9, bech32/bech32m/base58check) | **= published** | | | | | | | **PASS** (fixed in B2) | `bolt11PublishedKat.test.ts`; finding B-F11 resolved |
+| 33 | BOLT 11 features (tag 5): bit numbers on seven `bolt11-cli`-encoded vectors of 2, 3, 4, 5 and 6 bytes (every end-padding count from 0 to 4 bits) and on LDK's 13-byte invoice; names and required/supported level against python-bolt11; fallback address (tag 9, bech32/bech32m/base58check) against the published invoice | **= CLN, LDK, python-bolt11, published** | | | | | | | **PASS** (fixed in B2, held to independent decoders in B2b) | `bolt11FeatureOracles.test.ts` (`fixtures/bolt11-oracles.json`, written by `generators/bolt11_oracles.py`); `bolt11PublishedKat.test.ts`; finding B-F11 resolved; review follow-up B2-R3 closed |
 | 34 | Missing `c` (`null`, `undefined`, empty, omitted query param) | **400 / false** | | | | | | | **PASS** (B2) | `sunNegatives.test.ts` (HTTP boundary, `validateCmac`, `verifyCmac`); kills mutant N08 |
 | 35 | `ISSUER_KEY`-only K1 derivation (no `BOLT_CARD_K1` env) at HTTP boundary (both issuer `...01` and non-fallback issuer `...02`) | **200 / 400** | | | | | | | **PASS** (B2) | `sunNegatives.test.ts`; exercises `getUidConfig.ts:21-25` |
+| 36 | `c` of odd hex length (`abc`, `a`, 15 and 17 hex characters) or a valid `c` followed by a newline, at `GET /` (active and `keys_delivered`), `/card/info`, `identifyCard` and the pull-payment reset flow | **400** `Invalid card data` | | | | | | | **PASS** (B2b) | `sunNegatives.test.ts`; `/card/info` already answered 400; a `c` of even length but not 16 characters keeps its 403; review follow-up B2-R1 |
+| 37 | `c` that is not 16 hex characters offered to the helpers: `validateCmac` answers false, `cmacScanVersions` returns no attempt and asks for no key, `detectCardVersion` returns null; none of them throws | pinned | | | | | | | **PASS** (B2b) | `sunNegatives.test.ts`; before B2b `cmacScanVersions` and `detectCardVersion` threw `Invalid hex string` |
+| 38 | BOLT 11 explicit payee (tag 19) equal to the signer: `signatureValid: true`, `payee` equals tag 19, fields equal `bolt11-cli`'s decode | **= CLN** | | | | | | | **PASS** (B2b) | `bolt11PublishedKat.test.ts` (invoice encoded by `bolt11-cli`); review follow-up B2-R5 |
+| 39 | BOLT 11 tag 9 long enough to exceed bech32's 90-character default (witness v0 and v1) | decoded | | | | | | | **PASS** (B2b) | `bolt11PublishedKat.test.ts`, `tests/bolt11Decode.test.ts`; before B2b `GET /api/decode` answered 500; review follow-up B2-R2 |
+| 40 | `ISSUER_KEY`-only K1 (issuer `...02`): the same UID, counter, K2 and card config as an accepted tap; only the issuer key under which `p` is encrypted differs | **400 / 200** | | | | | | | **PASS** (B2b) | `sunNegatives.test.ts`; closes the review remark that the negative also changed the UID (B2-N1) |
 
 ### B.4 Defect injection
 
@@ -103,6 +112,20 @@ SHA-256 for all five files (`aes-cmac.js`, `decrypt.js`, `hex.js`, `keys.js`, `v
 
 M05 is killed directly at `verifyCmac` (`sunNegatives.test.ts` on `neg-c-valid-with-suffix`, needed after B2 added the `CMAC_HEX_RE` guard in `boltCardHelper.validateCmac`). N05 is killed because B2 fixed `regenerate.py` to build `neg-c-even-bytes` from even-index bytes (`bytes.fromhex(cm)[0::2].hex()`) rather than hex characters. N08 is killed by the missing-`c` negatives at `verifyCmac`, `validateCmac`, and HTTP.
 
+B2b did not touch `node_modules`. Its nine mutants were applied to a scratch
+copy of the tree (a tar copy of the worktree plus a symlink to the installed
+dependencies, deleted afterwards), to tracked Worker code only. Every one was
+killed by the file named:
+
+| Mutant (B2b) | Killed by |
+|---|---|
+| `CMAC_HEX_RE` loosened to any hex length (13 failed); `EVEN_HEX_RE` loosened to any hex string (17 failed); `detectCardVersion` guard removed (7 failed); `cmacScanVersions` guard removed (7 failed) | `sunNegatives.test.ts` |
+| tag-19 branch never validates (1 failed); tag-19 branch removed, recovery always (1 failed) | `bolt11PublishedKat.test.ts` |
+| feature bits numbered from the padded byte length, the reading the review proposed (9 failed); route-blinding name removed (1 failed) | `bolt11FeatureOracles.test.ts` |
+| `ISSUER_KEY`-only K1 derived from a fixed issuer key (2 failed) | `sunNegatives.test.ts` |
+
+Raw logs: `/root/handoffs/boltcard-campaign-2026-12/evidence/B/b2b-b2-1-mutants.log`, `b2b-b2-5-mutants.log`, `b2b-b2-3-mutants.log`, `b2b-item6-mutant.log`.
+
 ### B.5 Pre-existing coverage and its oracle kind
 
 Oracle kinds: **published** = constants printed by a primary document.
@@ -124,6 +147,17 @@ or the in-memory DO mock).
 | CMAC issuer scan, version probe | `tests/cmacScan.test.ts`, `tests/lnurlwHandler.test.ts`, `tests/state-machine.test.ts`, `tests/identifyIssuerKey.test.ts` | **self-referential** (taps from the Worker's own code) | **weak** -> the tap generators are now themselves pinned (`crossLanguage.test.ts` holds `virtualTap` to the oracle); the scan logic has no independent oracle, no other implementation scans |
 | BOLT 11 decode | `tests/bolt11.test.ts` (hand-written HRP prefixes from the unit table), `tests/bolt11Decode.test.ts` (round trip through the Worker's own encoder) | **self-referential** round trip + hand-derived constants | **weak** -> three defects found in B1 and **fixed in B2** (B-F9 to B-F11); all 5 published invoices now pass exact KAT + independent verify of `generateFakeBolt11` |
 | BOLT 11 `signatureValid`, `isExpired`, `payee` consumers | none beyond the decoder page (`static/js/bolt11-decode.js`) | - | display only: no payment path reads these fields |
+
+BOLT 11 consumers (review follow-up B2-4). `decodeBolt11` is called only by
+`handlers/bolt11DecodeHandler.ts:20` (`GET /api/decode`, a display endpoint).
+`decodeBolt11Amount` is the one decoded value that reaches a decision: it
+supplies the debit amount at `handlers/lnurlHandler.ts:109` and `:177` when the
+callback carries no explicit amount. It reads the amount digits of the HRP only,
+and its body is byte-identical to the reviewed tip `f5e57f3`, which B2 did not
+change either. The three B2 decoder fixes (expiry, signature, tag table)
+therefore changed what the decode page displays; none of them could make the
+Worker accept or refuse a payment.
+
 | HOTP (`/2fa`) | `tests/otp.test.ts` | published (RFC 4226) | pinned, not touched |
 | VC proofs (ES256, EdDSA, Data Integrity, SD-JWT) | `tests/vc.test.ts` | not assessed | no independent oracle recorded by this unit |
 
@@ -156,6 +190,12 @@ or the in-memory DO mock).
 | B-F10 | medium (decoder correctness) | `utils/bolt11.ts` omitted zero-padding of the 5-bit data part before hashing AND called `@noble/secp256k1` 3.2.0 `sign`/`verify`/`recoverPublicKey` without `{ prehash: false }`, double-hashing the digest and recovering the wrong payee on every published invoice. | **Fixed in B2** (commit `cfc82f5`): `fiveBitToBytesPadded` + `{ prehash: false }` in both encoder and decoder, explicit tag-19 payee check; all 5 published invoices recover `03e7156a…` with `signatureValid: true`. |
 | B-F11 | medium (decoder correctness) | `TAG_NAMES` mapped 9 to `features` instead of 5 (`features`) and 9 (`fallback_address`); `FEATURES` used non-BOLT-9 bit numbers; tag 23 was named `purpose_hash` instead of `description_hash`. | **Fixed in B2** (commit `cfc82f5`): corrected `TAG_NAMES`, BOLT 9 `FEATURES`, `decodeFeaturesWords`, `decodeFallbackAddress`, and `generateFakeBolt11`. `AGENTS.md:145` tag-types line still needs owner-approved doc update. |
 | B-F12 | low (type contract) | `extractUIDAndCounter` returns a refused decode as `{ error }` cast to `ExtractFailure`, with no `success` member although the type promises `success: false`. Every caller tests `!result.success`, so the absence is read as a refusal. | Return `{ success: false, error }` and drop the three casts. |
+| B2-R1 | medium (robustness; B2 review B2-1) | The three handler gates for `c` tested hex characters only, so `c=abc` passed them: `GET /` answered 403, `identifyCard` 200 and the reset flow 403 where `/card/info` already answered 400. At helper level `cmacScanVersions` and `detectCardVersion` threw `Invalid hex string` on such input. The review's claim of a 500 on `GET /` and `/card/info` was **not reproduced**: the red run (`evidence/B/b2b-b2-1-red.log`, 28 failed of 91) shows 403 / 200 / 403 at the gates and the throws only when the helpers are called directly. | **Fixed in B2b** (commit `d3b4987`): one shared even-length-hex predicate at the four gates (400), and a shared 16-hex predicate in `validateCmac`, the `cmacScanVersions` wrapper and `detectCardVersion`. A strict 16-character gate was not adopted: tests outside this lane's ownership pin 403 for a `c` of even length but not 16 characters (`tests/crypto-fuzz.test.ts`, `tests/cardDashboardHandler.test.ts`). |
+| B2-R2 | low (B2 review B2-2) | `decodeFallbackAddress` encoded the address with bech32's 90-character default, so a checksum-valid invoice with a long tag 9 threw and `GET /api/decode` answered 500. | **Fixed in B2b** (commit `96e42da`). |
+| B2-R3 | low (oracle; B2 review B2-3) | Feature-bit numbers and names were the Worker's own reading of the published bit strings. The review read BOLT 9 numbering as offset by the end padding. | **Closed in B2b** (commit `dc5a9e7`): seven `bolt11-cli`-encoded vectors and LDK's invoice show the numbering was already right and the padding reading wrong; the code change is one BOLT 9 flag name (bits 24/25). |
+| B2-R4 | low (docs; B2 review B2-4) | The matrix did not name the code that consumes the decoder. | **Closed in B2b**: "BOLT 11 consumers" under B.5. |
+| B2-R5 | low (test; B2 review B2-5) | Only the disagreeing tag-19 case was tested, so a decoder that never validates an explicit payee would have passed. | **Closed in B2b** (commit `76095a8`): test only; the `bolt11-cli`-encoded invoice passes on the B2 code. |
+| B2-N1 | low (test; B2 review checklist item 3) | The `ISSUER_KEY`-only negative for issuer `...02` also changed the UID, so it did not isolate the issuer-key rule. | **Closed in B2b** (commit `d9edb67`): test only. |
 
 ### B.8 Limits
 
@@ -168,5 +208,9 @@ or the in-memory DO mock).
 - The pre-existing crypto suite was measured only against the 21 mutants and only in five files (`cryptoutils`, `ntag424Vectors`, `keyDerivationSpec.conformance`, `crypto-fuzz`, `sdm-simulator`); "survived" means those five files, not the whole unit tier.
 - The Rust producer builds against `bolty-core` (GPL-3.0-or-later). It is a build-time tool linked by path; nothing of it is vendored or shipped. Owner decision whether that is acceptable long term.
 - Fixtures embed host paths and commit hashes of the generating machine; they are provenance, not inputs.
+- Feature-bit names are only partly oracular: python-bolt11 2.2.0 and the Worker's `FEATURES` table each know a part of BOLT 9. Where python-bolt11 prints `extra_<n>` the oracle pins the bit number only, and a bit the Worker has no name for is printed as `unknown_bit_<n>`.
+- `bolt11-cli encode` omits the payment-metadata flag (bits 48/49) unless the invoice carries metadata, so no `bolt11-cli`-encoded vector carries bit 49.
+- The B2b review follow-ups were verified by tests run against the in-memory DO mock at the HTTP boundary; the Durable Object tier was not extended for them.
+- `npm run lint` passes at the B2b tip (the `build-info` audit finds a build-time revision stamp), so the review's lint-red remark for `f5e57f3` does not apply to this branch.
 
-Evidence: `/root/handoffs/boltcard-campaign-2026-12/evidence/B/` (B1) and `/root/handoffs/boltcard-campaign-2026-12/evidence/B2/` (B2).
+Evidence: `/root/handoffs/boltcard-campaign-2026-12/evidence/B/` (B1, and the `b2b-*` logs of B2b) and `/root/handoffs/boltcard-campaign-2026-12/evidence/B2/` (B2).

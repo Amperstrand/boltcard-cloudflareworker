@@ -41,6 +41,8 @@ const FEATURES: FeatureDef[] = [
   { bit: 15, name: "payment_secret" },
   { bit: 16, name: "basic_mpp" },
   { bit: 17, name: "basic_mpp" },
+  { bit: 24, name: "option_route_blinding" },
+  { bit: 25, name: "option_route_blinding" },
   { bit: 46, name: "scid_alias" },
   { bit: 47, name: "scid_alias" },
   { bit: 48, name: "payment_metadata" },
@@ -259,11 +261,12 @@ function decodeFeaturesWords(words: number[]): { bits: FeatureDef[]; rawHex: str
 function decodeFallbackAddress(words: number[], networkPrefix: string): string {
   if (words.length === 0) return "";
   const version = words[0]!;
+  const bechLimit = Math.max(1024, networkPrefix.length + 1 + words.length + 6);
   if (version === 0) {
-    return bech32.encode(networkPrefix, words);
+    return bech32.encode(networkPrefix, words, bechLimit);
   }
   if (version >= 1 && version <= 16) {
-    return bech32m.encode(networkPrefix, words);
+    return bech32m.encode(networkPrefix, words, bechLimit);
   }
   if (version === 17 || version === 18) {
     const hashBytes = new Uint8Array(fiveBitToBytes(words.slice(1)));

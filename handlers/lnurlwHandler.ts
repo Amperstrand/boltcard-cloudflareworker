@@ -1,4 +1,4 @@
-import { extractUIDAndCounter, validateCmacWithPercardFallback, buildMacWindowData } from "../boltCardHelper.js";
+import { extractUIDAndCounter, validateCmacWithPercardFallback, buildMacWindowData, isEvenHex } from "../boltCardHelper.js";
 import type { ExtractResult } from "../boltCardHelper.js";
 import type { CardStateRow, CardConfig, Env, CounterCheckResult, KeyCandidate } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
@@ -261,8 +261,8 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
     return errorResponse(MISSING_PARAMS_MSG);
   }
 
-  if (!/^[0-9a-fA-F]+$/.test(cHex)) {
-    logger.warn("Invalid non-hex c parameter", { action: "card_tap" });
+  if (!isEvenHex(cHex)) {
+    logger.warn("Invalid malformed c parameter", { action: "card_tap" });
     return errorResponse("Invalid card data", 400);
   }
 
