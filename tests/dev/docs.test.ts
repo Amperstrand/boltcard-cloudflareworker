@@ -35,4 +35,13 @@ describe("Playwright specs — single source of truth for baseURL (Finding 7)", 
     expect(content).toContain("scripts/dev/playwright-target.mjs");
     expect(content).toContain("isLoopbackHostname(new URL(baseURL).hostname)");
   });
+
+  it("uses auto-retrying expectation in Card Audit Page visibility test (FLAKY-1)", () => {
+    const content = readFileSync(path.join(REPO_ROOT, "tests/e2e/operator-ui.spec.ts"), "utf8");
+    const start = content.indexOf('test("Card Audit Page - renders filter buttons and table area"');
+    const end = content.indexOf('test("Debug Console', start);
+    const block = content.slice(start, end);
+    expect(block).not.toContain("hasTable || hasEmpty || hasLoading");
+    expect(block).toMatch(/expect\s*\.poll\(/);
+  });
 });
