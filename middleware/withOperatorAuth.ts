@@ -1,6 +1,6 @@
 import type { IRequest, IttyRouterType } from "itty-router";
 import type { Env, SessionPayload } from "../types/core.js";
-import { requireOperator, buildCsrfCookie, CSRF_COOKIE_NAME } from "./operatorAuth.js";
+import { requireOperator, buildCsrfCookie, CSRF_COOKIE_NAME, getTestOperatorSession } from "./operatorAuth.js";
 import { errorResponse } from "../utils/responses.js";
 import { getCookieValue, constantTimeEqual, isHttpsRequest } from "../utils/cookies.js";
 
@@ -21,7 +21,7 @@ export function withOperatorAuth(handler: AuthedHandler): (request: IRequest, en
       const csrfCookie = getCookieValue(cookieHeader, CSRF_COOKIE_NAME);
       const csrfHeader = request.headers.get("X-CSRF-Token");
 
-      const skipCsrf = env && env.__TEST_OPERATOR_SESSION && env.WORKER_ENV !== "production";
+      const skipCsrf = getTestOperatorSession(env) !== null;
       if (!skipCsrf && (!csrfCookie || !csrfHeader || !constantTimeEqual(csrfCookie, csrfHeader))) {
         return errorResponse("CSRF validation failed", 403);
       }

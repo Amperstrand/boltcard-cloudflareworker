@@ -79,7 +79,7 @@ function verifyAndParseSession(cookieValue: string, secret: string): SessionPayl
   try {
     const payload = JSON.parse(atob(b64!.replace(/-/g, "+").replace(/_/g, "/")));
     const now = Math.floor(Date.now() / 1000);
-    if (typeof payload.exp !== "number" || now > payload.exp) return null;
+    if (!payload || typeof payload !== "object" || typeof payload.exp !== "number" || now > payload.exp) return null;
     return payload;
   } catch {
     return null;
@@ -98,11 +98,38 @@ function buildExpiredCookie(secure: boolean): string {
   return `${COOKIE_NAME}=; HttpOnly;${secure ? " Secure;" : ""} SameSite=Strict; Max-Age=0; Path=/`;
 }
 
+export function isValidTestOperatorSession(value: unknown): value is SessionPayload {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const record = value as Record<string, unknown>;
+  if (typeof record.shiftId !== "string" || record.shiftId.trim().length === 0) {
+    return false;
+  }
+  if (record.iat !== undefined && (typeof record.iat !== "number" || !Number.isFinite(record.iat))) {
+    return false;
+  }
+  if (record.exp !== undefined && (typeof record.exp !== "number" || !Number.isFinite(record.exp))) {
+    return false;
+  }
+  return true;
+}
+
+export function getTestOperatorSession(env: Env | null | undefined): SessionPayload | null {
+  if (!env || env.WORKER_ENV === "production") {
+    return null;
+  }
+  return isValidTestOperatorSession(env.__TEST_OPERATOR_SESSION)
+    ? env.__TEST_OPERATOR_SESSION
+    : null;
+}
+
 export function requireOperator(request: Request, env: Env): OperatorAuthResult {
   const secret = env.OPERATOR_SESSION_SECRET || DEV_SESSION_SECRET;
 
-  if (env.__TEST_OPERATOR_SESSION && env.WORKER_ENV !== "production") {
-    return { authorized: true, session: env.__TEST_OPERATOR_SESSION };
+  const testSession = getTestOperatorSession(env);
+  if (testSession) {
+    return { authorized: true, session: testSession };
   }
 
   const sessionCookie = getSessionCookie(request);
