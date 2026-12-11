@@ -8,11 +8,11 @@ import { FaultKvController } from "./faultEnv.js";
 // they are.
 //
 //   DIV-1  FIXED (unit C3b): requestWipe now refreshes the card index to wipe_requested
-//   DIV-2  a card first seen during a KV outage is never indexed and
-//          /operator/cards/repair cannot discover it
+//   DIV-2  ACCEPTED (unit C3b, DECISION-REINDEX.md): a card first seen during a KV
+//          outage is never indexed and /operator/cards/repair cannot discover it
 //   FINDING-4 (stale shift summary) lives in fault-4-shift-summary-lost-update.fault.ts
 
-const DIV2_DOC = "docs/engineering-campaign/evidence/C/FAULT-MATRIX.md#div-2";
+const DIV2_DOC = "docs/engineering-campaign/evidence/C/DECISION-REINDEX.md";
 
 async function activeCard(ctx: ScenarioContext): Promise<{ uid: string; k1: string; k2: string }> {
   await ctx.operatorLogin();
@@ -217,8 +217,8 @@ describe("KV boundary faults (index, audit log, shift summary, rate limits)", ()
       id: "DIV-2",
       docPath: DIV2_DOC,
       summary:
-        "Every indexCard() during the outage is swallowed, and repairCardIndex only walks existing card_idx keys, so the " +
-        "card never appears in /operator/cards until a later state transition. Non-financial: card and balance are intact in DO.",
+        "Accepted divergence (DECISION-REINDEX.md, Option C): every indexCard() during a KV outage is swallowed to keep DO " +
+        "writes unblocked, and repairCardIndex only walks existing card_idx keys because DOs are not enumerable. Non-financial.",
       async observedRun(ctx) {
         const { uid, k1, k2 } = await provisionDuringOutage(ctx);
 
