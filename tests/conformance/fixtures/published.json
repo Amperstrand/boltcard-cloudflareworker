@@ -102,7 +102,7 @@
     "notes": [
       "BOLT 11 invoices made and published by implementations outside this repository. Lifted by script from the two sources named below and checked against them character by character; nothing here was produced by the Worker.",
       "The tagged-field numbers of BOLT 11: p (1) payment_hash, 9 (5) features, x (6) expiry, f (9) fallback address, d (13) description, s (16) payment_secret, n (19) payee, h (23) description_hash, c (24) min_final_cltv_expiry_delta.",
-      "Every BOLT 11 example is signed by one key, which the spec prints next to its first example; a decoder that hashes the signed data as BOLT 11 prescribes recovers that key from each of them. The prose 'data for signing' hex of the coffee example is 104 bytes long where the invoice's data part is 95 bytes, so it is not this invoice's signed data and is not used."
+      "Every BOLT 11 example is signed by one key, which the spec prints next to its first example; a decoder that hashes the signed data as BOLT 11 prescribes recovers that key from each of them. The coffee example's 104 printed 'data for signing' bytes are the signed message: 9-byte prefix 'lnbc2500u' + 95-byte zero-padded data part, SHA-256 047e24bf270b25d42a56d57b2578faa3a10684641bab817c2851a871cb41dbc0."
     ],
     "bitcoinjs_readme": {
       "source": "https://github.com/bitcoinjs/bolt11 README, section 'Examples > Decoding' (fetched 2026-12-10, raw file sha256 4b6ac103dab8a577b24614756f00b678e600331f2935f1fd09b155cb0aa76d19)",
@@ -132,7 +132,9 @@
         "payment_secret": "1111111111111111111111111111111111111111111111111111111111111111",
         "description": "1 cup coffee",
         "expiry": 60,
-        "features_binary": "b100000100000000"
+        "features_binary": "b100000100000000",
+        "signed_data_length": 104,
+        "signed_data_sha256": "047e24bf270b25d42a56d57b2578faa3a10684641bab817c2851a871cb41dbc0"
       },
       "hashed_description": {
         "invoice": "lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqs9qrsgq7ea976txfraylvgzuxs8kgcw23ezlrszfnh8r6qtfpr6cxga50aj6txm9rxrydzd06dfeawfk6swupvz4erwnyutnjq7x39ymw6j38gp7ynn44",
