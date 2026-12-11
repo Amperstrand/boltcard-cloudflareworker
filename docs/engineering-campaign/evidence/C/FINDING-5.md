@@ -49,3 +49,12 @@ Every call site of `parsePositiveInt` (`utils/validation.ts`) and other numeric/
 npx vitest run --config vitest.integration.config.js tests/integration/f5-strict-amounts.test.ts --maxWorkers=2
 LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t "FINDING-5"
 ```
+
+
+## Follow-up of the independent review (fixed in `403fd0a`)
+
+The strict parser made a misconfigured limit disappear: a bound `MAX_TOPUP_AMOUNT` such as `"1000.0"` or `"+1000"`
+parsed to null and the cap was skipped, so any amount up to `MAX_BALANCE` passed. A limit that is bound but
+unreadable now answers 500 and logs an error; a plain digit string is enforced as before. Red first:
+`tests/maxTopupAmount.test.ts` 6 failed, 3 passed (`evidence/C/orch-maxtopup-red.log` in the campaign directory).
+The binding is unset in the repository's deploy configuration, so nothing changes for a correct configuration.

@@ -36,3 +36,14 @@ npx vitest run tests/voidHandler.test.ts --maxWorkers=2
 npx vitest run --config vitest.integration.config.js tests/integration/f6-void-charges-only.test.ts --maxWorkers=2
 LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t "FINDING-6"
 ```
+
+
+## Follow-ups of the independent review (fix unit C3e, not done here)
+
+- The void reversal is not capped at `MAX_BALANCE`, and that is reachable with operator routes alone: charge 500 on a
+  funded card, top up to the cap, void the charge; the balance is then `MAX_BALANCE + 500`, the card violates the
+  numeric contract this campaign enforces on restore, and no further credit is possible.
+- Through a direct Durable Object call any unvoided negative row can still be voided (the rule lives in the handler
+  only). Low today: the binding is reachable from Worker code only.
+- Test defects named by the review are fixed in `403fd0a`: the refusal tests assert the reason ("Only POS charges can
+  be voided"), not only the status 400.

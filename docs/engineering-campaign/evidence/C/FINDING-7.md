@@ -49,3 +49,16 @@ npx vitest run tests/shiftSummary.test.ts --maxWorkers=2
 npx vitest run --config vitest.integration.config.js tests/integration/f7-shift-summary-concurrency.test.ts --maxWorkers=2
 LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t "FINDING-7"
 ```
+
+
+## Read path (follow-up of the independent review, fixed in `403fd0a` except the cost note)
+
+- The record listing stops at 100 pages (about 100,000 records). It used to stop silently. It now logs a warning and
+  the reconciliation data answers `truncated: true`, so an operator sees that the totals are incomplete instead of a
+  wrong number. The health and report pages keep the plain summary list.
+- One key counts once, whatever the pages return.
+- The totals are derived from KV, which is eventually consistent: they equal the Durable Object ledgers only once the
+  listing has converged. The reconciliation view is a cross-check and never a source of truth for balances.
+- Not fixed, to revisit if record volume grows: every call lists all `shift_op:` keys alive in the TTL window before
+  the summary list is capped to 200 shifts. Production KV list cost with tens of thousands of records was not
+  measured.
