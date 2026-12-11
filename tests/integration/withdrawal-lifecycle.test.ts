@@ -258,6 +258,52 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     });
   });
 
+  describe("the programming flow delivers keys without proof of what the card holds (C2c review MEDIUM)", () => {
+    /** An active version-1 card whose counter-2 withdrawal settled (balance 900), then wipe-requested. */
+    async function wipedCardWithSettledClaim() {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+      await batchAction(uid, "wipe");
+      return { uid, keys, settled };
+    }
+
+    it("a card that keeps its version-1 keys: the recorded callback stays refused after the flow", async () => {
+      const { uid, keys, settled } = await wipedCardWithSettledClaim();
+
+      const program = await provisionCard(uid);
+      // The physical card was NOT re-written: it still holds the version-1 keys.
+      const step1 = await cardTap(uid, keys.k1, keys.k2, 8);
+      const activated = await cardData(uid, keys, 100);
+      const recorded = await callback(settled.pHex, settled.cHex, 100);
+      const { balance } = await cardData(uid, keys, 100);
+
+      expect(
+        { program: program.status, step1WithOriginalKeys: step1.status, state: activated.state, activeVersion: activated.activeVersion, recordedCallback: recorded.status, balance },
+        "the claims are cleared when a tap proves the newest keys, not when keys are issued",
+      ).toEqual({ program: 200, step1WithOriginalKeys: 200, state: "active", activeVersion: 1, recordedCallback: 409, balance: 900 });
+    });
+
+    it("a card that was really re-programmed: the tap that proves the version-2 keys clears the old claims", async () => {
+      const { uid, settled } = await wipedCardWithSettledClaim();
+
+      const program = await provisionCard(uid);
+      const v2 = deriveKeys(uid, 2);
+      expect(program.k2.toLowerCase()).toBe(v2.k2);
+      const step1 = await cardTap(uid, v2.k1, v2.k2, 1);
+      // Below the old high-water mark, and on the very counter of the old claim.
+      const below = virtualTap(uid, 2, v2.k1, v2.k2);
+      const belowHighWaterMark = (await callback(below.pHex, below.cHex, 25)).status;
+
+      expect({ step1: step1.status, belowHighWaterMark, balance: (await cardData(uid, v2, 100)).balance }).toEqual({
+        step1: 200,
+        belowHighWaterMark: 200,
+        balance: 875,
+      });
+    });
+  });
+
   describe("a lifecycle state the Worker does not know (LOW-1)", () => {
     it("planted through a state restore: step 1 and callback are refused with 403, the balance is untouched", async () => {
       const { uid, keys } = await fundedCard(1000);
