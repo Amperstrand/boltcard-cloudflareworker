@@ -1,34 +1,38 @@
 # FINDING-6: Void endpoint lists and reverses LNURL withdrawals, not only POS charges
 
-- **Status**: `open` (unit C2b fixes this)
-- **Severity**: High — operator can void an already-settled Lightning/LNURL withdrawal and mint balance back onto the card
+- **Status**: `fixed in 4399151` (red-first regression in `576038d`)
+- **Severity**: High — operator could void an already-settled Lightning/LNURL withdrawal and mint balance back onto the card
 
-## What Happens
+## What Happened (Before)
 
 On a funded card (balance `1000`):
 1. Card settles an LNURL withdrawal of `250`: HTTP `200`, balance `750`, journal `[1000, -250]`.
 2. `GET /operator/void/transactions` for the card:
-   - **Observed**: lists `[{ id: 2, amount: -250 }]` (the withdrawal).
-   - **Documented**: lists `[]` (charges only).
+   - **Before (`b8a8b14` / `576038d`)**: listed `[{ id: 2, amount: -250 }]` (the withdrawal).
+   - **After (`4399151`)**: lists `[]` (POS charges only).
 3. `POST /operator/void/apply` with `transactionId: 2`:
-   - **Observed**: HTTP `200`, balance becomes `1000`, journal `[1000, -250, 250]`.
-   - **Documented**: HTTP `400`, balance stays `750`, journal `[1000, -250]`.
+   - **Before (`b8a8b14` / `576038d`)**: HTTP `200`, balance became `1000`, journal `[1000, -250, 250]`.
+   - **After (`4399151`)**: HTTP `400` (`"Only POS charges can be voided"`), balance stays `750`, journal `[1000, -250]`.
 
-## Where
+## Fix
 
-- `handlers/voidHandler.ts:65-67` — `handleVoidTransactions` filters only by `t.amount < 0 && !t.voided_at`, without distinguishing POS charges from LNURL withdrawals.
-- `durableObjects/cardReplay/balanceHandlers.ts:108-111` — `handleVoid` checks only `amount >= 0` (`"Can only void charges (debits)"`), allowing any negative transaction row to be voided.
+- `handlers/voidHandler.ts`:
+  - Added `isPosChargeTransaction()` and `isVoidablePosCharge()`: a transaction row is a voidable POS charge iff `amount < 0`, `!voided_at`, and `note` starts with `"pos:"` (the prefix written by `handlers/posChargeHandler.ts`: `pos:<shiftId>:<terminalId>[:items]`). LNURL withdrawals (`Payment: <n> units` from `handlers/lnurlHandler.ts`) and legacy/untyped debits without the `pos:` prefix are conservatively excluded.
+  - `handleVoidTransactions()` now filters recent rows with `isVoidablePosCharge()`.
+  - `handleVoidApply()` looks up the target transaction via `findCardTransaction()` (checks the 200 most recent rows via `listTransactions`, falling back to `exportCardState` if the card has 200+ rows) and refuses with HTTP `400` (`"Transaction not found"`, `"Transaction already voided"`, or `"Only POS charges can be voided"`) before calling `voidTransaction()`.
+- `templates/voidPage.ts`: updated UI heading and helper copy to make explicit that only POS charges are eligible for voiding.
+- `tests/ledger/referenceLedger.ts` & `tests/ledger/ledgerCommands.ts`: closed `F6` in `CARD_RULE_FINDINGS` (`["F1"]`).
+- **Outside C2b ownership (follow-up)**: `durableObjects/cardReplay/balanceHandlers.ts` (`handleVoid`) still checks only `amount >= 0` at the DO level (and has no `MAX_BALANCE` cap — observation O3). Enforcing the `pos:` type check (or an explicit `type` column) inside `handleVoid` is noted for a follow-up outside C2b ownership.
 
-## Why It Matters (Event Scenario)
+## Evidence
 
-A visitor withdraws 250 sats to their external Lightning wallet via LNURL-withdraw, then visits an operator desk to void a mistaken POS charge. Because the void page lists the withdrawal alongside POS charges, the operator voids the withdrawal by mistake — crediting 250 sats back onto the card even though the Lightning payout has already settled externally.
+- Before (red at `576038d`): `/root/handoffs/boltcard-campaign-2026-12/evidence/C/f6-red.log` — `f6-void-charges-only.test.ts` 2 failed (withdrawal listed and voided with HTTP 200; untyped debit listed and voided); `LEDGER_STRICT=1 ... -t FINDING-6` failed.
+- After (green at `4399151`): `/root/handoffs/boltcard-campaign-2026-12/evidence/C/f6-green.log` — `tests/voidHandler.test.ts` 21 passed; `tests/integration/f6-void-charges-only.test.ts` 2 passed; `LEDGER_STRICT=1 ... -t FINDING-6` 1 passed; default ledger model 24 passed | 1 skipped.
 
-## Documented Rule
-
-`AGENTS.md` (`voidTransaction`: "for voiding POS charges"): only POS charges are listed on the void page and eligible for voiding; attempting to void an LNURL withdrawal must be refused with HTTP `400` and leave the balance untouched.
-
-## Reproduction
+## Verification
 
 ```bash
+npx vitest run tests/voidHandler.test.ts --maxWorkers=2
+npx vitest run --config vitest.integration.config.js tests/integration/f6-void-charges-only.test.ts --maxWorkers=2
 LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t "FINDING-6"
 ```
