@@ -39,11 +39,11 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 | C2 | C1 finding documents; seed-robust model; fix F2 and F3 (withdrawal lifecycle) | running | Strict reproductions for F2/F3 green after the fix; at least 3 seeds and a 200-run pass green
 | C3 | Fault-injection harness at service boundaries (DO/KV unavailable, stale reads, restart, reset connections, lost external responses, duplicate callbacks) | integrated (dfef199, gate PASS) — six findings documented, fixes in C3b, C4, C2, C2b | Each injected failure has a deterministic reproduction and a documented recovery outcome |
 | C3b | Fix the Cashu tap routing defect (pre-existing on main), fail closed on a DO config read error, index metadata on wipe; re-index design decision | queued | FAULT-FINDING-5 and -1 asserted fixed in default mode; full-pipeline Cashu regression test |
-| C4 | Idempotency keys for operator top-up and POS charge; honest settlement outcome model | queued | A retried request applies once; five outcomes distinguishable in durable state |
+| C3c | Idempotency keys for operator top-up and POS charge; honest settlement outcome model | queued | A retried request applies once; five outcomes distinguishable in durable state |
 | C4 | Event simulation (multi-operator venue, hundreds to thousands of cards, busy periods, shift changes, outages) with independent reconciliation | todo | Seeded runs reconcile to zero discrepancy; any discrepancy becomes a regression |
 | C5 | Issue #35: accounting audit export with a consistent snapshot and CSV formula-injection protection | todo | Exported totals equal the ledger at a stated snapshot; regression tests |
 | C6 | Issue #34: operator shift handoff report that can be independently reconciled | todo | Per-shift totals reconcile against transactions |
-| C7 | Idempotency and reconciliation design review (intent state, outbox) | todo | Written recommendation; no new architecture unless justified |
+| C7 | Idempotency and reconciliation design review (intent state, outbox) | dropped (absorbed by C3c, which implements it) | Written recommendation; no new architecture unless justified — the design review is the written outcome table and adopt/reject record of unit C3c |
 
 ## Lane D — browser experience and feature completion
 

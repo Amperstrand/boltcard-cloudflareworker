@@ -25,7 +25,7 @@
     {"id": "C4", "lane": "C", "title": "Event simulation with independent reconciliation", "status": "todo"},
     {"id": "C5", "lane": "C", "title": "Issue #35 accounting audit export", "status": "todo"},
     {"id": "C6", "lane": "C", "title": "Issue #34 operator shift handoff", "status": "todo"},
-    {"id": "C7", "lane": "C", "title": "Idempotency and reconciliation design review", "status": "todo"},
+    {"id": "C7", "lane": "C", "title": "Idempotency and reconciliation design review", "status": "dropped", "dropped_reason": "absorbed by C3c (payment intents), which writes the outcome table and the adopt/reject record"},
     {"id": "D1", "lane": "D", "title": "Issue #33 USB keyboard-wedge POS input; fix FLAKY-1", "status": "todo", "port": 8894},
     {"id": "D2", "lane": "D", "title": "UX and accessibility workstream", "status": "todo"},
     {"id": "D3", "lane": "D", "title": "Issue #36 card expiry policy", "status": "owner"},
@@ -49,6 +49,7 @@
     {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "queued"},
     {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "queued"},
     {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
-    {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "queued", "port": 8893}
+    {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "queued", "port": 8893},
+    {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "queued", "port": 8893}
   ]
 }
