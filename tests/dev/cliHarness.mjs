@@ -287,6 +287,8 @@ export function createTempDevRepo() {
     });
     return {
       child,
+      pid: child.pid,
+      sendSignal: (/** @type {NodeJS.Signals} */ sig) => child.kill(sig),
       done,
       getOutput: () => ({ stdout, stderr }),
     };

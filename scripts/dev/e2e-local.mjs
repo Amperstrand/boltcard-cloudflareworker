@@ -69,7 +69,15 @@ async function main(argv) {
 
   /** @type {import("node:child_process").ChildProcess | null} */
   let playwright = null;
+  /** @type {NodeJS.Signals | null} */
+  let interruptedSignal = null;
+  const startAbort = new AbortController();
+  const signalExitCode = (/** @type {NodeJS.Signals | null} */ signal) =>
+    signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1;
+
   const forwardSignal = (/** @type {NodeJS.Signals} */ signal) => {
+    if (!interruptedSignal) interruptedSignal = signal;
+    if (!startAbort.signal.aborted) startAbort.abort();
     if (!playwright || playwright.exitCode !== null || playwright.signalCode !== null) return;
     try {
       playwright.kill(signal);
@@ -88,7 +96,14 @@ async function main(argv) {
   process.on("SIGINT", () => forwardSignal("SIGINT"));
   process.on("SIGTERM", () => forwardSignal("SIGTERM"));
 
-  const started = await startEnvironment({ repoRoot: REPO_ROOT, env });
+  const started = await startEnvironment({ repoRoot: REPO_ROOT, env, signal: startAbort.signal });
+  if (interruptedSignal !== null) {
+    if (started.ok) {
+      await stopEnvironment({ repoRoot: REPO_ROOT, envName: E2E_ENV_NAME });
+    }
+    console.error(`[e2e-local] interrupted (${interruptedSignal}) during startup; Worker stopped.`);
+    return signalExitCode(interruptedSignal);
+  }
   if (!started.ok) {
     console.error(`e2e-local: the ephemeral Worker did not come up: ${started.error}`);
     for (const line of started.logTail) console.error(`  ${line}`);
@@ -96,6 +111,7 @@ async function main(argv) {
   }
   console.error(`[e2e-local] ephemeral Worker up on port ${started.state.port} (pid ${started.state.pid}); pool: ${pool.join(", ")}`);
   try {
+    if (interruptedSignal !== null) return signalExitCode(interruptedSignal);
     const baseURL = `http://${DEV_HOST}:${started.state.port}`;
     const invocation = buildPlaywrightInvocation({ baseURL, passthroughArgs: argv });
     playwright = spawn(process.execPath, [playwrightCli(), ...invocation.args], {
@@ -106,8 +122,7 @@ async function main(argv) {
     const exitCode = await new Promise((resolve, reject) => {
       playwright.once("error", reject);
       playwright.once("exit", (code, signal) => {
-        const bySignal = signal === "SIGINT" ? 130 : signal === "SIGTERM" ? 143 : 1;
-        resolve(code ?? bySignal);
+        resolve(code ?? signalExitCode(signal));
       });
     });
     return exitCode;

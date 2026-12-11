@@ -95,6 +95,23 @@ Environment: DEV_ENV=<name> (default "${DEFAULT_ENV_NAME}"), PORT=<n>, DEV_PORTS
 
 const sleep = (/** @type {number} */ ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Sleep for `ms`, resolving immediately when `signal` aborts. */
+function sleepAbortable(/** @type {number} */ ms, /** @type {AbortSignal | undefined} */ signal) {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(undefined);
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(undefined);
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 /** Run a system tool and return its stdout, or "" when it is unavailable or fails. */
 function capture(/** @type {string} */ command, /** @type {string[]} */ args) {
   try {
@@ -171,15 +188,23 @@ function listenerPids(/** @type {number} */ port) {
 }
 
 /** GET /status straight at the loopback address (node:http, so no proxy variable can intervene). */
-function getStatus(/** @type {number} */ port) {
+function getStatus(/** @type {number} */ port, /** @type {AbortSignal | undefined} */ signal) {
+  if (signal?.aborted) return Promise.resolve({ status: 0, json: null, body: "" });
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (/** @type {{ status: number, json: unknown, body: string }} */ result) => {
+      if (settled) return;
+      settled = true;
+      signal?.removeEventListener("abort", onAbort);
+      resolve(result);
+    };
     const request = get({ host: DEV_HOST, port, path: "/status", timeout: 2000, headers: { accept: "application/json" } }, (response) => {
       let body = "";
       response.setEncoding("utf8");
       response.on("data", (/** @type {string} */ chunk) => {
         body += chunk;
       });
-      response.on("error", () => resolve({ status: 0, json: null, body: "" }));
+      response.on("error", () => finish({ status: 0, json: null, body: "" }));
       response.on("end", () => {
         let json = null;
         try {
@@ -187,11 +212,16 @@ function getStatus(/** @type {number} */ port) {
         } catch {
           // Not JSON: the raw body is reported instead.
         }
-        resolve({ status: response.statusCode ?? 0, json, body });
+        finish({ status: response.statusCode ?? 0, json, body });
       });
     });
+    const onAbort = () => {
+      request.destroy(new Error("aborted"));
+      finish({ status: 0, json: null, body: "" });
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
     request.on("timeout", () => request.destroy(new Error("timeout")));
-    request.on("error", () => resolve({ status: 0, json: null, body: "" }));
+    request.on("error", () => finish({ status: 0, json: null, body: "" }));
   });
 }
 
@@ -296,9 +326,9 @@ function gitHead(/** @type {string} */ repoRoot) {
  *
  * Refuses to start on top of a live environment (DevEnvError). A Worker that does
  * not come up is stopped again and reported as { ok: false } with its last log lines.
- * @param {{ repoRoot?: string, env?: Record<string, string | undefined>, healthTimeoutMs?: number }} [options]
+ * @param {{ repoRoot?: string, env?: Record<string, string | undefined>, healthTimeoutMs?: number, signal?: AbortSignal }} [options]
  */
-export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env, healthTimeoutMs = HEALTH_TIMEOUT_MS } = {}) {
+export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env, healthTimeoutMs = HEALTH_TIMEOUT_MS, signal } = {}) {
   const envName = normalizeEnvName(env.DEV_ENV);
   const persistMode = resolvePersistMode(env.DEV_PERSIST);
   const policy = resolvePortPolicy(env.DEV_PORTS);
@@ -317,6 +347,28 @@ export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env
     // Stale: the pid is dead or was recycled by an unrelated process. Never signalled; just forgotten.
     rmSync(paths.stateFile, { force: true });
     if (previous.ephemeral) removeEphemeralDir(previous.persist_dir);
+  }
+
+  if (signal?.aborted) {
+    return {
+      ok: false,
+      aborted: true,
+      state: {
+        version: STATE_VERSION,
+        env: envName,
+        pid: 0,
+        port: 0,
+        persist_dir: paths.persistDir,
+        ephemeral: persistMode === PERSIST_EPHEMERAL,
+        started_at: new Date().toISOString(),
+        git_head: gitHead(repoRoot),
+        node_version: process.version,
+        log_path: paths.logFile,
+      },
+      error: "aborted before start",
+      stopped: true,
+      logTail: [],
+    };
   }
 
   const candidates = new Set(policy.pool);
@@ -393,17 +445,26 @@ export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env
   let status = null;
   const deadline = Date.now() + healthTimeoutMs;
   while (Date.now() < deadline) {
+    if (signal?.aborted) {
+      error = "aborted during startup";
+      break;
+    }
     if (exited() || !pidAlive(state.pid)) {
       error = "wrangler exited before GET /status answered 200.";
       break;
     }
-    const probe = await getStatus(port);
+    const probe = await getStatus(port, signal);
+    if (signal?.aborted) {
+      error = "aborted during startup";
+      break;
+    }
     if (probe.status === 200) {
       status = probe.json ?? probe.body;
       break;
     }
-    await sleep(250);
+    await sleepAbortable(250, signal);
   }
+  if (!error && signal?.aborted) error = "aborted during startup";
   if (!error && status === null) error = `GET /status did not answer 200 within ${Math.round(healthTimeoutMs / 1000)}s.`;
 
   if (!error) {
@@ -430,6 +491,7 @@ export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env
   }
   return {
     ok: false,
+    aborted: Boolean(signal?.aborted),
     state,
     error,
     stopped: stopped.ok,

@@ -223,3 +223,55 @@ describe("worker.mjs CLI wiring — orphan recovery and decoy refusal (Finding 2
     }
   });
 });
+
+describe("e2e-local.mjs — SIGINT and SIGTERM during Worker start (Finding 3)", () => {
+  let repo: ReturnType<typeof createTempDevRepo> | null = null;
+
+  afterEach(async () => {
+    if (repo) {
+      await repo.runWorker(["stop"], { DEV_ENV: "e2e-local" }).catch(() => {});
+      repo.cleanup();
+      repo = null;
+    }
+  });
+
+  for (const [signal, expectedCode] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const) {
+    it(`aborts Worker startup on ${signal}, stops the Worker, cleans ephemeral storage and exits ${expectedCode} without spawning Playwright`, async () => {
+      repo = createTempDevRepo();
+      const port = await pickTestPort([8890, 8897]);
+      const marker = path.join(repo.root, "pw-ran.json");
+
+      const handle = repo.spawnE2eLocal([], {
+        DEV_PORTS: String(port),
+        STUB_WRANGLER_DELAY_MS: "5000",
+        STUB_PW_MARKER: marker,
+      });
+
+      // Wait until e2e-local has spawned stub wrangler and written state.json.
+      let state = null;
+      for (let i = 0; i < 40; i++) {
+        state = repo.readEnvState("e2e-local");
+        if (state) break;
+        await wait(100);
+      }
+      expect(state).not.toBeNull();
+      repo.trackDir(state.persist_dir);
+
+      const t0 = Date.now();
+      handle.sendSignal(signal);
+      const res = await handle.done;
+      const elapsedMs = Date.now() - t0;
+
+      expect(res.code, res.stdout + res.stderr).toBe(expectedCode);
+      expect(elapsedMs).toBeLessThan(4000);
+      expect(existsSync(marker)).toBe(false);
+      expect(isPidAlive(state.pid)).toBe(false);
+      expect(existsSync(state.persist_dir)).toBe(false);
+      expect(repo.readEnvState("e2e-local")).toBeNull();
+      expect(await isPortFree(port)).toBe(true);
+    }, 15000);
+  }
+});
