@@ -34,9 +34,9 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 
 | ID | Unit | Status | Acceptance / note |
 |---|---|---|---|
-| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | review (7 findings reproduced; trunk merge reverted after a fresh-seed failure of the property test; returns through C2 with the model made seed-robust) | Model tests green or every violation is a written finding with a reproduction and seed |
+| C1 | Independent reference ledger + fast-check model-based tests against the real Durable Object | integrated (1e63ea2, with the C2 merge; gate PASS at 75a6d1a) | Model tests green or every violation is a written finding with a reproduction and seed |
 | C2b | Fix F5 F6 F7 F8; refund-semantics decision package (F1) | queued (held until C2 lands) | Each fix red-first; strict reproductions green; F1 = owner decision document |
-| C2 | C1 finding documents; seed-robust model; fix F2 and F3 (withdrawal lifecycle) | running | Strict reproductions for F2/F3 green after the fix; at least 3 seeds and a 200-run pass green
+| C2 | C1 finding documents; seed-robust model; fix F2 and F3 (withdrawal lifecycle) | review (merged at 1e63ea2; gate PASS at 75a6d1a) — ledger model seed-robust, C1 evidence written, ledger F2 and F3 fixed; an F3 residual (operator activation also resets the claims) goes to C2b | Strict reproductions for F2/F3 green after the fix; at least 3 seeds and a 200-run pass green
 | C3 | Fault-injection harness at service boundaries (DO/KV unavailable, stale reads, restart, reset connections, lost external responses, duplicate callbacks) | integrated (dfef199, gate PASS) — six findings documented, fixes in C3b, C4, C2, C2b | Each injected failure has a deterministic reproduction and a documented recovery outcome |
 | C3b | Fix the Cashu tap routing defect (pre-existing on main), fail closed on a DO config read error, index metadata on wipe; re-index design decision | queued | FAULT-FINDING-5 and -1 asserted fixed in default mode; full-pipeline Cashu regression test |
 | C3c | Idempotency keys for operator top-up and POS charge; honest settlement outcome model | queued | A retried request applies once; five outcomes distinguishable in durable state |
