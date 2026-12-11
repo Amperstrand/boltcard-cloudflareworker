@@ -43,8 +43,8 @@ This document traces every monetary amount path in the Boltcard Cloudflare Worke
 
 ### 6. Operator State Restore (`POST /operator/cards/:uid/restore` → DO `/import-state`)
 - **Input**: JSON export payload (`card_state`, `transactions`, `taps`, `replay_state`, `card_config`).
-- **Parsing / Validation**: `handleImportState` (`durableObjects/cardReplay/stateExportHandlers.ts`) validates rowid-alias binds, required NOT NULL fields, duplicate rowids, and reserved config keys, but does **not** validate numeric type/range of `card_state.balance` or `transactions.amount`.
-- **Defect (`FINDING-8`)**: Floats (`1000.5`), strings (`"xyz"`), and values above `2^53` (`1e19`) are bound verbatim into SQLite and persist into subsequent arithmetic.
+- **Parsing / Validation**: `handleImportState` (`durableObjects/cardReplay/stateExportHandlers.ts`) validates rowid-alias binds, required NOT NULL fields, **financial numeric contract (`validateImportNumericFields`, fixed in `4815cc2`)**, duplicate rowids, and reserved config keys BEFORE the `DELETE` phase.
+- **Fixed (`FINDING-8`, `4815cc2`)**: Non-safe-integer amounts, non-integer/negative/`> MAX_BALANCE` `card_state.balance` or `transactions[].balance_after`, and negative/non-integer `taps[].amount_msat` are rejected with HTTP `400 { error: "Invalid import body: ..." }`, leaving existing card state untouched (`card_state.balance: null` continues to default to `0` per pinned DO conformance). `tests/replayNamespace.ts` imports the same validator for mock-vs-real parity by construction.
 
 ## Pinned Observations (`tests/ledger/ledgerFindings.ts`)
 
