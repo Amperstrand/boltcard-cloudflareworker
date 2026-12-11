@@ -1,6 +1,6 @@
 # FINDING-9: the operator activation form resets replay protection, erasing the tap claims
 
-- **Status**: `fixed in <FIX-COMMIT>` (red-first test in `a6751c9`)
+- **Status**: `fixed in 129ab89` (red-first test in `a6751c9`)
 - **Severity**: High (review `C2R-1`) — one operator action re-opens every previously settled withdrawal of a live card for replay while balance remains
 
 Found and reproduced by the independent review of unit C2 (HIGH-1). Pre-existing on `main`: `FINDING-3.md` said "fixed" without listing this second path.
@@ -72,10 +72,21 @@ if (!env?.CARD_REPLAY) {
 
 ## Observations not changed by this fix (outside the finding's scope; for the owner)
 
-Stated from reading the code; not executed in a test:
+### Proposed finding: the form downgrades the stored keys to version 1
 
-- The form always writes the **version-1** keys, whatever version the card was last issued (`getDeterministicKeys(uid, env)` defaults to version 1), and it **replaces the whole config row**: `handleSetConfig` (`durableObjects/cardReplay/configHandlers.ts:34-51`) upserts `K2`, `payment_method`, `config_json` and `pull_payment_id` from the request body, so the last three become `fakewallet`, `NULL` and `NULL`. On a card reprovisioned to version 2, a later submission of the form therefore makes the Worker authenticate with the version-1 K2 again while `active_version` stays 2.
-- `static/js/activate.js` treats `json.status === "OK"` as success, but the handler answers `status: "SUCCESS"`, so the page reports "Error: Unknown error" after a successful submit.
+Executed on the code of `677b679` against the real Durable Object (probe output: `/root/handoffs/boltcard-campaign-2026-12/evidence/C/c2c-probe-info2-and-form-k2.log`; the probe itself is not committed, it is not a regression test of anything this unit owns):
+
+- Card terminated, re-provisioned and activated with its version-2 keys (`activeVersion 2`). A callback signed with the card's **version-1** keys: `403` - the old card is locked out, which is what re-provisioning is for.
+- Operator submits the activation form for that UID once (`201`).
+- The same version-1 callback: `200 {"status":"OK","message":"Payment processed","balance":990}`. The card state still says `active`, `activeVersion 2`; the config holds the version-1 K2.
+
+Cause, read from the code: the form always writes the **version-1** keys, whatever version the card was last issued (`getDeterministicKeys(uid, env)` defaults to version 1), and it **replaces the whole config row**: `handleSetConfig` (`durableObjects/cardReplay/configHandlers.ts:29-54`) upserts `K2`, `payment_method`, `config_json` and `pull_payment_id` from the request body, so the last three become `fakewallet`, `NULL` and `NULL` (the `pull_payment_id` part is read from the code, not executed). The Worker authenticates with the stored K2 (`getUidConfig` -> CMAC), so after the form an old, lost or stolen version-1 card is accepted again.
+
+Reach: an operator with a session and CSRF token, typing a UID into a form whose page calls it "Activate New Card". No attacker path on its own. Suggested dispositions for the owner: refuse the form for a card that is not `new` / `legacy` / `pending`; or write the keys of the card's current version and merge instead of replace. Not changed here: it is not part of the C2 verdict, and both options are product decisions.
+
+### Not a finding: the form's page reports success as an error
+
+`static/js/activate.js:164` treats `json.status === "OK"` as success, but the handler answers `status: "SUCCESS"`, so the page shows "Error: Unknown error" after a successful submit. Read from the code.
 
 ## Reproduction & Verification
 
@@ -85,4 +96,5 @@ npx vitest run --config vitest.integration.config.js tests/integration/withdrawa
 ```
 
 - **Before (`a6751c9`)**: FAILED — `{ replayAfterForm: 200, balance: 800, tapClaimPreserved: false }`; the integration regression failed with `expected 200 to be 409`.
-- **After (`<FIX-COMMIT>`)**: PASSED — `{ replayAfterForm: 409, balance: 900, tapClaimPreserved: true, replayCounterPreserved: true }`; a request without an operator session is refused (`302`), one with a bad CSRF token too (`403`), and neither touches the card. The reproduction is now a regression test that asserts the documented rule in both modes.
+- **After (`129ab89`)**: PASSED — `{ replayAfterForm: 409, balance: 900, tapClaimPreserved: true, replayCounterPreserved: true }`; a request without an operator session is refused (`302`), one with a bad CSRF token too (`403`), and neither touches the card. The reproduction is now a regression test that asserts the documented rule in both modes.
+- The activation form is not part of the random command set (`tests/ledger/ledgerCommands.ts`); the fix is covered by the scripted reproduction and by the integration test. Adding it to the random set means modelling as well that the form rewrites the stored K2 to version 1 (the proposed finding above); that is left to whoever triages that finding

@@ -2,7 +2,7 @@
 
 Which operations forget a card's withdrawal claims, which keep them, and why. Written for C2 review MEDIUM-2. This document states the unit's decisions; it is not a quotation of an existing rule.
 
-- **Status**: MEDIUM-2 `fixed in <FIX-M2-COMMIT>` (red-first test in `07727fb`)
+- **Status**: MEDIUM-2 `fixed in 9da9d23` (red-first test in `07727fb`)
 - **Scope**: `handlers/lnurlwHandler.ts` (step-1 activation of a key-delivered card). No Durable Object change.
 
 ## Terms
@@ -62,4 +62,5 @@ Residuals 1 and 4 are stated from reading the code; they were not executed in a 
 ## What an API client notices
 
 - A re-programmed card's withdrawal callback at a counter below the card's old high-water mark settles (`200`) instead of `409` "Tap already claimed", once the card has tapped step 1 with its new keys.
-- No status code or response body changes anywhere else. The clear adds one Durable Object request to the step-1 request that activates a key-delivered card with its newest keys.
+- After that activation the card's tap history starts empty: the `taps` rows of the previous key version are gone, so they no longer appear in the history of `GET /card/info` and the per-card analytics figures (`durableObjects/cardReplay/tapHandlers.ts`, computed from `taps`) start from zero. The transaction journal is not touched, so the journal entries of `/card/info` history and the balance are unchanged. This is the same effect the programming flow's reset already has.
+- No other status code or response body changes. The clear adds one Durable Object request to the step-1 request that activates a key-delivered card with its newest keys.
