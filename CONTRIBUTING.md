@@ -19,8 +19,8 @@ Before you start contributing, ensure you have:
     ```bash
     # Fork the repository on GitHub
     # Clone your fork locally
-    git clone https://github.com/your-username/boltcard-cloudflare-worker.git
-    cd boltcard-cloudflare-worker
+    git clone https://github.com/your-username/boltcard-cloudflareworker.git
+    cd boltcard-cloudflareworker
     ```
 
 2. **Install Dependencies**
