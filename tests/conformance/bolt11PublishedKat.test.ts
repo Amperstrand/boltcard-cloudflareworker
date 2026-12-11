@@ -58,6 +58,18 @@ function fiveBitToBytesPadded(words: number[]): Uint8Array {
   return new Uint8Array(out);
 }
 
+const CLN_TAG19 = {
+  invoice: "lnbc500n1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdqlv4u8qmrfvd5hgttsv9uk2efdw3jhxaqnp4q0n326hr8v9zprg8gsvezcch06gfaqqhde2aj730yg0durunfhv66cqpjjn5f092ncxm09a366l04yj6ch52xfnuvlk8nnw5mwc8s0fj603usfcc93fdqcsx547z3sldv8lu0e09avm2y8wtf5cd3gnknsd2ln5cpxvczcm",
+  payee: "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+  payment_hash: "0001020304050607080900010203040506070809000102030405060708090102",
+  payment_secret: "11".repeat(32),
+  description: "explicit-payee-test",
+  min_final_cltv_expiry: 18,
+  expiry: 3600,
+  timestamp: 1496314658,
+  amount_msat: 50000,
+};
+
 const SPEC_INVOICES = [
   ["coffee, expiry 60 s", SPEC.coffee],
   ["hashed description", SPEC.hashed_description],
@@ -247,6 +259,20 @@ describe("BOLT 11 spec examples", () => {
     const forged = bech32.encode(decoded.prefix, [...dataWords, ...nTag, ...sigWords], 1024);
     const d = decode(forged);
     expect(d.signatureValid).toBe(false);
+  });
+
+  it("accepts a matching explicit n (tag 19): signatureValid true, payee equals tag 19 (invoice encoded and decoded by Core Lightning bolt11-cli v26.06.6)", () => {
+    const d = decode(CLN_TAG19.invoice);
+    expect(d.tags.payee).toBe(CLN_TAG19.payee);
+    expect(d.signatureValid).toBe(true);
+    expect(d.payee).toBe(CLN_TAG19.payee);
+    expect(d.amountMsat).toBe(CLN_TAG19.amount_msat);
+    expect(d.timestamp).toBe(CLN_TAG19.timestamp);
+    expect(d.expiry).toBe(CLN_TAG19.expiry);
+    expect(d.tags.payment_hash).toBe(CLN_TAG19.payment_hash);
+    expect(d.tags.payment_secret).toBe(CLN_TAG19.payment_secret);
+    expect(d.tags.description).toBe(CLN_TAG19.description);
+    expect(d.tags.min_final_cltv_expiry).toBe(CLN_TAG19.min_final_cltv_expiry);
   });
 
   it.each([
