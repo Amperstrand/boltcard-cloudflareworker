@@ -46,6 +46,11 @@
  *     only when it delivers keys)
  *       AGENTS.md "Witnessed semantics (2026-08-25)" (a settled tap stays
  *       claimed), handlers/fetchBoltCardKeys.ts (programming-flow reset)
+ *   - a tap that activates a key-delivered card with the NEWEST issued
+ *     keys forgets the claims of the previous key version; a tap with an
+ *     older version keeps them — a unit decision of C2c, not yet a quoted
+ *       docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md (MEDIUM-2
+ *       of the C2 review), handlers/lnurlwHandler.ts (step-1 activation)
  *
  * KNOWN DIVERGENCES. Each one is a written FINDING
  * (docs/engineering-campaign/evidence/C/FINDING-<n>.md)
@@ -444,7 +449,12 @@ export class ReferenceCardLedger {
     if (!this.tapProvesCard(cardVersion, { session: true, csrf: true, cmac: auth.cmac })) {
       return reject(403, "card authentication failed");
     }
+    const activating = this.lifecycle === "keys_delivered";
     this.authenticateTap(cardVersion);
+    // The tap proved the newest issued keys: the card was re-programmed, so
+    // the claims of its previous key version are forgotten. An older
+    // version keeps them (they stop a replay with the old keys).
+    if (activating && cardVersion === this.version) this.claimed.clear();
     return ACCEPT;
   }
 

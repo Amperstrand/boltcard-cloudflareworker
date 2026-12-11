@@ -12,7 +12,7 @@ import { hexToBytes } from "../cryptoutils.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { logger } from "../utils/logger.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { recordTapRead, getCardState, activateCard, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
+import { recordTapRead, getCardState, activateCard, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds, resetReplayProtection } from "../replayProtection.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { cmacScanVersions } from "../utils/cmacScan.js";
 import { classifyIssuerKey, getAllIssuerKeyCandidates } from "../utils/keyLookup.js";
@@ -120,6 +120,18 @@ async function resolveCardVersion(uidHex: string, ctr: string, cHex: string, env
     } catch (error: unknown) {
       logger.error("Card activation failed", { action: "card_activation", uidHex, activeVersion, error: getErrorMessage(error) });
       return { error: errorResponse("Card activation failed", 500) };
+    }
+    // The tap proved the newest issued keys, so the card was re-programmed
+    // and its counter may start again below the old high-water mark: the
+    // claims of the previous key version would only block it (see
+    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md). An older
+    // version keeps its claims: those are what stop a replay with old keys.
+    if (activeVersion === cardState.latest_issued_version) {
+      try {
+        await resetReplayProtection(env, uidHex);
+      } catch (error: unknown) {
+        logger.warn("Could not clear the claims of the previous key version", { action: "card_activation", uidHex, activeVersion, error: getErrorMessage(error) });
+      }
     }
     return { activeVersion };
   }
