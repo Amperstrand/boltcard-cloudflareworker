@@ -37,7 +37,7 @@ D = "decrypt.js"
 K = "keys.js"
 A = "aes-cmac.js"
 H = "hex.js"
-MAX_WORKERS = "--maxWorkers=4"
+MAX_WORKERS = "--maxWorkers=2"
 MUTANTS = [
     {"id": "M01", "file": V, "defect": "SV2 mirroring flags byte 0x80 -> 0x00",
      "find": "sv2.set([0x3c, 0xc3, 0x00, 0x01, 0x00, 0x80]);", "replace": "sv2.set([0x3c, 0xc3, 0x00, 0x01, 0x00, 0x00]);"},
@@ -80,6 +80,12 @@ MUTANTS = [
      "find": "const K2 = _generateSubkeyGo(K1);", "replace": "const K2 = _generateSubkeyGo(L);"},
     {"id": "M19", "file": H, "defect": "hex decoder refuses upper-case letters",
      "find": "if (!/^[0-9a-fA-F]+$/.test(hex)) {", "replace": "if (!/^[0-9a-f]+$/.test(hex)) {"},
+    {"id": "N05", "file": V, "defect": "verifyCmac accepts odd- OR even-index bytes of full CMAC",
+     "find": "const { ct } = buildVerificationData(uidBytes, ctr, k2Bytes, windowData);\n    const providedBytes = hexToBytes(cHex);\n    let diff = 0;\n    for (let i = 0; i < ct.length; i++) {\n        diff |= ct[i] ^ providedBytes[i];\n    }\n    const cmac_validated = diff === 0;",
+     "replace": "const { cm, ct } = buildVerificationData(uidBytes, ctr, k2Bytes, windowData);\n    const providedBytes = hexToBytes(cHex);\n    let diff = 0;\n    let diffEven = 0;\n    for (let i = 0; i < ct.length; i++) {\n        diff |= ct[i] ^ providedBytes[i];\n        diffEven |= cm[i * 2] ^ providedBytes[i];\n    }\n    const cmac_validated = diff === 0 || diffEven === 0;"},
+    {"id": "N08", "file": V, "defect": "verifyCmac accepts a missing c (fail-open)",
+     "find": "if (!cHex || cHex.length !== 16) {\n        return { cmac_validated: false, cmac_error: 'CMAC validation failed' };\n    }",
+     "replace": "if (!cHex) {\n        return { cmac_validated: true, cmac_error: null };\n    }\n    if (cHex.length !== 16) {\n        return { cmac_validated: false, cmac_error: 'CMAC validation failed' };\n    }"},
 ]
 
 
