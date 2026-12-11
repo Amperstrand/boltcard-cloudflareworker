@@ -25,6 +25,7 @@ never taken by the campaign.
 | D-011 | pnpm with the frozen lockfile is the package manager; `npm ci` is not applicable. | There is no `package-lock.json`; CI uses pnpm. | active |
 | D-012 | Node 22 is the reference runtime. | CI pins Node 22; `CONTRIBUTING.md` ("Node 18+") is stale. | active |
 | D-013 | Cloudflare's own local runtime (wrangler dev / Miniflare / vitest-pool-workers) is retained; no homegrown Cloudflare mock replaces it. | Accuracy of the runtime is the point of the simulator. | active |
+| D-014 | The `c` gate contract: an odd-length or non-hex `c` answers 400; an even-length `c` that is not 16 hex characters is refused with 403 by the normal validation path on every route. | Both answers are refusals and no 500 remains (units B2 and B2b). A strict 16-hex 400 gate would change three deliberately pinned tests (operator routes keep their 403 contract) with no security benefit. Decided by the orchestrator when unit B2b asked. | active |
 
 ## Lane decisions
 
