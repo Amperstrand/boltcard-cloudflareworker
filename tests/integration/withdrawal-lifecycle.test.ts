@@ -11,7 +11,7 @@ import {
   cardInfo,
 } from "./helpers.js";
 
-describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDING-2, FINDING-3)", () => {
+describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDING-2, FINDING-3, FINDING-9)", () => {
   beforeAll(async () => {
     await operatorLogin();
   });
@@ -37,6 +37,28 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     const topupRes = await topUp(uid, initialBalance, keys.k1, keys.k2, 1);
     expect(topupRes.status).toBe(200);
     return { uid, keys };
+  }
+
+  async function cardData(uid: string, keys: { k1: string; k2: string }, counter: number) {
+    const res = await cardInfo(uid, keys.k1, keys.k2, counter);
+    expect(res.status).toBe(200);
+    return (await res.json()) as { balance: number; state: string; activeVersion: number };
+  }
+
+  async function reactivate(uid: string, keys: { k1: string; k2: string }, counter: number) {
+    const tap = virtualTap(uid, counter, keys.k1, keys.k2);
+    const res = await apiFetch("/api/card/reactivate", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ p: tap.pHex, c: tap.cHex }),
+    });
+    expect(res.status).toBe(200);
+    return (await res.json()) as { success: boolean; state: string; version: number };
+  }
+
+  async function batchResult(res: Response) {
+    const body = (await res.json()) as { results: { status: string; version?: number }[] };
+    return body.results[0];
   }
 
   it("refuses step 1 and callback with 403 on a terminated card without debiting balance", async () => {
@@ -116,5 +138,191 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     expect(exp.card_state.state).toBe("terminated");
     expect(exp.taps.some((t) => t.counter === 7)).toBe(true);
     expect(exp.replay_state?.last_counter).toBeGreaterThanOrEqual(7);
+  });
+
+  describe("operator activation form (FINDING-9)", () => {
+    it("keeps a settled tap claimed: the recorded callback stays refused and the balance unchanged", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 7, keys.k1, keys.k2);
+
+      const first = await callback(settled.pHex, settled.cHex, 100);
+      expect(first.status).toBe(200);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+
+      // The real form, with the operator session and the CSRF token.
+      const form = await apiFetch("/experimental/activate/form", {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify({ uid }),
+      });
+      expect(form.status).toBe(201);
+
+      const replay = await callback(settled.pHex, settled.cHex, 100);
+      expect(replay.status).toBe(409);
+
+      const info = await cardInfo(uid, keys.k1, keys.k2, 8);
+      const data = (await info.json()) as { balance: number; state: string };
+      expect(data.balance).toBe(900);
+      expect(data.state).toBe("active");
+    });
+  });
+
+  describe("re-provisioning without re-programming the card: the same keys come back (MEDIUM-1)", () => {
+    it("batch reprovision: step 1 with the original keys re-activates version 1 and the settled tap stays claimed", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 7, keys.k1, keys.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+
+      await batchAction(uid, "terminate");
+      expect(await batchResult(await batchAction(uid, "reprovision"))).toMatchObject({ status: "reprovisioned", version: 2 });
+
+      // The card was not physically re-programmed: it still holds the version-1 keys,
+      // and step 1 matches them again and activates the card with them.
+      const step1 = await cardTap(uid, keys.k1, keys.k2, 8);
+      expect(step1.status).toBe(200);
+      expect(await cardData(uid, keys, 100)).toMatchObject({ state: "active", activeVersion: 1 });
+
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+      expect((await cardData(uid, keys, 100)).balance).toBe(900);
+    });
+
+    it("POST /api/card/reactivate: same keys, the settled tap stays claimed", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const settled = virtualTap(uid, 7, keys.k1, keys.k2);
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(200);
+
+      await batchAction(uid, "terminate");
+      expect(await reactivate(uid, keys, 8)).toMatchObject({ success: true, state: "keys_delivered", version: 2 });
+
+      const step1 = await cardTap(uid, keys.k1, keys.k2, 9);
+      expect(step1.status).toBe(200);
+      expect(await cardData(uid, keys, 100)).toMatchObject({ state: "active", activeVersion: 1 });
+
+      expect((await callback(settled.pHex, settled.cHex, 100)).status).toBe(409);
+      expect((await cardData(uid, keys, 100)).balance).toBe(900);
+    });
+  });
+
+  describe("re-provisioning a re-programmed card: new keys, counter starting again (MEDIUM-2)", () => {
+    /** A funded card with a settled claim at counter 2 and a step-1 read row at counter 3. */
+    async function cardWithOldClaims() {
+      const { uid, keys } = await fundedCard(1000);
+      const claimed = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(claimed.pHex, claimed.cHex, 50)).status).toBe(200);
+      expect((await cardTap(uid, keys.k1, keys.k2, 3)).status).toBe(200);
+      return { uid, keys };
+    }
+
+    /** The card was written with the version-2 keys and its counter starts again at 1. */
+    async function withdrawWithNewKeys(uid: string) {
+      const v2 = deriveKeys(uid, 2);
+      const step1 = await cardTap(uid, v2.k1, v2.k2, 1);
+      const activated = await cardData(uid, v2, 100);
+      const below = virtualTap(uid, 2, v2.k1, v2.k2);
+      const belowHighWaterMark = (await callback(below.pHex, below.cHex, 25)).status;
+      const above = virtualTap(uid, 4, v2.k1, v2.k2);
+      const aboveHighWaterMark = (await callback(above.pHex, above.cHex, 25)).status;
+      const { balance } = await cardData(uid, v2, 100);
+      return { step1: step1.status, state: activated.state, activeVersion: activated.activeVersion, belowHighWaterMark, aboveHighWaterMark, balance };
+    }
+
+    it("batch reprovision: a tap below the old high-water mark settles with the new keys", async () => {
+      const { uid, keys } = await cardWithOldClaims();
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+
+      expect(await withdrawWithNewKeys(uid)).toEqual({
+        step1: 200,
+        state: "active",
+        activeVersion: 2,
+        belowHighWaterMark: 200,
+        aboveHighWaterMark: 200,
+        balance: 900,
+      });
+    });
+
+    it("POST /api/card/reactivate: a tap below the old high-water mark settles with the new keys", async () => {
+      const { uid, keys } = await cardWithOldClaims();
+      await batchAction(uid, "terminate");
+      await reactivate(uid, keys, 8);
+
+      expect(await withdrawWithNewKeys(uid)).toEqual({
+        step1: 200,
+        state: "active",
+        activeVersion: 2,
+        belowHighWaterMark: 200,
+        aboveHighWaterMark: 200,
+        balance: 900,
+      });
+    });
+  });
+
+  describe("a lifecycle state the Worker does not know (LOW-1)", () => {
+    it("planted through a state restore: step 1 and callback are refused with 403, the balance is untouched", async () => {
+      const { uid, keys } = await fundedCard(1000);
+      const expRes = await apiFetch(`/operator/cards/${uid}/export`);
+      expect(expRes.status).toBe(200);
+      const exported = (await expRes.json()) as { card_state: { state: string } };
+      exported.card_state.state = "archived";
+
+      const restored = await apiFetch(`/operator/cards/${uid}/restore`, {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify(exported),
+      });
+      expect(restored.status).toBe(200);
+      expect((await cardData(uid, keys, 100)).state).toBe("archived");
+
+      const step1 = await cardTap(uid, keys.k1, keys.k2, 2);
+      expect(step1.status).toBe(403);
+
+      const tap3 = virtualTap(uid, 3, keys.k1, keys.k2);
+      expect((await callback(tap3.pHex, tap3.cHex, 250)).status).toBe(403);
+
+      expect((await cardData(uid, keys, 100)).balance).toBe(1000);
+    });
+  });
+
+  describe("a version-2 card resolves its callbacks with version 2 (LOW-2)", () => {
+    /** Funded, terminated, re-provisioned and activated with its version-2 keys. */
+    async function version2Card() {
+      const { uid, keys } = await fundedCard(1000);
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+      const v2 = deriveKeys(uid, 2);
+      expect((await cardTap(uid, v2.k1, v2.k2, 1)).status).toBe(200);
+      return { uid, v1: keys, v2 };
+    }
+
+    it("with the stored config: version-2 keys settle, the version-1 keys are refused", async () => {
+      const { uid, v1, v2 } = await version2Card();
+
+      const withV2 = virtualTap(uid, 2, v2.k1, v2.k2);
+      expect((await callback(withV2.pHex, withV2.cHex, 100)).status).toBe(200);
+      const withV1 = virtualTap(uid, 3, v1.k1, v1.k2);
+      expect((await callback(withV1.pHex, withV1.cHex, 100)).status).toBe(403);
+      expect((await cardData(uid, v2, 100)).balance).toBe(900);
+    });
+
+    it("without a stored config: the deterministic fallback uses the card's active version, not version 1", async () => {
+      const { uid, v1, v2 } = await version2Card();
+      const expRes = await apiFetch(`/operator/cards/${uid}/export`);
+      expect(expRes.status).toBe(200);
+      const exported = (await expRes.json()) as { card_config: unknown[] };
+      exported.card_config = [];
+      const restored = await apiFetch(`/operator/cards/${uid}/restore`, {
+        method: "POST",
+        contentType: "application/json",
+        body: JSON.stringify(exported),
+      });
+      expect(restored.status).toBe(200);
+
+      const withV2 = virtualTap(uid, 2, v2.k1, v2.k2);
+      expect((await callback(withV2.pHex, withV2.cHex, 100)).status).toBe(200);
+      const withV1 = virtualTap(uid, 3, v1.k1, v1.k2);
+      expect((await callback(withV1.pHex, withV1.cHex, 100)).status).toBe(403);
+      expect((await cardData(uid, v2, 100)).balance).toBe(900);
+    });
   });
 });

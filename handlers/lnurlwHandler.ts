@@ -12,12 +12,12 @@ import { hexToBytes } from "../cryptoutils.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { logger } from "../utils/logger.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { recordTapRead, getCardState, activateCard, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
+import { recordTapRead, getCardState, activateCard, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds, resetReplayProtection } from "../replayProtection.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { cmacScanVersions } from "../utils/cmacScan.js";
 import { classifyIssuerKey, getAllIssuerKeyCandidates } from "../utils/keyLookup.js";
 import type { ClassifyResult } from "../utils/keyLookup.js";
-import { CARD_STATE, PAYMENT_METHOD, VERSION_SCAN_RANGE, MISSING_PARAMS_MSG, TAP_RATE_LIMIT_REQUESTS, TAP_RATE_LIMIT_WINDOW } from "../utils/constants.js";
+import { CARD_STATE, PAYMENT_METHOD, VERSION_SCAN_RANGE, MISSING_PARAMS_MSG, TAP_RATE_LIMIT_REQUESTS, TAP_RATE_LIMIT_WINDOW, canWithdraw } from "../utils/constants.js";
 import { checkRateLimit } from "../rateLimiter.js";
 import { detectCardVersion } from "../utils/versionDetection.js";
 import { isFlagOn } from "../utils/envFlags.js";
@@ -120,6 +120,18 @@ async function resolveCardVersion(uidHex: string, ctr: string, cHex: string, env
     } catch (error: unknown) {
       logger.error("Card activation failed", { action: "card_activation", uidHex, activeVersion, error: getErrorMessage(error) });
       return { error: errorResponse("Card activation failed", 500) };
+    }
+    // The tap proved the newest issued keys, so the card was re-programmed
+    // and its counter may start again below the old high-water mark: the
+    // claims of the previous key version would only block it (see
+    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md). An older
+    // version keeps its claims: those are what stop a replay with old keys.
+    if (activeVersion === cardState.latest_issued_version) {
+      try {
+        await resetReplayProtection(env, uidHex);
+      } catch (error: unknown) {
+        logger.warn("Could not clear the claims of the previous key version", { action: "card_activation", uidHex, activeVersion, error: getErrorMessage(error) });
+      }
     }
     return { activeVersion };
   }
@@ -298,11 +310,14 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
     return errorResponse("Card state unavailable", 503);
   }
 
-  if (cardState.state === CARD_STATE.TERMINATED) {
-    return errorResponse("Card has been terminated. Re-activate to use.", 403);
-  }
-  if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
-    return errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403);
+  if (!canWithdraw(cardState.state)) {
+    if (cardState.state === CARD_STATE.TERMINATED) {
+      return errorResponse("Card has been terminated. Re-activate to use.", 403);
+    }
+    if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
+      return errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403);
+    }
+    return errorResponse("Card is not available for withdrawal.", 403);
   }
 
   const versionResult = await resolveCardVersion(uidHex, ctr, cHex, env, cardState);

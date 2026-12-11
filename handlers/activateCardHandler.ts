@@ -1,7 +1,7 @@
 import { getDeterministicKeys } from "../keygenerator.js";
 import { getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
-import { resetReplayProtection, setCardConfig } from "../replayProtection.js";
+import { setCardConfig } from "../replayProtection.js";
 import { renderActivateCardPage } from "../templates/activatePage.js";
 import { logger } from "../utils/logger.js";
 import { htmlResponse, jsonResponse, errorResponse } from "../utils/responses.js";
@@ -29,10 +29,12 @@ export async function handleActivateCardSubmit(request: Request, env: Env): Prom
   }
   
   logger.debug("Generated deterministic keys for activation", { uid });
-  try {
-    await resetReplayProtection(env, uid);
-  } catch (error: unknown) {
-    logger.error("Error resetting replay protection during activation", { uid, error: getErrorMessage(error) });
+
+  // No replay-protection reset here: the form registers a config and
+  // changes neither the key version nor the lifecycle (ledger FINDING-9).
+  // Fail closed instead — the config write is optional-transport.
+  if (!env?.CARD_REPLAY) {
+    logger.error("Replay protection Durable Object binding is not configured", { uid });
     return errorResponse("Internal error", 500);
   }
 

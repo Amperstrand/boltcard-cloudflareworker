@@ -40,9 +40,20 @@
  *   - an amount is a positive integer
  *       handler error texts ("Amount must be a positive integer"),
  *       docs/boltcard-protocol.md (amounts in integer millisatoshis)
+ *   - the operator activation form changes the card config only: it never
+ *     erases the withdrawal claims, the counter high-water mark or the
+ *     lifecycle (the programming flow owns the one legitimate reset, and
+ *     only when it delivers keys)
+ *       AGENTS.md "Witnessed semantics (2026-08-25)" (a settled tap stays
+ *       claimed), handlers/fetchBoltCardKeys.ts (programming-flow reset)
+ *   - a tap that activates a key-delivered card with the NEWEST issued
+ *     keys forgets the claims of the previous key version; a tap with an
+ *     older version keeps them — a unit decision of C2c, not yet a quoted
+ *       docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md (MEDIUM-2
+ *       of the C2 review), handlers/lnurlwHandler.ts (step-1 activation)
  *
- * KNOWN DIVERGENCES. The Worker contradicts seven of these rules today. Each
- * one is a written FINDING (docs/engineering-campaign/evidence/C/FINDING-<n>.md)
+ * KNOWN DIVERGENCES. Each one is a written FINDING
+ * (docs/engineering-campaign/evidence/C/FINDING-<n>.md)
  * with a committed reproduction in tests/ledger/ledgerFindings.ts. The model
  * keeps the DOCUMENTED rule as its default and can "acknowledge" a finding
  * (`ack` constructor option): an acknowledged finding switches exactly one
@@ -76,6 +87,15 @@
  *       not decrease a balance above 2^53) — operator-only path, no
  *       per-card model rule (the random sequences restore only genuine
  *       exports)
+ *   F9  the operator activation form reset replay protection, erasing the
+ *       withdrawal claims, so the recorded callback of a settled tap
+ *       settled a second time on a live version-1 card (found by the
+ *       independent review of unit C2; fixed) — no per-card model rule:
+ *       the form changes neither ledger, lifecycle nor claims
+ *
+ * F2, F3 and F9 are CLOSED: their reproduction is a REGRESSION test that
+ * asserts the documented rule directly and fails the moment the Worker
+ * diverges again.
  *
  * The model never reads the Worker's answer to decide its own next state:
  * every operation returns a prediction ({@link Expect}) and mutates the
@@ -88,15 +108,15 @@ export const MAX_BALANCE_DOCS = 2147483647;
 /** utils/constants.ts VERSION_SCAN_RANGE — versions a key-delivered card may tap with. */
 export const VERSION_SCAN_RANGE_DOCS = 10;
 
-export type FindingId = "F1" | "F2" | "F3" | "F5" | "F6" | "F7" | "F8";
+export type FindingId = "F1" | "F2" | "F3" | "F5" | "F6" | "F7" | "F8" | "F9";
 
 /** F4 is not used: the number was retired before this unit landed. */
-export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6", "F7", "F8"];
+export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6", "F7", "F8", "F9"];
 
 /**
  * The findings the per-card model can acknowledge through `ack` (each
- * switches exactly one model rule). F7 and F8 are path findings: they are
- * characterized where they occur, not by a model rule.
+ * switches exactly one model rule). F7, F8 and F9 are path findings: they
+ * are characterized where they occur, not by a model rule.
  */
 export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F5", "F6"];
 
@@ -429,7 +449,12 @@ export class ReferenceCardLedger {
     if (!this.tapProvesCard(cardVersion, { session: true, csrf: true, cmac: auth.cmac })) {
       return reject(403, "card authentication failed");
     }
+    const activating = this.lifecycle === "keys_delivered";
     this.authenticateTap(cardVersion);
+    // The tap proved the newest issued keys: the card was re-programmed, so
+    // the claims of its previous key version are forgotten. An older
+    // version keeps them (they stop a replay with the old keys).
+    if (activating && cardVersion === this.version) this.claimed.clear();
     return ACCEPT;
   }
 

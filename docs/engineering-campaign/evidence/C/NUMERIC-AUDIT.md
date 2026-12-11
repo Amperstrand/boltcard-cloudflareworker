@@ -34,7 +34,7 @@ This document traces every monetary amount path in the Boltcard Cloudflare Worke
 
 ### 5. LNURL-Withdraw Callback (`GET /boltcards/api/v1/lnurl/cb/:p?k1=...&pr=...&amount=...`)
 - **Input**: Query params `amount` (optional) and `pr` (optional bolt11 invoice).
-- **Parsing** (`handlers/lnurlHandler.ts:95`):
+- **Parsing** (`handlers/lnurlHandler.ts:109` at `ba84f0e`, the `amountMsat` line of `handleLnurlpPayment`; the line number moves with every edit of that file):
   - If `explicitAmount !== null`: `parsePositiveInt(explicitAmount)` (`FINDING-5` truncation applies; values `> Number.MAX_SAFE_INTEGER` parse to rounded IEEE-754 floats).
   - Otherwise: `decodeBolt11Amount(invoice)` (`utils/bolt11.ts`).
 - **DO bind**:

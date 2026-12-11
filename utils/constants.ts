@@ -52,6 +52,10 @@ export function isCardTerminated(state: string): boolean { return state === CARD
 export function canAutoActivate(state: string): boolean { return state === CARD_STATE.KEYS_DELIVERED; }
 export function isCardNew(state: string): boolean { return state === CARD_STATE.NEW || state === CARD_STATE.LEGACY; }
 export function canTransact(state: string): boolean { return isCardUsable(state) || canAutoActivate(state); }
+/** Allow-list: the states in which a card may start and settle an LNURL withdrawal. */
+export function canWithdraw(state: string): boolean {
+  return isCardUsable(state) || canAutoActivate(state) || state === CARD_STATE.PENDING || isCardNew(state);
+}
 
 export const UID_VALIDATION_MSG = "Invalid UID: must be exactly 14 hex characters";
 export const MISSING_PARAMS_MSG = "Missing required parameters: p and c are required";

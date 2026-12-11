@@ -3,7 +3,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import type { CardConfig, ClaimTapResult, Env, OpResult, TapRecordResult } from "../types/core.js";
 import type { ResolveResult } from "../utils/cardAuth.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { CARD_STATE, CLN_REST_PAY_PATH, PAYMENT_METHOD, UID_VALIDATION_MSG } from "../utils/constants.js";
+import { CARD_STATE, CLN_REST_PAY_PATH, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
 import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
 import { decodeBolt11Amount } from "../utils/bolt11.js";
 import { resolveCardIdentity } from "../utils/cardAuth.js";
@@ -73,11 +73,18 @@ export async function handleLnurlpPayment(request: Request, env: Env): Promise<R
         return jsonResponse({ status: "ERROR", reason: auth.error }, auth.status);
       }
 
-      if (auth.cardState?.state === CARD_STATE.TERMINATED) {
-        return jsonResponse({ status: "ERROR", reason: "Card has been terminated. Re-activate to use." }, 403);
-      }
-      if (auth.cardState?.state === CARD_STATE.WIPE_REQUESTED) {
-        return jsonResponse({ status: "ERROR", reason: "Card is pending wipe. Complete wipe and re-activate to use." }, 403);
+      // Allow-list (canWithdraw): a state the Worker does not know — a state
+      // string planted through a state import — is refused like the two
+      // documented blocked states, with a reason that does not echo it.
+      const cardStateName: string | undefined = auth.cardState?.state;
+      if (!cardStateName || !canWithdraw(cardStateName)) {
+        if (cardStateName === CARD_STATE.TERMINATED) {
+          return jsonResponse({ status: "ERROR", reason: "Card has been terminated. Re-activate to use." }, 403);
+        }
+        if (cardStateName === CARD_STATE.WIPE_REQUESTED) {
+          return jsonResponse({ status: "ERROR", reason: "Card is pending wipe. Complete wipe and re-activate to use." }, 403);
+        }
+        return jsonResponse({ status: "ERROR", reason: "Card is not available for withdrawal." }, 403);
       }
 
       const normalizedUidHex: string = auth.uidHex.toLowerCase();
