@@ -2,7 +2,7 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "6d7d7d4", "gate": "PASS (typecheck, lint, unit 2771 pass + 1 explicit skip / 124 files, DO 257, integration 143 pass + 1 explicit skip / 13 files, vectors, fault suite 63/63, browser 129 pass / 0 fail / 15 skip / 0 flaky) — C2d merged: the activation form can no longer undo a key rotation or change a payment method; claims are cleared only when a card proves its newest keys, inside one Durable Object write. C2d is awaiting its independent review; do not deploy this branch.", "evidence": "evidence/integ-6d7d7d4" },
+  "known_good": { "branch": "campaign/integration", "commit": "b8a8b14", "gate": "PASS (typecheck, lint, unit 2837 pass + 1 explicit skip / 125 files, DO 257, integration 143 pass + 1 explicit skip / 13 files, vectors, fault suite 63, browser 129 pass / 0 fail / 15 skip / 0 flaky in 129 s) — B2b merged: shared hex guards at the c gates, long tag-9 fallback addresses decode. Open: the claims double-settlement window of the C2d review (fix unit C3e, not yet started); do not deploy this branch.", "evidence": "evidence/integ-b8a8b14" },
   "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
   "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped"],
   "tasks": [
@@ -46,7 +46,7 @@
     {"id": "O2", "lane": "O", "title": "Integration gate and draft rollup PR", "status": "running"},
     {"id": "O3", "lane": "O", "title": "Independent reviews", "status": "running"},
     {"id": "O4", "lane": "O", "title": "Final report, AGENTS.md proposal, cleanup", "status": "todo"},
-    {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "queued"},
+    {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "integrated", "commit": "b8a8b14", "review": "not separately reviewed (review fix-ups); the B2 verdict required them and the conformance suite (328 tests, 9 of 9 mutants) pins them"},
     {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "queued"},
     {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "queued"},
     {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "reviewed", "port": 8893, "commit": "545878c", "review": "APPROVE WITH FOLLOW-UPS (independent; all tiers re-run at the unit tip, fault suite 63/63 and strict 10 fail as expected; no critical, high or medium finding). Follow-ups = unit C3d: 503 instead of 500 on two config-failure paths, a Cashu case in the unit-tier routing test and a replay-bookkeeping assertion (deleting the Cashu branch's replay call passes every tier today), tests for three fail-closed call sites, one strict-GET helper, a document correction. Owner items: AGENTS.md drift (fallback semantics), an audit of card_config for rows with both proxy and cashu keys."},
