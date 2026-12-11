@@ -65,6 +65,7 @@ export type Cmd =
   | { op: "terminate" }
   | { op: "wipe" }
   | { op: "activate" }
+  | { op: "activateForm"; auth: OpAuth }
   | { op: "reprovision" }
   | { op: "export" }
   | { op: "restore"; index: number }
@@ -131,6 +132,8 @@ export function formatCmd(c: Cmd): string {
       return `void(${c.txn})${c.auth === "ok" ? "" : `[${c.auth}]`}${c.deliveries > 1 ? `x${c.deliveries}` : ""}`;
     case "withdrawTap":
       return `withdrawTap(#${c.counter})${c.auth === "ok" ? "" : `[${c.auth}]`}`;
+    case "activateForm":
+      return `activateForm${c.auth === "ok" ? "" : `[${c.auth}]`}`;
     case "withdrawCallback":
       return `withdrawCallback(#${c.counter},${show(c.amount)}${c.withPr ? ",pr" : ""})${c.auth === "ok" ? "" : `[${c.auth}]`}${c.deliveries > 1 ? `x${c.deliveries}` : ""}`;
     default:
@@ -160,6 +163,8 @@ const amountArb: fc.Arbitrary<unknown> = weighted([
 ]);
 
 const opAuth = fc.constantFrom(...OPERATOR_AUTHS);
+/** The activation form takes no card tap, so there is no CMAC to get wrong. */
+const formAuth: fc.Arbitrary<OpAuth> = fc.constantFrom("ok", "ok", "ok", "ok", "noSession", "badCsrf");
 const cardAuth = fc.constantFrom(...CARD_AUTHS);
 const deliveries = weighted([
   [16, fc.constant(1)],
@@ -194,6 +199,7 @@ export const commandArb: fc.Arbitrary<Cmd> = weighted<Cmd>([
   [2, fc.constant<Cmd>({ op: "wipe" })],
   [2, fc.constant<Cmd>({ op: "reprovision" })],
   [2, fc.constant<Cmd>({ op: "activate" })],
+  [2, formAuth.map((auth): Cmd => ({ op: "activateForm", auth }))],
   [2, fc.constant<Cmd>({ op: "reprogram" })],
 ]);
 
@@ -329,6 +335,10 @@ export class LedgerWorld {
         break;
       case "activate":
         await this.deliver(label, 1, "ok", () => m.operatorActivate(), () => this.w.batch(this.uid, "activate"));
+        break;
+      case "activateForm":
+        await this.deliver(label, 1, cmd.auth, () => m.activationForm(toCardAuth(cmd.auth)), () =>
+          this.w.activateForm(this.uid, cmd.auth === "badCmac" ? "ok" : cmd.auth));
         break;
       case "reprovision":
         await this.deliver(label, 1, "ok", () => m.reprovision(), () => this.w.batch(this.uid, "reprovision"));
