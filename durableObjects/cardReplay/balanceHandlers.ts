@@ -1,7 +1,31 @@
 import type { CreditPayload, DebitPayload } from "./types.js";
 import { nowSec } from "./types.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
-import { MAX_BALANCE } from "../../utils/constants.js";
+import { CARD_STATE, MAX_BALANCE, canWithdraw } from "../../utils/constants.js";
+
+/**
+ * Lifecycle gate shared by /credit and /debit (FAULT-FINDING-6a). The handler
+ * checks the card state before it calls the Durable Object; this is the same
+ * allow-list (canWithdraw) enforced where the balance is actually written, so a
+ * card terminated between the two still cannot be debited or credited. A card
+ * without a card_state row is `new`.
+ */
+export function lifecycleRefusal(state: string | null | undefined): Response | null {
+  const cardStateName = state ?? CARD_STATE.NEW;
+  if (canWithdraw(cardStateName)) return null;
+  if (cardStateName === CARD_STATE.TERMINATED) {
+    return Response.json({ ok: false, reason: "Card has been terminated. Re-activate to use." }, { status: 403 });
+  }
+  if (cardStateName === CARD_STATE.WIPE_REQUESTED) {
+    return Response.json({ ok: false, reason: "Card is pending wipe. Complete wipe and re-activate to use." }, { status: 403 });
+  }
+  return Response.json({ ok: false, reason: "Card is not available for this operation." }, { status: 403 });
+}
+
+function getCardLifecycleState(sql: SqlStorage): string | null {
+  const rows = sql.exec(`SELECT state FROM card_state WHERE singleton = 1`).toArray();
+  return (rows[0]?.state as string | undefined) ?? null;
+}
 
 export async function handleDebit(sql: SqlStorage, request: Request): Promise<Response> {
   const body = await parseJsonBody<DebitPayload>(request);
@@ -12,6 +36,9 @@ export async function handleDebit(sql: SqlStorage, request: Request): Promise<Re
   if (!Number.isInteger(amount) || amount <= 0) {
     return Response.json({ ok: false, reason: "Amount must be a positive integer" }, { status: 400 });
   }
+
+  const refused = lifecycleRefusal(getCardLifecycleState(sql));
+  if (refused) return refused;
 
   const currentBalance: number = getCurrentBalance(sql);
   if (currentBalance < amount) {
@@ -50,6 +77,9 @@ export async function handleCredit(sql: SqlStorage, request: Request): Promise<R
   if (!Number.isInteger(amount) || amount <= 0) {
     return Response.json({ ok: false, reason: "Amount must be a positive integer" }, { status: 400 });
   }
+
+  const refused = lifecycleRefusal(getCardLifecycleState(sql));
+  if (refused) return refused;
 
   const currentBalance: number = getCurrentBalance(sql);
   if (currentBalance + amount > MAX_BALANCE) {

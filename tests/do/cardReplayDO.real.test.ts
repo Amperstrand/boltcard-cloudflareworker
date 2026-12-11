@@ -300,6 +300,64 @@ describe("CardReplayDO real SQLite", () => {
     });
   });
 
+  describe("lifecycle gate on /credit and /debit (FAULT-FINDING-6a)", () => {
+    it("refuses a debit on a terminated card and leaves the ledger untouched", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400, note: "pos-1" });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card has been terminated. Re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+      expect((await json(await doGet(stub, "/transactions"))).transactions).toHaveLength(1);
+    });
+
+    it("refuses a credit on a terminated card and leaves the ledger untouched", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      const res = await doPost(stub, "/credit", { amount: 500 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card has been terminated. Re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+      expect((await json(await doGet(stub, "/transactions"))).transactions).toHaveLength(1);
+    });
+
+    it("refuses a wipe-requested card with the pending-wipe reason", async () => {
+      await doPost(stub, "/activate", { active_version: 1 });
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/request-wipe");
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card is pending wipe. Complete wipe and re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+    });
+
+    it("refuses a lifecycle state it does not know (allow-list)", async () => {
+      await doPost(stub, "/import-state", {
+        version: 1,
+        card_state: { state: "archived", latest_issued_version: 1, active_version: 1, balance: 1000 },
+      });
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card is not available for this operation." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+    });
+
+    it("serves the card again after re-activation", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      await doPost(stub, "/activate", { active_version: 1 });
+      const res = await doPost(stub, "/credit", { amount: 100 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).balance).toBe(1100);
+    });
+
+    it("serves a card that has no card_state row yet (treated as new)", async () => {
+      const res = await doPost(stub, "/credit", { amount: 100 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).balance).toBe(100);
+    });
+  });
+
   describe("tap recording and claim-tap", () => {
     it("record-tap advances counter and creates tap", async () => {
       const res = await doPost(stub, "/record-tap", {

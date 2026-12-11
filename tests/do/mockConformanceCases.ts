@@ -777,6 +777,60 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
+  // /credit + /debit: lifecycle gate (FAULT-FINDING-6a) — the allow-list is
+  // enforced where the balance is written, so a card terminated between the
+  // handler's /card-state check and the write is still refused.
+  {
+    name: "/debit: terminated card refused 403, balance and journal untouched",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/debit", { counter: 1, amount: 400, note: "pos-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: terminated card refused 403, balance and journal untouched",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/credit", { amount: 500 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/debit: wipe-requested card refused 403",
+    steps: [
+      () => post("/activate", { active_version: 1 }),
+      () => post("/credit", { amount: 1000 }),
+      () => post("/request-wipe"),
+      () => post("/debit", { counter: 1, amount: 400 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/credit: re-activated after terminate is served again",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/credit", { amount: 100 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // An allow-list: a state string planted through a state import is refused
+    // like the two documented blocked states, with a reason that does not echo it.
+    name: "/debit: planted unknown lifecycle state refused 403 (allow-list)",
+    steps: [
+      () => post("/import-state", { version: 1, card_state: { state: "archived", latest_issued_version: 1, active_version: 1, balance: 1000 } }),
+      () => post("/debit", { counter: 1, amount: 400 }),
+      () => get("/balance"),
+    ],
+  },
+
   // /void
   {
     name: "/void: unknown transaction id 404",

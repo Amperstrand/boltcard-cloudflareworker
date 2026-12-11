@@ -1,6 +1,7 @@
 import type { CardConfig } from "../types/core.js";
 import { MAX_BALANCE } from "../utils/constants.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "../durableObjects/cardReplay/bodyParse.js";
+import { lifecycleRefusal } from "../durableObjects/cardReplay/balanceHandlers.js";
 import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
 import type { CardExportData } from "../durableObjects/cardReplay/routes.js";
 
@@ -313,6 +314,12 @@ export const makeReplayNamespace = (
           );
         }
 
+        // Real DO (balanceHandlers.handleDebit): the lifecycle gate runs where
+        // the balance is written — parity by construction, the real handler's
+        // own refusal builder (FAULT-FINDING-6a).
+        const debitRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
+        if (debitRefusal) return debitRefusal;
+
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
         if (currentBalance < amount) {
@@ -366,6 +373,11 @@ export const makeReplayNamespace = (
             { status: 400 }
           );
         }
+
+        // Real DO (balanceHandlers.handleCredit): same lifecycle gate as
+        // /debit (FAULT-FINDING-6a).
+        const creditRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
+        if (creditRefusal) return creditRefusal;
 
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;

@@ -10,6 +10,23 @@ import { resolveCardIdentity } from "../utils/cardAuth.js";
 import { parsePositiveInt } from "../utils/validation.js";
 import { isFlagOn } from "../utils/envFlags.js";
 
+/**
+ * Lifecycle gate of the LNURL callbacks — an ALLOW-LIST (canWithdraw): a state
+ * the Worker does not know — a state string planted through a state import — is
+ * refused like the two documented blocked states, with a reason that does not
+ * echo it. Shared by /boltcards/api/v1/lnurl/cb and /lnurlp/cb (FAULT-FINDING-6c).
+ */
+export function withdrawLifecycleRefusal(cardStateName: string | undefined): { status: number; reason: string } | null {
+  if (cardStateName && canWithdraw(cardStateName)) return null;
+  if (cardStateName === CARD_STATE.TERMINATED) {
+    return { status: 403, reason: "Card has been terminated. Re-activate to use." };
+  }
+  if (cardStateName === CARD_STATE.WIPE_REQUESTED) {
+    return { status: 403, reason: "Card is pending wipe. Complete wipe and re-activate to use." };
+  }
+  return { status: 403, reason: "Card is not available for withdrawal." };
+}
+
 export async function handleLnurlpPayment(request: Request, env: Env): Promise<Response> {
   try {
     const url = new URL(request.url);
@@ -73,18 +90,9 @@ export async function handleLnurlpPayment(request: Request, env: Env): Promise<R
         return jsonResponse({ status: "ERROR", reason: auth.error }, auth.status);
       }
 
-      // Allow-list (canWithdraw): a state the Worker does not know — a state
-      // string planted through a state import — is refused like the two
-      // documented blocked states, with a reason that does not echo it.
-      const cardStateName: string | undefined = auth.cardState?.state;
-      if (!cardStateName || !canWithdraw(cardStateName)) {
-        if (cardStateName === CARD_STATE.TERMINATED) {
-          return jsonResponse({ status: "ERROR", reason: "Card has been terminated. Re-activate to use." }, 403);
-        }
-        if (cardStateName === CARD_STATE.WIPE_REQUESTED) {
-          return jsonResponse({ status: "ERROR", reason: "Card is pending wipe. Complete wipe and re-activate to use." }, 403);
-        }
-        return jsonResponse({ status: "ERROR", reason: "Card is not available for withdrawal." }, 403);
+      const refusal = withdrawLifecycleRefusal(auth.cardState?.state);
+      if (refusal) {
+        return jsonResponse({ status: "ERROR", reason: refusal.reason }, refusal.status);
       }
 
       const normalizedUidHex: string = auth.uidHex.toLowerCase();

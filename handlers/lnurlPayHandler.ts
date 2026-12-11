@@ -4,6 +4,7 @@ import type { Env, CardConfig, TapRecordResult } from "../types/core.js";
 import { logger } from "../utils/logger.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { recordTap, updateTapStatus } from "../replayProtection.js";
+import { withdrawLifecycleRefusal } from "./lnurlHandler.js";
 import { resolveLightningAddress } from "../utils/lightningAddress.js";
 import { resolveCardIdentity, type ResolveResult } from "../utils/cardAuth.js";
 import { isFlagOn } from "../utils/envFlags.js";
@@ -66,9 +67,21 @@ export async function handleLnurlPayCallback(request: Request, env: Env): Promis
       return errorResponse("Invalid amount parameter", 400);
     }
 
-    const auth: ResolveResult = await resolveCardIdentity(pHex, cHex, env, { context: "lnurl-pay", requestUrl: request.url });
+    // requireState: the callback needs the lifecycle state for the gate below
+    // (FAULT-FINDING-6c). A card without a Durable Object row resolves to the
+    // documented legacy state and passes the gate.
+    const auth: ResolveResult = await resolveCardIdentity(pHex, cHex, env, { context: "lnurl-pay", requireState: true, requestUrl: request.url });
     if (!auth.ok) {
       return errorResponse(auth.error, auth.status);
+    }
+
+    // Same allow-list as the LNURL-withdraw callback: a terminated or
+    // wipe-requested card gets no invoice, and the upstream Lightning Address is
+    // not contacted.
+    const refusal = withdrawLifecycleRefusal(auth.cardState?.state);
+    if (refusal) {
+      logger.warn("LNURL-pay callback refused — card not available", { uidHex: auth.uidHex, reason: refusal.reason });
+      return errorResponse(refusal.reason, refusal.status);
     }
 
     const { uidHex, counterValue, config } = auth;
