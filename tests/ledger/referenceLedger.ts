@@ -407,7 +407,7 @@ export class ReferenceCardLedger {
     this.authenticateTap(cardVersion);
     // Same rule as step 1 (withdrawTap): the tap proved the newest issued
     // keys, so the claims of the previous key version are forgotten.
-    if (activating && cardVersion === this.version) this.claimed.clear();
+    if (activating && cardVersion === this.version && this.forgetsPreviousClaims()) this.claimed.clear();
     return null;
   }
 
@@ -474,8 +474,10 @@ export class ReferenceCardLedger {
     this.authenticateTap(cardVersion);
     // The tap proved the newest issued keys: the card was re-programmed, so
     // the claims of its previous key version are forgotten. An older
-    // version keeps them (they stop a replay with the old keys).
-    if (activating && cardVersion === this.version) this.claimed.clear();
+    // version keeps them (they stop a replay with the old keys), and so does
+    // the card's first key version (no previous keys: its claims were made
+    // with the keys it holds now).
+    if (activating && cardVersion === this.version && this.forgetsPreviousClaims()) this.claimed.clear();
     return ACCEPT;
   }
 
@@ -614,6 +616,16 @@ export class ReferenceCardLedger {
     if (this.lifecycle !== "terminated") return { accept: true, skipped: true };
     this.deliverKeys();
     return ACCEPT;
+  }
+
+  /**
+   * The Durable Object's condition for forgetting the claims at a proof
+   * activation: the card is on a key version above 1, so it had keys before.
+   * A card on version 1 keeps its claims across its first activation (a
+   * callback refused before that activation stays consumed — issue #53).
+   */
+  private forgetsPreviousClaims(): boolean {
+    return this.version > 1;
   }
 
   private terminate(): void {

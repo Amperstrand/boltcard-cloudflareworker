@@ -408,6 +408,41 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
     });
   });
 
+  describe("a card on its first key version has no previous keys (issue #53, C2d)", () => {
+    /** Provisioned (keys_delivered, version 1), no balance: its first callback is refused but consumes the tap. */
+    async function provisionedCardWithConsumedTap() {
+      const uid = makeUid();
+      const { k1, k2 } = await provisionCard(uid);
+      const tap = virtualTap(uid, 1, k1, k2);
+      const first = await callback(tap.pHex, tap.cHex, 500);
+      expect(first.status).toBe(402);
+      return { uid, k1, k2, tap };
+    }
+
+    it("an operator tap that activates the card does not revive the consumed callback", async () => {
+      const { uid, k1, k2, tap } = await provisionedCardWithConsumedTap();
+      await operatorLogin();
+
+      expect((await topUp(uid, 10_000, k1, k2, 1)).status).toBe(200);
+      expect(await cardData(uid, { k1, k2 }, 100)).toMatchObject({ state: "active", balance: 10_000 });
+
+      const replay = await callback(tap.pHex, tap.cHex, 1);
+      expect({ replay: replay.status, balance: (await cardData(uid, { k1, k2 }, 100)).balance }).toEqual({ replay: 409, balance: 10_000 });
+    });
+
+    it("a step-1 tap that activates the card does not revive the consumed callback", async () => {
+      const { uid, k1, k2, tap } = await provisionedCardWithConsumedTap();
+
+      // The card's wallet reads it: the first tap activates the card.
+      const first = await cardTap(uid, k1, k2, 1);
+      expect(first.status).toBe(200);
+      expect(await cardData(uid, { k1, k2 }, 100)).toMatchObject({ state: "active", activeVersion: 1 });
+
+      const replay = await callback(tap.pHex, tap.cHex, 1);
+      expect({ replay: replay.status, balance: (await cardData(uid, { k1, k2 }, 100)).balance }).toEqual({ replay: 409, balance: 0 });
+    });
+  });
+
   describe("a lifecycle state the Worker does not know (LOW-1)", () => {
     it("planted through a state restore: step 1 and callback are refused with 403, the balance is untouched", async () => {
       const { uid, keys } = await fundedCard(1000);
