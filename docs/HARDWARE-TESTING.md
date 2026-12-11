@@ -187,3 +187,38 @@ Playwright tests (both virtual and hardware) are **manual/local only**:
 | POST | `/wipe` | Reset card to factory defaults |
 
 Bridge source: `scripts/pcscd-bridge.py`
+
+## Virtual PC/SC Reader (`tools/vpcsc/`)
+
+For offline vertical testing (`card -> pcscd -> scripts/pcscd-bridge.py -> local Worker`) without physical NFC hardware, the repository includes a virtual NTAG 424 Type-4-Tag NDEF card served over `vsmartcard` `vpcd` (`libifdvpcd.so`) to a lane-private `pcscd` instance.
+
+### Quick Start
+
+```bash
+# 1. Create the local venv under .wrangler/vpcsc-venv (pinned pyscard, ndeflib, pycryptodome)
+bash tools/vpcsc/setup-venv.sh
+
+# 2. Start the lane-private pcscd (transient systemd unit, nothing under /etc) + virtual card
+bash tools/vpcsc/up.sh
+
+# 3. Point clients at the lane-private socket
+PCSCLITE_CSOCK_NAME=/run/pcscd-lane-bcw.comm .wrangler/vpcsc-venv/bin/python3 scripts/pcscd-bridge.py --port 4321
+
+# 4. Stop only what up.sh started (system pcscd and other lanes are untouched)
+bash tools/vpcsc/down.sh
+```
+
+### Automated Round-Trip & Error Models
+
+```bash
+# Full vertical round-trip against a local Worker (port 8896) + all 9 error models
+.wrangler/vpcsc-venv/bin/python3 tools/vpcsc/roundtrip.py --worker-port 8896 --vpcd-port 35990
+
+# Via Vitest (explicitly skips with missing-capability reason if venv/pcscd/vpcd is absent)
+npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js
+```
+
+Selectable error models (`--error-model` or `VPCSC_ERROR_MODEL`):
+`card_removed_mid_read`, `reader_disconnected`, `malformed_cc`, `truncated_ndef`, `unexpected_sw`, `multiple_readers`, `stale_handle`, `timeout`, `pcscd_restart`.
+
+Note: the virtual card emulates the T4T NDEF read path and rotating SUN `p=`/`c=` parameters only; it does not implement NTAG 424 mutual authentication, secure messaging, or `ChangeKey`/`burn`/`wipe` commands. See `docs/engineering-campaign/evidence/F/SIMULATOR-FIDELITY-notes.md`.
