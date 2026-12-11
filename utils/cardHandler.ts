@@ -79,8 +79,9 @@ export function handleOpFailure(
   // conflict is the Durable Object refusing a key that already names a different
   // operation (FAULT-FINDING-2). Neither is an internal error.
   const isLifecycle = reason.startsWith("card has been terminated") || reason.startsWith("card is pending wipe") || reason.startsWith("card is not available");
+  const isInvalidIdempotencyKey = reason.startsWith("invalid idempotency key");
   const isIdempotencyConflict = reason.startsWith("idempotency key");
-  const status = isInsufficient ? 402 : isLifecycle ? 403 : isIdempotencyConflict ? 409 : 500;
+  const status = isInsufficient ? 402 : isLifecycle ? 403 : isIdempotencyConflict ? 409 : isInvalidIdempotencyKey ? 400 : 500;
   const extra = result.balance != null ? { currentBalance: result.balance } : {};
 
   logger.warn(`${context}: operation failed`, { action, uidHex, amount, reason: result.reason, currentBalance: result.balance });

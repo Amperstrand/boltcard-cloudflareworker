@@ -58,10 +58,22 @@ export function initCardReplaySchema(sql: SqlStorage): void {
       amount INTEGER NOT NULL,
       balance_after INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
-      note TEXT
+      note TEXT,
+      idempotency_key TEXT
     )
   `);
   try { sql.exec(`ALTER TABLE transactions ADD COLUMN voided_at INTEGER`); } catch (_e: unknown) {}
+  // Payment intents (FAULT-FINDING-2, PAYMENT-INTENTS.md §1): the operator
+  // page's per-submission idempotency key lives on the transaction it
+  // produced — one applied operation per key. Additive: an existing database
+  // gains the column in place. The partial unique index covers keyed rows
+  // only, so rows written before the migration (no key) never collide.
+  try { sql.exec(`ALTER TABLE transactions ADD COLUMN idempotency_key TEXT`); } catch (_e: unknown) {}
+  sql.exec(`
+    CREATE UNIQUE INDEX IF NOT EXISTS transactions_idempotency_key
+      ON transactions (idempotency_key)
+      WHERE idempotency_key IS NOT NULL
+  `);
   // K1_FRESH (audit #13): server-stored withdraw challenges — 16 random
   // bytes hex per issue, single-use (deleted on verify), TTL-checked by the
   // caller (Go default 60s). Keyed by k1 so wallet re-queries of step 1

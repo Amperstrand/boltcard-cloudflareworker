@@ -7,6 +7,7 @@ import { renderTopupPage } from "../templates/topupPage.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { topupBodySchema, type TopupBody } from "../utils/schemas.js";
 import { withCardTap, validateAmount, handleOpFailure, logSuccess } from "../utils/cardHandler.js";
+import { logger } from "../utils/logger.js";
 
 export function handleTopupPage(request: Request, env: Env): Response {
   const host = getRequestOrigin(request);
@@ -21,14 +22,24 @@ export async function handleTopupApply(request: Request, env: Env, session: Sess
     const parsedAmount = amountOrError;
 
     const note = `topup:${shiftId}`;
-    const result = await creditCard(env, tap.uidHex, parsedAmount, note);
+    const result = await creditCard(env, tap.uidHex, parsedAmount, note, data.idempotencyKey);
 
     const failure = handleOpFailure(result, "topup", tap.uidHex, parsedAmount, "Top-up", "Credit failed");
     if (failure) return failure;
 
     const newBalance = result.balance ?? 0;
-    await logSuccess(env, "topup", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance });
+    // A retry whose first attempt committed but whose answer was lost. The
+    // ledger already holds this operation; the Durable Object returned the
+    // original result. The audit entry is written here (the first attempt
+    // never got this far), so the ledger stays exactly-once and the audit log
+    // and shift summary at-least-once (PAYMENT-INTENTS.md §1).
+    const replayed = result.idempotentReplay === true;
+    if (replayed) {
+      logger.warn("Top-up retry absorbed: the operation was already applied", { action: "topup", uidHex: tap.uidHex, amount: parsedAmount, shiftId });
+    }
+    const replayDetail = replayed ? { idempotentReplay: true } : {};
+    await logSuccess(env, "topup", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, ...replayDetail });
 
-    return jsonResponse({ success: true, amount: parsedAmount, balance: newBalance, note });
+    return jsonResponse({ success: true, amount: parsedAmount, balance: newBalance, note, ...replayDetail });
   }, "Top-up failed");
 }

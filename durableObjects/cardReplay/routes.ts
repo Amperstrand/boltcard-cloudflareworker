@@ -100,12 +100,25 @@ export interface DebitReq {
   counter: number;
   amount: number;
   note: string;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotencyKey?: string | null;
 }
 
 /** POST /credit */
 export interface CreditReq {
   amount: number;
   note: string;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotencyKey?: string | null;
+}
+
+/**
+ * Answer of /credit and /debit. `idempotentReplay: true` marks a repeated
+ * idempotency key that was absorbed: status and every result field are the
+ * ORIGINAL operation's and nothing was applied a second time.
+ */
+export interface CardOpResult extends OpResult {
+  idempotentReplay?: boolean;
 }
 
 /** POST /void */
@@ -189,8 +202,8 @@ export interface DoRouteMap {
   "/get-config":        { method: "GET";  req: void;             res: CardConfig | null };
   "/set-config":        { method: "POST"; req: Record<string, unknown>; res: SimpleOkRes };
   "/set-k2":            { method: "POST"; req: SetK2Req;         res: SimpleOkRes };
-  "/debit":             { method: "POST"; req: DebitReq;         res: OpResult };
-  "/credit":            { method: "POST"; req: CreditReq;        res: OpResult };
+  "/debit":             { method: "POST"; req: DebitReq;         res: CardOpResult };
+  "/credit":            { method: "POST"; req: CreditReq;        res: CardOpResult };
   "/void":              { method: "POST"; req: VoidReq;          res: VoidResult };
   "/balance":           { method: "GET";  req: void;             res: BalanceResult };
   "/transactions":      { method: "GET";  req: void;             res: ListTransactionsResult };

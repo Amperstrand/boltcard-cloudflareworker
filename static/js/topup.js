@@ -176,6 +176,23 @@
     }
   }
 
+  // Payment intents (FAULT-FINDING-2): one idempotency key per form submission,
+  // kept across failed attempts of the same submission. A retry of a request
+  // whose answer was lost is answered with the original result instead of
+  // crediting the card twice. Replaced after a success or a key conflict.
+  var idempotencyField = document.getElementById('idempotency-key');
+
+  function newIdempotencyKey() {
+    var key = crypto.randomUUID();
+    if (idempotencyField) idempotencyField.value = key;
+    return key;
+  }
+
+  function currentIdempotencyKey() {
+    if (!idempotencyField || !idempotencyField.value) return newIdempotencyKey();
+    return idempotencyField.value;
+  }
+
   async function submitTopup(p, c) {
     if (appState !== 'idle') return;
     var amount = parseInt(normalizeAmount(amountInput), 10);
@@ -185,19 +202,22 @@
     }
     appState = 'processing';
     updateView();
+    var idempotencyKey = currentIdempotencyKey();
     try {
       var resp = await fetch('/operator/topup/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p: p, c: c, amount: amount }),
+        body: JSON.stringify({ p: p, c: c, amount: amount, idempotencyKey: idempotencyKey }),
       });
       var data = await resp.json();
       if (resp.ok && data.success) {
-        showResult('success', 'Top-up successful', 'New balance: ' + (data.balance !== undefined ? data.balance : 'unknown'));
+        newIdempotencyKey();
+        showResult('success', 'Top-up successful', (data.idempotentReplay ? 'This request was already applied — showing its original result. ' : '') + 'New balance: ' + (data.balance !== undefined ? data.balance : 'unknown'));
         amountInput = '0';
         updateView();
       } else {
-        showResult('error', 'Top-up failed', data.error || data.reason || 'Unknown error');
+        if (resp.status === 409) newIdempotencyKey();
+        showResult('error', 'Top-up failed', resp.status === 409 ? 'An earlier attempt of this top-up was already applied for a different amount. Check the balance before topping up again.' : (data.error || data.reason || 'Unknown error'));
       }
      } catch(e) {
        if (typeof window.reportClientError === 'function') window.reportClientError(e, 'topup.js:network');

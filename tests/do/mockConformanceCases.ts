@@ -831,6 +831,96 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
+  // /credit + /debit: idempotency key (FAULT-FINDING-2, PAYMENT-INTENTS.md
+  // §1) — one applied operation per key; a repeat of the key is answered with
+  // the original result; a refused operation records no key.
+  {
+    name: "/credit: same idempotency key twice returns the original transaction, one row",
+    steps: [
+      () => post("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-credit-1" }),
+      () => post("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-credit-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: different idempotency keys are two operations",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-2" }),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-3" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: key reused for a different amount refused 409, nothing applied",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-4" }),
+      () => post("/credit", { amount: 500, idempotencyKey: "key-credit-4" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/debit: same idempotency key twice debits once and returns the original transaction",
+    steps: [
+      () => post("/credit", { amount: 2000 }),
+      () => post("/debit", { counter: 3, amount: 400, note: "pos-1", idempotencyKey: "key-debit-1" }),
+      () => post("/debit", { counter: 3, amount: 400, note: "pos-1", idempotencyKey: "key-debit-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    // After the first debit the balance is 100: an unkeyed repeat would be
+    // "Insufficient balance"; the replay is still the original success.
+    name: "/debit: replay of an applied key is answered even when the balance has dropped",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 400, idempotencyKey: "key-debit-2" }),
+      () => post("/debit", { counter: 3, amount: 400, idempotencyKey: "key-debit-2" }),
+      () => post("/debit", { counter: 3, amount: 400 }),
+    ],
+  },
+  {
+    name: "/debit: a key shared with a credit names another operation (409)",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-shared" }),
+      () => post("/debit", { counter: 3, amount: 1000, idempotencyKey: "key-shared" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/debit: a refused operation records no key — the retry is re-evaluated",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { counter: 3, amount: 150, idempotencyKey: "key-retry" }),
+      () => post("/credit", { amount: 1000 }),
+      () => post("/debit", { counter: 3, amount: 150, idempotencyKey: "key-retry" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/credit + /debit: malformed idempotency key refused 400, nothing applied",
+    steps: [
+      () => post("/credit", { amount: 100, idempotencyKey: "" }),
+      () => post("/credit", { amount: 100, idempotencyKey: 42 }),
+      () => post("/credit", { amount: 100, idempotencyKey: "x".repeat(129) }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // The replay reports an operation that is already done: it is answered
+    // even once the card is terminated. An unrecorded key meets the gate.
+    name: "/credit: replay is answered before the lifecycle gate; an unrecorded key meets it",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-before-gate" }),
+      () => post("/terminate"),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-before-gate" }),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-after-gate" }),
+      () => get("/balance"),
+    ],
+  },
+
   // /void
   {
     name: "/void: unknown transaction id 404",

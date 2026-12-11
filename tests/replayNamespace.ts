@@ -1,7 +1,7 @@
 import type { CardConfig } from "../types/core.js";
 import { MAX_BALANCE } from "../utils/constants.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "../durableObjects/cardReplay/bodyParse.js";
-import { lifecycleRefusal } from "../durableObjects/cardReplay/balanceHandlers.js";
+import { idempotentReplayResponse, lifecycleRefusal, storedIdempotencyKey } from "../durableObjects/cardReplay/balanceHandlers.js";
 import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
 import type { CardExportData } from "../durableObjects/cardReplay/routes.js";
 
@@ -40,6 +40,8 @@ interface Transaction {
   created_at: number;
   note: string | null;
   voided_at?: number | null;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotency_key?: string | null;
 }
 
 interface K1Challenge {
@@ -280,7 +282,8 @@ export const makeReplayNamespace = (
         const limit = Number.isFinite(requestedLimit)
           ? Math.max(1, Math.min(requestedLimit, 200))
           : 50;
-        // Real DO: SELECT * (7 columns incl. voided_at) ORDER BY id DESC.
+        // Real DO: SELECT * (8 columns incl. voided_at, idempotency_key)
+        // ORDER BY id DESC.
         const txs = (transactions.get(idStr) || [])
           .slice()
           .sort((a, b) => b.id - a.id)
@@ -293,6 +296,7 @@ export const makeReplayNamespace = (
             created_at: t.created_at,
             note: t.note,
             voided_at: t.voided_at ?? null,
+            idempotency_key: t.idempotency_key ?? null,
           }));
         return Response.json({ transactions: txs });
       }
@@ -302,11 +306,12 @@ export const makeReplayNamespace = (
           counter: number;
           amount: number;
           note: string;
+          idempotencyKey?: string | null;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counter, amount, note } = body;
+        const { counter, amount, note, idempotencyKey } = body;
         if (!Number.isInteger(amount) || amount <= 0) {
           return Response.json(
             { ok: false, reason: "Amount must be a positive integer" },
@@ -314,9 +319,16 @@ export const makeReplayNamespace = (
           );
         }
 
-        // Real DO (balanceHandlers.handleDebit): the lifecycle gate runs where
-        // the balance is written — parity by construction, the real handler's
-        // own refusal builder (FAULT-FINDING-6a).
+        // Real DO (balanceHandlers.handleDebit): payment-intent replay FIRST —
+        // the real handler's own answer builder (FAULT-FINDING-2) — then the
+        // lifecycle gate, where the balance is written (FAULT-FINDING-6a).
+        const debitReplay = idempotentReplayResponse(
+          (transactions.get(idStr) || []).find((t) => t.idempotency_key != null && t.idempotency_key === idempotencyKey),
+          idempotencyKey,
+          -amount
+        );
+        if (debitReplay) return debitReplay;
+
         const debitRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
         if (debitRefusal) return debitRefusal;
 
@@ -341,6 +353,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: note || null,
           voided_at: null,
+          idempotency_key: storedIdempotencyKey(idempotencyKey),
         };
         transactions.set(idStr, [...existing, transaction]);
 
@@ -362,11 +375,12 @@ export const makeReplayNamespace = (
         const body = await parseJsonBody<{
           amount: number;
           note: string;
+          idempotencyKey?: string | null;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { amount, note } = body;
+        const { amount, note, idempotencyKey } = body;
         if (!Number.isInteger(amount) || amount <= 0) {
           return Response.json(
             { ok: false, reason: "Amount must be a positive integer" },
@@ -374,8 +388,16 @@ export const makeReplayNamespace = (
           );
         }
 
-        // Real DO (balanceHandlers.handleCredit): same lifecycle gate as
-        // /debit (FAULT-FINDING-6a).
+        // Real DO (balanceHandlers.handleCredit): payment-intent replay first
+        // (FAULT-FINDING-2), then the same lifecycle gate as /debit
+        // (FAULT-FINDING-6a).
+        const creditReplay = idempotentReplayResponse(
+          (transactions.get(idStr) || []).find((t) => t.idempotency_key != null && t.idempotency_key === idempotencyKey),
+          idempotencyKey,
+          amount
+        );
+        if (creditReplay) return creditReplay;
+
         const creditRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
         if (creditRefusal) return creditRefusal;
 
@@ -400,6 +422,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: note || null,
           voided_at: null,
+          idempotency_key: storedIdempotencyKey(idempotencyKey),
         };
         transactions.set(idStr, [...existing, transaction]);
 
@@ -455,6 +478,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: `void:${transactionId}`,
           voided_at: null,
+          idempotency_key: null,
         };
         transactions.set(idStr, [...existing, newTransaction]);
 
@@ -1076,6 +1100,7 @@ export const makeReplayNamespace = (
             created_at: t.created_at,
             note: t.note,
             voided_at: t.voided_at ?? null,
+            idempotency_key: t.idempotency_key ?? null,
           }));
         // Route-written configs export the RAW card_config row — the real
         // DO round-trips the stored config_json string verbatim (reserved
@@ -1283,6 +1308,9 @@ export const makeReplayNamespace = (
               created_at: Number(t.created_at) || 0,
               note: (t.note as string) || null,
               voided_at: t.voided_at != null ? Number(t.voided_at) : null,
+              // Real DO: the import INSERT names its columns and does not
+              // restore idempotency keys (PAYMENT-INTENTS.md §1).
+              idempotency_key: null,
             };
           });
           transactions.set(idStr, txns);

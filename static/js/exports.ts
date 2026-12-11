@@ -6191,6 +6191,23 @@ export const POS_JS = `// pos.js — classic script (no import/export)
   var menuData = { items: [] };
   var cart = [];
 
+  // Payment intents (FAULT-FINDING-2): one idempotency key per charge, kept
+  // across failed attempts of the same charge. A retry of a charge whose answer
+  // was lost is answered with the original result instead of debiting the
+  // cardholder twice. Replaced after a success or a key conflict.
+  var idempotencyField = document.getElementById('idempotency-key');
+
+  function newIdempotencyKey() {
+    var key = crypto.randomUUID();
+    if (idempotencyField) idempotencyField.value = key;
+    return key;
+  }
+
+  function currentIdempotencyKey() {
+    if (!idempotencyField || !idempotencyField.value) return newIdempotencyKey();
+    return idempotencyField.value;
+  }
+
   posScanner = createNfcScanner({
     continuous: false,
     debounceMs: 0,
@@ -6474,19 +6491,22 @@ export const POS_JS = `// pos.js — classic script (no import/export)
   async function directCharge(p, c) {
     var amount = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(chargeAmount), 10);
     var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
+    var idempotencyKey = currentIdempotencyKey();
     var resp = await fetch('/operator/pos/charge', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p: p, c: c, amount: amount, items: items, terminalId: terminalId }),
+      body: JSON.stringify({ p: p, c: c, amount: amount, items: items, terminalId: terminalId, idempotencyKey: idempotencyKey }),
     });
     var data = await resp.json();
     if (resp.ok && data.success) {
+      newIdempotencyKey();
       setState('success');
-      showResult('success', 'Payment approved', (posMode === 'menu' ? getCartTotal() : formatDisplayOnly(chargeAmount)) + ' charged. Balance: ' + data.balance);
+      showResult('success', 'Payment approved', (data.idempotentReplay ? 'This charge was already applied — showing its original result. ' : '') + (posMode === 'menu' ? getCartTotal() : formatDisplayOnly(chargeAmount)) + ' charged. Balance: ' + data.balance);
       if (posMode === 'menu') clearCart();
     } else {
+      if (resp.status === 409) newIdempotencyKey();
       setState('failed');
-      showResult('error', 'Payment failed', data.error || data.reason || 'Unknown error');
+      showResult('error', 'Payment failed', resp.status === 409 ? 'An earlier attempt of this charge was already applied for a different amount. Check the balance before charging again.' : (data.error || data.reason || 'Unknown error'));
     }
   }
 
@@ -6512,7 +6532,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
        }
   }
 })();`;
-export const POS_JS_HASH = "a067fe6ad4ec";
+export const POS_JS_HASH = "8ad13b335aff";
 
 export const TOPUP_JS = `// topup.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
@@ -6692,6 +6712,23 @@ export const TOPUP_JS = `// topup.js — classic script (no import/export)
     }
   }
 
+  // Payment intents (FAULT-FINDING-2): one idempotency key per form submission,
+  // kept across failed attempts of the same submission. A retry of a request
+  // whose answer was lost is answered with the original result instead of
+  // crediting the card twice. Replaced after a success or a key conflict.
+  var idempotencyField = document.getElementById('idempotency-key');
+
+  function newIdempotencyKey() {
+    var key = crypto.randomUUID();
+    if (idempotencyField) idempotencyField.value = key;
+    return key;
+  }
+
+  function currentIdempotencyKey() {
+    if (!idempotencyField || !idempotencyField.value) return newIdempotencyKey();
+    return idempotencyField.value;
+  }
+
   async function submitTopup(p, c) {
     if (appState !== 'idle') return;
     var amount = parseInt(normalizeAmount(amountInput), 10);
@@ -6701,19 +6738,22 @@ export const TOPUP_JS = `// topup.js — classic script (no import/export)
     }
     appState = 'processing';
     updateView();
+    var idempotencyKey = currentIdempotencyKey();
     try {
       var resp = await fetch('/operator/topup/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p: p, c: c, amount: amount }),
+        body: JSON.stringify({ p: p, c: c, amount: amount, idempotencyKey: idempotencyKey }),
       });
       var data = await resp.json();
       if (resp.ok && data.success) {
-        showResult('success', 'Top-up successful', 'New balance: ' + (data.balance !== undefined ? data.balance : 'unknown'));
+        newIdempotencyKey();
+        showResult('success', 'Top-up successful', (data.idempotentReplay ? 'This request was already applied — showing its original result. ' : '') + 'New balance: ' + (data.balance !== undefined ? data.balance : 'unknown'));
         amountInput = '0';
         updateView();
       } else {
-        showResult('error', 'Top-up failed', data.error || data.reason || 'Unknown error');
+        if (resp.status === 409) newIdempotencyKey();
+        showResult('error', 'Top-up failed', resp.status === 409 ? 'An earlier attempt of this top-up was already applied for a different amount. Check the balance before topping up again.' : (data.error || data.reason || 'Unknown error'));
       }
      } catch(e) {
        if (typeof window.reportClientError === 'function') window.reportClientError(e, 'topup.js:network');
@@ -6725,7 +6765,7 @@ export const TOPUP_JS = `// topup.js — classic script (no import/export)
 
   updateView();
 })();`;
-export const TOPUP_JS_HASH = "2aaf6cc28c88";
+export const TOPUP_JS_HASH = "895ed08cfc98";
 
 export const REFUND_JS = `// refund.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

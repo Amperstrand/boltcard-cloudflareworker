@@ -34,6 +34,8 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
       </div>
     </div>
 
+    <!-- Payment intents (FAULT-FINDING-2): one idempotency key per charge, written by pos.js -->
+    <input type="hidden" id="idempotency-key" name="idempotencyKey" value="">
     <div id="pos-root" data-currency-label="${currencyLabel || 'credits'}" class="flex flex-col h-[100dvh]">
       <div class="flex items-center justify-between px-4 py-1.5 shrink-0">
         <div class="flex items-center gap-2">

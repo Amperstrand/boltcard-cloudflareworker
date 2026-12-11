@@ -55,12 +55,16 @@ export interface SetK2Payload {
 export interface CreditPayload {
   amount: number;
   note: string;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotencyKey?: string | null;
 }
 
 export interface DebitPayload {
   counter: number;
   amount: number;
   note: string;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotencyKey?: string | null;
 }
 
 export interface SetProvenancePayload {

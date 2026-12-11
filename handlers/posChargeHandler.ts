@@ -21,13 +21,21 @@ export async function handlePosCharge(request: Request, env: Env, session: Sessi
     }
     const note = noteParts.join(":");
 
-    const result = await debitCard(env, tap.uidHex, tap.counterValue, parsedAmount, note);
+    const result = await debitCard(env, tap.uidHex, tap.counterValue, parsedAmount, note, data.idempotencyKey);
 
     const failure = handleOpFailure(result, "pos_charge", tap.uidHex, parsedAmount, "POS charge", "Debit failed");
     if (failure) return failure;
 
     const newBalance = result.balance ?? 0;
-    await logSuccess(env, "pos_charge", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, terminalId });
+    // A retry whose first attempt committed but whose answer was lost: the
+    // Durable Object returned the original transaction and applied nothing a
+    // second time. See handlers/topupHandler.ts and PAYMENT-INTENTS.md §1.
+    const replayed = result.idempotentReplay === true;
+    if (replayed) {
+      logger.warn("POS charge retry absorbed: the operation was already applied", { action: "pos_charge", uidHex: tap.uidHex, amount: parsedAmount, shiftId, terminalId });
+    }
+    const replayDetail = replayed ? { idempotentReplay: true } : {};
+    await logSuccess(env, "pos_charge", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, terminalId, ...replayDetail });
 
     return jsonResponse({
       success: true,
@@ -35,6 +43,7 @@ export async function handlePosCharge(request: Request, env: Env, session: Sessi
       balance: newBalance,
       txnId: result.transaction?.id || null,
       note,
+      ...replayDetail,
     });
   }, "Charge failed");
 }
