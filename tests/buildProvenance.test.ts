@@ -1,9 +1,12 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
 import { getStaticJsHashes } from "../static/js/registry.js";
-import { TAILWIND_CSS } from "../static/tailwind-css.js";
-import { TAILWIND_CSS_HASH } from "../templates/pageShell.js";
+import { TAILWIND_CSS, TAILWIND_CSS_HASH } from "../static/tailwind-css.js";
+import { TAILWIND_CSS_HASH as PAGE_SHELL_TAILWIND_CSS_HASH } from "../templates/pageShell.js";
 import { handleStatus } from "../handlers/statusHandler.js";
 import type { Env } from "../types/core.js";
 import {
@@ -248,22 +251,382 @@ describe("manual deploy script provenance", () => {
     expect(deployStepIndex).toBeGreaterThan(revStepIndex);
     expect(smokeStepIndex).toBeGreaterThan(deployStepIndex);
   });
+});
 
-  it("checks /status .version against $REV in the CI staging health check step", () => {
-    const ciYaml = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-    const stepMatch = ciYaml.match(
-      /- name: Staging health check\n([\s\S]*?)(?=\n\s*- name:|\n  [a-z-]+:|\n$)/
-    );
-    expect(stepMatch).not.toBeNull();
-    const stepBody = stepMatch![1]!;
+describe("CI staging health check step (executed under bash -e)", () => {
+  const ciYaml = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
+  const stepScript = extractStagingHealthCheckScript(ciYaml);
 
-    expect(stepBody).toContain("REV=$(git rev-parse --short HEAD)");
-    expect(stepBody).not.toContain("-o /dev/null");
-    expect(stepBody).toContain(".version");
-    expect(stepBody).toMatch(/"\$ACTUAL_REV"\s*!=\s*"\$REV"/);
-    expect(stepBody).toContain("exit 1");
+  it("exits 0 only when HTTP 200 and /status .version matches $REV", () => {
+    const matching = runStagingHealthCheck(stepScript, {
+      rev: "abc1234",
+      responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234" }) }],
+    });
+    expect(matching.exitCode).toBe(0);
+    expect(matching.stdout).toContain("Staging health check passed (200, version=abc1234)");
+    expect(matching.curlCalls).toBe(1);
+    expect(matching.curlUrls).toEqual(["https://boltcard-staging.psbt.me/status"]);
+  });
+
+  it("retries on stale version and exits 0 when wrong on the first attempt and right on the third", () => {
+    const res = runStagingHealthCheck(stepScript, {
+      rev: "abc1234",
+      responses: [
+        { status: "200", body: JSON.stringify({ status: "OK", version: "old0001" }) },
+        { status: "200", body: JSON.stringify({ status: "OK", version: "old0001" }) },
+        { status: "200", body: JSON.stringify({ status: "OK", version: "abc1234" }) },
+      ],
+    });
+    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(0);
+    expect(res.stdout).toContain("Staging health check passed (200, version=abc1234)");
+    expect(res.curlCalls).toBe(3);
+    expect(res.sleeps).toEqual(["5", "5", "5"]);
+  });
+
+  const retryExhaustedCases: Array<{ name: string; options: StagingCheckRunOptions }> = [
+    {
+      name: "dev version",
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "dev" }) }],
+      },
+    },
+    {
+      name: "different SHA",
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "deadbee" }) }],
+      },
+    },
+  ];
+
+  it.each(retryExhaustedCases)("exits 1 after bounded retries for $name", ({ options }) => {
+    const res = runStagingHealthCheck(stepScript, options);
+    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
+    expect(res.curlCalls).toBe(10);
+    expect(res.sleeps).toHaveLength(10);
+  });
+
+  const immediateFailCases: Array<{
+    name: string;
+    expectedCurlCalls: number;
+    options: StagingCheckRunOptions;
+  }> = [
+    {
+      name: "missing version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK" }) }],
+      },
+    },
+    {
+      name: "number version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: 12345 }) }],
+      },
+    },
+    {
+      name: "null version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: null }) }],
+      },
+    },
+    {
+      name: "array version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: ["abc1234"] }) }],
+      },
+    },
+    {
+      name: "object version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: { sha: "abc1234" } }) }],
+      },
+    },
+    {
+      name: "invalid JSON",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: "{not valid json" }],
+      },
+    },
+    {
+      name: "empty body",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: "" }],
+      },
+    },
+    {
+      name: "two concatenated JSON objects",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [
+          {
+            status: "200",
+            body: `${JSON.stringify({ status: "OK", version: "abc1234" })}${JSON.stringify({ status: "OK", version: "abc1234" })}`,
+          },
+        ],
+      },
+    },
+    {
+      name: "HTTP 500 with matching version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "500", body: JSON.stringify({ status: "OK", version: "abc1234" }) }],
+      },
+    },
+    {
+      name: "missing jq",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        jqMissing: true,
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234" }) }],
+      },
+    },
+    {
+      name: "curl connection failure",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "000", body: "", curlExitCode: 7 }],
+      },
+    },
+    {
+      name: "empty git revision",
+      expectedCurlCalls: 0,
+      options: {
+        rev: "",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "" }) }],
+      },
+    },
+  ];
+
+  it.each(immediateFailCases)("exits 1 immediately for $name", ({ expectedCurlCalls, options }) => {
+    const res = runStagingHealthCheck(stepScript, options);
+    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
+    expect(res.curlCalls).toBe(expectedCurlCalls);
   });
 });
+
+interface StubHttpResponse {
+  status?: string;
+  body: string;
+  curlExitCode?: number;
+}
+
+interface StagingCheckRunOptions {
+  rev?: string;
+  gitFail?: boolean;
+  jqMissing?: boolean;
+  responses: StubHttpResponse[];
+}
+
+interface StagingCheckRunResult {
+  exitCode: number | null;
+  stdout: string;
+  stderr: string;
+  curlCalls: number;
+  curlUrls: string[];
+  sleeps: string[];
+}
+
+function extractStagingHealthCheckScript(ciYaml: string): string {
+  const lines = ciYaml.split(/\r?\n/);
+  const nameIdx = lines.findIndex((line) => /^\s*-\s+name:\s*Staging health check\s*$/.test(line));
+  if (nameIdx < 0) {
+    throw new Error("Could not find 'Staging health check' step in ci.yml");
+  }
+
+  let runIdx = -1;
+  let runIndent = -1;
+  for (let i = nameIdx + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    const runMatch = line.match(/^(\s*)run:\s*\|\s*$/);
+    if (runMatch) {
+      runIdx = i;
+      runIndent = runMatch[1]!.length;
+      break;
+    }
+    if (/^\s*-\s+name:/.test(line)) {
+      break;
+    }
+  }
+  if (runIdx < 0) {
+    throw new Error("Could not find 'run: |' block in 'Staging health check' step");
+  }
+
+  const blockLines: string[] = [];
+  let bodyIndent = -1;
+  for (let i = runIdx + 1; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (line.trim() === "") {
+      blockLines.push("");
+      continue;
+    }
+    const leadingSpaces = line.match(/^(\s*)/)?.[1]?.length ?? 0;
+    if (leadingSpaces <= runIndent) {
+      break;
+    }
+    if (bodyIndent === -1) {
+      bodyIndent = leadingSpaces;
+    }
+    blockLines.push(line.slice(Math.min(bodyIndent, leadingSpaces)));
+  }
+
+  while (blockLines.length > 0 && blockLines[blockLines.length - 1] === "") {
+    blockLines.pop();
+  }
+  const script = blockLines.join("\n");
+  if (script.length === 0) {
+    throw new Error("Extracted empty 'Staging health check' run script");
+  }
+  return script;
+}
+
+function runStagingHealthCheck(
+  stepScript: string,
+  options: StagingCheckRunOptions
+): StagingCheckRunResult {
+  const stubDir = mkdtempSync(join(tmpdir(), "bcw-staging-check-"));
+  try {
+    writeFileSync(join(stubDir, "curl_count"), "0");
+    writeFileSync(join(stubDir, "curl_urls"), "");
+    writeFileSync(join(stubDir, "sleeps"), "");
+    writeFileSync(join(stubDir, "step.sh"), `${stepScript}\n`);
+
+    options.responses.forEach((resp, index) => {
+      const n = index + 1;
+      writeFileSync(join(stubDir, `resp_${n}.status`), resp.status ?? "200");
+      writeFileSync(join(stubDir, `resp_${n}.body`), resp.body);
+      writeFileSync(join(stubDir, `resp_${n}.rc`), String(resp.curlExitCode ?? 0));
+    });
+
+    const harness = [
+      `git() {`,
+      `  if [ "$1" = "rev-parse" ] && [ "$2" = "--short" ] && [ "$3" = "HEAD" ]; then`,
+      `    if [ "\${STUB_GIT_FAIL:-0}" = "1" ]; then`,
+      `      return 128`,
+      `    fi`,
+      `    printf '%s\\n' "$STUB_REV"`,
+      `    return 0`,
+      `  fi`,
+      `  echo "unexpected git invocation: $*" >&2`,
+      `  return 1`,
+      `}`,
+      `sleep() {`,
+      `  printf '%s\\n' "$*" >> "$STUB_DIR/sleeps"`,
+      `  return 0`,
+      `}`,
+      `jq() {`,
+      `  if [ "\${STUB_JQ_MISSING:-0}" = "1" ]; then`,
+      `    echo "bash: jq: command not found" >&2`,
+      `    return 127`,
+      `  fi`,
+      `  command jq "$@"`,
+      `}`,
+      `curl() {`,
+      `  local out_file=""`,
+      `  local write_out=""`,
+      `  local url=""`,
+      `  while [ $# -gt 0 ]; do`,
+      `    case "$1" in`,
+      `      -o) out_file="$2"; shift 2 ;;`,
+      `      -w) write_out="$2"; shift 2 ;;`,
+      `      -s|-S|-sS|-f|-L|--silent|--show-error) shift ;;`,
+      `      --max-time|--connect-timeout) shift 2 ;;`,
+      `      http://*|https://*) url="$1"; shift ;;`,
+      `      *) shift ;;`,
+      `    esac`,
+      `  done`,
+      `  local idx`,
+      `  idx=$(cat "$STUB_DIR/curl_count")`,
+      `  idx=$((idx + 1))`,
+      `  printf '%s' "$idx" > "$STUB_DIR/curl_count"`,
+      `  printf '%s\\n' "$url" >> "$STUB_DIR/curl_urls"`,
+      `  local pick="$idx"`,
+      `  if [ "$pick" -gt "$STUB_RESPONSE_COUNT" ]; then`,
+      `    pick="$STUB_RESPONSE_COUNT"`,
+      `  fi`,
+      `  if [ -n "$out_file" ]; then`,
+      `    cp "$STUB_DIR/resp_\${pick}.body" "$out_file"`,
+      `  fi`,
+      `  local rc`,
+      `  rc=$(cat "$STUB_DIR/resp_\${pick}.rc")`,
+      `  if [ "$rc" != "0" ]; then`,
+      `    return "$rc"`,
+      `  fi`,
+      `  if [ "$write_out" = "%{http_code}" ]; then`,
+      `    cat "$STUB_DIR/resp_\${pick}.status"`,
+      `  fi`,
+      `  return 0`,
+      `}`,
+      `source "$STUB_DIR/step.sh"`,
+      ``,
+    ].join("\n");
+
+    let exitCode: number | null = 0;
+    let stdout = "";
+    let stderr = "";
+    try {
+      stdout = execFileSync("bash", ["-e", "-c", harness], {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+        env: {
+          ...process.env,
+          STUB_DIR: stubDir,
+          STUB_REV: options.rev ?? "abc1234",
+          STUB_GIT_FAIL: options.gitFail ? "1" : "0",
+          STUB_JQ_MISSING: options.jqMissing ? "1" : "0",
+          STUB_RESPONSE_COUNT: String(options.responses.length),
+        },
+        timeout: 10_000,
+      });
+    } catch (err: unknown) {
+      if (typeof err === "object" && err !== null) {
+        const execErr = err as { status?: number | null; stdout?: string; stderr?: string };
+        exitCode = typeof execErr.status === "number" ? execErr.status : null;
+        stdout = typeof execErr.stdout === "string" ? execErr.stdout : "";
+        stderr = typeof execErr.stderr === "string" ? execErr.stderr : "";
+      } else {
+        throw err;
+      }
+    }
+
+    const curlCalls = Number(readFileSync(join(stubDir, "curl_count"), "utf8").trim() || "0");
+    const curlUrls = readFileSync(join(stubDir, "curl_urls"), "utf8")
+      .split("\n")
+      .filter((l) => l.length > 0);
+    const sleeps = readFileSync(join(stubDir, "sleeps"), "utf8")
+      .split("\n")
+      .filter((l) => l.length > 0);
+
+    return {
+      exitCode,
+      stdout,
+      stderr,
+      curlCalls,
+      curlUrls,
+      sleeps,
+    };
+  } finally {
+    rmSync(stubDir, { recursive: true, force: true });
+  }
+}
 
 async function sha256Prefix12(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -274,9 +637,12 @@ describe("shell asset content hashes and static-script audit", () => {
   it("computes TAILWIND_CSS_HASH matching the served CSS bytes and sync-tailwind-css output", async () => {
     const expected = await sha256Prefix12(TAILWIND_CSS);
     const diskCss = readFileSync(new URL("../public/static/css/tailwind.css", import.meta.url), "utf8");
+    const trackedModule = readFileSync(new URL("../static/tailwind-css.ts", import.meta.url), "utf8");
     expect(TAILWIND_CSS_HASH).toBe(expected);
+    expect(PAGE_SHELL_TAILWIND_CSS_HASH).toBe(TAILWIND_CSS_HASH);
     expect(computeTailwindCssHash(TAILWIND_CSS)).toBe(expected);
     expect(computeTailwindCssHash(diskCss)).toBe(expected);
+    expect(buildTailwindCssModule(diskCss)).toBe(trackedModule);
 
     const sampleCss = "body { color: #10b981; }";
     const sampleHash = await sha256Prefix12(sampleCss);
@@ -345,5 +711,85 @@ describe("shell asset content hashes and static-script audit", () => {
     const r5 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": unregisteredRef } });
     expect(r5.ok).toBe(false);
     expect(r5.registryIssues.some((v: string) => v.includes("ghost-script.js"))).toBe(true);
+  });
+
+  it("flags a raw /static/js/ script tag on the same line as a staticScript() call", () => {
+    const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
+    const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
+    const base = { handlerFiles: {}, registryContent, syncContent };
+
+    const sameLineBypass = [
+      "export function renderSample() {",
+      '  return `${staticScript("nfc.js")}<script src="/static/js/helpers.js?v=1"></script>`;',
+      "}",
+      "",
+    ].join("\n");
+    const res = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineBypass } });
+    expect(res.ok).toBe(false);
+    expect(res.violations.some((v: string) => v.includes("sample.ts:2:") && v.includes("helpers.js"))).toBe(true);
+
+    const sameLineAllowed = [
+      "export function renderSample() {",
+      '  return `${staticScript("nfc.js")}<script src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"></script>`;',
+      "}",
+      "",
+    ].join("\n");
+    const allowedRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineAllowed } });
+    expect(allowedRes.violations).toEqual([]);
+    expect(allowedRes.ok).toBe(true);
+  });
+
+  it("flags a raw /static/js/ script tag split across lines while allowing a valid multi-line content-hashed tag", () => {
+    const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
+    const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
+    const base = { handlerFiles: {}, registryContent, syncContent };
+
+    const splitTag = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src="/static/js/helpers.js?v=1"',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const splitRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "split.ts": splitTag } });
+    expect(splitRes.ok).toBe(false);
+    expect(splitRes.violations.some((v: string) => v.includes("split.ts:3:") && v.includes("helpers.js"))).toBe(true);
+
+    const splitUnquoted = [
+      "export function renderSample() {",
+      "  return `<script",
+      "    src=/static/js/helpers.js",
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const unquotedRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "unquoted.ts": splitUnquoted } });
+    expect(unquotedRes.ok).toBe(false);
+    expect(unquotedRes.violations.some((v: string) => v.includes("unquoted.ts:3:") && v.includes("helpers.js"))).toBe(true);
+
+    const splitDynamic = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src=${"/static/js/helpers.js"}',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const dynamicRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "dynamic.ts": splitDynamic } });
+    expect(dynamicRes.ok).toBe(false);
+    expect(dynamicRes.violations.some((v: string) => v.includes("dynamic.ts:3:") && v.includes("helpers.js"))).toBe(true);
+
+    const splitValid = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
+    const validRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "valid.ts": splitValid } });
+    expect(validRes.violations).toEqual([]);
+    expect(validRes.ok).toBe(true);
   });
 });

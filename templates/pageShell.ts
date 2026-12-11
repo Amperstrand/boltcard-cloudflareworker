@@ -1,12 +1,8 @@
-import { sha256 } from "@noble/hashes/sha2.js";
-import { bytesToHex } from "../cryptoutils.js";
-import { TAILWIND_CSS } from "../static/tailwind-css.js";
+import { TAILWIND_CSS_HASH } from "../static/tailwind-css.js";
 import { getStaticScriptCacheKey, rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
 import { getDeployRevision, getJsFingerprint } from "../utils/deployInfo.js";
 
-export const TAILWIND_CSS_HASH: string = bytesToHex(
-  sha256(new TextEncoder().encode(TAILWIND_CSS))
-).slice(0, 12);
+export { TAILWIND_CSS_HASH };
 
 interface RenderTailwindPageOptions {
   title: string;
