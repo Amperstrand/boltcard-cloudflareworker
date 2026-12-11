@@ -4,6 +4,11 @@
  * Characterises the Worker's rule: a tap is fresh when the DO holds no counter
  * for the card yet, or when the tap counter is strictly greater. The counter
  * does not wrap.
+ *
+ * Execution target: this file runs against the in-memory DO mock
+ * (`tests/replayNamespace.ts`). The real Durable Object oracle for the
+ * strictly-increasing counter rule is the DO-tier test
+ * `tests/do/cardReplayDO.real.test.ts` ("counter check > rejects replayed counter").
  */
 import { describe, expect, it } from "vitest";
 import { handleRequest } from "../../index.js";
