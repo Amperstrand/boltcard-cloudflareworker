@@ -45,6 +45,15 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
       if (action === "top-up") {
         return handleTopUpAction(rawUid, amount!, env);
       }
+      // Audit #20's gate: the UID-only login derives and returns the card's keys
+      // (k0 to k4) from the UID alone, with no CMAC. KEY_ENDPOINTS_AUTH=operator,
+      // which gates the other key-material endpoints, gates this path too.
+      if ((env.KEY_ENDPOINTS_AUTH || "open").toLowerCase() === "operator") {
+        const auth = requireOperator(request, env);
+        if (!auth.authorized) {
+          return errorResponse("Operator authentication required", 401);
+        }
+      }
       return await handleUidOnlyLogin(rawUid, env, request);
     }
 
