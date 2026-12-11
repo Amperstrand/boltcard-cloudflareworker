@@ -31,7 +31,8 @@ export function renderVoidPage({ host, currencyLabel }: { host: string; currency
       </div>
 
       <div id="txn-list" class="hidden w-full max-w-xs space-y-2 mb-6">
-        <p class="text-xs text-gray-500 uppercase tracking-wider mb-2">Recent Charges</p>
+        <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Recent POS Charges</p>
+        <p class="text-xs text-gray-500 mb-2">Only POS charges can be voided. LNURL withdrawals and older untyped debits are not voidable.</p>
         <div id="txn-items" class="space-y-2"></div>
       </div>
 

@@ -98,8 +98,8 @@
  *       independent review of unit C2; fixed) — no per-card model rule:
  *       the form changes neither ledger, lifecycle nor claims
  *
- * F2, F3, F5 and F9 are CLOSED: their reproduction is a REGRESSION test that
- * asserts the documented rule directly and fails the moment the Worker
+ * F2, F3, F5, F6 and F9 are CLOSED: their reproduction is a REGRESSION test
+ * that asserts the documented rule directly and fails the moment the Worker
  * diverges again.
  *
  * The model never reads the Worker's answer to decide its own next state:
@@ -123,7 +123,7 @@ export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6",
  * switches exactly one model rule). F7, F8 and F9 are path findings: they
  * are characterized where they occur, not by a model rule.
  */
-export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F6"];
+export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1"];
 
 export type EntryKind = "topup" | "charge" | "withdrawal" | "refund" | "void";
 
@@ -283,19 +283,21 @@ export class ReferenceCardLedger {
   }
 
   /**
-   * Whether the Worker lets an operator void `e` today. Documented rule:
-   * a charge only. As implemented, the Durable Object voids ANY debit
-   * (balanceHandlers.ts handleVoid: `amount >= 0` is the only kind check),
-   * which includes LNURL withdrawals — FINDING-6.
+   * Whether the Worker lets an operator void `e`. Documented rule, now
+   * implemented in handlers/voidHandler.ts: a POS charge only. A POS charge
+   * is typed at its write site by the `pos:` note prefix
+   * (handlers/posChargeHandler.ts); every other debit — an LNURL withdrawal
+   * (`Payment: <n> units`), an untyped legacy row — is refused with 400
+   * before the Durable Object is called.
    */
   isVoidable(e: LedgerEntry): boolean {
-    return !e.voided && e.amount < 0 && (e.kind === "charge" || this.acknowledges("F6"));
+    return !e.voided && e.amount < 0 && e.kind === "charge";
   }
 
   /**
    * What the void page lists (handleVoidTransactions): the LAST 20 journal
    * rows — not the last 20 charges — newest first, filtered to the rows
-   * the Worker considers voidable.
+   * the Worker considers voidable (unvoided POS charges).
    */
   voidListing(): { id: number; amount: number }[] {
     return this.entries

@@ -392,7 +392,8 @@ export class LedgerWorld {
     const charges = m.unvoidedCharges();
     if (pick === "lastCharge") return charges.length > 0 ? charges[charges.length - 1]!.id : m.nextTransactionId();
     if (pick === "lastDebit") {
-      // Newest entry the Worker would void today (charge or, F6, withdrawal).
+      // Newest entry the Worker would void today (a POS charge; FINDING-6 is
+      // closed, so a withdrawal is never voidable).
       const voidable = m.snapshot().entries.filter((e) => m.isVoidable(e));
       return voidable.length > 0 ? voidable[voidable.length - 1]!.id : m.nextTransactionId();
     }
@@ -442,9 +443,8 @@ export class LedgerWorld {
   /**
    * The void page listing must equal the model's `voidListing()`. The
    * Worker reads the last 20 journal rows (handleVoidTransactions:
-   * listTransactions(env, uid, 20)) and keeps the unvoided debits
-   * (`t.amount < 0 && !t.voided_at`) — charges and, today, withdrawals
-   * (FINDING-6).
+   * listTransactions(env, uid, 20)) and keeps the unvoided POS charges
+   * (`pos:` note prefix — FINDING-6 is closed).
    */
   private async checkVoidListing(step: string): Promise<void> {
     const resp = await this.w.voidTransactions(this.card, 1);
@@ -456,7 +456,7 @@ export class LedgerWorld {
     const body = (await resp.json()) as { transactions?: { id: number; amount: number; voided_at: number | null }[] };
     const listed = (body.transactions ?? []).map((t) => ({ id: t.id, amount: t.amount }));
     if (JSON.stringify(listed) !== JSON.stringify(expected)) {
-      this.fail(step, `void listing: listed ${JSON.stringify(listed)} but the model lists ${JSON.stringify(expected)} voidable debits`, "");
+      this.fail(step, `void listing: listed ${JSON.stringify(listed)} but the model lists ${JSON.stringify(expected)} voidable charges`, "");
     }
   }
 
