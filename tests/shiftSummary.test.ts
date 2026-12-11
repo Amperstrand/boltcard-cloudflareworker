@@ -19,89 +19,81 @@ describe("updateShiftSummary", () => {
     env = makeEnv(kv);
   });
 
-  it("creates new shift on first call", async () => {
+  it("writes an immutable append-only record on first call", async () => {
     await updateShiftSummary(env, "shift-1", "topup", 1000);
-    const raw = await kv.get("shift:shift-1");
-    expect(raw).not.toBeNull();
-    const summary: ShiftSummary = JSON.parse(raw!);
-    expect(summary.shiftId).toBe("shift-1");
-    expect(summary.topupCount).toBe(1);
-    expect(summary.topupTotal).toBe(1000);
-    expect(summary.startedAt).toBeGreaterThan(0);
+    const listed = await kv.list({ prefix: "shift_op:" });
+    expect(listed.keys).toHaveLength(1);
+    const summary = await getShiftSummary(env, "shift-1");
+    expect(summary).not.toBeNull();
+    expect(summary!.shiftId).toBe("shift-1");
+    expect(summary!.topupCount).toBe(1);
+    expect(summary!.topupTotal).toBe(1000);
+    expect(summary!.startedAt).toBeGreaterThan(0);
   });
 
-  it("increments topup counters", async () => {
+  it("accumulates topup counters across multiple calls", async () => {
     await updateShiftSummary(env, "shift-1", "topup", 500);
     await updateShiftSummary(env, "shift-1", "topup", 300);
-    const raw = await kv.get("shift:shift-1");
-    const summary: ShiftSummary = JSON.parse(raw!);
-    expect(summary.topupCount).toBe(2);
-    expect(summary.topupTotal).toBe(800);
+    const summary = await getShiftSummary(env, "shift-1");
+    expect(summary!.topupCount).toBe(2);
+    expect(summary!.topupTotal).toBe(800);
   });
 
-  it("increments pos_charge counters", async () => {
+  it("accumulates pos_charge counters", async () => {
     await updateShiftSummary(env, "shift-1", "pos_charge", 200);
-    const raw = await kv.get("shift:shift-1");
-    const summary: ShiftSummary = JSON.parse(raw!);
-    expect(summary.chargeCount).toBe(1);
-    expect(summary.chargeTotal).toBe(200);
+    const summary = await getShiftSummary(env, "shift-1");
+    expect(summary!.chargeCount).toBe(1);
+    expect(summary!.chargeTotal).toBe(200);
   });
 
-  it("increments refund counters", async () => {
+  it("accumulates refund counters", async () => {
     await updateShiftSummary(env, "shift-1", "refund", 100);
-    const raw = await kv.get("shift:shift-1");
-    const summary: ShiftSummary = JSON.parse(raw!);
-    expect(summary.refundCount).toBe(1);
-    expect(summary.refundTotal).toBe(100);
+    const summary = await getShiftSummary(env, "shift-1");
+    expect(summary!.refundCount).toBe(1);
+    expect(summary!.refundTotal).toBe(100);
   });
 
-  it("increments void counters", async () => {
+  it("accumulates void counters", async () => {
     await updateShiftSummary(env, "shift-1", "void", 50);
-    const raw = await kv.get("shift:shift-1");
-    const summary: ShiftSummary = JSON.parse(raw!);
-    expect(summary.voidCount).toBe(1);
-    expect(summary.voidTotal).toBe(50);
+    const summary = await getShiftSummary(env, "shift-1");
+    expect(summary!.voidCount).toBe(1);
+    expect(summary!.voidTotal).toBe(50);
   });
 
-  it("increments all action types on same shift", async () => {
+  it("accumulates all action types on same shift", async () => {
     await updateShiftSummary(env, "shift-1", "topup", 1000);
     await updateShiftSummary(env, "shift-1", "pos_charge", 300);
     await updateShiftSummary(env, "shift-1", "refund", 100);
     await updateShiftSummary(env, "shift-1", "void", 50);
-    const raw = await kv.get("shift:shift-1");
-    const summary: ShiftSummary = JSON.parse(raw!);
-    expect(summary.topupCount).toBe(1);
-    expect(summary.topupTotal).toBe(1000);
-    expect(summary.chargeCount).toBe(1);
-    expect(summary.chargeTotal).toBe(300);
-    expect(summary.refundCount).toBe(1);
-    expect(summary.refundTotal).toBe(100);
-    expect(summary.voidCount).toBe(1);
-    expect(summary.voidTotal).toBe(50);
+    const summary = await getShiftSummary(env, "shift-1");
+    expect(summary!.topupCount).toBe(1);
+    expect(summary!.topupTotal).toBe(1000);
+    expect(summary!.chargeCount).toBe(1);
+    expect(summary!.chargeTotal).toBe(300);
+    expect(summary!.refundCount).toBe(1);
+    expect(summary!.refundTotal).toBe(100);
+    expect(summary!.voidCount).toBe(1);
+    expect(summary!.voidTotal).toBe(50);
   });
 
   it("ignores invalid actions", async () => {
     await updateShiftSummary(env, "shift-1", "invalid_action", 500);
-    const raw = await kv.get("shift:shift-1");
-    expect(raw).toBeNull();
+    expect(await getShiftSummary(env, "shift-1")).toBeNull();
   });
 
   it("ignores zero amounts", async () => {
     await updateShiftSummary(env, "shift-1", "topup", 0);
-    const raw = await kv.get("shift:shift-1");
-    expect(raw).toBeNull();
+    expect(await getShiftSummary(env, "shift-1")).toBeNull();
   });
 
   it("ignores negative amounts", async () => {
     await updateShiftSummary(env, "shift-1", "topup", -100);
-    const raw = await kv.get("shift:shift-1");
-    expect(raw).toBeNull();
+    expect(await getShiftSummary(env, "shift-1")).toBeNull();
   });
 
   it("ignores empty shiftId", async () => {
     await updateShiftSummary(env, "", "topup", 1000);
-    const raw = await kv.get("shift:");
-    expect(raw).toBeNull();
+    expect((await kv.list({ prefix: "shift_op:" })).keys).toHaveLength(0);
   });
 
   it("handles missing env gracefully (undefined)", async () => {
@@ -113,31 +105,33 @@ describe("updateShiftSummary", () => {
     await expect(updateShiftSummary(envNoKv, "shift-1", "topup", 1000)).resolves.toBeUndefined();
   });
 
-  it("adds to shift index on first call", async () => {
-    await updateShiftSummary(env, "shift-1", "topup", 1000);
-    const indexRaw = await kv.get("shifts:index");
-    expect(indexRaw).not.toBeNull();
-    const index = JSON.parse(indexRaw!);
-    expect(index).toHaveLength(1);
-    expect(index[0].shiftId).toBe("shift-1");
-  });
-
-  it("does not duplicate index entry on subsequent calls", async () => {
-    await updateShiftSummary(env, "shift-1", "topup", 1000);
-    await updateShiftSummary(env, "shift-1", "pos_charge", 200);
-    const indexRaw = await kv.get("shifts:index");
-    const index = JSON.parse(indexRaw!);
-    expect(index).toHaveLength(1);
+  it("never duplicates a shift in listShiftSummaries across concurrent calls", async () => {
+    await Promise.all([
+      updateShiftSummary(env, "shift-1", "topup", 1000),
+      updateShiftSummary(env, "shift-1", "pos_charge", 200),
+      updateShiftSummary(env, "shift-1", "refund", 50),
+      updateShiftSummary(env, "shift-1", "void", 25),
+    ]);
+    const list = await listShiftSummaries(env);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({
+      shiftId: "shift-1",
+      topupCount: 1,
+      topupTotal: 1000,
+      chargeCount: 1,
+      chargeTotal: 200,
+      refundCount: 1,
+      refundTotal: 50,
+      voidCount: 1,
+      voidTotal: 25,
+    });
   });
 
   it("updates lastActivity on subsequent calls", async () => {
     await updateShiftSummary(env, "shift-1", "topup", 1000);
-    const raw1 = await kv.get("shift:shift-1");
-    const s1: ShiftSummary = JSON.parse(raw1!);
-    // Small delay to ensure different timestamp (unlikely but safe)
+    const s1 = (await getShiftSummary(env, "shift-1"))!;
     await updateShiftSummary(env, "shift-1", "pos_charge", 200);
-    const raw2 = await kv.get("shift:shift-1");
-    const s2: ShiftSummary = JSON.parse(raw2!);
+    const s2 = (await getShiftSummary(env, "shift-1"))!;
     expect(s2.lastActivity).toBeGreaterThanOrEqual(s1.lastActivity);
   });
 });
@@ -175,6 +169,15 @@ describe("getShiftSummary", () => {
     const result = await getShiftSummary(envNoKv, "shift-1");
     expect(result).toBeNull();
   });
+
+  it("isolates shiftIds that share a prefix or contain colons", async () => {
+    await updateShiftSummary(env, "shift:a", "topup", 100);
+    await updateShiftSummary(env, "shift:a:extra", "topup", 900);
+    const a = await getShiftSummary(env, "shift:a");
+    const extra = await getShiftSummary(env, "shift:a:extra");
+    expect(a?.topupTotal).toBe(100);
+    expect(extra?.topupTotal).toBe(900);
+  });
 });
 
 describe("listShiftSummaries", () => {
@@ -199,20 +202,14 @@ describe("listShiftSummaries", () => {
   });
 
   it("returns shifts sorted by startedAt descending", async () => {
-    await updateShiftSummary(env, "shift-early", "topup", 500);
-    // Create a second shift after a tiny delay — the timestamps use Date.now()
-    // so both will likely have the same timestamp. To force ordering we
-    // directly manipulate KV to set different startedAt values.
-    const rawEarly = await kv.get("shift:shift-early");
-    const earlySummary: ShiftSummary = JSON.parse(rawEarly!);
-    earlySummary.startedAt = 1000;
-    await kv.put("shift:shift-early", JSON.stringify(earlySummary));
-
-    await updateShiftSummary(env, "shift-late", "topup", 1000);
-    const rawLate = await kv.get("shift:shift-late");
-    const lateSummary: ShiftSummary = JSON.parse(rawLate!);
-    lateSummary.startedAt = 2000;
-    await kv.put("shift:shift-late", JSON.stringify(lateSummary));
+    await kv.put(
+      "shift_op:shift-early:000000000001000-a",
+      JSON.stringify({ shiftId: "shift-early", action: "topup", amount: 500, ts: 1000 }),
+    );
+    await kv.put(
+      "shift_op:shift-late:000000000002000-b",
+      JSON.stringify({ shiftId: "shift-late", action: "topup", amount: 1000, ts: 2000 }),
+    );
 
     const result = await listShiftSummaries(env);
     expect(result).toHaveLength(2);
@@ -231,17 +228,36 @@ describe("listShiftSummaries", () => {
     expect(result).toEqual([]);
   });
 
-  it("skips malformed entries in index", async () => {
-    await updateShiftSummary(env, "shift-good", "topup", 1000);
-    // Manually corrupt the index to add a bad shift ID
-    const indexRaw = await kv.get("shifts:index");
-    const index = JSON.parse(indexRaw!);
-    index.push({ shiftId: "shift-bad", startedAt: Date.now() });
-    await kv.put("shifts:index", JSON.stringify(index));
-    // Don't put any data for shift-bad — it will be skipped
+  it("merges legacy shift:<id> entries and skips missing or malformed entries", async () => {
+    const legacy: ShiftSummary = {
+      shiftId: "shift-legacy",
+      startedAt: 1000,
+      lastActivity: 1500,
+      topupCount: 1,
+      topupTotal: 400,
+      chargeCount: 0,
+      chargeTotal: 0,
+      refundCount: 0,
+      refundTotal: 0,
+      voidCount: 0,
+      voidTotal: 0,
+    };
+    await kv.put("shift:shift-legacy", JSON.stringify(legacy));
+    await kv.put(
+      "shifts:index",
+      JSON.stringify([
+        { shiftId: "shift-legacy", startedAt: 1000 },
+        { shiftId: "shift-legacy", startedAt: 1001 },
+        { shiftId: "shift-missing", startedAt: 2000 },
+      ]),
+    );
+    await kv.put("shift_op:corrupt:1", "{not-json");
+    await updateShiftSummary(env, "shift-legacy", "topup", 600);
 
     const result = await listShiftSummaries(env);
     expect(result).toHaveLength(1);
-    expect(result[0]!.shiftId).toBe("shift-good");
+    expect(result[0]!.shiftId).toBe("shift-legacy");
+    expect(result[0]!.topupCount).toBe(2);
+    expect(result[0]!.topupTotal).toBe(1000);
   });
 });

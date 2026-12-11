@@ -391,6 +391,7 @@ describe(`${SUITE}: concurrency on one card (Durable Object = serial executor)`,
 
 /** A mixed concurrent batch over several cards; returns the per-card models. */
 async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): Promise<void> {
+  const reconBefore = reconTotals(await w.reconciliation());
   const models = cards.map((card) => {
     const m = new ReferenceCardLedger({ version: 1, ack: CARD_RULE_FINDINGS });
     m.topup(10000, AUTH_OK, 1);
@@ -398,7 +399,6 @@ async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): 
   });
   for (const card of cards) expect((await w.topup(card, 1, 10000, "ok")).status).toBe(200);
 
-  const reconBefore = reconTotals(await w.reconciliation());
   const work: Promise<WResponse>[] = [];
   let rng = seed;
   const next = (): number => {
@@ -452,18 +452,13 @@ async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): 
     }),
     { topup: { count: 0, total: 0 }, pos_charge: { count: 0, total: 0 }, refund: { count: 0, total: 0 }, void: { count: 0, total: 0 } },
   );
-  // FINDING-7: under concurrent delivery the shift summary loses
-  // increments (non-atomic KV read-modify-write), so the characterization
-  // only bounds the delta from above; the documented rule (exact equality)
-  // is asserted under LEDGER_STRICT=1.
+  // FINDING-7 is CLOSED: shift summaries use conflict-free append-only KV
+  // records, so reconciliation totals must match the model audit exactly
+  // under concurrent delivery in both default and strict modes.
   expect(
-    reconDeltaPossible(delta, modelAudit, "concurrent", !LEDGER_ENV.strict),
-    `INVARIANT reconciliation: venue delta [${auditToString(delta)}] vs model audit [${auditToString(modelAudit)}]` +
-      (LEDGER_ENV.strict ? "" : " (not even an under-report of the true totals)"),
+    reconDeltaPossible(delta, modelAudit, "concurrent", false),
+    `INVARIANT reconciliation: venue delta [${auditToString(delta)}] vs model audit [${auditToString(modelAudit)}]`,
   ).toBe(true);
-  if (!LEDGER_ENV.strict && JSON.stringify(delta) !== JSON.stringify(modelAudit)) {
-    console.warn(`[ledger model] FINDING-7 observed: reconciliation reports ${auditToString(delta)} for ${auditToString(modelAudit)} of audited operations`);
-  }
   // Ledger identity over the batch: top-ups minus what the cards withdrew
   // == what the cards hold (worker journals were matched to the models just
   // above, so this holds for the Worker's balances too).

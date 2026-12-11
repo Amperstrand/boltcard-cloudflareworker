@@ -245,10 +245,10 @@ describe(
           expect(financialSnapshot(await w.exportState(card.uid)).balance, `card ${ci} ledger`).toBe(1000 + 5 * (100 + ci));
         }
         const model = emptyAudit();
-        model.topup = { count: 10, total: 1010 };
+        model.topup = { count: 10, total: 1005 };
         expect(
           delta,
-          `FINDING-7 — reconciliation delta must equal the ten accepted top-ups (1010); observed ${auditToString(delta)}`,
+          `FINDING-7 — reconciliation delta must equal the ten accepted top-ups (5×100 + 5×101 = 1005); observed ${auditToString(delta)}`,
         ).toEqual(model);
       },
     );

@@ -98,9 +98,9 @@
  *       independent review of unit C2; fixed) — no per-card model rule:
  *       the form changes neither ledger, lifecycle nor claims
  *
- * F2, F3, F5, F6 and F9 are CLOSED: their reproduction is a REGRESSION test
- * that asserts the documented rule directly and fails the moment the Worker
- * diverges again.
+ * F2, F3, F5, F6, F7 and F9 are CLOSED: their reproduction is a REGRESSION
+ * test that asserts the documented rule directly and fails the moment the
+ * Worker diverges again.
  *
  * The model never reads the Worker's answer to decide its own next state:
  * every operation returns a prediction ({@link Expect}) and mutates the
