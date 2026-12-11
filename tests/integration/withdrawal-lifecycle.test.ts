@@ -203,4 +203,58 @@ describe("LNURL withdrawal lifecycle gates & terminate claim preservation (FINDI
       expect((await cardData(uid, keys, 100)).balance).toBe(900);
     });
   });
+
+  describe("re-provisioning a re-programmed card: new keys, counter starting again (MEDIUM-2)", () => {
+    /** A funded card with a settled claim at counter 2 and a step-1 read row at counter 3. */
+    async function cardWithOldClaims() {
+      const { uid, keys } = await fundedCard(1000);
+      const claimed = virtualTap(uid, 2, keys.k1, keys.k2);
+      expect((await callback(claimed.pHex, claimed.cHex, 50)).status).toBe(200);
+      expect((await cardTap(uid, keys.k1, keys.k2, 3)).status).toBe(200);
+      return { uid, keys };
+    }
+
+    /** The card was written with the version-2 keys and its counter starts again at 1. */
+    async function withdrawWithNewKeys(uid: string) {
+      const v2 = deriveKeys(uid, 2);
+      const step1 = await cardTap(uid, v2.k1, v2.k2, 1);
+      const activated = await cardData(uid, v2, 100);
+      const below = virtualTap(uid, 2, v2.k1, v2.k2);
+      const belowHighWaterMark = (await callback(below.pHex, below.cHex, 25)).status;
+      const above = virtualTap(uid, 4, v2.k1, v2.k2);
+      const aboveHighWaterMark = (await callback(above.pHex, above.cHex, 25)).status;
+      const { balance } = await cardData(uid, v2, 100);
+      return { step1: step1.status, state: activated.state, activeVersion: activated.activeVersion, belowHighWaterMark, aboveHighWaterMark, balance };
+    }
+
+    it("batch reprovision: a tap below the old high-water mark settles with the new keys", async () => {
+      const { uid, keys } = await cardWithOldClaims();
+      await batchAction(uid, "terminate");
+      await batchAction(uid, "reprovision");
+
+      expect(await withdrawWithNewKeys(uid)).toEqual({
+        step1: 200,
+        state: "active",
+        activeVersion: 2,
+        belowHighWaterMark: 200,
+        aboveHighWaterMark: 200,
+        balance: 900,
+      });
+    });
+
+    it("POST /api/card/reactivate: a tap below the old high-water mark settles with the new keys", async () => {
+      const { uid, keys } = await cardWithOldClaims();
+      await batchAction(uid, "terminate");
+      await reactivate(uid, keys, 8);
+
+      expect(await withdrawWithNewKeys(uid)).toEqual({
+        step1: 200,
+        state: "active",
+        activeVersion: 2,
+        belowHighWaterMark: 200,
+        aboveHighWaterMark: 200,
+        balance: 900,
+      });
+    });
+  });
 });
