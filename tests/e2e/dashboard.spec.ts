@@ -1,12 +1,11 @@
 import { test, expect, type Page } from "@playwright/test";
+import { isLoopbackHostname } from "../../scripts/dev/playwright-target.mjs";
 
 const DASHBOARD_URL = "https://tests.tollgate.me";
 const RELAYS = ["wss://relay.damus.io", "wss://nos.lol"];
 // These specs verify the PRODUCTION evidence-publishing pipeline via public
 // Nostr relays — external network by design, unaffected by the worker under
 // test. Skip them when the suite runs against a local dev server.
-const baseURL = process.env.PLAYWRIGHT_BASE_URL || "https://boltcardpoc.psbt.me";
-const isLocal = baseURL.includes("127.0.0.1") || baseURL.includes("localhost");
 
 // Relay read-path flake (ops#44): damus intermittently returns 0 events or
 // hard-503s for tag/author queries while by-id queries stay stable
@@ -68,7 +67,10 @@ async function relayQueryWithFallback(page: Page): Promise<RelayEvent[]> {
 }
 
 test.describe("Evidence publishing pipeline → relay verification", () => {
-  test.skip(isLocal, "Production-only: queries public Nostr relays for published evidence events");
+  test.skip(
+    ({ baseURL }) => !baseURL || isLoopbackHostname(new URL(baseURL).hostname),
+    "Production-only: queries public Nostr relays for published evidence events",
+  );
   test("boltcard kind 30078 event is queryable from Nostr relays", async ({ page }) => {
     test.setTimeout(RELAY_TEST_TIMEOUT_MS);
     const events = await relayQueryWithFallback(page);
