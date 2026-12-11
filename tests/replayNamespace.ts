@@ -1,7 +1,7 @@
 import type { CardConfig } from "../types/core.js";
 import { MAX_BALANCE } from "../utils/constants.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "../durableObjects/cardReplay/bodyParse.js";
-import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
+import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportNumericFields, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
 import type { CardExportData } from "../durableObjects/cardReplay/routes.js";
 
 interface CardState {
@@ -1139,6 +1139,11 @@ export const makeReplayNamespace = (
         const requiredFieldError = validateImportRequiredFields(body as unknown as CardExportData);
         if (requiredFieldError !== null) {
           return requiredFieldError;
+        }
+
+        const numericFieldError = validateImportNumericFields(body as unknown as CardExportData);
+        if (numericFieldError !== null) {
+          return numericFieldError;
         }
 
         // ops#71 pre-validate parity, ops#67 dedupe pattern: duplicate
