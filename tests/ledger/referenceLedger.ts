@@ -98,9 +98,9 @@
  *       independent review of unit C2; fixed) — no per-card model rule:
  *       the form changes neither ledger, lifecycle nor claims
  *
- * F2, F3 and F9 are CLOSED: their reproduction is a REGRESSION test that
- * asserts the documented rule directly and fails the moment the Worker
- * diverges again.
+ * F2, F3, F5, F6, F7, F8 and F9 are CLOSED: their reproduction is a REGRESSION
+ * test that asserts the documented rule directly and fails the moment the
+ * Worker diverges again.
  *
  * The model never reads the Worker's answer to decide its own next state:
  * every operation returns a prediction ({@link Expect}) and mutates the
@@ -123,7 +123,7 @@ export const ALL_FINDINGS: readonly FindingId[] = ["F1", "F2", "F3", "F5", "F6",
  * switches exactly one model rule). F7, F8 and F9 are path findings: they
  * are characterized where they occur, not by a model rule.
  */
-export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1", "F5", "F6"];
+export const CARD_RULE_FINDINGS: readonly FindingId[] = ["F1"];
 
 export type EntryKind = "topup" | "charge" | "withdrawal" | "refund" | "void";
 
@@ -175,17 +175,22 @@ export function emptyAudit(): Audit {
 }
 
 /**
- * Documented amount rule: a positive integer, as a JS integer or as a plain
- * decimal digit string (leading zeros allowed). Anything else — floats,
- * signs, whitespace, exponent or hex notation, non-strings — is invalid.
+ * Documented amount rule: a positive safe integer, as a JS integer or as a
+ * plain decimal digit string with optional surrounding whitespace (leading
+ * zeros allowed). Anything else — floats, signs, exponent or hex notation,
+ * separators, trailing text, values above Number.MAX_SAFE_INTEGER,
+ * non-strings — is invalid.
  */
 export function parseAmountDocumented(raw: unknown): number | null {
   if (typeof raw === "number") {
     return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
   }
-  if (typeof raw === "string" && /^[0-9]+$/.test(raw)) {
-    const n = Number(raw);
-    return Number.isSafeInteger(n) && n > 0 ? n : null;
+  if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (/^[0-9]+$/.test(trimmed)) {
+      const n = Number(trimmed);
+      return Number.isSafeInteger(n) && n > 0 ? n : null;
+    }
   }
   return null;
 }
@@ -278,19 +283,21 @@ export class ReferenceCardLedger {
   }
 
   /**
-   * Whether the Worker lets an operator void `e` today. Documented rule:
-   * a charge only. As implemented, the Durable Object voids ANY debit
-   * (balanceHandlers.ts handleVoid: `amount >= 0` is the only kind check),
-   * which includes LNURL withdrawals — FINDING-6.
+   * Whether the Worker lets an operator void `e`. Documented rule, now
+   * implemented in handlers/voidHandler.ts: a POS charge only. A POS charge
+   * is typed at its write site by the `pos:` note prefix
+   * (handlers/posChargeHandler.ts); every other debit — an LNURL withdrawal
+   * (`Payment: <n> units`), an untyped legacy row — is refused with 400
+   * before the Durable Object is called.
    */
   isVoidable(e: LedgerEntry): boolean {
-    return !e.voided && e.amount < 0 && (e.kind === "charge" || this.acknowledges("F6"));
+    return !e.voided && e.amount < 0 && e.kind === "charge";
   }
 
   /**
    * What the void page lists (handleVoidTransactions): the LAST 20 journal
    * rows — not the last 20 charges — newest first, filtered to the rows
-   * the Worker considers voidable.
+   * the Worker considers voidable (unvoided POS charges).
    */
   voidListing(): { id: number; amount: number }[] {
     return this.entries
@@ -363,7 +370,7 @@ export class ReferenceCardLedger {
   }
 
   private parseAmount(raw: unknown): number | null {
-    return this.acknowledges("F5") ? parseAmountAsImplemented(raw) : parseAmountDocumented(raw);
+    return parseAmountDocumented(raw);
   }
 
   private push(kind: EntryKind, amount: number, reversesId: number | null = null): number {
@@ -637,17 +644,6 @@ export class ReferenceCardLedger {
     this.version += 1;
     this.k2Version = this.version;
   }
-}
-
-/**
- * F5 characterization: `parseInt(String(raw), 10)` followed by a
- * positive-integer check. Kept in ONE place, labelled as the as-implemented
- * rule, so the documented rule above stays the model's default.
- */
-export function parseAmountAsImplemented(raw: unknown): number | null {
-  if (typeof raw !== "number" && typeof raw !== "string") return null;
-  const n = parseInt(String(raw), 10);
-  return isPositiveInteger(n) ? n : null;
 }
 
 /**

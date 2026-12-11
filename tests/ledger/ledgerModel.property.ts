@@ -92,13 +92,6 @@ interface AmountCase {
   documented: "accept" | "reject";
 }
 
-/**
- * Inputs whose as-implemented handling differs from the documented rule
- * (FINDING-5): parseInt truncation turns a non-integer notation into a
- * smaller positive integer instead of rejecting it.
- */
-const F5_DIVERGENT_INPUTS: unknown[] = [5.5, 1.5, 1e21, "5.5", " 50 ", "+50", "1e3", "1E3", "1.0", "50.9", "1_000", "1,000"];
-
 /** Documented outcome of an amount on a card holding 2000. */
 function classify(raw: unknown, endpoint: "top-up" | "withdrawal callback"): "accept" | "reject" {
   const n = parseAmountDocumented(raw);
@@ -117,7 +110,7 @@ describe(`${SUITE}: amount boundaries`, () => {
 
   for (const endpoint of ["top-up", "withdrawal callback"] as const) {
     it(
-      `${endpoint}: every boundary input is accepted or rejected exactly as pinned (documented rule, except FINDING-5 inputs)`,
+      `${endpoint}: every boundary input matches the documented amount rule`,
       LONG,
       async () => {
         const cases: AmountCase[] = AMOUNT_BOUNDARIES.map((input) => ({ input, documented: classify(input, endpoint) }));
@@ -132,7 +125,6 @@ describe(`${SUITE}: amount boundaries`, () => {
           const fin = financialSnapshot(await w.exportState(card.uid));
           const ok = r.status >= 200 && r.status < 300;
           const observed: "accept" | "reject" = ok ? "accept" : "reject";
-          // An accepted amount must have moved the balance by a positive integer amount.
           if (ok) {
             const delta = Math.abs(fin.balance - 2000);
             expect(delta, `${endpoint} accepted ${JSON.stringify(c.input)} but the balance moved by ${delta}`).toBeGreaterThan(0);
@@ -145,13 +137,8 @@ describe(`${SUITE}: amount boundaries`, () => {
           if (observed === c.documented) agreed.push(line);
           else divergent.push(line);
         }
-        // Where the Worker agrees with the documented rule, that agreement is asserted.
         expect(agreed.length).toBeGreaterThan(0);
-        // Where it does not, the divergence must be exactly the FINDING-5 set: a
-        // non-integer / signed / whitespace / exponent notation accepted by truncation.
-        const unexpected = divergent.filter((d) => !F5_DIVERGENT_INPUTS.some((i) => d.startsWith(`${JSON.stringify(i)}:`)));
-        expect(unexpected, `amount inputs that diverge from the documented rule without a FINDING-5 entry:\n${unexpected.join("\n")}`).toEqual([]);
-        expect(divergent.length, "FINDING-5 is fixed: remove the F5 acknowledgement and the pinned input list").toBe(F5_DIVERGENT_INPUTS.length);
+        expect(divergent, `amount inputs that diverge from the documented rule:\n${divergent.join("\n")}`).toEqual([]);
       },
     );
   }
@@ -169,7 +156,6 @@ describe(`${SUITE}: amount boundaries`, () => {
         }
         return out;
       };
-      // Fill to exactly MAX_BALANCE: the last top-up that would cross it is rejected, state untouched.
       expect(await run([1, MAX_BALANCE - 1])).toEqual([
         { status: 200, balance: 1 },
         { status: 200, balance: MAX_BALANCE },
@@ -180,12 +166,18 @@ describe(`${SUITE}: amount boundaries`, () => {
         { status: 500, balance: MAX_BALANCE },
         { status: 500, balance: MAX_BALANCE },
         { status: 500, balance: MAX_BALANCE },
-        { status: 500, balance: MAX_BALANCE },
-        { status: 500, balance: MAX_BALANCE },
+        { status: 400, balance: MAX_BALANCE },
+        { status: 400, balance: MAX_BALANCE },
       ]);
-      // From an empty card every out-of-range amount is rejected without a row.
       const over = await run([MAX_BALANCE + 1, 2 ** 31, 2 ** 32, 2 ** 53 - 1, 2 ** 53, Number.MAX_SAFE_INTEGER + 1]);
-      expect(over.every((o) => o.status === 500 && o.balance === 0)).toBe(true);
+      expect(over).toEqual([
+        { status: 500, balance: 0 },
+        { status: 500, balance: 0 },
+        { status: 500, balance: 0 },
+        { status: 500, balance: 0 },
+        { status: 400, balance: 0 },
+        { status: 400, balance: 0 },
+      ]);
       expect(await run([0, -1, 0.5])).toEqual([
         { status: 400, balance: 0 },
         { status: 400, balance: 0 },
@@ -399,6 +391,7 @@ describe(`${SUITE}: concurrency on one card (Durable Object = serial executor)`,
 
 /** A mixed concurrent batch over several cards; returns the per-card models. */
 async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): Promise<void> {
+  const reconBefore = reconTotals(await w.reconciliation());
   const models = cards.map((card) => {
     const m = new ReferenceCardLedger({ version: 1, ack: CARD_RULE_FINDINGS });
     m.topup(10000, AUTH_OK, 1);
@@ -406,7 +399,6 @@ async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): 
   });
   for (const card of cards) expect((await w.topup(card, 1, 10000, "ok")).status).toBe(200);
 
-  const reconBefore = reconTotals(await w.reconciliation());
   const work: Promise<WResponse>[] = [];
   let rng = seed;
   const next = (): number => {
@@ -460,18 +452,13 @@ async function mixedBatch(cards: VirtualCard[], perCard: number, seed: number): 
     }),
     { topup: { count: 0, total: 0 }, pos_charge: { count: 0, total: 0 }, refund: { count: 0, total: 0 }, void: { count: 0, total: 0 } },
   );
-  // FINDING-7: under concurrent delivery the shift summary loses
-  // increments (non-atomic KV read-modify-write), so the characterization
-  // only bounds the delta from above; the documented rule (exact equality)
-  // is asserted under LEDGER_STRICT=1.
+  // FINDING-7 is CLOSED: shift summaries use conflict-free append-only KV
+  // records, so reconciliation totals must match the model audit exactly
+  // under concurrent delivery in both default and strict modes.
   expect(
-    reconDeltaPossible(delta, modelAudit, "concurrent", !LEDGER_ENV.strict),
-    `INVARIANT reconciliation: venue delta [${auditToString(delta)}] vs model audit [${auditToString(modelAudit)}]` +
-      (LEDGER_ENV.strict ? "" : " (not even an under-report of the true totals)"),
+    reconDeltaPossible(delta, modelAudit, "concurrent", false),
+    `INVARIANT reconciliation: venue delta [${auditToString(delta)}] vs model audit [${auditToString(modelAudit)}]`,
   ).toBe(true);
-  if (!LEDGER_ENV.strict && JSON.stringify(delta) !== JSON.stringify(modelAudit)) {
-    console.warn(`[ledger model] FINDING-7 observed: reconciliation reports ${auditToString(delta)} for ${auditToString(modelAudit)} of audited operations`);
-  }
   // Ledger identity over the batch: top-ups minus what the cards withdrew
   // == what the cards hold (worker journals were matched to the models just
   // above, so this holds for the Worker's balances too).

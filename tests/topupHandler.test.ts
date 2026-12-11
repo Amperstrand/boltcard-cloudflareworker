@@ -144,15 +144,14 @@ describe("handleTopupApply", () => {
     expect(resp.status).toBe(400);
   });
 
-  it("truncates floating point amount to integer via parseInt", async () => {
+  it("rejects floating point amount with 400 (FINDING-5)", async () => {
     env = makeEnvWithBalance(0);
     const { pHex, cHex } = tapParams(++counter, env);
     const req = makeApplyRequest({ p: pHex, c: cHex, amount: 10.5 });
     const resp = await handleTopupApply(req, env, session);
-    expect(resp.status).toBe(200);
+    expect(resp.status).toBe(400);
     const json = (await resp.json()) as Record<string, unknown>;
-    expect(json.success).toBe(true);
-    expect(json.amount).toBe(10);
+    expect(json.success).toBe(false);
   });
 
   it("rejects amount exceeding MAX_TOPUP_AMOUNT when set", async () => {

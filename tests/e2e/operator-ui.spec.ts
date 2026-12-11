@@ -129,6 +129,10 @@ test.describe("Operator UI", () => {
       // Page header
       await expect(page.locator("text=REFUND").first()).toBeVisible();
 
+      // Honest credit-mode notice (FINDING-1 interim wording)
+      await expect(page.locator("#refund-mode-notice")).toBeVisible();
+      await expect(page.locator("#refund-mode-notice")).toContainText("balance 1000 + refund 300 = 1300 on the card");
+
       // NFC scan button
       await expect(page.locator("#nfc-tap-btn")).toBeVisible();
 

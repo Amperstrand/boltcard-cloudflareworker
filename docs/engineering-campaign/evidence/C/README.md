@@ -111,14 +111,14 @@ Unit C2c replays — final code of the unit (`677b679`; FINDING-2, FINDING-3 and
 
 | ID | Summary | Status |
 |---|---|---|
-| [FINDING-1](FINDING-1.md) | Refund credits the card instead of cashing out (debiting) | owner decision |
+| [FINDING-1](FINDING-1.md) | Refund credits the card instead of cashing out (debiting) | owner decision ([decision doc](REFUND-SEMANTICS-DECISION.md)) |
 | [FINDING-2](FINDING-2.md) | LNURL-withdraw path ignores lifecycle state (`terminated` / `wipe_requested`) | fixed in `4307c05` |
 | [FINDING-3](FINDING-3.md) | `handleTerminate` deletes tap claims and replay state, allowing settled withdrawal replay | fixed in `b892b58` |
 | [FINDING-4](FINDING-4.md) | Retired | retired |
-| [FINDING-5](FINDING-5.md) | Non-integer amount strings silently truncated by `parseInt` | open |
-| [FINDING-6](FINDING-6.md) | Void endpoint lists and reverses LNURL withdrawals, not only POS charges | open |
-| [FINDING-7](FINDING-7.md) | Shift summary KV read-modify-write loses concurrent increments | open |
-| [FINDING-8](FINDING-8.md) | State restore binds financial columns verbatim (floats, text, > `MAX_BALANCE`) | open |
+| [FINDING-5](FINDING-5.md) | Non-integer amount strings silently truncated by `parseInt` | fixed in `ffa72b6` |
+| [FINDING-6](FINDING-6.md) | Void endpoint lists and reverses LNURL withdrawals, not only POS charges | fixed in `4399151` |
+| [FINDING-7](FINDING-7.md) | Shift summary KV read-modify-write loses concurrent increments | fixed in `3706639` |
+| [FINDING-8](FINDING-8.md) | State restore binds financial columns verbatim (floats, text, > `MAX_BALANCE`) | fixed in `4815cc2` |
 | [FINDING-9](FINDING-9.md) | The operator activation form reset replay protection, erasing the tap claims (C2 review HIGH-1) | fixed in `129ab89` |
 
-Companion documents: [CLAIMS-LIFECYCLE.md](CLAIMS-LIFECYCLE.md) (who may forget a withdrawal claim; C2 review MEDIUM-2 fixed in `9da9d23`, LOW-1 in `ba84f0e` is written up under FINDING-2) and [DOC-PROPOSALS.md](DOC-PROPOSALS.md) (proposed text for files outside the unit's ownership, and items for triage).
+Companion documents: [CLAIMS-LIFECYCLE.md](CLAIMS-LIFECYCLE.md) (who may forget a withdrawal claim; C2 review MEDIUM-2 fixed in `9da9d23`, LOW-1 in `ba84f0e` is written up under FINDING-2), [REFUND-SEMANTICS-DECISION.md](REFUND-SEMANTICS-DECISION.md) (FINDING-1 owner decision package — options A/B/C and recommendation), and [DOC-PROPOSALS.md](DOC-PROPOSALS.md) (proposed text for files outside the unit's ownership, and items for triage).

@@ -28,7 +28,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { env } from "cloudflare:workers";
 import { LedgerWorker, financialSnapshot, ledgerUid, auditDelta, auditToString, quietWorkerLogs, reconTotals, type ExportData, type VirtualCard, type WResponse } from "./ledgerWorker.js";
 import { LEDGER_ENV } from "./ledgerEnv.js";
-import { ALL_FINDINGS, emptyAudit, reconDeltaPossible, type FindingId } from "./referenceLedger.js";
+import { ALL_FINDINGS, emptyAudit, type FindingId } from "./referenceLedger.js";
 import { getShiftSummary, updateShiftSummary } from "../../utils/shiftSummary.js";
 
 const LONG = { timeout: 180_000 };
@@ -159,7 +159,7 @@ describe(
     );
 
     it(
-      "FINDING-5 reproduction: a non-integer amount notation is rejected — as implemented it is truncated to its leading digits",
+      "FINDING-5 regression: a non-integer amount notation is rejected with 400 and changes nothing",
       LONG,
       async () => {
         const card = await funded(1000);
@@ -168,28 +168,21 @@ describe(
         const exp = await w.topup(card, 3, "1e3", "ok");
         const expState = await stateAfter(card, exp.status);
 
-        expectFinding(
-          "FINDING-5",
-          "an amount that is not a positive integer is rejected with 400 and changes nothing",
-          'parseInt truncates the notation: "5.5" tops up 5, "1e3" tops up 1 (utils/validation.ts:23 `parseInt(String(raw), 10)`)',
-          {
-            "5.5": { status: 400, balance: 1000 },
-            "1e3": { status: 400, balance: 1000 },
-          },
-          {
-            "5.5": { status: 200, balance: 1005 },
-            "1e3": { status: 200, balance: 1006 },
-          },
+        expect(
           {
             "5.5": { status: halfState.status, balance: halfState.balance },
             "1e3": { status: expState.status, balance: expState.balance },
           },
-        );
+          "FINDING-5 — an amount that is not a positive integer is rejected with 400 and changes nothing",
+        ).toEqual({
+          "5.5": { status: 400, balance: 1000 },
+          "1e3": { status: 400, balance: 1000 },
+        });
       },
     );
 
     it(
-      "FINDING-6 reproduction: only charges are voidable — as implemented the void page lists withdrawals and voiding one credits the card",
+      "FINDING-6 regression: only POS charges are listed on the void page and voidable; voiding a withdrawal is refused with 400",
       LONG,
       async () => {
         const card = await funded(1000);
@@ -201,23 +194,25 @@ describe(
         const voided = await w.void(card, 5, 2, "ok");
         const fin = await stateAfter(card, voided.status);
 
-        expectFinding(
-          "FINDING-6",
-          "the void page lists charges only and a void of a withdrawal is refused (400, balance untouched)",
-          "handleVoidTransactions keeps every unvoided debit (`t.amount < 0 && !t.voided_at`) and handleVoid voids any negative row: the withdrawn 250 is credited back",
-          { withdrawal: 200, listed: [], voidStatus: 400, balance: 750, journal: [1000, -250] },
-          { withdrawal: 200, listed: [{ id: 2, amount: -250 }], voidStatus: 200, balance: 1000, journal: [1000, -250, 250] },
+        expect(
           { withdrawal: withdrawal.status, listed, voidStatus: fin.status, balance: fin.balance, journal: fin.journal },
-        );
+          "FINDING-6 — the void page lists charges only and a void of a withdrawal is refused (400, balance untouched)",
+        ).toEqual({
+          withdrawal: 200,
+          listed: [],
+          voidStatus: 400,
+          balance: 750,
+          journal: [1000, -250],
+        });
       },
     );
 
     it(
-      "FINDING-7 reproduction: every audited operation reaches the shift summary, concurrent or not — as implemented concurrent increments overwrite each other",
+      "FINDING-7 regression: every audited operation reaches the shift summary without lost updates under concurrency",
       LONG,
       async () => {
-        // (a) The unit of the defect, against the real function and the real KV
-        //     binding: n increments issued together.
+        // (a) Direct function test against the real KV binding: n concurrent
+        //     increments must match n sequential increments exactly.
         const n = 10;
         const unit = 7;
         const concurrentId = `lane-c-f7-concurrent-${ledgerUid()}`;
@@ -227,24 +222,16 @@ describe(
         const concurrent = await getShiftSummary(env, concurrentId);
         const serial = await getShiftSummary(env, serialId);
         const counted = { count: concurrent?.topupCount ?? 0, total: concurrent?.topupTotal ?? 0 };
-        console.warn(
-          `[ledger model] FINDING-7 (a): ${n} concurrent increments of ${unit} counted as ${JSON.stringify(counted)}; ${n} sequential ones as ${JSON.stringify({ count: serial?.topupCount, total: serial?.topupTotal })}`,
-        );
-        // Control: delivered one after the other, every increment is counted.
         expect({ count: serial?.topupCount, total: serial?.topupTotal }, "control: sequential increments are counted exactly").toEqual({
           count: n,
           total: n * unit,
         });
-        if (STRICT) {
-          expect(counted, because("FINDING-7", "10 increments are 10 counted top-ups", "concurrent increments are lost")).toEqual({ count: n, total: n * unit });
-        } else {
-          expect(counted.count, `${because("FINDING-7", "10 increments are 10 counted top-ups", "concurrent increments are lost")} (counted ${counted.count})`).toBeGreaterThanOrEqual(1);
-          expect(counted.count, because("FINDING-7", "10 increments are 10 counted top-ups", "concurrent increments are lost")).toBeLessThan(n);
-          expect(counted.total, "each surviving increment adds exactly its amount").toBe(counted.count * unit);
-        }
+        expect(counted, "FINDING-7 — 10 concurrent increments must equal 10 counted top-ups").toEqual({
+          count: n,
+          total: n * unit,
+        });
 
-        // (b) The same defect through the HTTP pipeline: the reconciliation
-        //     dashboard under-reports a concurrent batch. Two cards, five
+        // (b) The same invariant through the HTTP pipeline: two cards, five
         //     top-ups each, all in flight together.
         const cards = [await w.provision(ledgerUid()), await w.provision(ledgerUid())];
         for (const card of cards) expect((await w.topup(card, 1, 1000, "ok")).status).toBe(200);
@@ -254,28 +241,20 @@ describe(
         );
         responses.forEach((r) => expect(r.status, "every concurrent top-up is accepted").toBe(200));
         const delta = auditDelta(reconTotals(await w.reconciliation()), before);
-        // The per-card ledgers are exact in every mode.
         for (const [ci, card] of cards.entries()) {
           expect(financialSnapshot(await w.exportState(card.uid)).balance, `card ${ci} ledger`).toBe(1000 + 5 * (100 + ci));
         }
         const model = emptyAudit();
-        model.topup = { count: 10, total: 1010 };
-        // Strict: the documented rule (exact). Default: today's rule — the
-        // delta may only UNDER-report (reconDeltaPossible).
-        const ok = reconDeltaPossible(delta, model, "concurrent", !STRICT);
-        if (!STRICT && JSON.stringify(delta) !== JSON.stringify(model)) {
-          console.warn(`[ledger model] FINDING-7 (b): ten concurrent top-ups report as ${auditToString(delta)} in the reconciliation dashboard`);
-        }
+        model.topup = { count: 10, total: 1005 };
         expect(
-          ok,
-          because("FINDING-7", "the reconciliation delta equals the ten accepted top-ups (1010)", "the reconciliation delta under-reports the concurrent top-ups") +
-            ` Observed ${auditToString(delta)}.`,
-        ).toBe(true);
+          delta,
+          `FINDING-7 — reconciliation delta must equal the ten accepted top-ups (5×100 + 5×101 = 1005); observed ${auditToString(delta)}`,
+        ).toEqual(model);
       },
     );
 
     it(
-      "FINDING-8 reproduction: a state restore keeps the ledger inside its numeric contract — as implemented it imports a float, a text and an above-cap balance",
+      "FINDING-8 regression: a state restore rejects floats, text and above-cap balances with 400 and leaves the card untouched",
       LONG,
       async () => {
         /** Fund a card and restore its own export with financial columns rewritten. */
@@ -290,25 +269,22 @@ describe(
           return { balance: d.card_state!.balance, amount: d.transactions[0]?.amount };
         };
 
-        // A float balance and amount: float arithmetic from here on.
         const f = await restoreWith((d) => {
           d.card_state!.balance = 1000.5;
           d.transactions[0]!.amount = 1000.5;
         });
         const fBefore = await state(f.card);
-        expect((await w.topup(f.card, 2, 10, "ok")).status, "top-up after a float restore").toBe(200);
+        expect((await w.topup(f.card, 2, 10, "ok")).status, "top-up after refused float restore").toBe(200);
         const fAfter = await state(f.card);
 
-        // Text in a numeric column: the next arithmetic coerces it to zero.
         const t = await restoreWith((d) => {
           (d.card_state as unknown as Record<string, unknown>).balance = "xyz";
           (d.transactions[0] as unknown as Record<string, unknown>).amount = "abc";
         });
         const tBefore = await state(t.card);
-        expect((await w.topup(t.card, 2, 10, "ok")).status, "top-up after a text restore").toBe(200);
+        expect((await w.topup(t.card, 2, 10, "ok")).status, "top-up after refused text restore").toBe(200);
         const tAfter = await state(t.card);
 
-        // A balance above 2^53: a charge no longer decreases it.
         const c = await restoreWith((d) => {
           d.card_state!.balance = 1e19;
         });
@@ -316,26 +292,18 @@ describe(
         const cCharge = await w.charge(c.card, 2, 500, undefined, "ok");
         const cAfter = await state(c.card);
 
-        expectFinding(
-          "FINDING-8",
-          "a card ledger holds integer minor units within [0, MAX_BALANCE] (utils/constants.ts MAX_BALANCE; the documented amount rule)",
-          "POST /operator/cards/:uid/restore binds card_state.balance and transactions.amount verbatim (stateExportHandlers.ts handleImportState: type shape beyond null-ness is unchecked)",
-          {
-            float: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
-            text: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
-            aboveCap: { restore: 400, restored: { balance: 1000, amount: 1000 }, charge500: 200, balanceAfterCharge: 500 },
-          },
-          {
-            float: { restore: 200, restored: { balance: 1000.5, amount: 1000.5 }, afterTopup10: 1010.5 },
-            text: { restore: 200, restored: { balance: "xyz", amount: "abc" }, afterTopup10: 10 },
-            aboveCap: { restore: 200, restored: { balance: 1e19, amount: 1000 }, charge500: 200, balanceAfterCharge: 1e19 },
-          },
+        expect(
           {
             float: { restore: f.status, restored: fBefore, afterTopup10: fAfter.balance },
             text: { restore: t.status, restored: tBefore, afterTopup10: tAfter.balance },
             aboveCap: { restore: c.status, restored: cBefore, charge500: cCharge.status, balanceAfterCharge: cAfter.balance },
           },
-        );
+          "FINDING-8 — a card ledger holds integer minor units within [0, MAX_BALANCE]; invalid restores return 400 and leave state untouched",
+        ).toEqual({
+          float: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
+          text: { restore: 400, restored: { balance: 1000, amount: 1000 }, afterTopup10: 1010 },
+          aboveCap: { restore: 400, restored: { balance: 1000, amount: 1000 }, charge500: 200, balanceAfterCharge: 500 },
+        });
       },
     );
 
@@ -435,20 +403,19 @@ describe("ledger model: numeric audit pins (NUMERIC-AUDIT.md)", () => {
     expect((await callback(card, "&pr=lnbc7p1psynthetic")).balance).toBe(998);
   });
 
-  it("an amount beyond the safe-integer range never reaches a ledger row: it is stored on the tap row and the debit is refused", LONG, async () => {
-    const cases: [string, number][] = [
-      ["9007199254740993", 9007199254740992],
-      ["12345678901234567890", 12345678901234567000],
-      ["99999999999999999999", 100000000000000000000],
+  it("an amount beyond the safe-integer range is rejected with 400 before claiming a tap or touching the ledger", LONG, async () => {
+    const cases: string[] = [
+      "9007199254740992",
+      "9007199254740993",
+      "12345678901234567890",
+      "99999999999999999999",
     ];
-    for (const [amount, stored] of cases) {
+    for (const amount of cases) {
       const card = await funded(1000);
       const r = await callback(card, `&amount=${amount}`);
-      expect(r.status, amount).toBe(402);
+      expect(r.status, amount).toBe(400);
       expect([r.balance, r.journal], amount).toEqual([1000, [1000]]);
-      // The bind in handleRecordTap accepts the unrounded parse; only the
-      // balance comparison keeps it out of `transactions.amount`.
-      expect(r.tap, amount).toEqual({ status: "failed", amount_msat: stored });
+      expect(r.tap, amount).toEqual({ status: "read", amount_msat: null });
     }
   });
 

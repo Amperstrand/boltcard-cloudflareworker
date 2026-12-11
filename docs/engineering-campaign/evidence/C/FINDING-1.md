@@ -1,6 +1,6 @@
 # FINDING-1: Refund credits the card instead of cashing out (debiting)
 
-- **Status**: `owner decision` (unit C2b prepares the decision; not changed in C2)
+- **Status**: `owner decision` — decision package prepared in [REFUND-SEMANTICS-DECISION.md](REFUND-SEMANTICS-DECISION.md) (unit C2b; refund behaviour unchanged pending owner choice; `/operator/refund` UI wording made honest in the interim)
 - **Severity**: High — doubles card balance on full refund instead of zeroing it, and breaks the venue reconciliation formula (`outstandingBalance = topup - charge - refund + void`)
 
 ## What Happens

@@ -6841,9 +6841,16 @@ export const REFUND_JS = `// refund.js — classic script (no import/export)
       });
       var data = await resp.json();
       if (resp.ok && data.success) {
-        cardBalance.textContent = data.balance || 0;
+        var prevBalance = Number(cardBalance.textContent) || 0;
+        var nextBalance = data.balance || 0;
+        var creditedAmount = data.amount || 0;
+        cardBalance.textContent = nextBalance;
         partialAmount.value = '';
-        showResult('success', 'Refund issued', 'Refunded ' + data.amount + '. Remaining: ' + data.balance);
+        if (creditedAmount === 0) {
+          showResult('success', 'No balance to credit', 'Balance on card remains ' + nextBalance);
+        } else {
+          showResult('success', 'Refund credited to card', 'Balance ' + prevBalance + ' + refund ' + creditedAmount + ' = ' + nextBalance + ' on the card');
+        }
       } else {
         showResult('error', 'Refund failed', data.error || data.reason || 'Unknown error');
       }
@@ -6878,7 +6885,7 @@ export const REFUND_JS = `// refund.js — classic script (no import/export)
      }
   }
 })();`;
-export const REFUND_JS_HASH = "5692b2d9d56f";
+export const REFUND_JS_HASH = "03c89dad08fa";
 
 export const RECONCILIATION_JS = `// reconciliation.js — classic script (no import/export)
 

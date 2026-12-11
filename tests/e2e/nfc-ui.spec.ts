@@ -196,4 +196,37 @@ test.describe("NFC Scanning UI", () => {
       .textContent();
     expect(stateText).toMatch(/discovered|active/i);
   });
+
+  // ─── /operator/refund — Honest credit-mode wording (FINDING-1) ──
+
+  test("/operator/refund — NFC tap and partial refund shows honest balance addition", async ({
+    page,
+    nfcSetupPage,
+    nfcProvider,
+    simulateNFCTap,
+  }) => {
+    await setupNFCTestCardWithBalance(nfcSetupPage, nfcProvider, 1000);
+
+    await page.goto("/operator/refund", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#refund-mode-notice")).toContainText(
+      "balance 1000 + refund 300 = 1300 on the card",
+    );
+
+    await page.locator("#nfc-tap-btn").click();
+    await simulateNFCTap();
+
+    await expect(page.locator("#card-info")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#card-balance")).toHaveText("1000");
+    await expect(page.locator("#refund-options")).toBeVisible();
+
+    await page.locator("#partial-amount").fill("300");
+    await page.locator("#partial-refund-btn").click();
+
+    await expect(page.locator("#result-box")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#result-title")).toHaveText("Refund credited to card");
+    await expect(page.locator("#result-message")).toHaveText(
+      "Balance 1000 + refund 300 = 1300 on the card",
+    );
+    await expect(page.locator("#card-balance")).toHaveText("1300");
+  });
 });
