@@ -37,7 +37,7 @@ function guardedCommand(args, options) {
     // the caller sets it on purpose (the test of that refusal does).
     VITEST: options.env && "VITEST" in options.env ? options.env.VITEST : undefined,
   };
-  const useNamespace = guard && HAS_UNSHARE_NET;
+  const useNamespace = guard && options.namespace !== false && HAS_UNSHARE_NET;
   return {
     cmd: useNamespace ? "unshare" : "node",
     args: useNamespace ? ["-rn", "node", ...args] : args,
@@ -51,7 +51,7 @@ function guardedCommand(args, options) {
  * which deadlocks a child that needs this process to answer it and keeps the
  * tests that spawn processes from running at the same time.
  * @param {string[]} args
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, guard?: boolean, timeout?: number }} [options]
+ * @param {{ cwd?: string, env?: Record<string, string | undefined>, guard?: boolean, namespace?: boolean, timeout?: number }} [options]
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  */
 export function runGuardedNodeAsync(args, options = {}) {

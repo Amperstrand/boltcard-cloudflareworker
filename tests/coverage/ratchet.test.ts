@@ -1,5 +1,6 @@
 import { beforeAll, describe, it, expect } from "vitest";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createSocket as createUdpSocket } from "node:dgram";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -474,6 +475,83 @@ const CONNECT_SCRIPT = [
   'sock.on("error", (e) => { process.stderr.write(String(e && e.code)); process.exit(3); });',
 ].join("\n");
 
+const SOCKET_CONNECT_SCRIPT = [
+  'const net = require("node:net");',
+  'const sock = new net.Socket();',
+  'sock.connect(Number(process.argv[process.argv.length - 1]), "127.0.0.1");',
+  'sock.setEncoding("utf8");',
+  'let out = "";',
+  'sock.on("data", (d) => { out += d; });',
+  'sock.on("end", () => { process.stdout.write(out); });',
+  'sock.on("error", (e) => { process.stderr.write(String(e && e.code)); process.exit(3); });',
+].join("\n");
+
+const UDP_SEND_SCRIPT = [
+  'const dgram = require("node:dgram");',
+  'const sock = dgram.createSocket("udp4");',
+  'sock.send("udp-ping", Number(process.argv[process.argv.length - 1]), "127.0.0.1", (err) => {',
+  '  sock.close();',
+  '  if (err) { process.stderr.write(String(err)); process.exit(3); }',
+  '});',
+].join("\n");
+
+// The probe uses a name under the reserved `.invalid` top-level domain (RFC
+// 2606: guaranteed not to resolve) and points the resolver-based calls at a
+// closed loopback port, so that even a deleted guard could only emit a
+// lookup that can never reach a real host.
+const DNS_PROBE_SCRIPT = [
+  'const dns = require("node:dns");',
+  'const name = "bcw-probe.invalid";',
+  'dns.setServers(["127.0.0.1:1"]);',
+  'const callbackResolver = new dns.Resolver();',
+  'callbackResolver.setServers(["127.0.0.1:1"]);',
+  'const promiseResolver = new dns.promises.Resolver();',
+  'promiseResolver.setServers(["127.0.0.1:1"]);',
+  'const checks = [',
+  '  () => new Promise((resolve) => dns.lookup(name, () => resolve())),',
+  '  () => new Promise((resolve) => dns.resolve(name, () => resolve())),',
+  '  () => dns.promises.lookup(name),',
+  '  () => dns.promises.resolve4(name),',
+  '  () => new Promise((resolve) => callbackResolver.resolve4(name, () => resolve())),',
+  '  () => promiseResolver.resolve4(name),',
+  '];',
+  '(async () => {',
+  '  for (const fn of checks) {',
+  '    try {',
+  '      await fn();',
+  '      process.stderr.write("DNS_CALL_NOT_BLOCKED\\n");',
+  '      process.exit(2);',
+  '    } catch (err) {',
+  '      const msg = String(err && err.message || err);',
+  '      if (!msg.includes("BCW_TEST_NETWORK_GUARD")) {',
+  '        process.stderr.write("UNEXPECTED_ERR:" + msg + "\\n");',
+  '        process.exit(3);',
+  '      }',
+  '    }',
+  '  }',
+  '  process.stdout.write("ALL_DNS_BLOCKED:BCW_TEST_NETWORK_GUARD");',
+  '})();',
+].join("\n");
+
+async function listenOnUdpLoopback(): Promise<{ port: number; received: string[]; close: () => Promise<void> }> {
+  const sock = createUdpSocket("udp4");
+  const received: string[] = [];
+  sock.on("message", (msg) => {
+    received.push(msg.toString("utf8"));
+  });
+  const port = await new Promise<number>((resolve, reject) => {
+    sock.on("error", reject);
+    sock.bind(0, "127.0.0.1", () => {
+      resolve(sock.address().port);
+    });
+  });
+  return {
+    port,
+    received,
+    close: () => new Promise<void>((resolve) => sock.close(() => resolve())),
+  };
+}
+
 describe.concurrent("network guard used by every spawned process in these tests", () => {
   it("makes a real network call impossible, and the guard is the reason it fails", async () => {
     const endpoint = await listenOnLoopback();
@@ -487,6 +565,41 @@ describe.concurrent("network guard used by every spawned process in these tests"
       expect(guarded.stderr).toContain(GUARD_MARKER);
     } finally {
       await endpoint.close();
+    }
+  });
+
+  it("blocks TCP, UDP (dgram), and DNS resolvers via the preload guard alone (without a network namespace)", async () => {
+    const [tcpEndpoint, udpEndpoint] = await Promise.all([listenOnLoopback(), listenOnUdpLoopback()]);
+    try {
+      const udpOpen = await runGuardedNodeAsync(["-e", UDP_SEND_SCRIPT, "--", String(udpEndpoint.port)], { guard: false });
+      expect(udpOpen.exitCode, udpOpen.stderr).toBe(0);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(udpEndpoint.received).toEqual(["udp-ping"]);
+      udpEndpoint.received.length = 0;
+
+      const [tcpConnect, tcpSocketConnect, udpGuarded, dnsGuarded] = await Promise.all([
+        runGuardedNodeAsync(["-e", CONNECT_SCRIPT, "--", String(tcpEndpoint.port)], { namespace: false }),
+        runGuardedNodeAsync(["-e", SOCKET_CONNECT_SCRIPT, "--", String(tcpEndpoint.port)], { namespace: false }),
+        runGuardedNodeAsync(["-e", UDP_SEND_SCRIPT, "--", String(udpEndpoint.port)], { namespace: false }),
+        runGuardedNodeAsync(["-e", DNS_PROBE_SCRIPT], { namespace: false }),
+      ]);
+
+      expect(tcpConnect.exitCode).not.toBe(0);
+      expect(tcpConnect.stderr).toContain(GUARD_MARKER);
+      expect(tcpConnect.stdout).not.toContain(PAYLOAD);
+
+      expect(tcpSocketConnect.exitCode).not.toBe(0);
+      expect(tcpSocketConnect.stderr).toContain(GUARD_MARKER);
+      expect(tcpSocketConnect.stdout).not.toContain(PAYLOAD);
+
+      expect(udpGuarded.exitCode).not.toBe(0);
+      expect(udpGuarded.stderr).toContain(GUARD_MARKER);
+      expect(udpEndpoint.received).toEqual([]);
+
+      expect(dnsGuarded.exitCode, dnsGuarded.stderr).toBe(0);
+      expect(dnsGuarded.stdout).toContain(GUARD_MARKER);
+    } finally {
+      await Promise.all([tcpEndpoint.close(), udpEndpoint.close()]);
     }
   });
 

@@ -27,3 +27,14 @@ declare module "node:net" {
   }
   export function createServer(listener: (socket: Socket) => void): Server;
 }
+
+declare module "node:dgram" {
+  export interface UdpSocket {
+    bind(port: number, address: string, callback?: () => void): void;
+    on(event: "message", listener: (msg: { toString(enc?: string): string }) => void): unknown;
+    on(event: string, listener: (err: Error) => void): unknown;
+    address(): { port: number; address: string };
+    close(callback?: () => void): void;
+  }
+  export function createSocket(type: "udp4" | "udp6"): UdpSocket;
+}
