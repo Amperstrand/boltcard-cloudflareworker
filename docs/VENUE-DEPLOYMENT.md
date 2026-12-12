@@ -25,6 +25,7 @@ Edit `wrangler.toml`:
 name = "event-pay-<venue-name>"
 main = "index.ts"
 compatibility_date = "2025-02-28"
+workers_dev = false
 
 kv_namespaces = [
   { binding = "UID_CONFIG", id = "<your-kv-id>" }
@@ -40,14 +41,14 @@ CURRENCY_DECIMALS = "2"
 
 [[durable_objects.bindings]]
 name = "CARD_REPLAY"
-class_name = "CardReplayDO"
+class_name = "CardReplayStore"
 
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["CardReplayDO"]
+new_sqlite_classes = ["CardReplayStore"]
 ```
 
-Keep `routes` (and `workers_dev = false` if disabling `*.workers.dev`) **above** `[vars]`. In TOML, any key placed below `[vars]` becomes an environment variable (`env.routes`) instead of a route trigger, causing `wrangler deploy` to deploy no route triggers. In this repository's `wrangler.toml`, the top-level block configures production (`boltcard-poc` → `https://boltcardpoc.psbt.me/*`) and `[env.staging]` configures staging (`boltcard-poc-staging` → `https://boltcard-staging.psbt.me/*`), both with `workers_dev = false` and `routes` declared at the environment's top level.
+Keep `routes` and `workers_dev = false` **above** `[vars]`. In TOML, any key placed below `[vars]` until the next table header (such as `[[durable_objects.bindings]]` or `[[migrations]]`) becomes an environment variable (`env.routes`, `env.workers_dev`) instead of a top-level Wrangler setting, causing `wrangler deploy` to deploy no route triggers. In this repository's `wrangler.toml`, the top-level block configures production (`boltcard-poc` → `https://boltcardpoc.psbt.me/*`) and `[env.staging]` configures staging (`boltcard-poc-staging` → `https://boltcard-staging.psbt.me/*`), both with `workers_dev = false` and `routes` declared at the environment's top level.
 
 ### Environment Variables
 

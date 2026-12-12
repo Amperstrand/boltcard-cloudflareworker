@@ -2,10 +2,14 @@ import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { DurableObject } from "cloudflare:workers";
+import * as entryModule from "../../index.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const WRANGLER_TOML_PATH = path.join(REPO_ROOT, "wrangler.toml");
 const VENUE_DEPLOYMENT_DOC_PATH = path.join(REPO_ROOT, "docs", "VENUE-DEPLOYMENT.md");
+
+const ROUTE_PATTERN_RE = /^https:\/\/[^/]+\/\*$/;
 
 const NON_VAR_TOP_LEVEL_KEYS = [
   "routes",
@@ -18,11 +22,27 @@ const NON_VAR_TOP_LEVEL_KEYS = [
   "triggers",
 ] as const;
 
+interface DurableObjectBindingConfig {
+  name?: unknown;
+  class_name?: unknown;
+}
+
+interface DurableObjectsConfig {
+  bindings?: unknown;
+}
+
+interface MigrationConfig {
+  tag?: unknown;
+  new_sqlite_classes?: unknown;
+}
+
 interface WranglerEnvConfig {
   name?: unknown;
   workers_dev?: unknown;
   routes?: unknown;
   vars?: Record<string, unknown>;
+  durable_objects?: DurableObjectsConfig;
+  migrations?: unknown;
 }
 
 interface WranglerTomlDoc extends WranglerEnvConfig {
@@ -58,6 +78,17 @@ function parseWranglerToml(): WranglerTomlDoc {
   return parseTomlString(raw, "wrangler.toml") as WranglerTomlDoc;
 }
 
+function assertNoMisplacedTopLevelKeys(label: string, vars: Record<string, unknown> | undefined): void {
+  expect(vars && typeof vars === "object" && !Array.isArray(vars), `${label}: vars table missing`).toBe(true);
+  const varsObj = vars!;
+  for (const key of NON_VAR_TOP_LEVEL_KEYS) {
+    expect(
+      Object.prototype.hasOwnProperty.call(varsObj, key),
+      `${label}: vars must not contain top-level Wrangler key "${key}"`
+    ).toBe(false);
+  }
+}
+
 function assertEnvironmentRouting(
   envName: string,
   envConfig: WranglerEnvConfig | undefined,
@@ -74,24 +105,18 @@ function assertEnvironmentRouting(
 
   expect(cfg.workers_dev, `${envName}: workers_dev must be false`).toBe(false);
 
-  expect(cfg.vars && typeof cfg.vars === "object" && !Array.isArray(cfg.vars), `${envName}: vars table missing`).toBe(
-    true
-  );
-  const vars = cfg.vars!;
-  expect(
-    Object.prototype.hasOwnProperty.call(vars, "routes"),
-    `${envName}: vars must not contain a misplaced routes key`
-  ).toBe(false);
-  for (const key of NON_VAR_TOP_LEVEL_KEYS) {
-    expect(
-      Object.prototype.hasOwnProperty.call(vars, key),
-      `${envName}: vars must not contain top-level Wrangler key "${key}"`
-    ).toBe(false);
-  }
+  assertNoMisplacedTopLevelKeys(envName, cfg.vars);
+}
+
+function parseVenueDocExample(): WranglerTomlDoc {
+  const doc = readFileSync(VENUE_DEPLOYMENT_DOC_PATH, "utf8");
+  const match = doc.match(/Edit `wrangler\.toml`:\s*\n+```toml\n([\s\S]*?)\n```/);
+  expect(match?.[1], "wrangler.toml example block missing from docs/VENUE-DEPLOYMENT.md").toBeTruthy();
+  return parseTomlString(match![1]!, "docs/VENUE-DEPLOYMENT.md") as WranglerTomlDoc;
 }
 
 describe("wrangler.toml route and environment structure", () => {
-  it("keeps TOML table scoping intact when routes is placed below [vars]", () => {
+  it("self-check: python3 tomllib nests keys placed after [vars] inside vars (inline fixture)", () => {
     const broken = [
       'name = "example-worker"',
       "workers_dev = false",
@@ -114,16 +139,54 @@ describe("wrangler.toml route and environment structure", () => {
     assertEnvironmentRouting("env.staging", config.env?.staging, ["https://boltcard-staging.psbt.me/*"]);
   });
 
-  it("keeps routes above [vars] in the docs/VENUE-DEPLOYMENT.md wrangler.toml example", () => {
-    const doc = readFileSync(VENUE_DEPLOYMENT_DOC_PATH, "utf8");
-    const match = doc.match(/Edit `wrangler\.toml`:\s*\n+```toml\n([\s\S]*?)\n```/);
-    expect(match?.[1], "wrangler.toml example block missing from docs/VENUE-DEPLOYMENT.md").toBeTruthy();
-    const parsed = parseTomlString(match![1]!, "docs/VENUE-DEPLOYMENT.md") as WranglerTomlDoc;
+  it("keeps routes and workers_dev = false above [vars] with valid route patterns in docs/VENUE-DEPLOYMENT.md", () => {
+    const parsed = parseVenueDocExample();
     expect(Array.isArray(parsed.routes), "venue doc example: routes must be top-level").toBe(true);
-    expect((parsed.routes as unknown[]).length).toBeGreaterThan(0);
-    expect(
-      Object.prototype.hasOwnProperty.call(parsed.vars ?? {}, "routes"),
-      "venue doc example: vars must not contain routes"
-    ).toBe(false);
+    const routes = parsed.routes as unknown[];
+    expect(routes.length, "venue doc example: routes must be non-empty").toBeGreaterThan(0);
+    for (const entry of routes) {
+      expect(
+        typeof entry === "string" && ROUTE_PATTERN_RE.test(entry),
+        `venue doc example: route "${String(entry)}" must match ${ROUTE_PATTERN_RE}`
+      ).toBe(true);
+    }
+    expect(parsed.workers_dev, "venue doc example: workers_dev must be false").toBe(false);
+    assertNoMisplacedTopLevelKeys("venue doc example", parsed.vars);
+  });
+
+  it("binds only Durable Object classes exported by index.ts in docs/VENUE-DEPLOYMENT.md", () => {
+    const parsed = parseVenueDocExample();
+    const exportedClasses = new Set(
+      Object.entries(entryModule)
+        .filter(([, value]) => typeof value === "function" && value.prototype instanceof DurableObject)
+        .map(([name]) => name)
+    );
+    const bindings = parsed.durable_objects?.bindings;
+    expect(Array.isArray(bindings) && bindings.length > 0, "venue doc example: durable_objects.bindings missing").toBe(
+      true
+    );
+    for (const binding of bindings as DurableObjectBindingConfig[]) {
+      expect(
+        typeof binding.class_name === "string" && exportedClasses.has(binding.class_name),
+        `venue doc example: durable_objects binding class_name "${String(binding.class_name)}" must be exported by index.ts`
+      ).toBe(true);
+    }
+    const migrations = parsed.migrations;
+    expect(Array.isArray(migrations) && migrations.length > 0, "venue doc example: migrations missing").toBe(true);
+    let sqliteClassCount = 0;
+    for (const migration of migrations as MigrationConfig[]) {
+      if (migration.new_sqlite_classes === undefined) continue;
+      expect(Array.isArray(migration.new_sqlite_classes), "venue doc example: new_sqlite_classes must be an array").toBe(
+        true
+      );
+      for (const className of migration.new_sqlite_classes as unknown[]) {
+        sqliteClassCount += 1;
+        expect(
+          typeof className === "string" && exportedClasses.has(className),
+          `venue doc example: migration new_sqlite_classes entry "${String(className)}" must be exported by index.ts`
+        ).toBe(true);
+      }
+    }
+    expect(sqliteClassCount, "venue doc example: migrations must declare new_sqlite_classes").toBeGreaterThan(0);
   });
 });
