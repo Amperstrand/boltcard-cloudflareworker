@@ -194,7 +194,7 @@ CURRENCY_DECIMALS = "0"
 
 After deploying, verify the following:
 
-1. Open `https://pay.<your-domain>.com/status` — should return `{"ok":true}`
+1. Open `https://pay.<your-domain>.com/status` — should return HTTP 200 JSON with `"status":"OK"` and `"version"` equal to the deployed short commit SHA (`git rev-parse --short HEAD`). In CI, both `deploy-staging` and `deploy-production` run `scripts/ci/check-deploy-version.sh <base-url> <rev> <label>` after upload (and before the production smoke test) to poll `/status` and fail the deploy job if the expected revision does not appear.
 2. Log in at `/operator/login` with your PIN
 3. Verify the POS terminal at `/operator/pos` loads correctly
 4. Program a test card via `/experimental/activate`
