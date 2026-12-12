@@ -51,6 +51,7 @@ interface TwoFactorJsonResponse {
 
 interface IdentityVerifyResponse {
   verified: boolean;
+  reason?: string;
   uid?: string;
   maskedUid?: string;
   profile?: Record<string, unknown>;
@@ -182,7 +183,7 @@ describe("User story integration tests", () => {
       expect(body.profile).toBeDefined();
     });
 
-    it("returns demo fallback for unenrolled card", async () => {
+    it("refuses unenrolled card with verified:false by default", async () => {
       const uid = makeUid();
       const { k1, k2 } = await provisionCard(uid);
       expect(k1).toBeTruthy();
@@ -194,9 +195,49 @@ describe("User story integration tests", () => {
       const resp = await apiFetch(`/api/verify-identity?p=${pHex}&c=${cHex}`);
       expect(resp.status).toBe(200);
       const body = (await resp.json()) as IdentityVerifyResponse;
-      expect(body.verified).toBe(true);
-      expect(body.demoMode).toBe(true);
-      expect(typeof body.fallbackReason).toBe("string");
+      expect(body.verified).toBe(false);
+      expect(body.reason).toContain("not enrolled");
+      expect(body.demoMode).toBeUndefined();
+      expect(body.profile).toBeUndefined();
+      expect(body.uid).toBeUndefined();
+    });
+
+    it("refuses wrong CMAC with verified:false by default", async () => {
+      const uid = makeUid();
+      const { k1, k2 } = await provisionCard(uid);
+      expect(k1).toBeTruthy();
+
+      await env.UID_CONFIG.put(uid, JSON.stringify({ identity_profile: { emoji: "🚀" } }));
+
+      const ctr = nextCounter();
+      const { pHex } = virtualTap(uid, ctr, k1, k2);
+      const resp = await apiFetch(`/api/verify-identity?p=${pHex}&c=0000000000000000`);
+      expect(resp.status).toBe(200);
+      const body = (await resp.json()) as IdentityVerifyResponse;
+      expect(body.verified).toBe(false);
+      expect(body.reason).toContain("authentication failed");
+      expect(body.demoMode).toBeUndefined();
+      expect(body.profile).toBeUndefined();
+    });
+
+    it("refuses corrupted p and missing parameters with 400 and verified:false by default", async () => {
+      const corruptedResp = await apiFetch(
+        "/api/verify-identity?p=AABBCCDD11223344AABBCCDD11223344&c=1122334455667788",
+      );
+      expect(corruptedResp.status).toBe(400);
+      const corruptedBody = (await corruptedResp.json()) as IdentityVerifyResponse;
+      expect(corruptedBody.verified).toBe(false);
+      expect(corruptedBody.reason).toContain("Invalid card data");
+      expect(corruptedBody.demoMode).toBeUndefined();
+      expect(corruptedBody.profile).toBeUndefined();
+
+      const missingResp = await apiFetch("/api/verify-identity");
+      expect(missingResp.status).toBe(400);
+      const missingBody = (await missingResp.json()) as IdentityVerifyResponse;
+      expect(missingBody.verified).toBe(false);
+      expect(missingBody.reason).toContain("Missing card parameters");
+      expect(missingBody.demoMode).toBeUndefined();
+      expect(missingBody.profile).toBeUndefined();
     });
   });
 

@@ -8,8 +8,8 @@ const BOLT_CARD_K1 = "55da174c9608993dc27bb3f30a4a7314,0c3b25d92b38ae443229dd59a
 const TEST_UID = "04996c6a926980";
 const ISSUER_KEY = "00000000000000000000000000000001";
 
-function makeEnv(uidConfig: Record<string, unknown> | null = null) {
-  return buildCardTestEnv({ uid: TEST_UID, kvData: uidConfig ? JSON.stringify(uidConfig) : null, operatorAuth: true, extraEnv: { BOLT_CARD_K1 } }) as unknown as Env;
+function makeEnv(uidConfig: Record<string, unknown> | null = null, extraEnv: Record<string, unknown> = {}) {
+  return buildCardTestEnv({ uid: TEST_UID, kvData: uidConfig ? JSON.stringify(uidConfig) : null, operatorAuth: true, extraEnv: { BOLT_CARD_K1, ...extraEnv } }) as unknown as Env;
 }
 
 async function makeRequest(path: string, env: Env) {
@@ -126,40 +126,55 @@ describe("Identity Verify API", () => {
     expect(json.status).toBe("ERROR");
   });
 
-  test("returns demo Backstage grant for unknown card", async () => {
+  test("returns unverified without demo profile for unknown card (default flag off)", async () => {
     const env = makeEnv(null);
     const tap = card.tap(1);
 
     const resp = await makeRequest(`/api/verify-identity?p=${tap.p}&c=${tap.c}`, env);
+    expect(resp.status).toBe(200);
+    const json = await resp.json() as Record<string, unknown>;
+    expect(json.verified).toBe(false);
+    expect(json.reason).toMatch(/not enrolled|not recognized/i);
+    expect(json.uid).toBeUndefined();
+    expect(json.profile).toBeUndefined();
+    expect(json.demoMode).toBeUndefined();
+  });
+
+  test("returns 400 and verified:false for missing p parameter (default flag off)", async () => {
+    const env = makeEnv();
+    const resp = await makeRequest("/api/verify-identity?c=abcdef", env);
+    expect(resp.status).toBe(400);
+    const json = await resp.json() as Record<string, unknown>;
+    expect(json.verified).toBe(false);
+    expect(json.reason).toContain("Missing card parameters");
+    expect(json.uid).toBeUndefined();
+    expect(json.profile).toBeUndefined();
+    expect(json.demoMode).toBeUndefined();
+  });
+
+  test("returns 400 and verified:false for missing c parameter (default flag off)", async () => {
+    const env = makeEnv();
+    const resp = await makeRequest("/api/verify-identity?p=abcdef", env);
+    expect(resp.status).toBe(400);
+    const json = await resp.json() as Record<string, unknown>;
+    expect(json.verified).toBe(false);
+    expect(json.reason).toContain("Missing card parameters");
+    expect(json.uid).toBeUndefined();
+    expect(json.profile).toBeUndefined();
+    expect(json.demoMode).toBeUndefined();
+  });
+
+  test("returns demo Backstage grant when IDENTITY_DEMO_FALLBACK is enabled", async () => {
+    const env = makeEnv(null, { IDENTITY_DEMO_FALLBACK: "1" });
+    const tap = card.tap(1);
+
+    const resp = await makeRequest(`/api/verify-identity?p=${tap.p}&c=${tap.c}`, env);
+    expect(resp.status).toBe(200);
     const json = await resp.json() as Record<string, unknown>;
     expect(json.verified).toBe(true);
     expect(json.uid).toBe("demo-backstage");
     expect((json.profile as Record<string, unknown>).level).toBe("Backstage");
     expect(json.demoMode).toBe(true);
     expect(json.fallbackReason).toMatch(/not enrolled|not recognized/i);
-  });
-
-  test("returns demo Backstage grant for missing p parameter", async () => {
-    const env = makeEnv();
-    const resp = await makeRequest("/api/verify-identity?c=abcdef", env);
-    expect(resp.status).toBe(200);
-    const json = await resp.json() as Record<string, unknown>;
-    expect(json.verified).toBe(true);
-    expect(json.uid).toBe("demo-backstage");
-    expect((json.profile as Record<string, unknown>).level).toBe("Backstage");
-    expect(json.demoMode).toBe(true);
-    expect(json.fallbackReason).toContain("Missing card parameters");
-  });
-
-  test("returns demo Backstage grant for missing c parameter", async () => {
-    const env = makeEnv();
-    const resp = await makeRequest("/api/verify-identity?p=abcdef", env);
-    expect(resp.status).toBe(200);
-    const json = await resp.json() as Record<string, unknown>;
-    expect(json.verified).toBe(true);
-    expect(json.uid).toBe("demo-backstage");
-    expect((json.profile as Record<string, unknown>).level).toBe("Backstage");
-    expect(json.demoMode).toBe(true);
-    expect(json.fallbackReason).toContain("Missing card parameters");
   });
 });

@@ -22,3 +22,12 @@ export function isFlagOn(value: string | undefined | null): boolean {
 export function cardInfoRequiresCmac(env: Env): boolean {
   return isFlagOn(env.CARD_INFO_REQUIRE_CMAC);
 }
+
+// IDENTITY_DEMO_FALLBACK (unit C9w, issue #135, default OFF). Unset fails
+// closed: GET /api/verify-identity returns verified: false with its real
+// reason on failed/missing card checks. Truthy restores the demo Backstage
+// Guest fallback profile for demonstrations. The binding is declared in
+// types/core.ts.
+export function identityDemoFallbackEnabled(env: Env): boolean {
+  return isFlagOn(env.IDENTITY_DEMO_FALLBACK);
+}
