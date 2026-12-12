@@ -75,6 +75,7 @@ export function renderTopupPage({ host, currencyLabel }: { host: string; currenc
       <button id="logout-btn" type="button" class="text-xs text-gray-600 hover:text-gray-400 transition-colors">LOGOUT</button>
     </div>
 
+    ${staticScript("tap-input.js")}
     ${staticScript("topup.js")}
   `,
   });

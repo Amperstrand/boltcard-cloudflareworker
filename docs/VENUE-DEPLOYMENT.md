@@ -124,7 +124,7 @@ curl -X POST https://pay.<your-domain>.com/api/v1/pull-payments/default/boltcard
 
 ## Step 6: Set Up POS Terminals
 
-Each stall needs a device with NFC. Two options:
+Each stall needs a way to read cards. Two options:
 
 ### Android Phone (Web NFC)
 1. Open `https://pay.<your-domain>.com/operator/pos` in Chrome
@@ -134,9 +134,10 @@ Each stall needs a device with NFC. Two options:
 ### Desktop + USB Reader
 1. Open `https://pay.<your-domain>.com/operator/pos` in Chrome/Edge
 2. Log in with the operator PIN
-3. Toggle to "USB Reader" mode
-4. Plug in a keyboard-wedge NFC reader (ACS ACR122U, Identiv SCL3711, etc.)
-5. Tap cards on the reader — data appears as keyboard input
+3. Press `USB READER` at the top (a desktop browser without Web NFC is already in this mode)
+4. Plug in a keyboard-wedge NFC reader (ACS ACR122U, Identiv SCL3711, etc.) that types the card address followed by Enter
+5. Type the amount, press CHARGE, then tap the card on the reader — the address appears as keyboard input in the payment screen
+6. If the reader adds characters around the address, set them once under "Reader prefix / suffix" on the payment screen
 
 ### Configure Menu (per terminal)
 

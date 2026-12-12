@@ -11,6 +11,7 @@ export const FILE_ORDER = [
   "vendor-qrcodejs.js",
   "nfc.js",
   "nfc-gate.js",
+  "tap-input.js",
   "virtual-card-sim.js",
   "virtual-card-widget.js",
   "client-error.js",

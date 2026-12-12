@@ -419,13 +419,38 @@ describe("E2E: Virtual card — login and tap history", () => {
     expect(loginResp.status).toBe(200);
     const json = await loginResp.json() as Record<string, any>;
     expect(json.success).toBe(true);
-    expect(json.tapHistory).toHaveLength(7);
+    const history = json.tapHistory as Array<Record<string, any>>;
+    expect(history).toHaveLength(7);
 
-    expect(json.tapHistory[0].counter).toBe(3);
-    expect([3, 2]).toContain(json.tapHistory[2].counter);
+    // History merges taps and transactions ordered by created_at DESC then
+    // counter DESC, so positional indices depend on wall-clock second
+    // boundaries. Assert the exact rows by identity and check the sort order
+    // against each entry's own created_at.
+    for (const counter of [1, 2, 3]) {
+      const tapRows = history.filter((e) => e.counter === counter && e.bolt11 !== null);
+      expect(tapRows).toHaveLength(1);
+      expect(tapRows[0]!.bolt11).toContain(`lnbc10n1tap${counter}`);
+    }
+    const paymentCounters = history
+      .filter((e) => e.bolt11 === null && e.status === "payment")
+      .map((e) => e.counter)
+      .sort((a, b) => a - b);
+    expect(paymentCounters).toEqual([2, 3]);
+    for (const status of ["provisioned", "topup"] as const) {
+      expect(history).toContainEqual(expect.objectContaining({ status, counter: null }));
+    }
+    for (let i = 1; i < history.length; i++) {
+      const prev = history[i - 1]!;
+      const curr = history[i]!;
+      if (prev.created_at === curr.created_at) {
+        expect(prev.counter ?? 0).toBeGreaterThanOrEqual(curr.counter ?? 0);
+      } else {
+        expect(prev.created_at).toBeGreaterThan(curr.created_at);
+      }
+    }
 
     // Each entry has metadata
-    for (const tap of json.tapHistory as Array<Record<string, any>>) {
+    for (const tap of history) {
       expect(tap.created_at).toBeGreaterThan(0);
       expect(tap.status).toBeTruthy();
     }

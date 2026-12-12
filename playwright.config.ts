@@ -34,6 +34,7 @@ export default defineConfig({
     "nostr-pairing.spec.ts",
     "health-dashboard.spec.ts",
     "idempotency.spec.ts",
+    "pos-keyboard-wedge.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,

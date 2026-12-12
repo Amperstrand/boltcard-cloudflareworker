@@ -12,15 +12,19 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
       "#tap-overlay { transition: opacity 0.15s ease, visibility 0.15s ease; }",
       "#tap-overlay.visible { opacity: 1; visibility: visible; }",
       "#tap-overlay:not(.visible) { opacity: 0; visibility: hidden; pointer-events: none; }",
+      "#tap-overlay.wedge-mode #overlay-nfc-icon { display: none; }",
       "@keyframes pulse-ring { 0% { transform: scale(0.85); opacity: 0.8; } 100% { transform: scale(2); opacity: 0; } }",
       ".pulse-ring { animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite; }",
       "@keyframes nfc-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }",
       ".nfc-icon-bounce { animation: nfc-bounce 1.2s ease-in-out infinite; }",
     ].join("\n"),
     content: rawHtml`
-    <div id="tap-overlay" class="fixed inset-0 z-50 flex flex-col bg-gray-900">
+    <div id="tap-overlay" role="dialog" aria-modal="true" aria-labelledby="overlay-status" aria-hidden="true" class="fixed inset-0 z-50 flex flex-col bg-gray-900">
       <div class="flex items-center justify-between px-4 py-2 border-b border-gray-800">
-        <span class="text-sm font-semibold text-emerald-500 tracking-widest">POS</span>
+        <div class="flex items-center gap-2">
+          <span class="text-sm font-semibold text-emerald-500 tracking-widest">POS</span>
+          <span id="overlay-mode-badge" class="hidden text-xs font-semibold bg-emerald-900/20 border border-emerald-500/40 rounded px-2 py-0.5 text-emerald-300">USB READER</span>
+        </div>
         <button id="overlay-cancel" type="button" class="text-sm font-semibold text-gray-500 hover:text-white transition-colors px-2 py-1">CANCEL</button>
       </div>
       <div class="flex-1 flex flex-col items-center justify-center px-6">
@@ -30,7 +34,30 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
           <div class="pulse-ring absolute inset-0 rounded-full border-2 border-emerald-500/30"></div>
         </div>
         <div id="overlay-status" class="text-lg font-bold text-emerald-400">TAP CARD TO PAY</div>
-        <div id="overlay-help" class="text-sm text-gray-500 mt-2">Hold the boltcard against the back of your device</div>
+        <div id="overlay-help" class="text-sm text-gray-500 mt-2 text-center">Hold the boltcard against the back of your device</div>
+        <div id="wedge-area" class="hidden w-full max-w-sm mt-4 text-left">
+          <label for="wedge-input" class="block text-xs font-semibold text-gray-300 mb-1">USB Keyboard-Wedge Card Input</label>
+          <input type="text" id="wedge-input" autocomplete="off" spellcheck="false" disabled aria-describedby="wedge-status"
+            class="w-full bg-gray-800 border border-dashed border-gray-600 rounded-lg px-3 py-2 text-white text-sm font-mono focus:outline-none focus:border-emerald-500"
+            placeholder="Ready for USB reader scan..." />
+          <div id="wedge-status" role="status" aria-live="polite" aria-atomic="true" class="text-xs text-emerald-400 mt-2">USB reader ready — scan card and press Enter</div>
+          <div id="wedge-error" role="alert" aria-live="assertive" aria-atomic="true" class="hidden rounded-lg border border-red-500/40 bg-red-900/20 p-2 mt-2 text-xs text-red-300"></div>
+          <details id="wedge-settings" class="mt-3 text-xs text-gray-400">
+            <summary class="cursor-pointer hover:text-white transition-colors">Reader prefix / suffix</summary>
+            <div class="grid grid-cols-2 gap-2 mt-2">
+              <div>
+                <label for="wedge-prefix" class="block text-xs text-gray-400 mb-1">Prefix</label>
+                <input type="text" id="wedge-prefix" autocomplete="off" spellcheck="false" placeholder="e.g. B"
+                  class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white text-xs font-mono focus:outline-none focus:border-emerald-500" />
+              </div>
+              <div>
+                <label for="wedge-suffix" class="block text-xs text-gray-400 mb-1">Suffix</label>
+                <input type="text" id="wedge-suffix" autocomplete="off" spellcheck="false" placeholder="e.g. ;"
+                  class="w-full bg-gray-800 border border-gray-700 rounded px-2 py-1 text-white text-xs font-mono focus:outline-none focus:border-emerald-500" />
+              </div>
+            </div>
+          </details>
+        </div>
       </div>
     </div>
 
@@ -42,6 +69,9 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
           <span class="text-sm font-semibold text-emerald-500 tracking-widest">POS</span>
           <button id="mode-toggle" type="button" class="text-xs font-semibold bg-gray-800 border border-gray-700 rounded px-2 py-0.5 text-gray-400 hover:text-white transition-colors">
             MENU
+          </button>
+          <button id="toggle-wedge" type="button" aria-pressed="false" class="text-xs font-semibold bg-gray-800 border border-gray-700 rounded px-2 py-0.5 text-gray-400 hover:text-white transition-colors">
+            USB READER
           </button>
         </div>
         <div class="flex items-center gap-3">
@@ -90,7 +120,8 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
       </div>
 
       <div class="shrink-0 px-3 pt-2 pb-3">
-        <div id="result-box" class="hidden rounded-xl border p-3 mb-2">
+        <div id="wedge-mode-status" role="status" aria-live="polite" class="hidden text-xs text-center text-emerald-400 mb-2">USB reader mode — enter amount and press CHARGE to scan</div>
+        <div id="result-box" role="status" aria-live="polite" aria-atomic="true" class="hidden rounded-xl border p-3 mb-2">
           <div class="flex items-start gap-2">
             <div id="result-icon" class="text-xl leading-none"></div>
             <div>
@@ -108,6 +139,7 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
       </div>
     </div>
 
+    ${staticScript("tap-input.js")}
     ${staticScript("pos.js")}
   `,
   });

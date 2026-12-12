@@ -1,7 +1,31 @@
 // topup.js — classic script (no import/export)
-// Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
+// Depends on: nfc.js (browserSupportsNfc, createNfcScanner), tap-input.js (BoltcardTapInput)
 
 (function() {
+  var tapInputApi = (typeof window !== 'undefined' && window.BoltcardTapInput) ? window.BoltcardTapInput : null;
+
+  function parseTapParams(rawUrl) {
+    if (tapInputApi && typeof tapInputApi.parseTapUrl === 'function') {
+      return tapInputApi.parseTapUrl(rawUrl);
+    }
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      return { ok: false, code: 'empty', error: 'Could not read card URL' };
+    }
+    try {
+      var parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, code: 'invalid_scheme', error: 'Unsupported URL scheme: only http and https card URLs are accepted' };
+      }
+      var p = parsed.searchParams.get('p');
+      var c = parsed.searchParams.get('c');
+      if (!p || !c) {
+        return { ok: false, code: 'missing_params', error: 'Card URL missing p or c parameters' };
+      }
+      return { ok: true, url: parsed.href, p: p, c: c };
+    } catch (_) {
+      return { ok: false, code: 'invalid_url', error: 'USB reader must output a URL with p and c parameters' };
+    }
+  }
   // Result box helpers (inlined)
   var resultBox = document.getElementById('result-box');
   var resultIcon = document.getElementById('result-icon');
@@ -76,13 +100,15 @@
       else if (phase !== 'permission') showResult('error', 'NFC error', err.message);
     },
     onTap: async function(data) {
-      if (!data.url) { appState = 'idle'; updateView(); showResult('error', 'No card data', 'Could not read card URL'); return; }
+      var parsed = parseTapParams(data && data.url);
+      if (!parsed.ok) {
+        appState = 'idle';
+        updateView();
+        showResult('error', parsed.code === 'empty' ? 'No card data' : 'Invalid card data', parsed.error);
+        return;
+      }
       try {
-        var parsed = new URL(data.url);
-        var p = parsed.searchParams.get('p');
-        var c = parsed.searchParams.get('c');
-        if (p && c) { await submitTopup(p, c); }
-        else { appState = 'idle'; updateView(); showResult('error', 'Invalid card data', 'Card URL missing p or c parameters'); }
+        await submitTopup(parsed.p, parsed.c);
        } catch(e) {
         if (typeof window.reportClientError === 'function') window.reportClientError(e, 'topup.js:card-read');
         appState = 'idle';
@@ -105,7 +131,18 @@
   });
   toggleWedge.addEventListener('click', toggleWedgeMode);
   logoutBtn.addEventListener('click', operatorLogout);
-  wedgeInput.addEventListener('keydown', handleWedgeInput);
+  if (tapInputApi && typeof tapInputApi.createWedgeCapture === 'function') {
+    tapInputApi.createWedgeCapture({
+      input: wedgeInput,
+      isBusy: function() { return appState !== 'idle'; },
+      onTap: function(parsed) { return submitTopup(parsed.p, parsed.c); },
+      onError: function(err) {
+        showResult('error', 'Invalid card read', (err && err.error) || 'USB reader must output a URL with p and c parameters');
+      },
+    });
+  } else {
+    wedgeInput.addEventListener('keydown', handleWedgeInput);
+  }
 
   if (!browserSupportsNfc()) {
     toggleWedgeMode();
@@ -151,17 +188,13 @@
     if (!val) return;
     wedgeInput.value = '';
 
-    try {
-      var url = new URL(val);
-      var p = url.searchParams.get('p');
-      var c = url.searchParams.get('c');
-      if (p && c) {
-        submitTopup(p, c);
-        return;
-      }
-    } catch(_) {}
+    var parsed = parseTapParams(val);
+    if (parsed.ok) {
+      submitTopup(parsed.p, parsed.c);
+      return;
+    }
 
-    showResult('error', 'Invalid card read', 'USB reader must output a URL with p and c parameters');
+    showResult('error', 'Invalid card read', parsed.error);
   }
 
   function updateView() {
