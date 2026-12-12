@@ -20,11 +20,11 @@ Proposed replacement:
 >
 > **Current behavior**: nothing resets on termination. Terminate keeps the taps (the withdrawal claims: one row per processed callback) and the counter.
 >
-> **Recommendation**: keep it that way. A settled tap stays claimed for as long as the card holds the same keys, so a recorded callback is refused (`409`) instead of paying again. Claims are forgotten in one case only: an activation (a step-1 tap or an operator tap) that proves the card was written with the **newest** issued keys. Delivering keys never clears them — neither the programming flow nor a batch activate does, because neither proves what the card holds. See `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`.
+> **Recommendation**: keep it that way. A settled tap stays claimed for good: a recorded callback is refused (`409`) instead of paying again. Nothing deletes a claim — not terminate, not an activation, not delivering keys — and Durable Object `/reset` is retired. A claim belongs to the key version that made it, and each key version has its own counter mark, so a card written with new keys is not blocked by the claims of its old ones. See `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`, section "C3e design".
 
 The section just above it (the recommendation to version-scan during `keys_delivered` and "activate with that version") stays valid: that is the path by which a card that kept its old keys is activated with them again, and the kept claims are what protect it.
 
-Updated in C2d (`401e620`): the earlier version of this replacement still named the programming flow as a clearing path. It no longer is.
+Updated in C2d (`401e620`): the earlier version of this replacement still named the programming flow as a clearing path. It no longer is. Updated in C3e: no activation clears claims any more, so the "one case" sentence is gone too.
 
 ## 2. `AGENTS.md`
 
@@ -34,7 +34,7 @@ a) "Conventions", the predicates line (line 279 at `dbbbf8b`): add the new predi
 
 b) After the "Witnessed semantics (2026-08-25 …)" bullet (line 273), one bullet on who may forget a claim:
 
-> - **Who may forget a withdrawal claim** (C2c/C2d, 2026-12): nobody for a card that keeps its keys — terminate (`b892b58`), the operator activation form (`129ab89`), the programming flow (`401e620`) and batch `activate` keep the `taps` claims and the counter, so the recorded callback of a settled tap stays refused. One write clears them: the Durable Object's `/activate` when the request carries `proves_new_keys`, the row is still `keys_delivered` at its `latest_issued_version`, and that version is above 1 (`d7278ee`). Step 1 (`9da9d23`) and the operator taps (`ec1ffe1`) send that flag through `activateCardProvingKeys()` in `utils/validateCardTap.ts`; the batch `activate` action does not, because it has no proof of what the card holds. Full table and residuals: `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`.
+> - **Who may forget a withdrawal claim** (C3e, 2026-12): nobody. Terminate, every activation (step 1, the operator taps, batch `activate`), the programming flow and the operator activation form keep the claims and the counter marks, and Durable Object `/reset` is retired (`404`). A claim is filed under the key version that authenticated the tap (`tap_claims`); each key version has its own counter mark (`counter_marks`); `replay_state.last_counter` stays the global mark. The callback checks the claim first, before the counter. Full rule: `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`, "C3e design".
 
 c) The same bullet block could carry one line for the lifecycle gates (C2c LOW-1): "Step 1 and the callback refuse any state that is not on the `canWithdraw()` allow-list (`403`), including an unknown state planted through a state import."
 
