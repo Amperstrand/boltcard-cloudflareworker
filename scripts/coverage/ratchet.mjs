@@ -60,9 +60,16 @@ const FLOAT_EPSILON = 1e-9;
  * @property {Record<string, AreaSummary>} areas
  * @property {ZeroTestFile[]} zeroTestFiles
  *
+ * @typedef {object} MetricTotals
+ * @property {number} lines
+ * @property {number} statements
+ * @property {number} functions
+ * @property {number} branches
+ *
  * @typedef {object} TierBaseline
  * @property {MetricPcts} total
- * @property {Record<string, { fileCount: number } & MetricPcts>} areas
+ * @property {MetricTotals} counts
+ * @property {Record<string, { fileCount: number, counts: MetricTotals } & MetricPcts>} areas
  * @property {string[]} files
  */
 
@@ -265,6 +272,19 @@ export function loadCoverageReport(reportPath, rootDir = REPO_ROOT) {
 }
 
 /**
+ * @param {MetricCounts} metricCounts
+ * @returns {MetricTotals}
+ */
+function extractTotals(metricCounts) {
+  return {
+    lines: metricCounts.lines.total,
+    statements: metricCounts.statements.total,
+    functions: metricCounts.functions.total,
+    branches: metricCounts.branches.total,
+  };
+}
+
+/**
  * @param {NormalizedReport} report
  * @returns {TierBaseline}
  */
@@ -275,10 +295,12 @@ export function buildTierBaseline(report) {
     areas[area.name] = {
       fileCount: entry.fileCount,
       ...entry.metrics,
+      counts: extractTotals(entry.counts),
     };
   }
   return {
     total: { ...report.total },
+    counts: extractTotals(report.totalCounts),
     areas,
     files: [...report.fileList],
   };
@@ -303,6 +325,16 @@ export function validateBaselineTier(tier, baselineTier) {
       }
     }
   }
+  if (!baselineTier.counts || typeof baselineTier.counts !== "object") {
+    errors.push(`baseline tier "${tier}" missing total counts`);
+  } else {
+    for (const metric of COVERAGE_METRICS) {
+      const count = baselineTier.counts[metric];
+      if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+        errors.push(`baseline tier "${tier}" invalid counts.${metric}`);
+      }
+    }
+  }
   if (!baselineTier.areas || typeof baselineTier.areas !== "object") {
     errors.push(`baseline tier "${tier}" missing areas`);
   } else {
@@ -317,6 +349,16 @@ export function validateBaselineTier(tier, baselineTier) {
       for (const metric of COVERAGE_METRICS) {
         if (typeof areaObj[metric] !== "number" || !Number.isFinite(areaObj[metric])) {
           errors.push(`baseline tier "${tier}" area "${areaName}" invalid ${metric}`);
+        }
+      }
+      if (!areaObj.counts || typeof areaObj.counts !== "object") {
+        errors.push(`baseline tier "${tier}" area "${areaName}" missing counts`);
+      } else {
+        for (const metric of COVERAGE_METRICS) {
+          const count = areaObj.counts[metric];
+          if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+            errors.push(`baseline tier "${tier}" area "${areaName}" invalid counts.${metric}`);
+          }
         }
       }
     }
@@ -353,6 +395,11 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
     };
   }
 
+  const currentFiles = new Set(report.fileList);
+  const baselineFiles = new Set(baselineTier.files);
+  const missingFiles = baselineTier.files.filter((f) => !currentFiles.has(f)).sort();
+  const newFiles = report.fileList.filter((f) => !baselineFiles.has(f)).sort();
+
   for (const metric of COVERAGE_METRICS) {
     const baseVal = baselineTier.total[metric];
     const actualVal = report.total[metric];
@@ -361,6 +408,15 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
       failures.push(
         `[${tier}] total ${metric} dropped from ${baseVal.toFixed(2)}% to ${actualVal.toFixed(2)}% (-${drop.toFixed(2)} pts, tolerance ${tolerance})`
       );
+    }
+    if (missingFiles.length === 0) {
+      const baseCount = baselineTier.counts[metric];
+      const actualCount = report.totalCounts[metric].total;
+      if (actualCount < baseCount) {
+        failures.push(
+          `[${tier}] total ${metric} count shrank from ${baseCount} to ${actualCount} (-${baseCount - actualCount}) without a file leaving the report`
+        );
+      }
     }
   }
 
@@ -374,6 +430,8 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
       failures.push(`[${tier}] critical area "${areaName}" matched 0 files (baseline had ${baseArea.fileCount})`);
       continue;
     }
+    const areaDef = CRITICAL_AREAS.find((a) => a.name === areaName);
+    const areaMissingFile = areaDef ? missingFiles.some((f) => areaDef.match(f)) : false;
     for (const metric of COVERAGE_METRICS) {
       const baseVal = baseArea[metric];
       const actualVal = actualArea.metrics[metric];
@@ -383,13 +441,17 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
           `[${tier}] area "${areaName}" ${metric} dropped from ${baseVal.toFixed(2)}% to ${actualVal.toFixed(2)}% (-${drop.toFixed(2)} pts, tolerance ${tolerance})`
         );
       }
+      if (!areaMissingFile) {
+        const baseCount = baseArea.counts[metric];
+        const actualCount = actualArea.counts[metric].total;
+        if (actualCount < baseCount) {
+          failures.push(
+            `[${tier}] area "${areaName}" ${metric} count shrank from ${baseCount} to ${actualCount} (-${baseCount - actualCount}) without a file leaving the report`
+          );
+        }
+      }
     }
   }
-
-  const currentFiles = new Set(report.fileList);
-  const baselineFiles = new Set(baselineTier.files);
-  const missingFiles = baselineTier.files.filter((f) => !currentFiles.has(f)).sort();
-  const newFiles = report.fileList.filter((f) => !baselineFiles.has(f)).sort();
 
   for (const missing of missingFiles) {
     failures.push(`[${tier}] source file disappeared from coverage report: ${missing}`);
@@ -442,7 +504,7 @@ export function diffTierBaseline(tier, oldTier, newTier) {
   if (!oldTier) {
     lines.push("  (new tier baseline)");
     for (const metric of COVERAGE_METRICS) {
-      lines.push(`  total.${metric}: (none) -> ${newTier.total[metric].toFixed(2)}%`);
+      lines.push(`  total.${metric}: (none) -> ${newTier.total[metric].toFixed(2)}% (count ${newTier.counts[metric]})`);
     }
     for (const [areaName, area] of Object.entries(newTier.areas)) {
       lines.push(
@@ -461,6 +523,14 @@ export function diffTierBaseline(tier, oldTier, newTier) {
       const delta = typeof o === "number" ? n - o : 0;
       const sign = delta >= 0 ? "+" : "";
       lines.push(`  total.${metric}: ${o?.toFixed(2) ?? "n/a"}% -> ${n.toFixed(2)}% (${sign}${delta.toFixed(2)})`);
+      changed = true;
+    }
+    const oc = oldTier.counts?.[metric];
+    const nc = newTier.counts[metric];
+    if (oc !== nc) {
+      const delta = typeof oc === "number" ? nc - oc : 0;
+      const sign = delta >= 0 ? "+" : "";
+      lines.push(`  counts.${metric}: ${oc ?? "n/a"} -> ${nc} (${sign}${delta})`);
       changed = true;
     }
   }
@@ -486,6 +556,14 @@ export function diffTierBaseline(tier, oldTier, newTier) {
         lines.push(
           `  area ${areaName}.${metric}: ${oArea[metric].toFixed(2)}% -> ${nArea[metric].toFixed(2)}% (${sign}${delta.toFixed(2)})`
         );
+        changed = true;
+      }
+      const oc = oArea.counts?.[metric];
+      const nc = nArea.counts[metric];
+      if (oc !== nc) {
+        const delta = typeof oc === "number" ? nc - oc : 0;
+        const sign = delta >= 0 ? "+" : "";
+        lines.push(`  area ${areaName}.counts.${metric}: ${oc ?? "n/a"} -> ${nc} (${sign}${delta})`);
         changed = true;
       }
     }

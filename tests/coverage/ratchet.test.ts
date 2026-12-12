@@ -236,6 +236,54 @@ describe("coverage ratchet core logic", () => {
     expect(res.failures.some((f) => f.includes('critical area "getUidConfig.ts" matched 0 files'))).toBe(true);
   });
 
+  it("fails when scope or area metric denominators shrink without a file leaving the report", () => {
+    const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const baselineTier = buildTierBaseline(baseReport);
+
+    // Drop uncovered statements from a critical-area file (raising its pct from 95% to 100%).
+    const shrunkCritical = normalizeCoverageData(
+      makeRepoReport({
+        "durableObjects/CardReplayStore.ts": {
+          lines: makeMetric(95, 95),
+          statements: makeMetric(95, 95),
+          functions: makeMetric(95, 95),
+          branches: makeMetric(95, 95),
+        },
+      }),
+      REPO_ROOT
+    );
+    const critRes = evaluateTier({ tier: "merged", report: shrunkCritical, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(critRes.ok).toBe(false);
+    expect(critRes.failures.some((f) => f.includes("total statements count shrank"))).toBe(true);
+    expect(critRes.failures.some((f) => f.includes('area "durableObjects/CardReplayStore" statements count shrank'))).toBe(true);
+
+    // Drop all uncovered statements from a non-critical zero-test file (raising overall pct).
+    const shrunkNonCritical = normalizeCoverageData(
+      makeRepoReport({
+        "handlers/reportsHandler.ts": {
+          lines: makeMetric(0, 0),
+          statements: makeMetric(0, 0),
+          functions: makeMetric(0, 0),
+          branches: makeMetric(0, 0),
+        },
+      }),
+      REPO_ROOT
+    );
+    const nonCritRes = evaluateTier({ tier: "merged", report: shrunkNonCritical, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(nonCritRes.ok).toBe(false);
+    expect(nonCritRes.failures.some((f) => f.includes("total statements count shrank"))).toBe(true);
+
+    // Growing denominators with steady/higher coverage still passes.
+    const grown = normalizeCoverageData(
+      makeRepoReport({
+        "durableObjects/CardReplayStore.ts": makeFileEntry(96, 110),
+      }),
+      REPO_ROOT
+    );
+    const grownRes = evaluateTier({ tier: "merged", report: grown, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(grownRes.ok, grownRes.failures.join("; ")).toBe(true);
+  });
+
   it("fails closed on malformed baseline tiers", () => {
     const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
     const good = buildTierBaseline(report);

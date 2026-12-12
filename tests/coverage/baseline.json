@@ -10,55 +10,103 @@
         "functions": 81.39,
         "branches": 70.49
       },
+      "counts": {
+        "lines": 4732,
+        "statements": 5165,
+        "functions": 672,
+        "branches": 3654
+      },
       "areas": {
         "durableObjects/cardReplay": {
           "fileCount": 9,
           "lines": 30.75,
           "statements": 32.68,
           "functions": 41.93,
-          "branches": 21.46
+          "branches": 21.46,
+          "counts": {
+            "lines": 582,
+            "statements": 618,
+            "functions": 62,
+            "branches": 601
+          }
         },
         "durableObjects/CardReplayStore": {
           "fileCount": 1,
           "lines": 0,
           "statements": 0,
           "functions": 0,
-          "branches": 0
+          "branches": 0,
+          "counts": {
+            "lines": 69,
+            "statements": 69,
+            "functions": 3,
+            "branches": 116
+          }
         },
         "crypto": {
           "fileCount": 2,
           "lines": 98.46,
           "statements": 97.14,
           "functions": 100,
-          "branches": 91.07
+          "branches": 91.07,
+          "counts": {
+            "lines": 65,
+            "statements": 70,
+            "functions": 9,
+            "branches": 56
+          }
         },
         "keygenerator.ts": {
           "fileCount": 1,
           "lines": 100,
           "statements": 100,
           "functions": 100,
-          "branches": 93.75
+          "branches": 93.75,
+          "counts": {
+            "lines": 12,
+            "statements": 12,
+            "functions": 3,
+            "branches": 16
+          }
         },
         "getUidConfig.ts": {
           "fileCount": 1,
           "lines": 97.77,
           "statements": 97.77,
           "functions": 100,
-          "branches": 88.88
+          "branches": 88.88,
+          "counts": {
+            "lines": 45,
+            "statements": 45,
+            "functions": 4,
+            "branches": 36
+          }
         },
         "middleware": {
           "fileCount": 4,
           "lines": 99.18,
           "statements": 98.43,
           "functions": 100,
-          "branches": 95.93
+          "branches": 95.93,
+          "counts": {
+            "lines": 123,
+            "statements": 128,
+            "functions": 27,
+            "branches": 123
+          }
         },
         "financial-handlers": {
           "fileCount": 8,
           "lines": 92.52,
           "statements": 91.42,
           "functions": 85.1,
-          "branches": 86.72
+          "branches": 86.72,
+          "counts": {
+            "lines": 522,
+            "statements": 560,
+            "functions": 47,
+            "branches": 422
+          }
         }
       },
       "files": [
@@ -212,55 +260,103 @@
         "functions": 12.79,
         "branches": 18.33
       },
+      "counts": {
+        "lines": 4732,
+        "statements": 5165,
+        "functions": 672,
+        "branches": 3654
+      },
       "areas": {
         "durableObjects/cardReplay": {
           "fileCount": 9,
           "lines": 94.67,
           "statements": 94.49,
           "functions": 98.38,
-          "branches": 89.35
+          "branches": 89.35,
+          "counts": {
+            "lines": 582,
+            "statements": 618,
+            "functions": 62,
+            "branches": 601
+          }
         },
         "durableObjects/CardReplayStore": {
           "fileCount": 1,
           "lines": 97.1,
           "statements": 97.1,
           "functions": 100,
-          "branches": 100
+          "branches": 100,
+          "counts": {
+            "lines": 69,
+            "statements": 69,
+            "functions": 3,
+            "branches": 116
+          }
         },
         "crypto": {
           "fileCount": 2,
           "lines": 3.07,
           "statements": 2.85,
           "functions": 0,
-          "branches": 0
+          "branches": 0,
+          "counts": {
+            "lines": 65,
+            "statements": 70,
+            "functions": 9,
+            "branches": 56
+          }
         },
         "keygenerator.ts": {
           "fileCount": 1,
           "lines": 0,
           "statements": 0,
           "functions": 0,
-          "branches": 0
+          "branches": 0,
+          "counts": {
+            "lines": 12,
+            "statements": 12,
+            "functions": 3,
+            "branches": 16
+          }
         },
         "getUidConfig.ts": {
           "fileCount": 1,
           "lines": 0,
           "statements": 0,
           "functions": 0,
-          "branches": 0
+          "branches": 0,
+          "counts": {
+            "lines": 45,
+            "statements": 45,
+            "functions": 4,
+            "branches": 36
+          }
         },
         "middleware": {
           "fileCount": 4,
           "lines": 8.13,
           "statements": 7.81,
           "functions": 11.11,
-          "branches": 0
+          "branches": 0,
+          "counts": {
+            "lines": 123,
+            "statements": 128,
+            "functions": 27,
+            "branches": 123
+          }
         },
         "financial-handlers": {
           "fileCount": 8,
           "lines": 0.76,
           "statements": 0.71,
           "functions": 2.12,
-          "branches": 0
+          "branches": 0,
+          "counts": {
+            "lines": 522,
+            "statements": 560,
+            "functions": 47,
+            "branches": 422
+          }
         }
       },
       "files": [
@@ -414,55 +510,103 @@
         "functions": 53.27,
         "branches": 41.7
       },
+      "counts": {
+        "lines": 4732,
+        "statements": 5165,
+        "functions": 672,
+        "branches": 3654
+      },
       "areas": {
         "durableObjects/cardReplay": {
           "fileCount": 9,
           "lines": 74.57,
           "statements": 74.27,
           "functions": 88.7,
-          "branches": 61.39
+          "branches": 61.39,
+          "counts": {
+            "lines": 582,
+            "statements": 618,
+            "functions": 62,
+            "branches": 601
+          }
         },
         "durableObjects/CardReplayStore": {
           "fileCount": 1,
           "lines": 91.3,
           "statements": 91.3,
           "functions": 100,
-          "branches": 96.55
+          "branches": 96.55,
+          "counts": {
+            "lines": 69,
+            "statements": 69,
+            "functions": 3,
+            "branches": 116
+          }
         },
         "crypto": {
           "fileCount": 2,
           "lines": 56.92,
           "statements": 57.14,
           "functions": 77.77,
-          "branches": 62.5
+          "branches": 62.5,
+          "counts": {
+            "lines": 65,
+            "statements": 70,
+            "functions": 9,
+            "branches": 56
+          }
         },
         "keygenerator.ts": {
           "fileCount": 1,
           "lines": 58.33,
           "statements": 58.33,
           "functions": 33.33,
-          "branches": 37.5
+          "branches": 37.5,
+          "counts": {
+            "lines": 12,
+            "statements": 12,
+            "functions": 3,
+            "branches": 16
+          }
         },
         "getUidConfig.ts": {
           "fileCount": 1,
           "lines": 64.44,
           "statements": 64.44,
           "functions": 75,
-          "branches": 63.88
+          "branches": 63.88,
+          "counts": {
+            "lines": 45,
+            "statements": 45,
+            "functions": 4,
+            "branches": 36
+          }
         },
         "middleware": {
           "fileCount": 4,
           "lines": 78.04,
           "statements": 76.56,
           "functions": 96.29,
-          "branches": 53.65
+          "branches": 53.65,
+          "counts": {
+            "lines": 123,
+            "statements": 128,
+            "functions": 27,
+            "branches": 123
+          }
         },
         "financial-handlers": {
           "fileCount": 8,
           "lines": 54.02,
           "statements": 53.03,
           "functions": 53.19,
-          "branches": 49.76
+          "branches": 49.76,
+          "counts": {
+            "lines": 522,
+            "statements": 560,
+            "functions": 47,
+            "branches": 422
+          }
         }
       },
       "files": [
@@ -616,55 +760,103 @@
         "functions": 88.39,
         "branches": 86.17
       },
+      "counts": {
+        "lines": 4732,
+        "statements": 5165,
+        "functions": 672,
+        "branches": 3654
+      },
       "areas": {
         "durableObjects/cardReplay": {
           "fileCount": 9,
           "lines": 97.76,
           "statements": 97.57,
           "functions": 100,
-          "branches": 95.17
+          "branches": 95.17,
+          "counts": {
+            "lines": 582,
+            "statements": 618,
+            "functions": 62,
+            "branches": 601
+          }
         },
         "durableObjects/CardReplayStore": {
           "fileCount": 1,
           "lines": 97.1,
           "statements": 97.1,
           "functions": 100,
-          "branches": 100
+          "branches": 100,
+          "counts": {
+            "lines": 69,
+            "statements": 69,
+            "functions": 3,
+            "branches": 116
+          }
         },
         "crypto": {
           "fileCount": 2,
           "lines": 98.46,
           "statements": 97.14,
           "functions": 100,
-          "branches": 91.07
+          "branches": 91.07,
+          "counts": {
+            "lines": 65,
+            "statements": 70,
+            "functions": 9,
+            "branches": 56
+          }
         },
         "keygenerator.ts": {
           "fileCount": 1,
           "lines": 100,
           "statements": 100,
           "functions": 100,
-          "branches": 93.75
+          "branches": 93.75,
+          "counts": {
+            "lines": 12,
+            "statements": 12,
+            "functions": 3,
+            "branches": 16
+          }
         },
         "getUidConfig.ts": {
           "fileCount": 1,
           "lines": 97.77,
           "statements": 97.77,
           "functions": 100,
-          "branches": 88.88
+          "branches": 88.88,
+          "counts": {
+            "lines": 45,
+            "statements": 45,
+            "functions": 4,
+            "branches": 36
+          }
         },
         "middleware": {
           "fileCount": 4,
           "lines": 99.18,
           "statements": 98.43,
           "functions": 100,
-          "branches": 95.93
+          "branches": 95.93,
+          "counts": {
+            "lines": 123,
+            "statements": 128,
+            "functions": 27,
+            "branches": 123
+          }
         },
         "financial-handlers": {
           "fileCount": 8,
           "lines": 92.72,
           "statements": 91.6,
           "functions": 85.1,
-          "branches": 86.96
+          "branches": 86.96,
+          "counts": {
+            "lines": 522,
+            "statements": 560,
+            "functions": 47,
+            "branches": 422
+          }
         }
       },
       "files": [

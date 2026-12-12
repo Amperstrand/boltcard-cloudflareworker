@@ -24,9 +24,11 @@ const BASELINE_PATH = path.join(REPO_ROOT, "tests", "coverage", "baseline.json")
 type MetricName = "lines" | "statements" | "functions" | "branches";
 interface AreaBaseline extends Record<MetricName, number> {
   fileCount: number;
+  counts: Record<MetricName, number>;
 }
 interface TierBaselineJson {
   total: Record<MetricName, number>;
+  counts: Record<MetricName, number>;
   areas: Record<string, AreaBaseline>;
   files: string[];
 }
