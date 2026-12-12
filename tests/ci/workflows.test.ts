@@ -82,6 +82,7 @@ interface WorkflowStep {
   uses?: string;
   run?: string;
   if?: string;
+  "continue-on-error"?: boolean | string;
   with?: Record<string, unknown>;
   env?: Record<string, unknown>;
 }
@@ -91,6 +92,7 @@ interface WorkflowJob {
   uses?: string;
   if?: string;
   needs?: string | string[];
+  "continue-on-error"?: boolean | string;
   environment?: string | Record<string, unknown>;
   "runs-on"?: string | string[];
   "timeout-minutes"?: number;
@@ -326,6 +328,29 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(new Set(normalizeJobNeeds(ci.jobs["deploy-production"]?.needs))).toEqual(
       new Set(["deploy-staging"])
     );
+
+    for (const [jobId, job] of Object.entries(ci.jobs)) {
+      expect(
+        job["continue-on-error"],
+        `ci.yml:${jobId} must not set job-level continue-on-error`
+      ).toBeUndefined();
+    }
+
+    const deployNeededJobIds = new Set<string>([
+      ...actual,
+      ...normalizeJobNeeds(ci.jobs["deploy-production"]?.needs),
+    ]);
+    for (const jobId of deployNeededJobIds) {
+      const job = ci.jobs[jobId];
+      expect(job, `ci.yml deploy-needed job "${jobId}" must exist`).toBeDefined();
+      for (const [stepIndex, step] of (job?.steps ?? []).entries()) {
+        const stepLabel = step.name ?? step.uses ?? `step[${stepIndex}]`;
+        expect(
+          step["continue-on-error"],
+          `ci.yml:${jobId} (${stepLabel}) must not set step-level continue-on-error`
+        ).toBeUndefined();
+      }
+    }
   });
 
   it("rejects unrestricted or main push triggers across repo-owned workflows and forbids secrets/production/deploy in tier workflows", () => {
