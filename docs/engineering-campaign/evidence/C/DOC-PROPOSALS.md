@@ -80,7 +80,17 @@ f) **`tests/lnurlwHandler.test.ts`** ("returns 500 when card activation fails fo
 
 g) **Batch `activate` on a card that was never re-written** locks the card out (`403`) until it is re-programmed or terminated and re-provisioned again. Existing behaviour, kept by decision (section 8). If the owner prefers a softer path, the batch action could refuse a `keys_delivered` card whose config K2 is still the previous version's — needs `handlers/cardBatchHandler.ts` and is small.
 
-h) **Store which key version a claim was made with** (residual 8 of `CLAIMS-LIFECYCLE.md`). The clear at a proof activation cannot tell a previous-key claim from a claim made with the newest keys before the card's first activation; today it keeps everything on key version 1 and erases everything above it. An additive `key_version INTEGER` column on `taps` (set from the version the callback or step 1 validated), cleared for `WHERE key_version < :active_version`, closes that exactly. Needs `durableObjects/cardReplay/schema.ts`, `tapHandlers.ts` and the export/import — unit C3c's and C2b's files. A second-best that needs no schema change: delete `taps` rows whose `updated_at` is older than `card_state.keys_delivered_at` (one-second resolution; sequences inside one second keep the old claims, which only blocks).
+h) **Store which key version a claim was made with** (residual 8 of `CLAIMS-LIFECYCLE.md`). Resolved by unit C3e (`1def7bd`), with a different design from the one proposed here: nothing is cleared, ever. Claims are filed per `(key_version, counter)` in `tap_claims`, each key version has its own counter mark in `counter_marks`, and the callback checks the claim before the counter. A clear on `key_version < :active_version` would have erased a claim made with the newest keys before the first activation — residual 8 itself. See `CLAIMS-LIFECYCLE.md`, "C3e design".
+
+## 9. C3e — for the owner of `durableObjects/cardReplay/stateExportHandlers.ts` (C2b)
+
+Unit C3e added `tap_claims` (one withdrawal claim per key version and counter), `counter_marks` (one counter mark per key version) and the column `taps.key_version`. The export and import do not know them. Each case below refuses more than it should and never settles twice; the last one is what a correct restore would change.
+
+| Case | What happens today | Proposed |
+|---|---|---|
+| `/export-state` selects the whole `taps` row | `taps.key_version` is exported; `/import-state` does not restore it, so a restored row has no version and counts as a claim for **every** version. Pinned by `tests/integration/claimVersions.test.ts` sequence (g) and `tests/do/mockConformanceCases.ts` (the export cases compare the column). | Restore the column when it is an integer, as the other `taps` columns are validated. |
+| `tap_claims` and `counter_marks` are neither exported nor restored | A restored card has the claims that are in its `taps` rows (one per counter — a previous version's claim at a counter the newest version also used is not among them) and none of its per-version marks. The global mark is restored, so unversioned callers are unaffected. | Export and import both as additive keys of `version: 1`; an absent key means "empty", so an export written before C3e still imports. |
+| `/import-state` deletes `taps` and not `tap_claims` | Importing an older export over a card leaves the claims made after that export. They stay refused, for good. | Delete both in the same phase as the other tables, after the existing `400` checks. |
 
 ## 8. Owner decision record — C2R-4, the operator activation form (asked for by the C2c review)
 
