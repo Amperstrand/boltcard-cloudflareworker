@@ -221,4 +221,8 @@ npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js
 Selectable error models (`--error-model` or `VPCSC_ERROR_MODEL`):
 `card_removed_mid_read`, `reader_disconnected`, `malformed_cc`, `truncated_ndef`, `unexpected_sw`, `multiple_readers`, `stale_handle`, `timeout`, `pcscd_restart`.
 
-Note: the virtual card emulates the T4T NDEF read path and rotating SUN `p=`/`c=` parameters only; it does not implement NTAG 424 mutual authentication, secure messaging, or `ChangeKey`/`burn`/`wipe` commands. See `docs/engineering-campaign/evidence/F/SIMULATOR-FIDELITY-notes.md`.
+### NTAG 424 DNA Card Model (`tools/ntag424/`)
+
+`tools/vpcsc/virtual_ntag424.py` is a thin `vpcd` transport over the TypeScript NTAG 424 DNA card model in `tools/ntag424/` (`vpcd-bridge.mjs`, which uses `node:module` `registerHooks` and requires **Node.js 22.15 or later**). The model implements ISO 7816-4 file selection/read/update, EV2 mutual authentication (`AuthenticateEV2First` / `AuthenticateEV2NonFirst`), secure messaging (`Plain`/`MAC`/`Full`), `ChangeKey`, `GetKeyVersion`, `GetFileSettings`/`ChangeFileSettings`, `ReadData`/`WriteData`, `SetConfiguration`, `GetCardUID`, `GetVersion`, `Read_Sig`, SDM/SUN mirroring (including `SDMENCFileData` and counter limits), per-key failed-authentication delay/lock counters, and JSON state persistence.
+
+We chose one TypeScript model (using `@ntag424/crypto` v1.4.0 for CMAC/key derivation and `@noble/ciphers` for AES-ECB/CBC; EV2/SDM primitives are implemented in `tools/ntag424/` because `@ntag424/crypto` v1.4.0 does not export them) rather than a Java Card `.cap` applet: no public NTAG 424 applet exists, and a custom `.cap` file would add a heavier toolchain with no fidelity gain. See [`docs/VIRTUAL-NTAG424-MODEL.md`](./VIRTUAL-NTAG424-MODEL.md) for the full command table, data-sheet citations, MAC-window conventions, observed Worker behaviour for windowed-MAC cards, in-process test usage, and fidelity limits.
