@@ -114,13 +114,24 @@ describe("settlement record — CLN REST", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
   });
 
-  it("a rejection that is not a network failure is a definitive failure", async () => {
+  it("any fetch rejection defaults to unknown (e.g. workerd Error 'Network connection lost', non-TypeError)", async () => {
     const env = clnEnv();
     const res = await callback(env, 2, async () => {
-      throw new Error("fetch was not started");
+      throw new Error("Network connection lost");
     });
     expect(res.status).toBe(500);
-    expect(tapRow(env, 2)).toMatchObject({ status: "failed" });
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+
+  it("an AbortError/TimeoutError rejection from the runtime is recorded unknown even if our controller did not abort", async () => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => {
+      throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+    });
+    expect(res.status).toBe(500);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
   });
 
   it("a non-201 with an unreadable body keeps the reply it always produced and is a refusal", async () => {

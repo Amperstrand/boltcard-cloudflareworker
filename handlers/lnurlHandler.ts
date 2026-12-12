@@ -245,6 +245,13 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
 
+    const clnrest = config.clnrest;
+    const clnrest_endpoint = `${clnrest.host}`;
+    const headers = new Headers();
+    headers.set("Content-Type", "application/json");
+    headers.set("Rune", clnrest.rune);
+    const requestBody = JSON.stringify({ bolt11: pr });
+
     // Record "this request is being sent" BEFORE the outbound call
     // (FAULT-FINDING-3). A request whose marker cannot be written is not sent:
     // without the marker a crash mid-payment would be indistinguishable from a
@@ -267,14 +274,6 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const clnrest = config.clnrest;
-      const clnrest_endpoint = `${clnrest.host}`;
-
-      const headers = new Headers();
-      headers.set("Content-Type", "application/json");
-      headers.set("Rune", clnrest.rune);
-
-      const requestBody = JSON.stringify({ bolt11: pr });
       logger.info("Calling CLN REST pay endpoint", {
         uid: normalizedUid,
         endpoint: `${clnrest_endpoint}/v1/pay`,
@@ -288,16 +287,12 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       });
     } catch (error: unknown) {
       logger.error("CLN REST pay request failed", { uid: normalizedUid, error: getErrorMessage(error) });
-      // fetch() rejects with a TypeError when the network fails, or with an
-      // AbortError when the outbound timeout fires. From here "the connection
-      // failed before the request left" and "the connection dropped or timed
-      // out after the node paid" are the same event, so both are recorded
-      // unknown — the Worker does not claim to know which happened. Any other
-      // rejection is not a network or timeout failure: the request never left.
-      return settled(
-        jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500),
-        error instanceof TypeError || controller.signal.aborted ? "unknown" : "failed",
-      );
+      // Once the transmission marker is written and fetch() has been invoked,
+      // any rejection (TypeError, AbortError/TimeoutError from our signal or
+      // the runtime, or workerd's Error("Network connection lost")) leaves the
+      // Worker unable to prove the node did not settle the payment. Default
+      // every fetch rejection to unknown (C3c L5).
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
     } finally {
       clearTimeout(timeoutId);
     }
