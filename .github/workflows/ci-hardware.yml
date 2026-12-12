@@ -35,7 +35,8 @@ concurrency:
 jobs:
   hardware:
     name: "Tier 4: Hardware (${{ inputs.tier }} @ ${{ inputs.lab_place }})"
-    # Requires manual approval in GitHub Environments before any runner executes.
+    # References GitHub Environment 'hardware-lab'; approval rules live in repository settings
+    # and must be configured with a required reviewer before labeling any runner nfc-hardware-lab.
     environment: hardware-lab
     # Deliberately requires a dedicated self-hosted runner label that does not exist yet.
     # Provisioning a runner with this label is an explicit owner decision.

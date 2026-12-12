@@ -335,7 +335,7 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(postureRaw).toContain("scripts/live-flag-verify.mjs https://boltcardpoc.psbt.me --expect default-off");
   });
 
-  it("enforces manual-only trigger, environment approval, non-existent runner label, and write guardrails on ci-hardware.yml", () => {
+  it("references hardware-lab environment (approval rules live in repository settings) and requires manual-only trigger, non-existent runner label, and write guardrails on ci-hardware.yml", () => {
     const hw = parseWorkflowYaml("ci-hardware.yml");
     expect(Object.keys(hw.on)).toEqual(["workflow_dispatch"]);
     expect(hw.concurrency?.["cancel-in-progress"]).toBe(false);
