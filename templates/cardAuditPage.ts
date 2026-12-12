@@ -19,6 +19,15 @@ export function renderCardAuditPage(): string {
         <button type="button" data-action="filter" data-filter="keys_delivered" class="filter-btn px-3 py-1 text-xs rounded font-mono bg-gray-700 text-cyan-400 hover:bg-gray-600 transition-colors">KEYS DELIVERED</button>
         <button type="button" data-action="filter" data-filter="wipe_requested" class="filter-btn px-3 py-1 text-xs rounded font-mono bg-gray-700 text-orange-400 hover:bg-gray-600 transition-colors">WIPE REQ</button>
         <button type="button" data-action="filter" data-filter="terminated" class="filter-btn px-3 py-1 text-xs rounded font-mono bg-gray-700 text-red-400 hover:bg-gray-600 transition-colors">TERMINATED</button>
+        <select id="filter-payment-method" aria-label="Filter by payment method" class="px-2 py-1 text-xs rounded font-mono bg-gray-700 text-gray-200 border border-gray-600">
+          <option value="">ALL METHODS</option>
+          <option value="fakewallet">fakewallet</option>
+          <option value="clnrest">clnrest</option>
+          <option value="proxy">proxy</option>
+          <option value="cashu">cashu</option>
+          <option value="lnurlpay">lnurlpay</option>
+          <option value="twofactor">twofactor</option>
+        </select>
         <button type="button" id="btn-repair" data-action="repair" class="px-3 py-1 text-xs rounded font-bold bg-amber-600 hover:bg-amber-500 text-white transition-colors">REPAIR INDEX</button>
         <button type="button" id="btn-refresh" data-action="refresh" class="px-3 py-1 text-xs rounded font-bold bg-emerald-600 hover:bg-emerald-500 text-white transition-colors">REFRESH</button>
       </div>
@@ -44,10 +53,11 @@ export function renderCardAuditPage(): string {
     </div>
 
     <div id="cards-table" class="hidden bg-gray-800 border border-gray-700 rounded-lg overflow-hidden">
-      <div class="grid grid-cols-7 gap-2 px-4 py-3 bg-gray-900/50 text-xs text-gray-500 uppercase tracking-wider font-bold border-b border-gray-700">
+      <div class="grid grid-cols-8 gap-2 px-4 py-3 bg-gray-900/50 text-xs text-gray-500 uppercase tracking-wider font-bold border-b border-gray-700">
         <div class="w-5"><input type="checkbox" id="select-all-checkbox" class="rounded" /></div>
         <div>UID</div>
         <div>State</div>
+        <div>Method</div>
         <div>Provenance</div>
         <div>Label</div>
         <div>Updated</div>

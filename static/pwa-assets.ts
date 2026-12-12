@@ -53,7 +53,7 @@ self.addEventListener('fetch', function(e) {
             var stamped = new Response(r.body, { status: r.status, statusText: r.statusText, headers: r.headers });
             stamped.headers.set('sw-cached-at', String(Date.now()));
             cache.put(e.request, stamped.clone());
-            return r;
+            return stamped;
           }
           return r;
         }).catch(function() { return cached || new Response(JSON.stringify({ error: 'offline' }), { status: 503, headers: { 'Content-Type': 'application/json' } }); });

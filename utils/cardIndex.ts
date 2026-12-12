@@ -135,7 +135,7 @@ export async function repairCardIndex(env: Env, getCardStateFn: (env: Env, uid: 
   return { scanned: scanned.length, repaired, errors };
 }
 
-export async function listIndexedCards(env: Env | undefined, { state, prefix, limit = KV_LIST_LIMIT, cursor }: { state?: string; prefix?: string; limit?: number; cursor?: string | null } = {}) {
+export async function listIndexedCards(env: Env | undefined, { state, paymentMethod, prefix, limit = KV_LIST_LIMIT, cursor }: { state?: string; paymentMethod?: string; prefix?: string; limit?: number; cursor?: string | null } = {}) {
   if (!env?.UID_CONFIG) return { cards: [] as IndexedCard[], cursor: null as string | null, total: 0 };
   try {
     const listResult = await env.UID_CONFIG.list({
@@ -162,7 +162,7 @@ export async function listIndexedCards(env: Env | undefined, { state, prefix, li
       )
     );
     for (const card of values) {
-      if (card && (!state || card.state === state)) {
+      if (card && (!state || card.state === state) && (!paymentMethod || card.paymentMethod === paymentMethod)) {
         cards.push(card);
       }
     }
