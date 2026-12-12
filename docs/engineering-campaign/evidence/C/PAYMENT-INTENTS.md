@@ -54,7 +54,7 @@ result, and API clients must not read a replay's `balance` as current. Life of a
 on the operator pages: one key per submission (stored in `#idempotency-key`), kept
 unchanged across failed attempts (network drops, fetch rejections, non-409 refusals),
 and replaced with a new key only after a `200` success or a `409` conflict so an
-intentional next operation is distinct. Insecure-origin behaviour (unit C3g, L3):
+intentional next operation is distinct. The key lives in the page's form, not in storage: a reload or a navigation during a failed submission loses it, and a retry after that is unkeyed and applies again, as before the key existed. Insecure-origin behaviour (unit C3g, L3):
 both pages derive the key with `crypto.getRandomValues` (available in both secure and
 insecure HTTP contexts, falling back to `crypto.randomUUID` when present) inside the
 submission `try` block so an error cannot wedge the page in its processing state; if
@@ -66,9 +66,8 @@ retry and 409 conflict rotation on loopback),
 `tests/do/idempotencyConcurrency.real.test.ts` (six concurrent same-key credits and
 debits on the real SQLite DO), insecure-origin node tests in
 `tests/topupHandler.test.ts` and `tests/pos.test.ts`, and the scratch-copy mutation
-run recorded in
-`/root/handoffs/boltcard-campaign-2026-12/evidence/E/c3g-06-browser-teeth-mutation-RED.log`
-(mutating both pages to rotate the key on failure fails all 4 browser cases).
+run recorded in the campaign evidence directory outside the repository
+(`c3g-06-browser-teeth-mutation-RED.log`; mutating both pages to rotate the key on failure fails all 4 browser cases).
 
 The marker `idempotentReplay` is the one field the replay answer adds to the original
 body. Without it the handler could not tell "applied now" from "was already applied",
