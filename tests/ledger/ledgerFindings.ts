@@ -28,7 +28,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { env } from "cloudflare:workers";
 import { LedgerWorker, financialSnapshot, ledgerUid, auditDelta, auditToString, quietWorkerLogs, reconTotals, type ExportData, type VirtualCard, type WResponse } from "./ledgerWorker.js";
 import { LEDGER_ENV } from "./ledgerEnv.js";
-import { ALL_FINDINGS, emptyAudit, type FindingId } from "./referenceLedger.js";
+import { ALL_FINDINGS, AUTH_OK, ReferenceCardLedger, emptyAudit, type Expect, type FindingId } from "./referenceLedger.js";
 import { getShiftSummary, updateShiftSummary } from "../../utils/shiftSummary.js";
 
 const LONG = { timeout: 180_000 };
@@ -434,5 +434,95 @@ describe("ledger model: numeric audit pins (NUMERIC-AUDIT.md)", () => {
     // Observation (NUMERIC-AUDIT.md): the debit follows `amount`, whatever the invoice says.
     expect(100000 - (await callback(card, `&pr=${await w.fakeInvoice(250)}&amount=1`)).balance).toBe(1);
     expect(100000 - 1 - (await callback(card, `&pr=${await w.fakeInvoice(1)}&amount=90000`)).balance).toBe(90000);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The reference model mirrors the Durable Object's claim rule (unit C3h;
+// CLAIMS-LIFECYCLE.md, "C3e design"). Scripted like the reproductions
+// above: every step is predicted with the model, the same request goes to
+// the real Worker, and the two must agree.
+//
+// These are the sequences where the model's former rule — "a proving
+// activation forgets the claims" — disagrees with the Durable Object:
+//   (A) a claim is filed under the key version that made it, so the same
+//       counter under new keys is another claim;
+//   (B) nothing is forgotten: a claim made with the newest keys before the
+//       first activation survives it (residual 8), and its replay is refused.
+// ---------------------------------------------------------------------------
+
+describe("ledger model: claims and counter marks carry their key version (C3h)", () => {
+  const ACCEPTED: Expect = { accept: true };
+  const ALREADY_CLAIMED: Expect = { accept: false, status: 409, why: "tap already claimed" };
+
+  async function balanceOf(uid: string): Promise<number> {
+    return financialSnapshot(await w.exportState(uid)).balance;
+  }
+
+  /** A funded, active version-1 card, terminated and issued version-2 keys that its holder has. */
+  async function reprogrammed(m: ReferenceCardLedger): Promise<VirtualCard> {
+    const card = await funded(1000);
+    m.topup(1000, AUTH_OK, 1);
+    await w.batch(card.uid, "terminate");
+    await w.batch(card.uid, "reprovision");
+    m.operatorTerminate();
+    m.reprovision();
+    return { ...card, ...w.keysFor(card.uid, 2), version: 2 };
+  }
+
+  it("(A) a claim is filed under the key version that made it: the same counter under new keys settles", LONG, async () => {
+    const card = await funded(1000);
+    const m = new ReferenceCardLedger({ version: 1 });
+    m.topup(1000, AUTH_OK, 1);
+
+    // A withdrawal of 100 settles under the version-1 keys at counter 5.
+    const underV1 = await w.withdrawCallback(card, 5, "100", null);
+    expect({ worker: underV1.status, model: m.withdrawCallback(1, 5, "100", AUTH_OK) }, "the withdrawal under the version-1 keys").toEqual({
+      worker: 200,
+      model: ACCEPTED,
+    });
+    expect(await balanceOf(card.uid)).toBe(900);
+
+    await w.batch(card.uid, "terminate");
+    await w.batch(card.uid, "reprovision");
+    m.operatorTerminate();
+    m.reprovision();
+    const v2 = { ...card, ...w.keysFor(card.uid, 2), version: 2 };
+
+    // The same counter, signed with the version-2 keys: another claim.
+    const underV2 = await w.withdrawCallback(v2, 5, "100", null);
+    expect(
+      { worker: underV2.status, model: m.withdrawCallback(2, 5, "100", AUTH_OK) },
+      "a claim is filed under the key version that made it — the version-1 claim at counter 5 does not refuse the version-2 tap",
+    ).toEqual({ worker: 200, model: ACCEPTED });
+    expect(await balanceOf(card.uid)).toBe(800);
+  });
+
+  it("(B) nothing is forgotten: a claim made with the newest keys before the first activation survives it, and its replay is refused", LONG, async () => {
+    const m = new ReferenceCardLedger({ version: 1 });
+    const v2 = await reprogrammed(m);
+
+    // A withdrawal of 100 settles with the version-2 keys, before any activation.
+    const first = await w.withdrawCallback(v2, 5, "100", null);
+    expect({ worker: first.status, model: m.withdrawCallback(2, 5, "100", AUTH_OK) }, "the withdrawal before the activation").toEqual({
+      worker: 200,
+      model: ACCEPTED,
+    });
+    expect(await balanceOf(v2.uid)).toBe(900);
+
+    // Step 1 with the version-2 keys: the activation that proves them.
+    const step1 = await w.withdrawTap(v2, 6);
+    expect({ worker: step1.status, model: m.withdrawTap(2, AUTH_OK) }, "step 1, the proving activation").toEqual({
+      worker: 200,
+      model: ACCEPTED,
+    });
+
+    // The recorded callback is delivered again.
+    const replay = await w.withdrawCallback(v2, 5, "100", null);
+    expect(
+      { worker: replay.status, model: m.withdrawCallback(2, 5, "100", AUTH_OK) },
+      "no activation forgets a claim — the model must refuse the replay as the Durable Object does",
+    ).toEqual({ worker: 409, model: ALREADY_CLAIMED });
+    expect(await balanceOf(v2.uid)).toBe(900);
   });
 });
