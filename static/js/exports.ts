@@ -6521,7 +6521,8 @@ export const POS_JS = `// pos.js — classic script (no import/export)
     var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
     try {
       var idempotencyKey = currentIdempotencyKey();
-      var payload = { p: p, c: c, amount: amount, items: items, terminalId: terminalId };
+      var payload = { p: p, c: c, amount: amount, terminalId: terminalId };
+      if (items) payload.items = items;
       if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
       var resp = await fetch('/operator/pos/charge', {
         method: 'POST',
@@ -6568,7 +6569,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
        }
   }
 })();`;
-export const POS_JS_HASH = "15d16c50d643";
+export const POS_JS_HASH = "1e00fd547752";
 
 export const TOPUP_JS = `// topup.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

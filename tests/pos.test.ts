@@ -1,7 +1,8 @@
 import { handleRequest } from "../index.js";
+import { handlePosCharge } from "../handlers/posChargeHandler.js";
 import { makeReplayNamespace } from "./replayNamespace.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { buildCardTestEnv, virtualTap } from "./testHelpers.js";
+import { buildCardTestEnv, virtualTap, TEST_OPERATOR_AUTH } from "./testHelpers.js";
 import type { Env } from "../types/core.js";
 import { POS_JS } from "../static/js/exports.js";
 
@@ -562,5 +563,36 @@ describe("static/js/pos.js — idempotency key and insecure-origin behaviour (L3
     await page.tapCard();
     expect(bodies[3]!.idempotencyKey).not.toBe(bodies[2]!.idempotencyKey);
     expect(page.elements.get("result-title")!.textContent).toBe("Payment approved");
+  });
+
+  it("free-mode charge payload omits null items and is accepted by handlePosCharge", async () => {
+    const env = makeEnv({}, 1000);
+    const keys = getDeterministicKeys(TEST_UID, { BOLT_CARD_K1 } as any);
+    const { pHex, cHex } = virtualTap(TEST_UID, 1, K1_HEX, keys.k2);
+    const bodies: Record<string, unknown>[] = [];
+    const page = loadPosScript({
+      cryptoObj: { getRandomValues: (arr: Uint8Array) => crypto.getRandomValues(arr), randomUUID: undefined },
+      fetchImpl: async (url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return handlePosCharge(
+          new Request(`https://test.local${url}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: String(init?.body),
+          }),
+          env,
+          TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION,
+        );
+      },
+    });
+
+    page.enterAmount("300");
+    await page.clickCharge();
+    await page.tapCard(`http://example.com/?p=${pHex}&c=${cHex}`);
+
+    expect(bodies).toHaveLength(1);
+    expect("items" in bodies[0]!).toBe(false);
+    expect(page.elements.get("result-title")!.textContent).toBe("Payment approved");
+    expect(page.elements.get("result-message")!.textContent).toContain("Balance: 700");
   });
 });

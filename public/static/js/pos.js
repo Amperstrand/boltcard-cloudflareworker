@@ -374,7 +374,8 @@
     var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
     try {
       var idempotencyKey = currentIdempotencyKey();
-      var payload = { p: p, c: c, amount: amount, items: items, terminalId: terminalId };
+      var payload = { p: p, c: c, amount: amount, terminalId: terminalId };
+      if (items) payload.items = items;
       if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
       var resp = await fetch('/operator/pos/charge', {
         method: 'POST',
