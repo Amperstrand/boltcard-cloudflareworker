@@ -483,6 +483,9 @@ describe("settlement record — the CLN REST node address", () => {
     ["http://cln.example.com:3010/node", "Invalid URL: http://cln.example.com:3010/node/v1/pay"],
     // The runtime could quote the request without its scheme.
     ["https://cln.example.com:3010/node", "Invalid URL: cln.example.com:3010/node/v1/pay"],
+    // Or name the node and another path (a connect or proxy failure): the
+    // node itself must not survive (review ORCH-PAY, L2).
+    ["https://cln.example.com:3010/node", "connect cln.example.com:3010/other refused"],
   ])("a rejection message that quotes the request of %j never reaches the log as it came", async (host, message) => {
     const lines = recordLogLines();
     const env = envWithHost(host);
@@ -493,5 +496,10 @@ describe("settlement record — the CLN REST node address", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown" });
     expect(lines.join("\n")).not.toContain("/node/v1/pay");
     expect(lines.join("\n")).toContain("<url>");
+    // The failure line itself names no node: the line that carries the origin
+    // by design is the other one.
+    const failure = lines.find((l) => l.includes("CLN REST pay request failed"));
+    expect(failure, "the failure line is written").toBeDefined();
+    expect(failure).not.toContain("cln.example.com:3010");
   });
 });
