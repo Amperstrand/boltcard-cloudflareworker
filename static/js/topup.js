@@ -181,16 +181,40 @@
   // whose answer was lost is answered with the original result instead of
   // crediting the card twice. Replaced after a success or a key conflict.
   var idempotencyField = document.getElementById('idempotency-key');
+  var pendingIdempotencyKey = '';
+
+  function generateUuid() {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (c && typeof c.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      var hex = '';
+      for (var i = 0; i < 16; i++) {
+        hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+      }
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+    if (c && typeof c.randomUUID === 'function') {
+      return c.randomUUID();
+    }
+    return '';
+  }
 
   function newIdempotencyKey() {
-    var key = crypto.randomUUID();
+    pendingIdempotencyKey = '';
+    if (idempotencyField) idempotencyField.value = '';
+    var key = generateUuid();
+    pendingIdempotencyKey = key;
     if (idempotencyField) idempotencyField.value = key;
     return key;
   }
 
   function currentIdempotencyKey() {
-    if (!idempotencyField || !idempotencyField.value) return newIdempotencyKey();
-    return idempotencyField.value;
+    var existing = idempotencyField ? idempotencyField.value : pendingIdempotencyKey;
+    if (existing) return existing;
+    return newIdempotencyKey();
   }
 
   async function submitTopup(p, c) {
@@ -202,12 +226,14 @@
     }
     appState = 'processing';
     updateView();
-    var idempotencyKey = currentIdempotencyKey();
     try {
+      var idempotencyKey = currentIdempotencyKey();
+      var payload = { p: p, c: c, amount: amount };
+      if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
       var resp = await fetch('/operator/topup/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p: p, c: c, amount: amount, idempotencyKey: idempotencyKey }),
+        body: JSON.stringify(payload),
       });
       var data = await resp.json();
       if (resp.ok && data.success) {

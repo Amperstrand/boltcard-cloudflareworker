@@ -6196,16 +6196,40 @@ export const POS_JS = `// pos.js — classic script (no import/export)
   // was lost is answered with the original result instead of debiting the
   // cardholder twice. Replaced after a success or a key conflict.
   var idempotencyField = document.getElementById('idempotency-key');
+  var pendingIdempotencyKey = '';
+
+  function generateUuid() {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (c && typeof c.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      var hex = '';
+      for (var i = 0; i < 16; i++) {
+        hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+      }
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+    if (c && typeof c.randomUUID === 'function') {
+      return c.randomUUID();
+    }
+    return '';
+  }
 
   function newIdempotencyKey() {
-    var key = crypto.randomUUID();
+    pendingIdempotencyKey = '';
+    if (idempotencyField) idempotencyField.value = '';
+    var key = generateUuid();
+    pendingIdempotencyKey = key;
     if (idempotencyField) idempotencyField.value = key;
     return key;
   }
 
   function currentIdempotencyKey() {
-    if (!idempotencyField || !idempotencyField.value) return newIdempotencyKey();
-    return idempotencyField.value;
+    var existing = idempotencyField ? idempotencyField.value : pendingIdempotencyKey;
+    if (existing) return existing;
+    return newIdempotencyKey();
   }
 
   posScanner = createNfcScanner({
@@ -6240,10 +6264,14 @@ export const POS_JS = `// pos.js — classic script (no import/export)
   });
 
   if (!terminalId) {
-    terminalId = crypto.randomUUID();
-    localStorage.setItem('terminal_id', terminalId);
+    try {
+      terminalId = generateUuid();
+    } catch (_) {
+      terminalId = '';
+    }
+    if (terminalId) localStorage.setItem('terminal_id', terminalId);
   }
-  document.getElementById('terminal-id').textContent = terminalId.slice(0, 8);
+  document.getElementById('terminal-id').textContent = terminalId ? terminalId.slice(0, 8) : '---';
 
   var amountDisplay = document.getElementById('amount-display');
   var keypadButtons = Array.from(document.querySelectorAll('.keypad-btn'));
@@ -6491,22 +6519,31 @@ export const POS_JS = `// pos.js — classic script (no import/export)
   async function directCharge(p, c) {
     var amount = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(chargeAmount), 10);
     var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
-    var idempotencyKey = currentIdempotencyKey();
-    var resp = await fetch('/operator/pos/charge', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p: p, c: c, amount: amount, items: items, terminalId: terminalId, idempotencyKey: idempotencyKey }),
-    });
-    var data = await resp.json();
-    if (resp.ok && data.success) {
-      newIdempotencyKey();
-      setState('success');
-      showResult('success', 'Payment approved', (data.idempotentReplay ? 'This charge was already applied — showing its original result. ' : '') + (posMode === 'menu' ? getCartTotal() : formatDisplayOnly(chargeAmount)) + ' charged. Balance: ' + data.balance);
-      if (posMode === 'menu') clearCart();
-    } else {
-      if (resp.status === 409) newIdempotencyKey();
+    try {
+      var idempotencyKey = currentIdempotencyKey();
+      var payload = { p: p, c: c, amount: amount, terminalId: terminalId };
+      if (items) payload.items = items;
+      if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
+      var resp = await fetch('/operator/pos/charge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      var data = await resp.json();
+      if (resp.ok && data.success) {
+        newIdempotencyKey();
+        setState('success');
+        showResult('success', 'Payment approved', (data.idempotentReplay ? 'This charge was already applied — showing its original result. ' : '') + (posMode === 'menu' ? getCartTotal() : formatDisplayOnly(chargeAmount)) + ' charged. Balance: ' + data.balance);
+        if (posMode === 'menu') clearCart();
+      } else {
+        if (resp.status === 409) newIdempotencyKey();
+        setState('failed');
+        showResult('error', 'Payment failed', resp.status === 409 ? 'An earlier attempt of this charge was already applied for a different amount. Check the balance before charging again.' : (data.error || data.reason || 'Unknown error'));
+      }
+    } catch (error) {
+      if (typeof window.reportClientError === 'function') window.reportClientError(error, 'pos.js:network');
       setState('failed');
-      showResult('error', 'Payment failed', resp.status === 409 ? 'An earlier attempt of this charge was already applied for a different amount. Check the balance before charging again.' : (data.error || data.reason || 'Unknown error'));
+      showResult('error', 'Payment failed', (error && error.message) || 'Could not reach server');
     }
   }
 
@@ -6532,7 +6569,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
        }
   }
 })();`;
-export const POS_JS_HASH = "8ad13b335aff";
+export const POS_JS_HASH = "1e00fd547752";
 
 export const TOPUP_JS = `// topup.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
@@ -6717,16 +6754,40 @@ export const TOPUP_JS = `// topup.js — classic script (no import/export)
   // whose answer was lost is answered with the original result instead of
   // crediting the card twice. Replaced after a success or a key conflict.
   var idempotencyField = document.getElementById('idempotency-key');
+  var pendingIdempotencyKey = '';
+
+  function generateUuid() {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (c && typeof c.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      var hex = '';
+      for (var i = 0; i < 16; i++) {
+        hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+      }
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+    if (c && typeof c.randomUUID === 'function') {
+      return c.randomUUID();
+    }
+    return '';
+  }
 
   function newIdempotencyKey() {
-    var key = crypto.randomUUID();
+    pendingIdempotencyKey = '';
+    if (idempotencyField) idempotencyField.value = '';
+    var key = generateUuid();
+    pendingIdempotencyKey = key;
     if (idempotencyField) idempotencyField.value = key;
     return key;
   }
 
   function currentIdempotencyKey() {
-    if (!idempotencyField || !idempotencyField.value) return newIdempotencyKey();
-    return idempotencyField.value;
+    var existing = idempotencyField ? idempotencyField.value : pendingIdempotencyKey;
+    if (existing) return existing;
+    return newIdempotencyKey();
   }
 
   async function submitTopup(p, c) {
@@ -6738,12 +6799,14 @@ export const TOPUP_JS = `// topup.js — classic script (no import/export)
     }
     appState = 'processing';
     updateView();
-    var idempotencyKey = currentIdempotencyKey();
     try {
+      var idempotencyKey = currentIdempotencyKey();
+      var payload = { p: p, c: c, amount: amount };
+      if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
       var resp = await fetch('/operator/topup/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p: p, c: c, amount: amount, idempotencyKey: idempotencyKey }),
+        body: JSON.stringify(payload),
       });
       var data = await resp.json();
       if (resp.ok && data.success) {
@@ -6765,7 +6828,7 @@ export const TOPUP_JS = `// topup.js — classic script (no import/export)
 
   updateView();
 })();`;
-export const TOPUP_JS_HASH = "895ed08cfc98";
+export const TOPUP_JS_HASH = "fcfbf75a6b43";
 
 export const REFUND_JS = `// refund.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

@@ -20,10 +20,10 @@ commits before balance validation, a failed attempt still consumes the tap.
 
 ### Decision — ADOPTED: a client-generated idempotency key
 
-The operator page sends a fresh key (`crypto.randomUUID()`) with every form
-submission. The Durable Object stores it on the transaction it writes and answers a
-repeat of the same key with the ORIGINAL result instead of applying the operation
-again. A request without a key behaves exactly as today.
+The operator page sends a fresh key (UUID v4 derived via `crypto.getRandomValues()`)
+with every form submission. The Durable Object stores it on the transaction it writes
+and answers a repeat of the same key with the ORIGINAL result instead of applying the
+operation again. A request without a key behaves exactly as today.
 
 ### Contract
 
@@ -45,10 +45,30 @@ plus a partial unique index over the non-null keys.
 The replay lookup runs before the balance checks, so a retry is answered with the
 original success even when the balance has moved on since.
 
-Handler: a replay is reported as the success it is (`200`, body carries
-`idempotentReplay: true`); a key conflict is `409`; the operator pages keep the key
-across failed attempts of one submission and drop it after a success or a conflict,
-so an intentional second top-up is a new operation.
+Handler and operator pages (`static/js/topup.js`, `static/js/pos.js`): a replay is
+reported as the success it is (`200`, body carries `idempotentReplay: true`); a key
+conflict is `409`. Note that a replay response's `balance` is the ORIGINAL
+transaction's `balance_after`, not necessarily the card's current balance (which may
+have moved or been voided since): the pages label a replay as showing its original
+result, and API clients must not read a replay's `balance` as current. Life of a key
+on the operator pages: one key per submission (stored in `#idempotency-key`), kept
+unchanged across failed attempts (network drops, fetch rejections, non-409 refusals),
+and replaced with a new key only after a `200` success or a `409` conflict so an
+intentional next operation is distinct. Insecure-origin behaviour (unit C3g, L3):
+both pages derive the key with `crypto.getRandomValues` (available in both secure and
+insecure HTTP contexts, falling back to `crypto.randomUUID` when present) inside the
+submission `try` block so an error cannot wedge the page in its processing state; if
+a context provides neither `crypto.getRandomValues` nor `crypto.randomUUID`, the page
+omits `idempotencyKey` from the request body rather than throwing (falling back to
+unkeyed behaviour). `pos.js` uses the same helper for `terminalId` initialization.
+Pinned by `tests/e2e/idempotency.spec.ts` (top-up and POS charge dropped-response
+retry and 409 conflict rotation on loopback),
+`tests/do/idempotencyConcurrency.real.test.ts` (six concurrent same-key credits and
+debits on the real SQLite DO), insecure-origin node tests in
+`tests/topupHandler.test.ts` and `tests/pos.test.ts`, and the scratch-copy mutation
+run recorded in
+`/root/handoffs/boltcard-campaign-2026-12/evidence/E/c3g-06-browser-teeth-mutation-RED.log`
+(mutating both pages to rotate the key on failure fails all 4 browser cases).
 
 The marker `idempotentReplay` is the one field the replay answer adds to the original
 body. Without it the handler could not tell "applied now" from "was already applied",
