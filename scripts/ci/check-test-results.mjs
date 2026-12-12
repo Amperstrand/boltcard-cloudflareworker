@@ -59,6 +59,11 @@ export function validateAllowlist(raw) {
       if (typeof rule.annotationPattern === "string") {
         new RegExp(rule.annotationPattern);
       }
+      if (rule.maxCount !== undefined) {
+        if (typeof rule.maxCount !== "number" || !Number.isInteger(rule.maxCount) || rule.maxCount < 1) {
+          throw new Error(`Allow-list tier '${tierName}' allowedSkips[${i}] maxCount must be an integer >= 1`);
+        }
+      }
     }
   }
   return raw;
@@ -93,6 +98,26 @@ export function matchesSkipRule(skippedTest, rule) {
     }
   }
   return true;
+}
+
+function checkAllowedSkips(tierName, skippedTests, allowedSkips, formatUnexpected, errors) {
+  const ruleHits = allowedSkips.map(() => 0);
+  for (const skipped of skippedTests) {
+    const idx = allowedSkips.findIndex((rule) => matchesSkipRule(skipped, rule));
+    if (idx === -1) {
+      errors.push(formatUnexpected(skipped));
+    } else {
+      ruleHits[idx]++;
+    }
+  }
+  for (let i = 0; i < allowedSkips.length; i++) {
+    const rule = allowedSkips[i];
+    if (typeof rule.maxCount === "number" && ruleHits[i] > rule.maxCount) {
+      errors.push(
+        `[${tierName}] allowedSkips[${i}] matched ${ruleHits[i]} skipped test(s), exceeding maxCount=${rule.maxCount} (${rule.file || "*"})`
+      );
+    }
+  }
 }
 
 export function checkPlaywrightTestMatch(repoRoot = DEFAULT_REPO_ROOT) {
@@ -198,12 +223,13 @@ function checkVitestReport(tierName, data, tierConfig) {
     );
   }
 
-  for (const skipped of skippedTests) {
-    const allowed = tierConfig.allowedSkips.some((rule) => matchesSkipRule(skipped, rule));
-    if (!allowed) {
-      errors.push(`[${tierName}] unexpected skipped test (${skipped.status}): ${skipped.file} :: ${skipped.fullTitle}`);
-    }
-  }
+  checkAllowedSkips(
+    tierName,
+    skippedTests,
+    tierConfig.allowedSkips,
+    (skipped) => `[${tierName}] unexpected skipped test (${skipped.status}): ${skipped.file} :: ${skipped.fullTitle}`,
+    errors
+  );
 
   return {
     tier: tierName,
@@ -326,13 +352,16 @@ function checkPlaywrightReport(tierName, data, tierConfig, options) {
     );
   }
 
-  for (const s of skippedTests) {
-    const allowed = tierConfig.allowedSkips.some((rule) => matchesSkipRule(s, rule));
-    if (!allowed) {
+  checkAllowedSkips(
+    tierName,
+    skippedTests,
+    tierConfig.allowedSkips,
+    (s) => {
       const annText = s.annotations.length > 0 ? ` [annotations: ${s.annotations.join("; ")}]` : "";
-      errors.push(`[${tierName}] unexpected skipped test: ${s.file} :: ${s.fullTitle}${annText}`);
-    }
-  }
+      return `[${tierName}] unexpected skipped test: ${s.file} :: ${s.fullTitle}${annText}`;
+    },
+    errors
+  );
 
   const shouldCheckTestMatch =
     options.checkPlaywrightTestMatch !== false &&

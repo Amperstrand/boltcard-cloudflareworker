@@ -524,4 +524,66 @@ describe("scripts/ci/check-test-results.mjs", () => {
       expect(dupRes.errors.some((e: string) => e.includes("duplicate phase name"))).toBe(true);
     });
   });
+
+  it("enforces per-rule maxCount caps on allow-listed skips and pins all four e2e-local rules", () => {
+    const realAllowlist = JSON.parse(readFileSync(REAL_ALLOWLIST_PATH, "utf8")) as {
+      tiers: Record<string, { allowedSkips: Array<{ file?: string; maxCount?: number }> }>;
+    };
+    const e2eRules = realAllowlist.tiers["e2e-local"]?.allowedSkips ?? [];
+    expect(e2eRules.map((r) => r.maxCount)).toEqual([2, 2, 7, 4]);
+
+    expect(() =>
+      validateAllowlist({
+        version: 1,
+        tiers: {
+          unit: {
+            format: "vitest",
+            minPassed: 1,
+            allowedSkips: [{ file: "tests/a.test.ts", maxCount: 0 }],
+          },
+        },
+      })
+    ).toThrow(/maxCount must be an integer >= 1/);
+
+    withTempWorkspace((dir) => {
+      writeFakePlaywrightRepo(dir, ["core.spec.ts", "hardware.spec.ts"], ["core.spec.ts", "hardware.spec.ts"]);
+      const allowlist = makeAllowlist();
+      (allowlist.tiers["e2e-local"].allowedSkips[0] as { maxCount?: number }).maxCount = 1;
+      (allowlist.tiers.unit.allowedSkips[0] as { maxCount?: number }).maxCount = 1;
+
+      const pwReport = makePlaywrightReport({ stats: { expected: 3, unexpected: 0, skipped: 2, flaky: 0 } });
+      pwReport.suites[1]!.specs.push({
+        title: "extra copied-annotation skip",
+        file: "hardware.spec.ts",
+        tests: [{ status: "skipped", annotations: [{ type: "skip", description: "Requires USB reader" }] }],
+      });
+      const pwPath = path.join(dir, "pw-over-cap.json");
+      writeFileSync(pwPath, JSON.stringify(pwReport));
+
+      const pwRes = evaluateReports({
+        reports: [{ tier: "e2e-local", path: pwPath }],
+        allowlist,
+        repoRoot: dir,
+      });
+      expect(pwRes.ok).toBe(false);
+      expect(pwRes.errors.some((e: string) => e.includes("exceeding maxCount=1"))).toBe(true);
+
+      const vitestReport = makeVitestReport({ numTotalTests: 12, numPendingTests: 2 });
+      vitestReport.testResults[1]!.assertionResults.push({
+        title: "emit-only fixture producer",
+        fullName: "producer emit-only fixture producer",
+        status: "skipped",
+      });
+      const vitestPath = path.join(dir, "vitest-over-cap.json");
+      writeFileSync(vitestPath, JSON.stringify(vitestReport));
+
+      const vRes = evaluateReports({
+        reports: [{ tier: "unit", path: vitestPath }],
+        allowlist,
+        repoRoot: dir,
+      });
+      expect(vRes.ok).toBe(false);
+      expect(vRes.errors.some((e: string) => e.includes("exceeding maxCount=1"))).toBe(true);
+    });
+  });
 });
