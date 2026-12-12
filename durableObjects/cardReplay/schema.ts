@@ -92,4 +92,43 @@ export function initCardReplaySchema(sql: SqlStorage): void {
       created_at INTEGER NOT NULL
     )
   `);
+  // Withdrawal claims and counter marks carry their key version (C3e,
+  // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md). Nothing
+  // deletes a claim or a mark any more: each key version has its own
+  // namespace, so a re-programmed card that starts again at counter 1 is not
+  // blocked by the claims of its previous keys, and a claim of the previous
+  // keys stays refused. All of this is additive and upgrades an existing
+  // database in place.
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS tap_claims (
+      key_version INTEGER NOT NULL,
+      counter INTEGER NOT NULL,
+      bolt11 TEXT,
+      status TEXT NOT NULL DEFAULT 'pending',
+      amount_msat INTEGER,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (key_version, counter)
+    )
+  `);
+  sql.exec(`
+    CREATE TABLE IF NOT EXISTS counter_marks (
+      key_version INTEGER PRIMARY KEY,
+      last_counter INTEGER NOT NULL
+    )
+  `);
+  try { sql.exec(`ALTER TABLE taps ADD COLUMN key_version INTEGER`); } catch (_e: unknown) {}
+  // A taps row that existed before this change was written by the keys the
+  // card held at the time: file it under the card's current version, once.
+  // A row restored later by /import-state gets no version and counts as a
+  // claim for every version. The marker row turns the backfill into a single
+  // pass: the schema init is statements only, nothing is read back.
+  sql.exec(`CREATE TABLE IF NOT EXISTS claim_versions (singleton INTEGER PRIMARY KEY CHECK (singleton = 1))`);
+  sql.exec(`
+    UPDATE taps SET key_version = COALESCE(
+        (SELECT COALESCE(active_version, NULLIF(latest_issued_version, 0), 1) FROM card_state WHERE singleton = 1), 1)
+      WHERE key_version IS NULL
+        AND NOT EXISTS (SELECT 1 FROM claim_versions)
+  `);
+  sql.exec(`INSERT INTO claim_versions (singleton) SELECT 1 WHERE NOT EXISTS (SELECT 1 FROM claim_versions)`);
 }

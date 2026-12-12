@@ -5,7 +5,7 @@ import { handleActivate, handleDeliverKeys, handleDiscover, handleGetCardState, 
 import { handleGetConfig, handleSetConfig, handleSetK2 } from "./cardReplay/configHandlers.js";
 import { handleAnalytics, handleCheck, handleClaimTap, handleListTaps, handleMarkTransmitted, handleRecordRead, handleRecordTap, handleUpdateTapStatus } from "./cardReplay/tapHandlers.js";
 import { handleK1Issue, handleK1Verify } from "./cardReplay/k1ChallengeHandlers.js";
-import { handleCredit, handleDebit, handleGetBalance, handleListTransactions, handleReset, handleVoid } from "./cardReplay/balanceHandlers.js";
+import { handleCredit, handleDebit, handleGetBalance, handleListTransactions, handleVoid } from "./cardReplay/balanceHandlers.js";
 import { handleExportState, handleImportState } from "./cardReplay/stateExportHandlers.js";
 
 export class CardReplayStore extends DurableObject<Env> {
@@ -118,10 +118,6 @@ export class CardReplayStore extends DurableObject<Env> {
 
       if (request.method === "GET" && url.pathname === "/transactions") {
         return handleListTransactions(this.sql, url);
-      }
-
-      if (request.method === "POST" && url.pathname === "/reset") {
-        return handleReset(this.sql);
       }
 
       if (request.method === "POST" && url.pathname === "/mark-pending") {

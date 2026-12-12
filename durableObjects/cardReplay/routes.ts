@@ -34,14 +34,23 @@ export type { K1IssuePayload, K1VerifyPayload };
 // Request payload types — one per route where the DO expects a body
 // ---------------------------------------------------------------------------
 
+/**
+ * `keyVersion` on the counter and claim routes (C3e): the key version that
+ * authenticated the tap. The mark and the claim are those of that version
+ * alone. Omitted, a request is answered against the global mark and is
+ * refused by a claim under any version.
+ */
+
 /** POST /check, POST /check-readonly */
 export interface CheckReq {
   counterValue: number;
+  keyVersion?: number;
 }
 
 /** POST /record-tap */
 export interface RecordTapReq {
   counterValue: number;
+  keyVersion?: number;
   bolt11?: string | null;
   amountMsat?: number | null;
   userAgent?: string | null;
@@ -51,6 +60,7 @@ export interface RecordTapReq {
 /** POST /record-read */
 export interface RecordReadReq {
   counterValue: number | null;
+  keyVersion?: number;
   userAgent?: string | null;
   requestUrl?: string;
 }
@@ -75,13 +85,19 @@ export interface MarkTransmittedRes {
 /** POST /claim-tap */
 export interface ClaimTapReq {
   counter: number;
+  keyVersion?: number;
   bolt11: string | null;
   amountMsat: number | null;
 }
 
-/** POST /activate */
+/**
+ * POST /activate. `proves_new_keys` is sent by the activation paths that
+ * saw the card authenticate with the newest issued keys (a step-1 tap or an
+ * operator tap); the batch activate action, which has no such proof, omits it.
+ */
 export interface ActivateReq {
   active_version: number;
+  proves_new_keys?: boolean;
 }
 
 /** POST /mark-pending */
@@ -135,7 +151,7 @@ export interface VoidReq {
   transactionId: number;
 }
 
-/** No body expected (e.g. /deliver-keys, /terminate, /request-wipe, /reset) */
+/** No body expected (e.g. /deliver-keys, /terminate, /request-wipe) */
 export type EmptyReq = Record<string, never>;
 
 // ---------------------------------------------------------------------------
@@ -148,10 +164,6 @@ export interface RecordReadRes {
 
 export interface UpdateTapStatusRes {
   updated: boolean;
-}
-
-export interface ResetRes {
-  reset: boolean;
 }
 
 export interface SimpleOkRes {
@@ -217,7 +229,6 @@ export interface DoRouteMap {
   "/void":              { method: "POST"; req: VoidReq;          res: VoidResult };
   "/balance":           { method: "GET";  req: void;             res: BalanceResult };
   "/transactions":      { method: "GET";  req: void;             res: ListTransactionsResult };
-  "/reset":             { method: "POST"; req: EmptyReq;         res: ResetRes };
   "/mark-pending":      { method: "POST"; req: SetProvenanceReq; res: MarkPendingResult };
   "/discover":          { method: "POST"; req: DiscoverReq;      res: DiscoverResult };
   "/export-state":      { method: "GET";  req: void;              res: CardExportData };

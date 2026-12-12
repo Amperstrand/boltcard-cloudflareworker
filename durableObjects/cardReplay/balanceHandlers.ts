@@ -261,13 +261,6 @@ export function handleGetBalance(sql: SqlStorage): Response {
   return Response.json({ balance: getCurrentBalance(sql) });
 }
 
-export function handleReset(sql: SqlStorage): Response {
-  sql.exec("DELETE FROM taps");
-  sql.exec("DELETE FROM k1_challenges");
-  sql.exec("DELETE FROM replay_state WHERE singleton = 1");
-  return Response.json({ reset: true });
-}
-
 export function handleListTransactions(sql: SqlStorage, url: URL): Response {
   const requestedLimit = parseInt(url.searchParams.get("limit") || "50", 10);
   const limit = Number.isFinite(requestedLimit)

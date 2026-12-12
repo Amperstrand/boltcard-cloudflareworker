@@ -20,11 +20,11 @@ Proposed replacement:
 >
 > **Current behavior**: nothing resets on termination. Terminate keeps the taps (the withdrawal claims: one row per processed callback) and the counter.
 >
-> **Recommendation**: keep it that way. A settled tap stays claimed for as long as the card holds the same keys, so a recorded callback is refused (`409`) instead of paying again. Claims are forgotten in one case only: an activation (a step-1 tap or an operator tap) that proves the card was written with the **newest** issued keys. Delivering keys never clears them — neither the programming flow nor a batch activate does, because neither proves what the card holds. See `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`.
+> **Recommendation**: keep it that way. A settled tap stays claimed for good: a recorded callback is refused (`409`) instead of paying again. Nothing deletes a claim — not terminate, not an activation, not delivering keys — and Durable Object `/reset` is retired. A claim belongs to the key version that made it, and each key version has its own counter mark, so a card written with new keys is not blocked by the claims of its old ones. See `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`, section "C3e design".
 
 The section just above it (the recommendation to version-scan during `keys_delivered` and "activate with that version") stays valid: that is the path by which a card that kept its old keys is activated with them again, and the kept claims are what protect it.
 
-Updated in C2d (`401e620`): the earlier version of this replacement still named the programming flow as a clearing path. It no longer is.
+Updated in C2d (`401e620`): the earlier version of this replacement still named the programming flow as a clearing path. It no longer is. Updated in C3e: no activation clears claims any more, so the "one case" sentence is gone too.
 
 ## 2. `AGENTS.md`
 
@@ -34,7 +34,7 @@ a) "Conventions", the predicates line (line 279 at `dbbbf8b`): add the new predi
 
 b) After the "Witnessed semantics (2026-08-25 …)" bullet (line 273), one bullet on who may forget a claim:
 
-> - **Who may forget a withdrawal claim** (C2c/C2d, 2026-12): nobody for a card that keeps its keys — terminate (`b892b58`), the operator activation form (`129ab89`), the programming flow (`401e620`) and batch `activate` keep the `taps` claims and the counter, so the recorded callback of a settled tap stays refused. One write clears them: the Durable Object's `/activate` when the request carries `proves_new_keys`, the row is still `keys_delivered` at its `latest_issued_version`, and that version is above 1 (`d7278ee`). Step 1 (`9da9d23`) and the operator taps (`ec1ffe1`) send that flag through `activateCardProvingKeys()` in `utils/validateCardTap.ts`; the batch `activate` action does not, because it has no proof of what the card holds. Full table and residuals: `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`.
+> - **Who may forget a withdrawal claim** (C3e, 2026-12): nobody. Terminate, every activation (step 1, the operator taps, batch `activate`), the programming flow and the operator activation form keep the claims and the counter marks, and Durable Object `/reset` is retired (`404`). A claim is filed under the key version that authenticated the tap (`tap_claims`); each key version has its own counter mark (`counter_marks`); `replay_state.last_counter` stays the global mark. The callback checks the claim first, before the counter. Full rule: `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`, "C3e design".
 
 c) The same bullet block could carry one line for the lifecycle gates (C2c LOW-1): "Step 1 and the callback refuse any state that is not on the `canWithdraw()` allow-list (`403`), including an unknown state planted through a state import."
 
@@ -66,13 +66,13 @@ Assessment: no change proposed by this unit (the output format is not mine to ch
 
 ## 7. Changes needed outside C2d's ownership
 
-a) **Type the proof flag where the route is declared.** `durableObjects/cardReplay/routes.ts` (`ActivateReq`) and `durableObjects/cardReplay/types.ts` do not know `proves_new_keys`. `utils/validateCardTap.ts` types the body as `DoRequestBody<"/activate"> & { proves_new_keys?: boolean }`, and `handleActivate` parses `ActivateBody extends DeliverKeysPayload`. Proposed: add `proves_new_keys?: boolean` to `ActivateReq` (one line) so the intersection and the local interface can go.
+a) **Type the proof flag where the route is declared.** Resolved by unit C3e: `proves_new_keys?: boolean` is declared on `ActivateReq` in `durableObjects/cardReplay/routes.ts`, and `handleActivate` and `activateCardProvingKeys()` both type the body as `DoRequestBody<"/activate">`. The intersection and the local interface are gone.
 
 b) **Give the shared activation its own home.** `activateCardProvingKeys()` lives in `utils/validateCardTap.ts` because both callers are files C2d owns and `card/lifecycle.ts` is not. It repeats the two option lines of `activateCard` (`legacyFallback`, `indexMetadata`). Proposed: move it next to `activateCard` in `card/lifecycle.ts`, or give `activateCard` an optional fourth argument. Until then the two must be changed together.
 
-c) **`resetReplayProtection()` and Durable Object `/reset` have no production caller.** Kept because tests use them (`tests/replayProtection.test.ts`, `tests/adversarial.test.ts`, `tests/worker.test.ts`). Proposed: retire both, or keep `/reset` as an operator-free maintenance route with that stated.
+c) **`resetReplayProtection()` and Durable Object `/reset` are retired by unit C3e.** They had no production caller, and a route that deletes every claim contradicts "claims are never deleted". The tests that used them for isolation now clear the mock's own maps.
 
-d) **Stale comment in `tests/worker.test.ts`** (the "wipe keeps replay claims until the card is reprovisioned" test): it still says the programmer flow resets replay protection when it delivers keys. Since `401e620` it does not. The test itself passes — it calls `resetReplayProtection` directly — but for a reason production no longer has. Proposed: drop the direct reset from the test, or reword the comment to say what it exercises.
+d) **Stale comment in `tests/worker.test.ts`**: resolved by C3e — the test no longer calls a reset; it asserts that no activation deletes the claims and the mark.
 
 e) **`public/static/js/*.js` are byte-identical copies of `static/js/*.js` with no automated sync.** Wrangler's `[assets]` binding serves the `public/` copies, so an edit to a `static/js/` file that does not copy it over never reaches the deployed page. C2d updated `public/static/js/activate.js` by hand in `44cffb9` (it is the deploy twin of a file the unit owns; not in the unit's ownership list, flagged in the final report). Proposed: copy in the pre-commit hook next to `sync-js-exports`, or a lint that fails on a difference.
 
@@ -80,7 +80,17 @@ f) **`tests/lnurlwHandler.test.ts`** ("returns 500 when card activation fails fo
 
 g) **Batch `activate` on a card that was never re-written** locks the card out (`403`) until it is re-programmed or terminated and re-provisioned again. Existing behaviour, kept by decision (section 8). If the owner prefers a softer path, the batch action could refuse a `keys_delivered` card whose config K2 is still the previous version's — needs `handlers/cardBatchHandler.ts` and is small.
 
-h) **Store which key version a claim was made with** (residual 8 of `CLAIMS-LIFECYCLE.md`). The clear at a proof activation cannot tell a previous-key claim from a claim made with the newest keys before the card's first activation; today it keeps everything on key version 1 and erases everything above it. An additive `key_version INTEGER` column on `taps` (set from the version the callback or step 1 validated), cleared for `WHERE key_version < :active_version`, closes that exactly. Needs `durableObjects/cardReplay/schema.ts`, `tapHandlers.ts` and the export/import — unit C3c's and C2b's files. A second-best that needs no schema change: delete `taps` rows whose `updated_at` is older than `card_state.keys_delivered_at` (one-second resolution; sequences inside one second keep the old claims, which only blocks).
+h) **Store which key version a claim was made with** (residual 8 of `CLAIMS-LIFECYCLE.md`). Resolved by unit C3e (`1def7bd`), with a different design from the one proposed here: nothing is cleared, ever. Claims are filed per `(key_version, counter)` in `tap_claims`, each key version has its own counter mark in `counter_marks`, and the callback checks the claim before the counter. A clear on `key_version < :active_version` would have erased a claim made with the newest keys before the first activation — residual 8 itself. See `CLAIMS-LIFECYCLE.md`, "C3e design".
+
+## 9. C3e — for the owner of `durableObjects/cardReplay/stateExportHandlers.ts` (C2b)
+
+Unit C3e added `tap_claims` (one withdrawal claim per key version and counter), `counter_marks` (one counter mark per key version) and the column `taps.key_version`. The export and import do not know them. Each case below refuses more than it should and never settles twice; the last one is what a correct restore would change.
+
+| Case | What happens today | Proposed |
+|---|---|---|
+| `/export-state` selects the whole `taps` row | `taps.key_version` is exported; `/import-state` does not restore it, so a restored row has no version and counts as a claim for **every** version. Pinned by `tests/integration/claimVersions.test.ts` sequence (g) and `tests/do/mockConformanceCases.ts` (the export cases compare the column). | Restore the column when it is an integer, as the other `taps` columns are validated. |
+| `tap_claims` and `counter_marks` are neither exported nor restored | A restored card has the claims that are in its `taps` rows (one per counter — a previous version's claim at a counter the newest version also used is not among them) and none of its per-version marks. The global mark is restored, so unversioned callers are unaffected. | Export and import both as additive keys of `version: 1`; an absent key means "empty", so an export written before C3e still imports. |
+| `/import-state` deletes `taps` and not `tap_claims` | Importing an older export over a card leaves the claims made after that export. They stay refused, for good. | Delete both in the same phase as the other tables, after the existing `400` checks. |
 
 ## 8. Owner decision record — C2R-4, the operator activation form (asked for by the C2c review)
 

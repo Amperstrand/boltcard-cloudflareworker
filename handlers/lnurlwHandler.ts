@@ -12,8 +12,7 @@ import { hexToBytes } from "../cryptoutils.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { logger } from "../utils/logger.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { recordTapRead, getCardState, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
-import { activateCardProvingKeys } from "../utils/validateCardTap.js";
+import { recordTapRead, getCardState, checkAndAdvanceCounter, discoverCard, setCardK2, resolveActiveVersion, issueK1Challenge, k1FreshTtlSeconds, authenticatingKeyVersion, activateCardProvingKeys } from "../replayProtection.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { cmacScanVersions } from "../utils/cmacScan.js";
 import { classifyIssuerKey, getAllIssuerKeyCandidates } from "../utils/keyLookup.js";
@@ -72,9 +71,9 @@ async function discoverUnknownCard(uidHex: string, ctr: string, cHex: string, en
   return null;
 }
 
-async function checkReplayAndRecordTap(env: Env, uidHex: string, counterValue: number, request: Request, fireAndForget: boolean = true): Promise<{ ok: boolean; response?: Response }> {
+async function checkReplayAndRecordTap(env: Env, uidHex: string, counterValue: number, request: Request, fireAndForget: boolean = true, keyVersion?: number): Promise<{ ok: boolean; response?: Response }> {
   try {
-    const replayResult: CounterCheckResult = await checkAndAdvanceCounter(env, uidHex, counterValue);
+    const replayResult: CounterCheckResult = await checkAndAdvanceCounter(env, uidHex, counterValue, { keyVersion });
     // DESIGN DECISION: Replay enforcement disabled by default — LNURL Step 1
     // must be idempotent. A wallet may query the LNURL-withdraw response
     // multiple times before sending the callback. Payment protection is at
@@ -99,6 +98,7 @@ async function checkReplayAndRecordTap(env: Env, uidHex: string, counterValue: n
   const tapPromise = recordTapRead(env, uidHex, counterValue, {
     userAgent: request.headers.get("user-agent") || null,
     requestUrl: request.url,
+    keyVersion,
   });
   if (fireAndForget) {
     tapPromise.catch((e: unknown) => logger.warn("recordTapRead failed", { action: "card_tap", uidHex, counterValue, error: getErrorMessage(e) }));
@@ -114,13 +114,12 @@ async function resolveCardVersion(uidHex: string, ctr: string, cHex: string, env
     if (activeVersion === null) {
       return { error: errorResponse("Unable to verify card. Version mismatch.", 403) };
     }
-    // Activation stores the proven K2 and clears the claims of the previous
-    // keys in one Durable Object write. When the tap proved the newest issued
-    // keys the card was re-programmed and its counter may start again below
-    // the old high-water mark: the old claims would only block it (see
-    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md). A tap that
-    // proved an older version keeps them: those are what stop a replay with
-    // old keys.
+    // Activation stores the proven K2. Claims and counter marks are filed
+    // per key version (C3e,
+    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md), so a
+    // re-programmed card — whose counter may start again below the old
+    // high-water mark — is not blocked by the claims of its previous keys,
+    // and those claims stay refused for good.
     try {
       const derivedK2 = getDeterministicKeys(uidHex, env, activeVersion).k2;
       await activateCardProvingKeys(env, uidHex, activeVersion, derivedK2);
@@ -191,9 +190,9 @@ function validateCmac(uidHex: string, ctr: string, cHex: string, config: CardCon
   return { cmac_validated, proxyRelayMode, cashuRelayMode };
 }
 
-async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, pHex: string, cHex: string, ctr: string, counterValue: number, config: CardConfig, cmac_validated: boolean, proxyRelayMode: boolean, cashuRelayMode: boolean): Promise<Response> {
+async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, pHex: string, cHex: string, ctr: string, counterValue: number, config: CardConfig, cmac_validated: boolean, proxyRelayMode: boolean, cashuRelayMode: boolean, keyVersion?: number): Promise<Response> {
   if (proxyRelayMode) {
-    const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request);
+    const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request, true, keyVersion);
     if (!replay.ok) return replay.response!;
     return handleProxy(request, uidHex, pHex, cHex, config.proxy!.baseurl, {
       cmacValidated: cmac_validated,
@@ -202,7 +201,7 @@ async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, 
   }
 
   if (cashuRelayMode) {
-    const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request);
+    const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request, true, keyVersion);
     if (!replay.ok) return replay.response!;
     return handleProxy(request, uidHex, pHex, cHex, config.cashu!.backend_url, {
       cmacValidated: cmac_validated,
@@ -215,12 +214,13 @@ async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, 
     recordTapRead(env, uidHex, counterValue, {
       userAgent: request.headers.get("user-agent") || null,
       requestUrl: request.url,
+      keyVersion,
     }).catch((e: unknown) => logger.warn("recordTapRead failed", { action: "card_tap", uidHex, counterValue, error: getErrorMessage(e) }));
     return jsonResponse(constructPayRequest(uidHex, pHex, cHex, counterValue, baseUrl, config, env));
   }
 
   if (config.payment_method === PAYMENT_METHOD.CLNREST || config.payment_method === PAYMENT_METHOD.FAKEWALLET) {
-    const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request);
+    const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request, true, keyVersion);
     if (!replay.ok) return replay.response!;
     const baseUrl = getRequestOrigin(request);
     // K1_FRESH (audit #13, default OFF): issue a random server-stored
@@ -342,7 +342,13 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
   const cmacResult = validateCmac(uidHex, ctr, cHex, config, env, request.url);
   if (cmacResult.error) return cmacResult.error;
 
-  return await routeByPaymentMethod(request, env, uidHex, pHex, cHex, ctr, counterValue, config, cmacResult.cmac_validated!, cmacResult.proxyRelayMode!, cmacResult.cashuRelayMode!);
+  // The counter mark and the read row belong to the key version that
+  // authenticated this tap (C3e). Relay modes carry no K2 of their own.
+  const keyVersion: number | undefined = config.K2
+    ? authenticatingKeyVersion(uidHex, config.K2, env, cardState)
+    : activeVersion;
+
+  return await routeByPaymentMethod(request, env, uidHex, pHex, cHex, ctr, counterValue, config, cmacResult.cmac_validated!, cmacResult.proxyRelayMode!, cmacResult.cashuRelayMode!, keyVersion);
 
   } catch (err: unknown) {
     logger.error("Unhandled error in handleLnurlw", { action: "card_tap", error: getErrorMessage(err) });

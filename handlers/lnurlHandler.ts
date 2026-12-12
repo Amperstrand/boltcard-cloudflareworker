@@ -4,7 +4,7 @@ import type { CardConfig, ClaimTapResult, Env, OpResult, TapRecordResult } from 
 import type { ResolveResult } from "../utils/cardAuth.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { CARD_STATE, CLN_REST_PAY_PATH, FETCH_TIMEOUT_MS, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
-import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
+import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds, authenticatingKeyVersion } from "../replayProtection.js";
 import { decodeBolt11Amount } from "../utils/bolt11.js";
 import { doRequiredPost } from "../card/doFacade.js";
 import { resolveCardIdentity } from "../utils/cardAuth.js";
@@ -120,8 +120,16 @@ export async function handleLnurlpPayment(request: Request, env: Env): Promise<R
         return jsonResponse({ status: "ERROR", reason: "Invalid amount" }, 400);
       }
 
+      // The claim is filed under the key version that authenticated this tap
+      // (C3e). K1_FRESH skips the CMAC, so there the card's active version
+      // is assumed: the challenge is single-use either way.
+      const keyVersion: number = k1Challenge !== undefined
+        ? (auth.activeVersion ?? 1)
+        : authenticatingKeyVersion(normalizedUidHex, auth.config?.K2, env, auth.cardState);
+
       try {
         const tapResult: TapRecordResult = await recordTap(env, normalizedUidHex, counterValue, {
+          keyVersion,
           bolt11: invoice ?? undefined,
           amountMsat: amountMsat ?? undefined,
           userAgent: request.headers.get("user-agent") || undefined,
@@ -129,6 +137,7 @@ export async function handleLnurlpPayment(request: Request, env: Env): Promise<R
         });
         if (!tapResult.accepted) {
           const claim: ClaimTapResult = await claimTap(env, normalizedUidHex, counterValue, {
+            keyVersion,
             bolt11: invoice ?? undefined,
             amountMsat: amountMsat ?? undefined,
           });

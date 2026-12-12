@@ -234,8 +234,8 @@ class TerminateCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
     m.state = "terminated";
     m.isTerminated = true;
     // Terminate KEEPS the counter high-water mark (ledger FINDING-3): a spent
-    // counter stays refused so a recorded tap cannot be replayed. Only the
-    // ResetCommand (key delivery) clears it.
+    // counter stays refused so a recorded tap cannot be replayed. Nothing
+    // clears it: /reset was retired by C3e.
 
     await assertInvariants(m, r, UID);
   }
@@ -272,7 +272,7 @@ class RequestWipeCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> 
 }
 
 // ---------------------------------------------------------------------------
-// Command: Reset (wipe + re-activate)
+// Command: Re-activate (wipe + re-activate)
 // ---------------------------------------------------------------------------
 
 class ResetCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
@@ -281,11 +281,11 @@ class ResetCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
   }
 
   async run(m: CardModel, r: ReplayNamespace): Promise<void> {
-    await doFetch(r, UID, "POST", "/reset", {});
+    // Nothing resets the counter (/reset was retired by C3e): a re-activated
+    // card continues from its counter mark.
     await doFetch(r, UID, "POST", "/activate", { active_version: m.version });
     m.state = "active";
     m.isTerminated = false;
-    m.lastCounter = null;
 
     await assertInvariants(m, r, UID);
   }

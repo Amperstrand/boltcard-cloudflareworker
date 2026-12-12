@@ -4,9 +4,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { getCardState, checkAndAdvanceCounter, recordTapRead } from "../replayProtection.js";
-import { doStateTransition, doPost, getCardStub, legacyCardState } from "../card/doFacade.js";
-import type { DoRequestBody } from "../durableObjects/cardReplay/routes.js";
+import { getCardState, checkAndAdvanceCounter, recordTapRead, authenticatingKeyVersion, activateCardProvingKeys } from "../replayProtection.js";
 import { logger } from "../utils/logger.js";
 import { isFlagOn } from "./envFlags.js";
 import { CARD_STATE } from "./constants.js";
@@ -34,33 +32,6 @@ interface ValidateCardTapFailure {
 }
 
 export type ValidateCardTapResult = ValidateCardTapSuccess | ValidateCardTapFailure;
-
-/**
- * Activate a key-delivered card at the version its tap proved, and let the
- * Durable Object forget the claims of its previous keys in the same write
- * (POST /activate with proves_new_keys; the rule is the Durable Object's).
- * Shared by step 1 and the operator taps, so the two cannot diverge.
- *
- * The proven K2 is stored first. Once it is, data signed with the previous
- * keys fails authentication, whether or not a claim still exists for it. If
- * that store fails the activation still goes ahead, without the clear: a
- * card blocked below its old high-water mark is the availability residual,
- * a settled withdrawal paid twice is not.
- */
-export async function activateCardProvingKeys(env: Env, uidHex: string, activeVersion: number, provenK2: string): Promise<void> {
-  let k2Stored = false;
-  try {
-    k2Stored = (await doPost(getCardStub(env, uidHex), "/set-k2", { K2: provenK2 })).ok;
-  } catch (error: unknown) {
-    logger.warn("Failed to store the proven K2 before activation", { uidHex, version: activeVersion, error: getErrorMessage(error) });
-  }
-  const body: DoRequestBody<"/activate"> & { proves_new_keys?: boolean } = { active_version: activeVersion };
-  if (k2Stored) body.proves_new_keys = true;
-  await doStateTransition(env, uidHex, "/activate", body, "Card activation failed", {
-    legacyFallback: { ...legacyCardState, state: CARD_STATE.ACTIVE, active_version: activeVersion },
-    indexMetadata: { state: CARD_STATE.ACTIVE },
-  });
-}
 
 export async function validateCardTap(request: Request, env: Env, { pHex, cHex, context = "tap" }: ValidateCardTapOptions): Promise<ValidateCardTapResult> {
   if (!pHex || !cHex) {
@@ -155,9 +126,13 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     }
   }
 
+  // The counter mark and the read row belong to the key version that
+  // authenticated this tap (C3e): the K2 that just validated it.
+  const keyVersion: number = config.K2 ? authenticatingKeyVersion(uidHex, config.K2, env, cardState) : activeVersion;
+
   let replayResult: CounterCheckResult;
   try {
-    replayResult = await checkAndAdvanceCounter(env, uidHex, counterValue);
+    replayResult = await checkAndAdvanceCounter(env, uidHex, counterValue, { keyVersion });
   } catch (error: unknown) {
     logger.error(`${context}: replay protection check failed`, { uidHex, counterValue, error: getErrorMessage(error) });
     return { ok: false, status: 503, error: "Replay protection unavailable" };
@@ -187,6 +162,7 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
   recordTapRead(env, uidHex, counterValue, {
     userAgent: request.headers.get("user-agent"),
     requestUrl: request.url,
+    keyVersion,
   }).catch((e: unknown) => logger.warn(`Failed to record ${context} tap`, { uidHex, counterValue, error: getErrorMessage(e) }));
 
   return {

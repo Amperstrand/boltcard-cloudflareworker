@@ -723,29 +723,18 @@ describe("CardReplayDO real SQLite", () => {
     });
   });
 
-  describe("reset", () => {
-    it("clears counters and taps", async () => {
+  describe("/reset is retired (C3e)", () => {
+    it("the route is gone: the counter mark, the claim and the k1 challenge stand", async () => {
       await doPost(stub, "/record-tap", { counterValue: 10, bolt11: "lnbc1" });
-
-      await doPost(stub, "/reset", {});
-
-      const checkRes = await doPost(stub, "/check", { counterValue: 1 });
-      expect((await json(checkRes)).accepted).toBe(true);
-
-      const counterTaps = await json(await doGet(stub, "/list-taps")).then(d =>
-        d.taps.filter((t: Record<string, any>) => t.counter !== null)
-      );
-      expect(counterTaps).toHaveLength(0);
-    });
-
-    it("clears outstanding k1 challenges (K1_FRESH)", async () => {
       const issued = await json(await doPost(stub, "/k1-issue", { counterValue: 3, maxAgeSec: 60 }));
       expect(issued.k1).toMatch(/^[0-9a-f]{32}$/);
 
-      await doPost(stub, "/reset", {});
+      const resetRes = await doPost(stub, "/reset", {});
 
-      const verdict = await json(await doPost(stub, "/k1-verify", { k1: issued.k1, counterValue: 3, ttlSeconds: 60 }));
-      expect(verdict.valid).toBe(false);
+      expect(resetRes.status).toBe(404);
+      expect((await json(await doPost(stub, "/check", { counterValue: 1 }))).accepted).toBe(false);
+      expect((await json(await doPost(stub, "/claim-tap", { counter: 10, bolt11: "lnbc1-again" }))).claimed).toBe(false);
+      expect((await json(await doPost(stub, "/k1-verify", { k1: issued.k1, counterValue: 3, ttlSeconds: 60 }))).valid).toBe(true);
     });
   });
 

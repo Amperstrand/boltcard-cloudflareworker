@@ -74,7 +74,7 @@ The card dashboard's reactivate (`POST /api/card/reactivate`) delivers keys like
 - The activation page shows the success message after a successful submit (it showed "Error: Unknown error"), and the handler's reason after a refusal.
 - An operator endpoint that is the first request to see a re-programmed card's new keys (top-up, charge, refund, void) now clears the previous keys' claims, as step 1 did. The card's tap history starts empty after that activation; the transaction journal and the balance are unchanged.
 - The programming flow no longer clears claims or the counter high-water mark.
-- Durable Object contract: `POST /activate` accepts `proves_new_keys` (optional; absent means "no proof"). `resetReplayProtection()` and `/reset` have no production caller left.
+- Durable Object contract: `POST /activate` accepts `proves_new_keys` (optional; absent means "no proof"). `resetReplayProtection()` and Durable Object `/reset` were retired by unit C3e: no operation deletes a withdrawal claim or a counter mark any more (see `CLAIMS-LIFECYCLE.md`, "C3e design").
 
 ## 6. Tests
 
