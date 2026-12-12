@@ -15,7 +15,7 @@ import {
   DEFAULT_TOLERANCE,
   createCoverageConfig,
 } from "../../scripts/coverage/config.mjs";
-import { validateBaselineTier } from "../../scripts/coverage/ratchet.mjs";
+import { checkBaselineFilesAgainstDisk, validateBaselineTier } from "../../scripts/coverage/ratchet.mjs";
 import { listIncludedSourceFiles } from "../../scripts/coverage/sourceFiles.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -128,7 +128,7 @@ describe("committed coverage configuration", () => {
 });
 
 describe("committed coverage baseline", () => {
-  it("is valid for every scope and exactly as wide as the files coverage.include matches on disk", async () => {
+  it("is valid for every scope, has no stale entries against coverage.include on disk, and leaves new files to the ratchet", async () => {
     const onDisk = await listIncludedSourceFiles(REPO_ROOT);
     const baseline = readBaseline();
 
@@ -150,13 +150,38 @@ describe("committed coverage baseline", () => {
     for (const scope of ALL_BASELINE_SCOPES) {
       const tier = baseline.tiers[scope];
       expect(validateBaselineTier(scope, tier), `${scope} baseline invalid`).toEqual([]);
-      expect(tier!.files, `${scope} baseline file list differs from the tree`).toEqual(expectedFiles);
+      const diskCheck = checkBaselineFilesAgainstDisk({
+        baselineFiles: tier!.files,
+        onDisk,
+        noExecutableStatements: COVERAGE_NO_EXECUTABLE_STATEMENTS,
+      });
+      expect(diskCheck.staleEntries, `${scope} baseline has stale entries no longer matched on disk`).toEqual([]);
+      expect(tier!.files).toEqual([...new Set(tier!.files)].sort());
       expect(tier!.files.every((f) => !f.startsWith("/") && !f.includes("\\"))).toBe(true);
       for (const area of CRITICAL_AREAS) {
         expect(tier!.areas[area.name], `${scope} baseline lacks area ${area.name}`).toBeDefined();
         expect(tier!.areas[area.name]!.fileCount, `${scope} area ${area.name}`).toBeGreaterThan(0);
       }
     }
+  });
+
+  it("flags stale baseline entries and narrowed include sets while allowing new files on disk", () => {
+    const baselineFiles = ["handlers/topupHandler.ts", "index.ts"];
+    const withNewFile = checkBaselineFilesAgainstDisk({
+      baselineFiles,
+      onDisk: ["cryptoutils.ts", "handlers/newFeature.ts", "handlers/topupHandler.ts", "index.ts", "replayProtection.ts"],
+      noExecutableStatements: COVERAGE_NO_EXECUTABLE_STATEMENTS,
+    });
+    expect(withNewFile.staleEntries).toEqual([]);
+    expect(withNewFile.newOnDisk).toEqual(["handlers/newFeature.ts"]);
+
+    const narrowedOrRemoved = checkBaselineFilesAgainstDisk({
+      baselineFiles,
+      onDisk: ["cryptoutils.ts", "index.ts", "replayProtection.ts"],
+      noExecutableStatements: COVERAGE_NO_EXECUTABLE_STATEMENTS,
+    });
+    expect(narrowedOrRemoved.staleEntries).toEqual(["handlers/topupHandler.ts"]);
+    expect(narrowedOrRemoved.newOnDisk).toEqual([]);
   });
 
   it("defines the financially and security-critical areas and each of them matches files on disk", async () => {

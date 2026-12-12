@@ -284,6 +284,48 @@ describe("coverage ratchet core logic", () => {
     expect(grownRes.ok, grownRes.failures.join("; ")).toBe(true);
   });
 
+  it("fails merged scope when a new source file not in the baseline has zero test coverage, and allows a tested new file", () => {
+    const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const baselineTier = buildTierBaseline(baseReport);
+
+    // 2 statements (tiny enough not to trip the 0.10 percentage tolerance on its own).
+    const withUntested = normalizeCoverageData(
+      makeRepoReport({
+        "handlers/newUntestedFeature.ts": {
+          lines: makeMetric(0, 2),
+          statements: makeMetric(0, 2),
+          functions: makeMetric(0, 1),
+          branches: makeMetric(0, 0),
+        },
+      }),
+      REPO_ROOT
+    );
+    const mergedUntested = evaluateTier({ tier: "merged", report: withUntested, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(mergedUntested.ok).toBe(false);
+    expect(mergedUntested.newFiles).toEqual(["handlers/newUntestedFeature.ts"]);
+    expect(mergedUntested.failures.some((f) => f.includes("new source file has zero test coverage: handlers/newUntestedFeature.ts"))).toBe(true);
+
+    // Single non-merged tier (e.g. do) does not fail a new file that may be tested in another tier.
+    const doUntested = evaluateTier({ tier: "do", report: withUntested, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(doUntested.ok, doUntested.failures.join("; ")).toBe(true);
+
+    // A new source file with tests in merged scope passes.
+    const withTested = normalizeCoverageData(
+      makeRepoReport({
+        "handlers/newTestedFeature.ts": {
+          lines: makeMetric(2, 2),
+          statements: makeMetric(2, 2),
+          functions: makeMetric(1, 1),
+          branches: makeMetric(0, 0),
+        },
+      }),
+      REPO_ROOT
+    );
+    const mergedTested = evaluateTier({ tier: "merged", report: withTested, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(mergedTested.ok, mergedTested.failures.join("; ")).toBe(true);
+    expect(mergedTested.newFiles).toEqual(["handlers/newTestedFeature.ts"]);
+  });
+
   it("fails closed on malformed baseline tiers", () => {
     const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
     const good = buildTierBaseline(report);

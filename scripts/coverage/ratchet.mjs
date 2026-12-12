@@ -375,8 +375,15 @@ export function validateBaselineTier(tier, baselineTier) {
  * @param {NormalizedReport} p.report
  * @param {TierBaseline | undefined} p.baselineTier
  * @param {number} [p.tolerance]
+ * @param {boolean} [p.failOnNewUntested]
  */
-export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_TOLERANCE }) {
+export function evaluateTier({
+  tier,
+  report,
+  baselineTier,
+  tolerance = DEFAULT_TOLERANCE,
+  failOnNewUntested = tier === "merged",
+}) {
   if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0) {
     throw new Error(`Invalid tolerance: ${String(tolerance)} (expected non-negative finite number)`);
   }
@@ -391,6 +398,7 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
       failures: validationErrors,
       missingFiles: [],
       newFiles: [],
+      newUntestedFiles: [],
       zeroTestFiles: report.zeroTestFiles,
     };
   }
@@ -399,6 +407,9 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
   const baselineFiles = new Set(baselineTier.files);
   const missingFiles = baselineTier.files.filter((f) => !currentFiles.has(f)).sort();
   const newFiles = report.fileList.filter((f) => !baselineFiles.has(f)).sort();
+  const newUntestedFiles = newFiles.filter(
+    (f) => report.files[f].statements.total > 0 && report.files[f].statements.covered === 0
+  );
 
   for (const metric of COVERAGE_METRICS) {
     const baseVal = baselineTier.total[metric];
@@ -457,6 +468,15 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
     failures.push(`[${tier}] source file disappeared from coverage report: ${missing}`);
   }
 
+  if (failOnNewUntested) {
+    for (const untested of newUntestedFiles) {
+      const entry = report.files[untested];
+      failures.push(
+        `[${tier}] new source file has zero test coverage: ${untested} (0/${entry.statements.total} statements, 0/${entry.lines.total} lines)`
+      );
+    }
+  }
+
   return {
     ok: failures.length === 0,
     tier,
@@ -464,8 +484,29 @@ export function evaluateTier({ tier, report, baselineTier, tolerance = DEFAULT_T
     failures,
     missingFiles,
     newFiles,
+    newUntestedFiles,
     zeroTestFiles: report.zeroTestFiles,
   };
+}
+
+/**
+ * Compares a baseline tier's file list against the files matched by
+ * `coverage.include` on disk. Stale entries (a baseline file no longer on disk
+ * or excluded by a narrowed include list) fail the unit check; new files on
+ * disk are left to the ratchet (`coverage:check`).
+ * @param {object} p
+ * @param {string[]} p.baselineFiles
+ * @param {string[]} p.onDisk
+ * @param {string[]} p.noExecutableStatements
+ */
+export function checkBaselineFilesAgainstDisk({ baselineFiles, onDisk, noExecutableStatements }) {
+  const noExec = new Set(noExecutableStatements);
+  const expectedOnDisk = onDisk.filter((f) => !noExec.has(f)).sort();
+  const expectedSet = new Set(expectedOnDisk);
+  const baselineSet = new Set(baselineFiles);
+  const staleEntries = baselineFiles.filter((f) => !expectedSet.has(f)).sort();
+  const newOnDisk = expectedOnDisk.filter((f) => !baselineSet.has(f)).sort();
+  return { expectedOnDisk, staleEntries, newOnDisk };
 }
 
 /**
