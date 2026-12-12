@@ -4,8 +4,9 @@ Dispositions: `implemented` · `verified` · `obsolete` · `postponed` · `block
 `in progress` · `open`. An issue is only marked implemented or verified when a test on the integration
 branch demonstrates it. Nothing is closed automatically because a branch contains an attempt.
 
-State at 2026-12-11 23:50Z, on `campaign/integration` (known-good `34d50ec`).
-The open list was re-read from GitHub at 22:43Z: the fourteen issues below and three pull requests (#113 open; #114 and #115 merged).
+State at 2026-12-12 04:06Z, on `campaign/integration` (known-good `871aaec`).
+The open list was re-read from GitHub at 04:06Z: the fourteen issues below, unchanged, and four pull requests
+(#113 open; #114, #115 and #116 merged).
 
 | # | Title | Disposition | Evidence / note |
 |---|---|---|---|
@@ -34,6 +35,7 @@ campaign. Findings are recorded in `SECURITY-FINDINGS.md`, not as GitHub issues,
 | 113 | bump the dev-minor group (4 updates) | deferred by experiment | Still open on GitHub. Unit E3 merged it on a throwaway branch and ran every tier: all green except `npm run typecheck`, which fails in `playwright.config.ts` because `wrangler@4.166.0` hoists `@types/node@18`. Unit E4 prepares the typing fix on the integration branch; it has to reach `main` before this PR can merge. The browser suite also needs Chromium r1255 installed or cached. |
 | 114 | bump valibot 1.5.0 → 1.6.0 | merged upstream | Merged by the owner into `main` (79e372b) on 2026-12-11; the integration branch merged it at d5270cc and it passes the full gate. |
 | 115 | bump @noble/hashes 2.4.0 → 2.5.0 | merged upstream | Same merge (79e372b); a runtime dependency, covered by the conformance and vectors tiers. |
+| 116 | docs: k1 freshness is lnforward's surface for cashu cards (K2c) | merged upstream | Merged by the owner into `main` on 2026-12-11; a documentation change, contained in the integration branch. |
 
 ## Cross-repository
 

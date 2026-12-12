@@ -73,3 +73,9 @@
 2026-12-12T01:43:09Z E4 reviewed (follow-ups with E4b, queued) · live: C3f, review C3e · C3e merged locally (f1df923, gate running) · queue: C3h, E4b, F2, D1 · known-good 3a4a35d.
 2026-12-12T01:47:52Z known-good f1df923 · live: C3f, review C3e · gate running on 2f68e8c (docs) · queue: C3h, E4b, F2, D1 · closeout documents: TEST-MATRIX, STATUS, DECISIONS, ISSUE-STATUS, FINAL-REPORT still to refresh.
 2026-12-12T02:02:23Z known-good f1df923 · gate running on d51c1d8 (C3e review fix) · live: C3f, C3h · queue: E4b, F2, D1 · closeout: STATUS, ISSUE-STATUS, SECURITY-FINDINGS rows, FINAL-REPORT.
+2026-12-12T03:24:37Z known-good 1a00daf · C3h merged locally (00b6a5d, gate running) · live: review C3f, E4b · remaining: review C3h, E4b merge, closeout documents and final report.
+2026-12-12T03:54:12Z known-good e7a6796 · gate running on 30707cf (C3f review follow-ups + E4b) · live: review C3h · queue empty · remaining: closeout documents, FINAL-REPORT, AGENTS.md.
+2026-12-12T04:09:44Z known-good 30707cf · review ORCH-C3F running · ready to apply: two ledger probes, MAX_BALANCE in the conformance cases, the C3h documents · then gate, push, final report.
+2026-12-12T04:20:28Z known-good 55ca427 · gate running on ee5c571 (node address fix, index pin) · live: review ORCH-URL · remaining: push, closeout documents, FINAL-REPORT.
+2026-12-12T04:40:35Z known-good ee5c571 · gate running on 871aaec (request-URL fix) · live: review ORCH-REQ · remaining: push, re-measured documents, FINAL-REPORT, cleanup.
+2026-12-12T04:43:54Z known-good 871aaec · closeout documents on the trunk, to be committed and pushed · review ORCH-REQ in flight · remaining: STATUS mirror, final ledger, watchdog removal, worktree cleanup.
