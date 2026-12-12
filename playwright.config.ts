@@ -35,6 +35,7 @@ export default defineConfig({
     "health-dashboard.spec.ts",
     "idempotency.spec.ts",
     "pos-keyboard-wedge.spec.ts",
+    "nfc-hold.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,
