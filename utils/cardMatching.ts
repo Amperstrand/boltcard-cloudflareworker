@@ -4,7 +4,7 @@ import { deriveKeysFromHex } from "../keygenerator.js";
 import { getAllIssuerKeyCandidates, getPerCardKeys, getUniquePerCardK1s, fingerprintHex } from "./keyLookup.js";
 import { getCardState } from "../replayProtection.js";
 import { cmacScanVersions } from "./cmacScan.js";
-import type { Env } from "../types/core.js";
+import type { Env, KeyCandidate } from "../types/core.js";
 import { logger } from "./logger.js";
 import { MAX_ISSUER_CANDIDATES, VERSION_SCAN_RANGE } from "./constants.js";
 
@@ -35,42 +35,76 @@ export interface MatchResult {
   isPercard?: boolean;
   perCard?: PerCardKeyData | null;
   cmacValid?: boolean;
+  decryptedWithoutVerification?: boolean;
   perCardOverride?: boolean;
   perCardSource?: string;
   versionAttempts?: CmacScanAttempt[];
 }
 
-export async function matchCardIssuer(pHex: string, cHex: string, env: Env): Promise<MatchResult> {
-  const candidates = getAllIssuerKeyCandidates(env);
+export interface MatchCardIssuerDeps {
+  getCandidates?: (env: Env) => KeyCandidate[];
+  decrypt?: (pHex: string, issuerKeyHex: string, env: Env) => ReturnType<typeof extractUIDAndCounter>;
+  scanCmac?: (
+    uidHex: string,
+    uidBytes: Uint8Array,
+    ctrBytes: Uint8Array,
+    cHex: string,
+    candidateHex: string,
+    latestVersion: number,
+  ) => Promise<{ matchedVersion: number | null; attempts: CmacScanAttempt[] }>;
+  getCardState?: (env: Env, uidHex: string) => Promise<{ latest_issued_version?: number; active_version?: number } | null>;
+  getPerCardKeys?: (uidHex: string) => PerCardKeyData | null;
+  validateCmac?: (uidBytes: Uint8Array, ctrBytes: Uint8Array, cHex: string, k2Bytes: Uint8Array) => { cmac_validated: boolean };
+  getUniquePerCardK1s?: () => PerCardKeyData[];
+}
+
+export async function matchCardIssuer(
+  pHex: string,
+  cHex: string,
+  env: Env,
+  deps?: MatchCardIssuerDeps,
+): Promise<MatchResult> {
+  const getCandidatesFn = deps?.getCandidates ?? getAllIssuerKeyCandidates;
+  const decryptFn = deps?.decrypt ?? ((p, keyHex, e) => extractUIDAndCounter(p, { ...e, ISSUER_KEY: keyHex }));
+  const getCardStateFn = deps?.getCardState ?? getCardState;
+  const getPerCardKeysFn = deps?.getPerCardKeys ?? getPerCardKeys;
+  const validateCmacFn = deps?.validateCmac ?? validateCmac;
+  const getUniquePerCardK1sFn = deps?.getUniquePerCardK1s ?? getUniquePerCardK1s;
+  const scanCmacFn =
+    deps?.scanCmac ??
+    (async (uidHex, uidBytes, ctrBytes, c, candidateHex, latestVersion) =>
+      cmacScanVersions(uidBytes, ctrBytes, c, {
+        k2ForVersion: async (v) => hexToBytes(deriveKeysFromHex(uidHex, candidateHex, v).k2),
+        highVersion: latestVersion,
+        lowVersion: Math.max(1, latestVersion - VERSION_SCAN_RANGE),
+      }));
+
+  const candidates = [...getCandidatesFn(env)];
   if (candidates.length > MAX_ISSUER_CANDIDATES) {
     candidates.length = MAX_ISSUER_CANDIDATES;
   }
 
+  let anyDecrypted = false;
+
   for (const candidate of candidates) {
-    const tryEnv = { ...env, ISSUER_KEY: candidate.hex };
-    const decryption = extractUIDAndCounter(pHex, tryEnv);
+    const decryption = decryptFn(pHex, candidate.hex, env);
     if (!decryption.success) continue;
+    anyDecrypted = true;
 
     const { uidHex, ctr } = decryption;
     const uidBytes = hexToBytes(uidHex);
     const ctrBytes = hexToBytes(ctr);
 
-    const cardState = await getCardState(env, uidHex);
+    const cardState = await getCardStateFn(env, uidHex);
     const latestVersion = cardState?.latest_issued_version || cardState?.active_version || 1;
 
     const validCmacHex = /^[0-9a-fA-F]{16}$/.test(cHex);
     const { matchedVersion, attempts } = validCmacHex
-      ? await cmacScanVersions(
-          uidBytes, ctrBytes, cHex, {
-            k2ForVersion: async (v) => hexToBytes(deriveKeysFromHex(uidHex, candidate.hex, v).k2),
-            highVersion: latestVersion,
-            lowVersion: Math.max(1, latestVersion - VERSION_SCAN_RANGE),
-          }
-        )
+      ? await scanCmacFn(uidHex, uidBytes, ctrBytes, cHex, candidate.hex, latestVersion)
       : { matchedVersion: null, attempts: [] };
 
     if (matchedVersion !== null) {
-      const perCard = getPerCardKeys(uidHex);
+      const perCard = getPerCardKeysFn(uidHex);
       logger.info("Issuer key identified via card tap", {
         uidHex,
         version: matchedVersion,
@@ -93,9 +127,9 @@ export async function matchCardIssuer(pHex: string, cHex: string, env: Env): Pro
       };
     }
 
-    const perCard = getPerCardKeys(uidHex);
+    const perCard = getPerCardKeysFn(uidHex);
     if (perCard) {
-      const { cmac_validated: pcCmac } = validateCmac(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
+      const { cmac_validated: pcCmac } = validateCmacFn(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
       if (pcCmac) {
         return {
           matched: true,
@@ -115,35 +149,20 @@ export async function matchCardIssuer(pHex: string, cHex: string, env: Env): Pro
         };
       }
     }
-
-    return {
-      matched: false,
-      uidHex,
-      ctr,
-      matchedVersion: null,
-      latestVersion,
-      issuerKey: candidate.hex,
-      issuerLabel: candidate.label,
-      issuerFingerprint: fingerprintHex(candidate.hex),
-      isPercard: !!perCard,
-      perCard,
-      cmacValid: false,
-      versionAttempts: attempts,
-    };
   }
 
-  for (const entry of getUniquePerCardK1s()) {
-    const tryEnv = { ...env, ISSUER_KEY: entry.k1 };
-    const decryption = extractUIDAndCounter(pHex, tryEnv);
+  for (const entry of getUniquePerCardK1sFn()) {
+    const decryption = decryptFn(pHex, entry.k1, env);
     if (!decryption.success) continue;
+    anyDecrypted = true;
 
     const { uidHex, ctr } = decryption;
-    const perCard = getPerCardKeys(uidHex);
+    const perCard = getPerCardKeysFn(uidHex);
     if (!perCard) continue;
 
     const uidBytes = hexToBytes(uidHex);
     const ctrBytes = hexToBytes(ctr);
-    const { cmac_validated } = validateCmac(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
+    const { cmac_validated } = validateCmacFn(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
 
     if (cmac_validated) {
       return {
@@ -165,6 +184,13 @@ export async function matchCardIssuer(pHex: string, cHex: string, env: Env): Pro
     }
   }
 
-  logger.info("No issuer key matched from card tap", { pHexLength: pHex?.length });
-  return { matched: false };
+  logger.info("No issuer key matched from card tap", {
+    pHexLength: pHex?.length,
+    decryptedWithoutVerification: anyDecrypted,
+  });
+  return {
+    matched: false,
+    cmacValid: false,
+    decryptedWithoutVerification: anyDecrypted,
+  };
 }

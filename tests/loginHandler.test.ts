@@ -137,15 +137,21 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(typeof json.cmacValid).toBe("boolean");
   });
 
-  test("valid p with wrong c returns success but cmacValid false", async () => {
+  test("valid p with wrong c is refused (403) with no UID, state, or keys", async () => {
     const response = await makeRequest("/login", "POST", {
       p: VALID_P,
       c: "0000000000000000",
     });
-    expect(response.status).toBe(200);
+    expect(response.status).toBe(403);
     const json = (await response.json()) as Record<string, any>;
-    expect(json.success).toBe(true);
-    expect(json.cmacValid).toBe(false);
+    expect(json.status).toBe("ERROR");
+    expect(json.reason).toMatch(/authentication failed/i);
+    expect(json.success).toBe(false);
+    expect(json.uidHex).toBeUndefined();
+    expect(json.cardState).toBeUndefined();
+    for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
+      expect(json[key]).toBeUndefined();
+    }
   });
 
   test("response includes counterValue", async () => {
@@ -262,21 +268,20 @@ describe("POST /login (handleLoginVerify)", () => {
       expect(json.cmacValid).toBe(false);
     });
 
-    test("gate on, a decryptable p with a non-validating c and no session: keys are still returned (OWNER-12)", async () => {
-      // Characterization of the current behaviour, not a requirement. The gate covers the UID-only
-      // path only; this path is the key-recovery flow of docs/KEY-RECOVERY.md. Whether it must
-      // refuse under the gate is the owner's decision (SECURITY-FINDINGS.md, OWNER-12).
+    test("gate on, a decryptable p with a non-validating c and no session: refused (403) with no keys", async () => {
       const gatedEnv = {
         ...env,
         CARD_REPLAY: makeReplayNamespace() as unknown as DurableObjectNamespace,
         KEY_ENDPOINTS_AUTH: "operator",
       } as Env;
       const response = await makeRequest("/login", "POST", { p: VALID_P, c: "0".repeat(16) }, gatedEnv);
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(403);
       const json = (await response.json()) as Record<string, any>;
-      expect(json.cmacValid).toBe(false);
+      expect(json.status).toBe("ERROR");
+      expect(json.uidHex).toBeUndefined();
+      expect(json.cardState).toBeUndefined();
       for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
-        expect(json[key]).toMatch(/^[0-9a-f]{32}$/);
+        expect(json[key]).toBeUndefined();
       }
     });
   });

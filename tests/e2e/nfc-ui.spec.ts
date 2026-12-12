@@ -197,6 +197,30 @@ test.describe("NFC Scanning UI", () => {
     expect(stateText).toMatch(/discovered|active/i);
   });
 
+  // ─── /login — Unverified tap refused (issue #133) ──────────────
+
+  test("/login — tap that no key can verify is refused and never shows unprogrammed card", async ({
+    page,
+    nfcSetupPage,
+    nfcProvider,
+    simulateNFCTap,
+  }) => {
+    const validTap = await nfcProvider.tap(nfcSetupPage);
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#scan-status")).toContainText("tap your card", {
+      timeout: 5000,
+    });
+
+    const badCmacUrl = `${new URL(page.url()).origin}/?p=${validTap.p}&c=0000000000000000`;
+    await simulateNFCTap(badCmacUrl);
+
+    await expect(page.locator("#error-box")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#scan-status")).toContainText(/tap card to retry/i);
+    await expect(page.locator("#undeployed-view")).toBeHidden();
+    await expect(page.locator("#public-view")).toBeHidden();
+    await expect(page.locator("#private-view")).toBeHidden();
+  });
+
   // ─── /operator/refund — Honest credit-mode wording (FINDING-1) ──
 
   test("/operator/refund — NFC tap and partial refund shows honest balance addition", async ({

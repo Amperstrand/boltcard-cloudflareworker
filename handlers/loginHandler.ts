@@ -63,11 +63,14 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
 
     const result: MatchResult = await matchCardIssuer(pHex, cHex, env);
 
-    if (!result.matched && !result.issuerKey) {
+    if (!result.matched) {
+      if (result.decryptedWithoutVerification) {
+        return errorResponse("Card authentication failed — no known key verified this tap", 403);
+      }
       return errorResponse("Could not decrypt card with any known key", 400);
     }
 
-    if (!result.uidHex || !result.ctr) {
+    if (!result.uidHex || !result.ctr || !result.issuerKey) {
       return errorResponse("Card decryption incomplete", 400);
     }
 
@@ -75,9 +78,9 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
     let matchedVersion: number;
     let perCardSource: string | null = null;
 
-    if (result.matched && result.perCardOverride && result.perCard) {
+    if (result.perCardOverride && result.perCard) {
       const perCard = result.perCard;
-      const baseKeys = deriveKeysFromHex(result.uidHex!, result.issuerKey!, result.latestVersion ?? 1);
+      const baseKeys = deriveKeysFromHex(result.uidHex, result.issuerKey, result.latestVersion ?? 1);
       matchedKeys = {
         k0: perCard.k0 || baseKeys.k0,
         k1: perCard.k1,
@@ -87,12 +90,9 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
       };
       matchedVersion = result.matchedVersion ?? 1;
       perCardSource = result.perCardSource ?? null;
-    } else if (result.matched) {
-      matchedKeys = deriveKeysFromHex(result.uidHex, result.issuerKey!, result.matchedVersion ?? 1);
-      matchedVersion = result.matchedVersion ?? 1;
     } else {
-      matchedKeys = deriveKeysFromHex(result.uidHex, result.issuerKey!, result.latestVersion ?? 1);
-      matchedVersion = result.latestVersion ?? 1;
+      matchedKeys = deriveKeysFromHex(result.uidHex, result.issuerKey, result.matchedVersion ?? 1);
+      matchedVersion = result.matchedVersion ?? 1;
     }
 
     const matchedIssuer: { hex: string; label: string | undefined } | null = result.issuerKey ? { hex: result.issuerKey, label: result.issuerLabel } : null;
