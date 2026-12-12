@@ -30,13 +30,13 @@ kv_namespaces = [
   { binding = "UID_CONFIG", id = "<your-kv-id>" }
 ]
 
-[vars]
-CURRENCY_LABEL = "GBP"
-CURRENCY_DECIMALS = "2"
-
 routes = [
   "https://pay.<your-venue-domain>.com/*"
 ]
+
+[vars]
+CURRENCY_LABEL = "GBP"
+CURRENCY_DECIMALS = "2"
 
 [[durable_objects.bindings]]
 name = "CARD_REPLAY"
@@ -46,6 +46,8 @@ class_name = "CardReplayDO"
 tag = "v1"
 new_sqlite_classes = ["CardReplayDO"]
 ```
+
+Keep `routes` (and `workers_dev = false` if disabling `*.workers.dev`) **above** `[vars]`. In TOML, any key placed below `[vars]` becomes an environment variable (`env.routes`) instead of a route trigger, causing `wrangler deploy` to deploy no route triggers. In this repository's `wrangler.toml`, the top-level block configures production (`boltcard-poc` → `https://boltcardpoc.psbt.me/*`) and `[env.staging]` configures staging (`boltcard-poc-staging` → `https://boltcard-staging.psbt.me/*`), both with `workers_dev = false` and `routes` declared at the environment's top level.
 
 ### Environment Variables
 

@@ -11,16 +11,16 @@ kv_namespaces = [
 # and add: { binding = "RATE_LIMITS", id = "<your-namespace-id>" }
 # The worker gracefully skips rate limiting when the binding is absent.
 
+routes = [
+  "https://boltcardpoc.psbt.me/*"
+]
+
 [vars]
 CURRENCY_LABEL = "credits"
 CURRENCY_DECIMALS = "0"
 FAKEWALLET_CURRENCY = "EUR"
 FAKEWALLET_IBAN = "GB33BUKB20201555555555"
 FAKEWALLET_ACCOUNT_NAME = "FakeWallet"
-
-routes = [
-  "https://boltcardpoc.psbt.me/*"
-]
 
 [[durable_objects.bindings]]
 name = "CARD_REPLAY"
