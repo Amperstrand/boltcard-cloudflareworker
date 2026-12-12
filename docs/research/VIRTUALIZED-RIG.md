@@ -662,3 +662,37 @@ What a reader of that directory should know:
 Not evidence, because not run for this document: no tier of the repository's test suites, `npm run vectors:check`, the browser
 suite, the virtual-reader tier (`tests/vpcsc`), or any Playwright command. The pre-commit hook ran lint and typecheck at each
 commit. The unit gate's own record, when it has run, is in `evidence/w2-F1w-<commit>/` beside this directory.
+
+## 6. The rig on ai-legion-small
+
+Written from verified state in unit F2w (`w2/F2-rig-on-small`, branched from `main@77aaa14`, 2026-12-12). The owner moved the
+emulation track off this host onto `ai-legion-small` and took the physical phone (the S20) out of this project: the plan below is
+full virtualization only.
+
+Everything created on `ai-legion-small` lives inside one directory: `/root/boltcard-rig/`. Nothing was installed system-wide, no
+service was modified, and no existing directory on that host was touched. One `rm -rf /root/boltcard-rig` removes everything.
+
+### 6.1 Preparation (verified by run)
+
+Host state before setup: 16 CPUs, `/dev/kvm` present, 31 GiB RAM (~27–28 GiB available), 168 GiB free on `/`, Node `v22.23.5`,
+pnpm `11.6.0` (invoking `11.29.0` per lockfile/tooling), Python `3.12.3`, `adb` `1.0.41` (`Version 34.0.4-debian`, matching this
+host's `/usr/lib/android-sdk/platform-tools/adb`), `pcscd` `2.0.3-1build1`, `libifdvpcd.so` present at
+`/usr/lib/pcsc/drivers/serial/libifdvpcd.so`.
+
+What was missing on `ai-legion-small` and how it was provided (inside `/root/boltcard-rig/` only):
+
+- **Android Emulator (`37.1.11`) and Android 34 x86_64 Google Play system image**: absent under `/usr/lib/android-sdk/`; copied
+  with `rsync` over SSH from this host into `/root/boltcard-rig/android-sdk/`.
+  - `emulator/`: `859,370,912` bytes (`821 MiB`), `232.39 s` uncompressed (`step1-prepare.log`).
+  - `system-images/android-34/`: `3,257,678,170` bytes (`3.1 GiB`), `482.18 s` with `zstd` level 3 (`1,474,833,489` bytes on the
+    wire, 2.21× speedup, `step1-rsync-sysimg.log`, after an earlier uncompressed rsync timed out at 600 s with 55 MiB transferred).
+  - `platform-tools/`: not copied; `/root/boltcard-rig/android-sdk/platform-tools` symlinks to the host's
+    `/usr/lib/android-sdk/platform-tools` (`adb` `34.0.4-debian`, byte-identical to this host).
+- **Repository clone and dependencies**: shallow clone (`--depth 1`, default branch `main@09b0838`) into
+  `/root/boltcard-rig/boltcard-cloudflareworker/` (`2.27 s`, `827 MiB` after install) and `pnpm install --frozen-lockfile`
+  (`76.52 s`, peak RSS `1,775,020 kB` ≈ `1.69 GiB`; store and caches redirected under `/root/boltcard-rig/{data,cache}`,
+  `step1-clone-install.log`).
+- Total footprint after Step 1: `4.9 GiB` under `/root/boltcard-rig/`.
+
+Proof A (emulator), Proof B (`vpcsc`), full cost table, and the revised virtual-only staged plan follow in subsequent commits.
+
