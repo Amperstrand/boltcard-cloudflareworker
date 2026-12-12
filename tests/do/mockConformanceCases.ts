@@ -945,6 +945,10 @@ export const CONTRACT_CASES: ContractCase[] = [
   },
 
   // /void
+  // Since C3h the Durable Object enforces the void rule itself (a POS charge
+  // only: negative amount and the `pos:` note prefix; the reversal keeps the
+  // balance at or below MAX_BALANCE). The mock mirrors it by hand, so these
+  // cases are what pins the two together.
   {
     name: "/void: unknown transaction id 404",
     steps: [() => post("/void", { transactionId: 999 })],
@@ -953,7 +957,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     name: "/void: debit-then-void restores balance and writes void txn",
     steps: [
       () => post("/credit", { amount: 100, note: "topup" }),
-      () => post("/debit", { counter: 9, amount: 40, note: "pos-1" }),
+      () => post("/debit", { counter: 9, amount: 40, note: "pos:1" }),
       () => post("/void", { transactionId: 2 }),
       () => get("/transactions"),
     ],
@@ -962,7 +966,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     name: "/void: double void rejected 400",
     steps: [
       () => post("/credit", { amount: 100 }),
-      () => post("/debit", { amount: 40 }),
+      () => post("/debit", { amount: 40, note: "pos:1" }),
       () => post("/void", { transactionId: 2 }),
       () => post("/void", { transactionId: 2 }),
     ],
@@ -972,6 +976,49 @@ export const CONTRACT_CASES: ContractCase[] = [
     steps: [
       () => post("/credit", { amount: 100 }),
       () => post("/void", { transactionId: 1 }),
+    ],
+  },
+  {
+    // A settled LNURL withdrawal carries the note `Payment: <n> units`.
+    name: "/void: a settled withdrawal is refused 400 and nothing is written",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { counter: 3, amount: 40, note: "Payment: 40 units" }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/void: a debit without the pos: note prefix is refused 400",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { amount: 40 }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // The C2b review's sequence, with operator routes only: charge 500 on a
+    // funded card, top up to the cap, void the charge.
+    name: "/void: a reversal above MAX_BALANCE is refused 400 and nothing is written",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 500, note: "pos:1" }),
+      () => post("/credit", { amount: 2147483647 }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/void: a reversal that lands exactly on MAX_BALANCE is applied",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 500, note: "pos:1" }),
+      () => post("/credit", { amount: 2147483147 }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
     ],
   },
 

@@ -543,6 +543,12 @@ export const makeReplayNamespace = (
         // Real DO (balanceHandlers.handleVoid): unknown id → 404; already
         // voided → 400; non-debit → 400; else mark voided_at, credit the
         // amount back, insert the compensating txn (note `void:<id>`).
+        // Since C3h the Durable Object enforces the route's void rule itself:
+        // only a POS charge (negative amount, `pos:` note prefix), and only
+        // when the reversal keeps the balance at or below MAX_BALANCE. The
+        // predicate is hand-mirrored here — the Durable Object must not
+        // import a handler — and pinned to the real one by the /void cases
+        // of tests/do/mockConformanceCases.ts.
         const body = await parseJsonBody<{ transactionId: number }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
@@ -557,13 +563,16 @@ export const makeReplayNamespace = (
         if (txn.voided_at != null) {
           return Response.json({ ok: false, reason: "Transaction already voided" }, { status: 400 });
         }
-        if (txn.amount >= 0) {
-          return Response.json({ ok: false, reason: "Can only void charges (debits)" }, { status: 400 });
+        if (!(txn.amount < 0 && typeof txn.note === "string" && txn.note.startsWith("pos:"))) {
+          return Response.json({ ok: false, reason: "Only POS charges can be voided" }, { status: 400 });
         }
 
         const voidAmount = Math.abs(txn.amount);
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
+        if (currentBalance + voidAmount > MAX_BALANCE) {
+          return Response.json({ ok: false, reason: "Balance would exceed maximum", balance: currentBalance }, { status: 400 });
+        }
         const newBalance = currentBalance + voidAmount;
         const now = Math.floor(Date.now() / 1000);
 

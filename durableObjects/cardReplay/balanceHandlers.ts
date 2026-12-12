@@ -223,14 +223,25 @@ export async function handleVoid(sql: SqlStorage, request: Request): Promise<Res
     return Response.json({ ok: false, reason: "Transaction already voided" }, { status: 400 });
   }
 
-  // Only debits (negative amounts) represent charges that can be voided
+  // Only a POS charge can be voided: a negative amount whose note carries
+  // the `pos:` prefix (handlers/posChargeHandler.ts). This is the route's
+  // predicate (handlers/voidHandler.ts isPosChargeTransaction), enforced
+  // again where the balance is written so it holds for every caller of this
+  // route: an LNURL withdrawal (`Payment: <n> units`) and an untyped legacy
+  // row are refused, with the reason the route answers.
   const amount = txn.amount as number;
-  if (amount >= 0) {
-    return Response.json({ ok: false, reason: "Can only void charges (debits)" }, { status: 400 });
+  const note = txn.note;
+  if (!(amount < 0 && typeof note === "string" && note.startsWith("pos:"))) {
+    return Response.json({ ok: false, reason: "Only POS charges can be voided" }, { status: 400 });
   }
 
   const voidAmount = Math.abs(amount);
   const currentBalance: number = getCurrentBalance(sql);
+  // The reversal is a credit, so it meets the credit's cap (handleCredit):
+  // refused before anything is written.
+  if (currentBalance + voidAmount > MAX_BALANCE) {
+    return Response.json({ ok: false, reason: "Balance would exceed maximum", balance: currentBalance }, { status: 400 });
+  }
   const newBalance = currentBalance + voidAmount;
   const createdAt = nowSec();
 
