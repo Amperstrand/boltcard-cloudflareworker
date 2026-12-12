@@ -41,6 +41,20 @@ function getDeployGateSets(
   return { expected, actual, rawNeeds };
 }
 
+function pickAbsentJobId(
+  jobs: Record<string, WorkflowJob>,
+  excluded: ReadonlySet<string>,
+  base = "synthetic-verification-tier"
+): string {
+  let candidate = base;
+  let suffix = 1;
+  while (Object.prototype.hasOwnProperty.call(jobs, candidate) || excluded.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  return candidate;
+}
+
 function validatePushTrigger(file: string, onObj: Record<string, unknown>): string[] {
   if (!Object.prototype.hasOwnProperty.call(onObj, "push")) {
     return [];
@@ -306,16 +320,36 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(actual.size, "deploy-staging.needs must not contain duplicate job IDs").toBe(rawNeeds.length);
     expect(actual, "deploy-staging.needs must equal every non-deploy job defined in ci.yml").toEqual(expected);
 
+    const syntheticTierId = pickAbsentJobId(ci.jobs, CI_DEPLOY_JOB_IDS);
+    expect(Object.prototype.hasOwnProperty.call(ci.jobs, syntheticTierId)).toBe(false);
+    expect(
+      pickAbsentJobId({ ...ci.jobs, [syntheticTierId]: { "runs-on": "ubuntu-latest" } }, CI_DEPLOY_JOB_IDS)
+    ).not.toBe(syntheticTierId);
+
     const withAddedTier: WorkflowDoc = {
       ...ci,
       jobs: {
         ...ci.jobs,
-        "extra-verification-tier": { "runs-on": "ubuntu-latest" },
+        [syntheticTierId]: { "runs-on": "ubuntu-latest" },
       },
     };
     const addedTierCheck = getDeployGateSets(withAddedTier, "deploy-staging", CI_DEPLOY_JOB_IDS);
-    expect(addedTierCheck.expected.has("extra-verification-tier")).toBe(true);
+    expect(addedTierCheck.expected.has(syntheticTierId)).toBe(true);
     expect(addedTierCheck.actual).not.toEqual(addedTierCheck.expected);
+
+    const withAddedTierAndNeeds: WorkflowDoc = {
+      ...withAddedTier,
+      jobs: {
+        ...withAddedTier.jobs,
+        "deploy-staging": {
+          ...ci.jobs["deploy-staging"],
+          needs: [...rawNeeds, syntheticTierId],
+        },
+      },
+    };
+    const addedTierWithNeedsCheck = getDeployGateSets(withAddedTierAndNeeds, "deploy-staging", CI_DEPLOY_JOB_IDS);
+    expect(addedTierWithNeedsCheck.expected.has(syntheticTierId)).toBe(true);
+    expect(addedTierWithNeedsCheck.actual).toEqual(addedTierWithNeedsCheck.expected);
 
     const stagingIf = String(ci.jobs["deploy-staging"]?.if ?? "");
     const prodIf = String(ci.jobs["deploy-production"]?.if ?? "");
