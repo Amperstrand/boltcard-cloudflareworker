@@ -441,8 +441,9 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
     title: "Fail-closed egress guard blocks unexpected external hosts with zero network escape",
     seed: 5010,
     expectedDurableOutcome:
-      "A card configured with an unregistered host throws inside FakeExternalPaymentService (fail-closed), returns 500, " +
-      "records tap failed, and settles 0 external payments.",
+      "A card configured with an unregistered host: the outbound call is refused before anything leaves (fail-closed), " +
+      "the callback answers 500, the tap is recorded unknown with the transmitted marker (the Worker cannot tell a " +
+      "refusal before sending from a lost answer: unit C3f, review of C3c L5), and 0 external payments settle.",
     async run(ctx) {
       const { uid, k1, k2 } = await setupAdapterCard(ctx, (k2) => ({
         K2: k2,
@@ -456,7 +457,10 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
       expect(ctx.external.getCalls()).toHaveLength(0);
       const snap = await ctx.assertLedgerWhole(uid);
       expect(snap.balance).toBe(0);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("failed");
+      const tapRow = snap.taps.find((t) => t.counter === 2);
+      expect(tapRow?.status).toBe("unknown");
+      // The marker is written before the outbound call, so it is set even here.
+      expect((tapRow as { transmitted?: number | null } | undefined)?.transmitted).toBe(1);
     },
   });
 });

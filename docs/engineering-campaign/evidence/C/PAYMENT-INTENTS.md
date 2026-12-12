@@ -267,6 +267,12 @@ FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
    every non-201 2xx (including 202 `{"status":"pending"}` and unreadable 2xx bodies) as
    `unknown` unless the body positively reports `status: "failed"`, keeping the wallet
    reply unchanged.
+3. **A refused outbound call** (`F-EXT-10`: an unregistered host, which the harness refuses
+   before anything leaves) is recorded `unknown` with the marker, where it was `failed` before
+   unit C3f. The Worker cannot tell a refusal before sending from a lost answer, so every
+   rejection of that call takes the conservative status. The ground truth is unchanged: 0 external
+   settlements and a balance of 0. Retargeted on the trunk when the fault tier went red on the
+   lane's branch.
 
 `F-EXT-04`, `F-EXT-05` and `F-RST-02`/`F-RST-03` were pinned on `pending` for an
 in-flight or unsettled tap; they now assert `paying` + `transmitted = 1`, which is
