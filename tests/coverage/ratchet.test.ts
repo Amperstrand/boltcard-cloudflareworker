@@ -410,6 +410,29 @@ describe("coverage cross-tier merge", () => {
       "file index.ts present in do but missing in unit",
     ]);
   });
+
+  it("throws from mergeCoverageTiers and writes nothing when tier maps are incompatible", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-merge-incompat-"));
+    try {
+      const absA = path.join(REPO_ROOT, "keygenerator.ts");
+      const unitEntry = makeFinalEntry(absA, [1, 0]);
+      const doEntry = makeFinalEntry(absA, [0, 1]);
+      doEntry.statementMap["0"]!.end.column = 99;
+
+      mkdirSync(path.join(tmp, "unit"), { recursive: true });
+      mkdirSync(path.join(tmp, "do"), { recursive: true });
+      writeFileSync(path.join(tmp, "unit", "coverage-final.json"), JSON.stringify({ [absA]: unitEntry }));
+      writeFileSync(path.join(tmp, "do", "coverage-final.json"), JSON.stringify({ [absA]: doEntry }));
+
+      const outDir = path.join(tmp, "merged");
+      expect(() =>
+        mergeCoverageTiers({ coverageDir: tmp, tiers: ["unit", "do"], outDir, rootDir: REPO_ROOT, printSummary: false })
+      ).toThrow(/Cannot merge coverage across tiers/);
+      expect(existsSync(outDir)).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
 
 interface LoopbackEndpoint {
