@@ -46,6 +46,43 @@ function k1From(prior: unknown): string {
   throw new Error("contract step ctx: expected an issued k1");
 }
 
+export const LIFECYCLE_PATHS = new Set(["/activate", "/terminate", "/request-wipe"]);
+const TAP_PATHS = new Set(["/check", "/record-tap", "/record-read"]);
+
+/**
+ * True when a case reads `/list-taps` after a lifecycle row was written behind a tap or
+ * behind another lifecycle row. `/list-taps` orders by whole seconds (created_at DESC, then
+ * counter DESC), so the order of those two rows depends on whether a second boundary fell
+ * between their writes: both orders are correct behaviour, and the two legs of the test can
+ * land on different sides of it on a slow runner. Such a case is compared with its rows in
+ * a canonical order; the order itself is pinned against fixed timestamps in
+ * cardReplayDO.real.test.ts and by the seeded cases below. Steps are request builders: one
+ * that needs an earlier answer is handed a placeholder, and a step that cannot be built at
+ * all marks the case sensitive.
+ */
+export function clockOrderSensitive(contractCase: ContractCase): boolean {
+  const prior = new Proxy({}, { get: (_target, key) => (key === "k1" ? "0".repeat(32) : 1) });
+  let rowsBefore = 0;
+  let lifecycleBehindRows = false;
+  for (const step of contractCase.steps) {
+    let req: StepReq;
+    try {
+      req = step([prior]);
+    } catch {
+      return true;
+    }
+    if (req.method === "POST" && LIFECYCLE_PATHS.has(req.path)) {
+      if (rowsBefore > 0) lifecycleBehindRows = true;
+      rowsBefore += 1;
+    } else if (req.method === "POST" && TAP_PATHS.has(req.path)) {
+      rowsBefore += 1;
+    } else if (req.method === "GET" && req.path === "/list-taps" && lifecycleBehindRows) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function normalizeVerdict(body: unknown): unknown {
   if (Array.isArray(body)) return body.map(normalizeVerdict);
   if (typeof body === "object" && body !== null) {
@@ -541,6 +578,11 @@ export const CONTRACT_CASES: ContractCase[] = [
   // pseudo-row created BEFORE all taps always sorts after them (equal-second
   // falls through to the counter tie-break, which taps win). Multi-pseudo-row
   // orderings are seeded via /import-state with FIXED timestamps.
+  //
+  // The one dependence the comparator cannot remove: a pseudo-row created AFTER a tap
+  // (or after another pseudo-row) and then listed. `clockOrderSensitive` marks such a
+  // case; the test then compares its rows in a canonical order and leaves the order to
+  // the fixed-timestamp cases.
   // -------------------------------------------------------------------------
 
   // /list-taps

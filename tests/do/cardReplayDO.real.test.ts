@@ -595,6 +595,25 @@ describe("CardReplayDO real SQLite", () => {
       const data = await json(res);
       expect(data.taps.length).toBe(3);
     });
+
+    // Fixed timestamps: the order is an oracle, not a timing outcome.
+    const seedTapAndTerminated = (terminatedAt: number) => ({
+      version: 1,
+      card_state: { state: "terminated", latest_issued_version: 1, active_version: 1, activated_at: 200, terminated_at: terminatedAt, balance: 0 },
+      taps: [{ counter: 5, bolt11: null, status: "read", payment_hash: null, amount_msat: null, user_agent: null, request_url: null, created_at: 250, updated_at: 250 }],
+    });
+
+    it("lists a lifecycle row of a later second before an earlier tap", async () => {
+      await doPost(stub, "/import-state", seedTapAndTerminated(251));
+      const data = await json(await doGet(stub, "/list-taps"));
+      expect(data.taps.map((t: Record<string, any>) => t.status)).toEqual(["terminated", "read", "activated"]);
+    });
+
+    it("lists a tap before a lifecycle row of the same second", async () => {
+      await doPost(stub, "/import-state", seedTapAndTerminated(250));
+      const data = await json(await doGet(stub, "/list-taps"));
+      expect(data.taps.map((t: Record<string, any>) => t.status)).toEqual(["read", "terminated", "activated"]);
+    });
   });
 
   describe("analytics", () => {
