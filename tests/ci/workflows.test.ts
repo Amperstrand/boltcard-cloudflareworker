@@ -78,7 +78,18 @@ function parseWorkflowYaml(filename: string): WorkflowDoc {
     "  return x",
     "print(json.dumps(norm(yaml.safe_load(open(sys.argv[1], encoding='utf-8')))))",
   ].join("\n");
-  const out = execFileSync("python3", ["-c", py, fullPath], { encoding: "utf8" });
+  let out: string;
+  try {
+    out = execFileSync("python3", ["-c", py, fullPath], { encoding: "utf8" });
+  } catch (error) {
+    // This file shells out to python3: say what is missing instead of a raw stack.
+    const stderr = error instanceof Error && "stderr" in error ? String((error as { stderr?: unknown }).stderr) : "";
+    throw new Error(
+      "tests/ci/workflows.test.ts needs python3 with PyYAML on PATH to parse the workflow files " +
+        "(present on ubuntu-latest; on a developer machine: python3 -m pip install pyyaml). " +
+        "Parser output: " + stderr.slice(0, 300)
+    );
+  }
   return JSON.parse(out) as WorkflowDoc;
 }
 
