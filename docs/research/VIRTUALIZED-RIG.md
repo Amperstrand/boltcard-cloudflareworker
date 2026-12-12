@@ -513,8 +513,8 @@ It must name exactly one activity, and the expected one. It fails the day a seco
 
 1. **Two different taps** (counters n and n+1) are two taps. Each gets its own `withdrawRequest`, `k1` equal to its own `c`.
    The virtual reader does exactly this (`bridge-tap-2-rotation`, section 2.2). If both are paid, that is two charges, which is
-   right. The browser tier covers the cumulative case: "handles multiple taps with incrementing counters and cumulative
-   balance deduction" (`tests/e2e/nfc-flow.test.ts:169`).
+   right. The integration tier covers the cumulative case: "handles multiple taps with incrementing counters and cumulative
+   balance deduction" (`tests/integration/nfc-flow.test.ts:169`).
 2. **The same tap twice** — one presentation read by two applications, or a wallet that asks again. Step 1 answers 200 again by
    default. This unit watched it: the Worker logged "Counter replay detected — continuing (replay enforcement disabled by
    design, see AGENTS.md)" and then "LNURLW request accepted" for a counter it had already seen (section 2.2). The callback is
