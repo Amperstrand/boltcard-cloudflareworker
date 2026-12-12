@@ -119,6 +119,7 @@ export interface CardConfig {
   totFailCtrDecr: number;
   totFailCtr: [number, number, number, number, number];
   seqFailCtr: [number, number, number, number, number];
+  authDelayActive: [boolean, boolean, boolean, boolean, boolean];
   strongBackModulation: boolean;
 }
 
@@ -217,6 +218,7 @@ export interface CardConfigJson {
   totFailCtrDecr: number;
   totFailCtr: [number, number, number, number, number];
   seqFailCtr: [number, number, number, number, number];
+  authDelayActive: [boolean, boolean, boolean, boolean, boolean];
   strongBackModulation: boolean;
 }
 

@@ -236,7 +236,7 @@ describe("NTAG 424 model: authentication, session lifecycle and failed-auth coun
     expect(authenticateEv2First(card, 1, KEY_A).session.keyNo).toBe(1);
   });
 
-  it("triggers transient authentication delay after sequential failures and clears it on resetField", () => {
+  it("triggers per-key authentication delay after sequential failures, persists it in JSON, and clears via ChangeKey or resetField", () => {
     const card = Ntag424Card.factory();
     selectApp(card);
 
@@ -245,6 +245,20 @@ describe("NTAG 424 model: authentication, session lifecycle and failed-auth coun
     }
     const delayed = splitResponse(card.transceive(buildNativeApdu(INS_AUTH_EV2_FIRST, H("0200"))));
     expect(delayed.sw).toBe(SW_AUTHENTICATION_DELAY);
+    expect(card.toJSON().config.authDelayActive).toEqual([false, false, true, false, false]);
+
+    const k0WhileK2Delayed = authenticateEv2First(card, 0, ZEROS);
+    expect(k0WhileK2Delayed.session.keyNo).toBe(0);
+
+    const restored = Ntag424Card.fromJSON(card.toJSON());
+    selectApp(restored);
+    expect(splitResponse(restored.transceive(buildNativeApdu(INS_AUTH_EV2_FIRST, H("0200")))).sw).toBe(
+      SW_AUTHENTICATION_DELAY,
+    );
+    const restoredK0 = authenticateEv2First(restored, 0, ZEROS);
+    changeKey(restored, restoredK0.session, 2, KEY_B, 1, ZEROS);
+    expect(restored.toJSON().config.authDelayActive[2]).toBe(false);
+    expect(authenticateEv2First(restored, 2, KEY_B).session.keyNo).toBe(2);
 
     card.resetField();
     selectApp(card);
@@ -252,6 +266,7 @@ describe("NTAG 424 model: authentication, session lifecycle and failed-auth coun
     expect(recovered.session.keyNo).toBe(2);
     expect(card.toJSON().config.seqFailCtr[2]).toBe(0);
     expect(card.toJSON().config.totFailCtr[2]).toBe(AUTH_DELAY_SEQ_THRESHOLD - 10);
+    expect(card.toJSON().config.authDelayActive[2]).toBe(false);
   });
 
   it("AuthenticateEV2NonFirst keeps TI and CmdCtr, rejects unauthenticated, bad key and wrong key", () => {

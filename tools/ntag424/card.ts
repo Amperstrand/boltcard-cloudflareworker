@@ -166,6 +166,7 @@ function createFactoryConfig(): CardConfig {
     totFailCtrDecr: 10,
     totFailCtr: [0, 0, 0, 0, 0],
     seqFailCtr: [0, 0, 0, 0, 0],
+    authDelayActive: [false, false, false, false, false],
     strongBackModulation: true,
   };
 }
@@ -254,13 +255,6 @@ export class Ntag424Card {
   private pendingAuth: PendingAuth | null = null;
   private pendingGetVersion: PendingGetVersion | null = null;
   private sdmReadSnapshot: SdmReadSnapshot | null = null;
-  /**
-   * Transient: set when a failed authentication pushes SeqFailCtr to the delay threshold
-   * (AN12196 §7.4: 50 consecutive failures). The real card then answers AUTHENTICATION_DELAY
-   * until its delay time is spent; the model, which has no clock, spends it at the next field
-   * reset.
-   */
-  private authDelayActive = false;
 
   private constructor(params: {
     uid: Uint8Array;
@@ -412,6 +406,16 @@ export class Ntag424Card {
     if (originalitySig.length !== 56) {
       throw new Error(`Invalid originality signature length: ${originalitySig.length}`);
     }
+    const rawDelay: readonly boolean[] | undefined = state.config.authDelayActive;
+    const authDelayActive: [boolean, boolean, boolean, boolean, boolean] = rawDelay
+      ? [
+          Boolean(rawDelay[0]),
+          Boolean(rawDelay[1]),
+          Boolean(rawDelay[2]),
+          Boolean(rawDelay[3]),
+          Boolean(rawDelay[4]),
+        ]
+      : [false, false, false, false, false];
     return new Ntag424Card({
       uid,
       keys,
@@ -445,6 +449,7 @@ export class Ntag424Card {
           state.config.seqFailCtr[3],
           state.config.seqFailCtr[4],
         ],
+        authDelayActive,
         strongBackModulation: state.config.strongBackModulation,
       },
       versionInfo: {
@@ -507,6 +512,13 @@ export class Ntag424Card {
           this.config.seqFailCtr[2],
           this.config.seqFailCtr[3],
           this.config.seqFailCtr[4],
+        ],
+        authDelayActive: [
+          this.config.authDelayActive[0],
+          this.config.authDelayActive[1],
+          this.config.authDelayActive[2],
+          this.config.authDelayActive[3],
+          this.config.authDelayActive[4],
         ],
         strongBackModulation: this.config.strongBackModulation,
       },
@@ -591,7 +603,7 @@ export class Ntag424Card {
     this.pendingAuth = null;
     this.pendingGetVersion = null;
     this.sdmReadSnapshot = null;
-    this.authDelayActive = false;
+    this.config.authDelayActive = [false, false, false, false, false];
   }
 
   transceiveHex(apduHex: string): string {
@@ -655,7 +667,7 @@ export class Ntag424Card {
     if ((this.config.totFailCtr[keyNo] ?? 0) >= this.config.totFailCtrLimit) {
       return SW_PERMISSION_DENIED;
     }
-    if (this.authDelayActive) {
+    if (this.config.authDelayActive[keyNo]) {
       return SW_AUTHENTICATION_DELAY;
     }
     return null;
@@ -666,7 +678,7 @@ export class Ntag424Card {
     this.config.totFailCtr[keyNo] = Math.min(0xffff, (this.config.totFailCtr[keyNo] ?? 0) + 1);
     this.config.seqFailCtr[keyNo] = Math.min(0xff, (this.config.seqFailCtr[keyNo] ?? 0) + 1);
     if ((this.config.seqFailCtr[keyNo] ?? 0) >= AUTH_DELAY_SEQ_THRESHOLD) {
-      this.authDelayActive = true;
+      this.config.authDelayActive[keyNo] = true;
     }
   }
 
@@ -674,12 +686,13 @@ export class Ntag424Card {
     if (!this.config.failedAuthCtrEnabled) return;
     this.config.totFailCtr[keyNo] = Math.max(0, (this.config.totFailCtr[keyNo] ?? 0) - this.config.totFailCtrDecr);
     this.config.seqFailCtr[keyNo] = 0;
-    this.authDelayActive = false;
+    this.config.authDelayActive[keyNo] = false;
   }
 
   private resetKeyFailCounters(keyNo: number): void {
     this.config.totFailCtr[keyNo] = 0;
     this.config.seqFailCtr[keyNo] = 0;
+    this.config.authDelayActive[keyNo] = false;
   }
 
   private failAuthSession(sw: number): Uint8Array {
