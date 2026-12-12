@@ -11,6 +11,7 @@ registerTsResolveHook();
 
 const { Ntag424Card } = await import("./card.ts");
 const { bytesToHex, hexToBytes } = await import("./crypto.ts");
+const { buildBoltcardUrlTemplate, computeBoltcardSdmOffsets } = await import("./ndef.ts");
 
 function parseArgs(argv) {
   const opts = {
@@ -20,7 +21,7 @@ function parseArgs(argv) {
     version: 1,
     startCounter: 1,
     fresh: false,
-    macInputOffset: 7,
+    macInputOffset: "empty",
     stateFile: null,
   };
   for (let i = 0; i < argv.length; i++) {
@@ -44,7 +45,7 @@ function parseArgs(argv) {
     } else if (arg === "--fresh") {
       opts.fresh = true;
     } else if (arg === "--mac-input-offset" && next) {
-      opts.macInputOffset = Number(next);
+      opts.macInputOffset = next === "empty" ? "empty" : Number(next);
       i++;
     } else if (arg === "--state-file" && next) {
       opts.stateFile = next;
@@ -62,13 +63,17 @@ if (opts.stateFile && existsSync(opts.stateFile)) {
 } else if (opts.fresh) {
   card = Ntag424Card.factory({ uid: opts.uid });
 } else {
+  const resolvedMacInputOffset =
+    opts.macInputOffset === "empty"
+      ? computeBoltcardSdmOffsets(buildBoltcardUrlTemplate(opts.urlBase)).macOffset
+      : opts.macInputOffset;
   card = Ntag424Card.boltcard({
     uid: opts.uid,
     issuerKey: opts.issuerKey,
     urlBase: opts.urlBase,
     version: opts.version,
     startCounter: opts.startCounter,
-    macInputOffset: opts.macInputOffset,
+    macInputOffset: resolvedMacInputOffset,
   });
 }
 
