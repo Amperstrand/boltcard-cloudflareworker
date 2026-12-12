@@ -212,8 +212,10 @@ Listed in the unit report; summarised here.
   `idempotentReplay` in the answer; 409 on conflict; 400 on a malformed key; 403 for
   a terminated or wipe-requested card.
 - Tap records: new status `unknown`, new column `transmitted` in the state export.
-- Manual top-up from the login page on a terminated or wipe-requested card is now
-  refused (it reached `/credit` without a card tap).
+- Manual top-up from the login page (`POST /login`, `action: "top-up"`) on a
+  terminated, wipe-requested, or unavailable card is now refused with `403` and
+  the Durable Object's lifecycle refusal reason (it reached `/credit` without a
+  card tap; C3c L4).
 
 ---
 
@@ -271,8 +273,8 @@ never started.
 
 ### Follow-ups (not in this unit)
 
-- `handlers/loginActions.ts:133` carries the same `amountMsat` rounding bug in the
-  manual top-up path (file not owned by this unit).
+- `handlers/loginActions.ts:133` `amountMsat` rounding bug in the manual top-up
+  path: fixed in unit C3f (C3c L4).
 - Reconciliation of `unknown` taps and the regtest measurement of a repeated `pay`
   (section 2) wait on the owner decisions listed there.
 - A state restore drops idempotency keys (section 1, "What remains manual").
