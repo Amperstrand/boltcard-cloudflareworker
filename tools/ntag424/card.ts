@@ -1411,6 +1411,9 @@ export class Ntag424Card {
         return this.failAuthSession(SW_INTEGRITY_ERROR);
       }
       settingsPlain = unpadded;
+      if (file.accessRights.change === ACCESS_NEVER) {
+        return this.failAuthSession(SW_PERMISSION_DENIED);
+      }
       if (file.accessRights.change !== ACCESS_FREE && session.keyNo !== file.accessRights.change) {
         return this.failAuthSession(SW_AUTHENTICATION_ERROR);
       }
