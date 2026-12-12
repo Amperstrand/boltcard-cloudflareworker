@@ -34,14 +34,16 @@ function slash(value) {
 export async function listIncludedSourceFiles(rootDir) {
   const { pm, glob } = loadVitestGlobModules(rootDir);
   /** @type {string[]} */
-  let includedFiles = await glob(COVERAGE_INCLUDE, {
+  const candidates = await glob(COVERAGE_INCLUDE, {
     cwd: rootDir,
-    ignore: [...COVERAGE_EXCLUDE],
     absolute: true,
     dot: true,
     onlyFiles: true,
   });
-  includedFiles = includedFiles.filter((file) =>
+  // One place decides inclusion and exclusion. Vitest passes the exclude list
+  // to both the glob and picomatch; the result is the same intersection, and a
+  // single site is what the tests can hold to account.
+  const includedFiles = candidates.filter((file) =>
     pm.isMatch(slash(file), COVERAGE_INCLUDE, {
       contains: true,
       dot: true,

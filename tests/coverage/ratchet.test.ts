@@ -22,7 +22,7 @@ import {
   validateBaselineTier,
 } from "../../scripts/coverage/ratchet.mjs";
 import { listIncludedSourceFiles } from "../../scripts/coverage/sourceFiles.mjs";
-import { runGuardedNode, runGuardedNodeAsync } from "./guardedSpawn.mjs";
+import { HAS_UNSHARE_NET, runGuardedNode, runGuardedNodeAsync } from "./guardedSpawn.mjs";
 import { createTempCoverageRepo, TEMP_REPORTED_FILES } from "./runHarness.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -401,46 +401,89 @@ describe("coverage cross-tier merge", () => {
   });
 });
 
+interface LoopbackEndpoint {
+  port: number;
+  close: () => Promise<void>;
+}
+
+// A loopback TCP endpoint this process serves; a child that reaches it
+// receives PAYLOAD, which proves a real network call was possible.
+const PAYLOAD = "loopback-endpoint-reached";
+
+async function listenOnLoopback(): Promise<LoopbackEndpoint> {
+  const server: Server = createServer((socket) => {
+    socket.setEncoding("utf8");
+    socket.end(PAYLOAD);
+  });
+  const port = await new Promise<number>((resolve, reject) => {
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      const chosen = typeof addr === "object" && addr ? addr.port : 0;
+      if (chosen > 0) resolve(chosen);
+      else reject(new Error("loopback listener returned no port"));
+    });
+  });
+  return {
+    port,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
+const CONNECT_SCRIPT = [
+  'const net = require("node:net");',
+  'const sock = net.connect(Number(process.argv[process.argv.length - 1]), "127.0.0.1");',
+  'sock.setEncoding("utf8");',
+  'let out = "";',
+  'sock.on("data", (d) => { out += d; });',
+  'sock.on("end", () => { process.stdout.write(out); });',
+  'sock.on("error", (e) => { process.stderr.write(String(e && e.code)); process.exit(3); });',
+].join("\n");
+
 describe("network guard used by every spawned process in these tests", () => {
   it("makes a real network call impossible, and the guard is the reason it fails", async () => {
-    const payload = "loopback-endpoint-reached";
-    let server: Server | null = null;
-    const port = await new Promise<number>((resolve, reject) => {
-      server = createServer((socket) => {
-        socket.setEncoding("utf8");
-        socket.end(payload);
-      });
-      server.on("error", reject);
-      server.listen(0, "127.0.0.1", () => {
-        const addr = server?.address();
-        const chosen = typeof addr === "object" && addr ? addr.port : 0;
-        if (chosen > 0) resolve(chosen);
-        else reject(new Error("loopback listener returned no port"));
-      });
-    });
-
-    const script = [
-      'const net = require("node:net");',
-      'const sock = net.connect(Number(process.argv[process.argv.length - 1]), "127.0.0.1");',
-      'sock.setEncoding("utf8");',
-      'let out = "";',
-      'sock.on("data", (d) => { out += d; });',
-      'sock.on("end", () => { process.stdout.write(out); });',
-      'sock.on("error", (e) => { process.stderr.write(String(e && e.code)); process.exit(3); });',
-    ].join("\n");
-
+    const endpoint = await listenOnLoopback();
     try {
-      const open = await runGuardedNodeAsync(["-e", script, "--", String(port)], { guard: false });
+      const open = await runGuardedNodeAsync(["-e", CONNECT_SCRIPT, "--", String(endpoint.port)], { guard: false });
       expect(open.exitCode, open.stderr).toBe(0);
-      expect(open.stdout).toBe(payload);
+      expect(open.stdout).toBe(PAYLOAD);
 
-      const guarded = await runGuardedNodeAsync(["-e", script, "--", String(port)]);
+      const guarded = await runGuardedNodeAsync(["-e", CONNECT_SCRIPT, "--", String(endpoint.port)]);
       expect(guarded.exitCode).not.toBe(0);
       expect(guarded.stderr).toContain(GUARD_MARKER);
     } finally {
-      await new Promise<void>((resolve) => server?.close(() => resolve()));
+      await endpoint.close();
     }
   });
+
+  // The preload guard is inherited through NODE_OPTIONS, so a child that
+  // clears it for its own child escapes the preload. Where the host has
+  // unprivileged network namespaces the namespace still closes the network.
+  it.skipIf(!HAS_UNSHARE_NET)(
+    "keeps the network closed for a grandchild that strips the preload (namespace layer)",
+    async () => {
+      const endpoint = await listenOnLoopback();
+      try {
+        const bypass = [
+          'const { spawnSync } = require("node:child_process");',
+          'const env = { ...process.env, NODE_OPTIONS: "" };',
+          'const r = spawnSync(process.execPath, ["-e", CONNECT_SOURCE, "--", PORT_SOURCE], { env, encoding: "utf8" });',
+          "process.stdout.write(r.stdout);",
+          "process.stderr.write(r.stderr);",
+          "process.exit(r.status);",
+        ]
+          .join("\n")
+          .replace("CONNECT_SOURCE", JSON.stringify(CONNECT_SCRIPT))
+          .replace("PORT_SOURCE", JSON.stringify(String(endpoint.port)));
+        const res = await runGuardedNodeAsync(["-e", bypass, "--", String(endpoint.port)]);
+        expect(res.stderr, "the preload was not actually bypassed").not.toContain(GUARD_MARKER);
+        expect(res.exitCode, `grandchild reached the endpoint: ${res.stdout}`).not.toBe(0);
+        expect(res.stdout).not.toContain(PAYLOAD);
+      } finally {
+        await endpoint.close();
+      }
+    }
+  );
 });
 
 describe("coverage ratchet CLI end-to-end", () => {
