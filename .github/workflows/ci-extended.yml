@@ -17,17 +17,23 @@ jobs:
   vitest-core:
     name: "Tier 2: Core Vitest (Vectors, Unit, DO, Integration)"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Ensure PyYAML for workflow YAML tests
+        run: |
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
       - run: node scripts/sync-js-exports.mjs
       - run: npm run typecheck
       - run: npm run lint
@@ -47,7 +53,7 @@ jobs:
             --report integration=test-results/extended/integration.json
       - name: Upload core reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extended-vitest-core-reports
           path: test-results/extended/
@@ -57,13 +63,13 @@ jobs:
   e2e-local:
     name: "Tier 2: Local Browser E2E"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -78,7 +84,7 @@ jobs:
         run: node scripts/ci/check-test-results.mjs --report e2e-local=test-results/e2e-local/report.json
       - name: Upload local E2E report
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extended-e2e-local-report
           path: test-results/e2e-local/
@@ -88,13 +94,13 @@ jobs:
   property-and-fault:
     name: "Tier 2: Property, Ledger Model, Fault Injection"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
@@ -130,7 +136,7 @@ jobs:
             --report fault=test-results/extended-deep/fault.json
       - name: Upload property and fault reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extended-property-fault-reports
           path: test-results/extended-deep/
@@ -140,17 +146,17 @@ jobs:
   vpcsc-roundtrip:
     name: "Tier 2: Virtual PC/SC Roundtrip (Capability-Gated)"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
       - run: pnpm install --frozen-lockfile
@@ -173,11 +179,22 @@ jobs:
             exit 0
           fi
           bash tools/vpcsc/setup-venv.sh
-          npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js \
+          VPCSC_TRANSCRIPT=test-results/vpcsc/transcript.json \
+            npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js \
             --reporter=default --reporter=json --outputFile=test-results/vpcsc/vpcsc.json
+      - name: Check virtual PC/SC test results
+        run: |
+          if [ -f test-results/vpcsc/vpcsc.json ]; then
+            node scripts/ci/check-test-results.mjs \
+              --report vpcsc=test-results/vpcsc/vpcsc.json \
+              --report vpcsc-transcript=test-results/vpcsc/transcript.json
+          elif [ ! -f test-results/vpcsc/capability.json ]; then
+            echo "Expected either test-results/vpcsc/vpcsc.json or test-results/vpcsc/capability.json" >&2
+            exit 1
+          fi
       - name: Upload virtual PC/SC reports
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: extended-vpcsc-reports
           path: test-results/vpcsc/

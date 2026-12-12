@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parsePlaywrightTestMatch } from "../check-playwright-testmatch.js";
 
 const DEFAULT_REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const DEFAULT_ALLOWLIST_PATH = path.join(import.meta.dirname, "skip-allowlist.json");
@@ -25,8 +26,10 @@ export function validateAllowlist(raw) {
     if (!cfg || typeof cfg !== "object") {
       throw new Error(`Allow-list tier '${tierName}' must be an object`);
     }
-    if (cfg.format !== "vitest" && cfg.format !== "playwright") {
-      throw new Error(`Allow-list tier '${tierName}' has invalid format '${cfg.format}' (expected 'vitest' or 'playwright')`);
+    if (cfg.format !== "vitest" && cfg.format !== "playwright" && cfg.format !== "vpcsc-transcript") {
+      throw new Error(
+        `Allow-list tier '${tierName}' has invalid format '${cfg.format}' (expected 'vitest', 'playwright', or 'vpcsc-transcript')`
+      );
     }
     if (typeof cfg.minPassed !== "number" || !Number.isInteger(cfg.minPassed) || cfg.minPassed < 1) {
       throw new Error(`Allow-list tier '${tierName}' must define integer minPassed >= 1`);
@@ -55,6 +58,11 @@ export function validateAllowlist(raw) {
       }
       if (typeof rule.annotationPattern === "string") {
         new RegExp(rule.annotationPattern);
+      }
+      if (rule.maxCount !== undefined) {
+        if (typeof rule.maxCount !== "number" || !Number.isInteger(rule.maxCount) || rule.maxCount < 1) {
+          throw new Error(`Allow-list tier '${tierName}' allowedSkips[${i}] maxCount must be an integer >= 1`);
+        }
       }
     }
   }
@@ -92,6 +100,26 @@ export function matchesSkipRule(skippedTest, rule) {
   return true;
 }
 
+function checkAllowedSkips(tierName, skippedTests, allowedSkips, formatUnexpected, errors) {
+  const ruleHits = allowedSkips.map(() => 0);
+  for (const skipped of skippedTests) {
+    const idx = allowedSkips.findIndex((rule) => matchesSkipRule(skipped, rule));
+    if (idx === -1) {
+      errors.push(formatUnexpected(skipped));
+    } else {
+      ruleHits[idx]++;
+    }
+  }
+  for (let i = 0; i < allowedSkips.length; i++) {
+    const rule = allowedSkips[i];
+    if (typeof rule.maxCount === "number" && ruleHits[i] > rule.maxCount) {
+      errors.push(
+        `[${tierName}] allowedSkips[${i}] matched ${ruleHits[i]} skipped test(s), exceeding maxCount=${rule.maxCount} (${rule.file || "*"})`
+      );
+    }
+  }
+}
+
 export function checkPlaywrightTestMatch(repoRoot = DEFAULT_REPO_ROOT) {
   const errors = [];
   const e2eDir = path.join(repoRoot, "tests", "e2e");
@@ -108,8 +136,8 @@ export function checkPlaywrightTestMatch(repoRoot = DEFAULT_REPO_ROOT) {
     .filter((f) => f.endsWith(".spec.ts"))
     .sort();
   const configContent = readFileSync(configFile, "utf8");
-  const arrayMatch = configContent.match(/testMatch\s*:\s*\[([^\]]*)\]/);
-  if (!arrayMatch) {
+  const listedSpecs = parsePlaywrightTestMatch(configContent);
+  if (!listedSpecs) {
     return {
       ok: false,
       diskSpecs,
@@ -117,7 +145,6 @@ export function checkPlaywrightTestMatch(repoRoot = DEFAULT_REPO_ROOT) {
       errors: ["testMatch audit: cannot find testMatch array in playwright.config.ts"],
     };
   }
-  const listedSpecs = [...arrayMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   const unlisted = diskSpecs.filter((f) => !listedSpecs.includes(f));
   const orphaned = listedSpecs.filter((f) => !diskSpecs.includes(f));
 
@@ -196,12 +223,13 @@ function checkVitestReport(tierName, data, tierConfig) {
     );
   }
 
-  for (const skipped of skippedTests) {
-    const allowed = tierConfig.allowedSkips.some((rule) => matchesSkipRule(skipped, rule));
-    if (!allowed) {
-      errors.push(`[${tierName}] unexpected skipped test (${skipped.status}): ${skipped.file} :: ${skipped.fullTitle}`);
-    }
-  }
+  checkAllowedSkips(
+    tierName,
+    skippedTests,
+    tierConfig.allowedSkips,
+    (skipped) => `[${tierName}] unexpected skipped test (${skipped.status}): ${skipped.file} :: ${skipped.fullTitle}`,
+    errors
+  );
 
   return {
     tier: tierName,
@@ -324,13 +352,16 @@ function checkPlaywrightReport(tierName, data, tierConfig, options) {
     );
   }
 
-  for (const s of skippedTests) {
-    const allowed = tierConfig.allowedSkips.some((rule) => matchesSkipRule(s, rule));
-    if (!allowed) {
+  checkAllowedSkips(
+    tierName,
+    skippedTests,
+    tierConfig.allowedSkips,
+    (s) => {
       const annText = s.annotations.length > 0 ? ` [annotations: ${s.annotations.join("; ")}]` : "";
-      errors.push(`[${tierName}] unexpected skipped test: ${s.file} :: ${s.fullTitle}${annText}`);
-    }
-  }
+      return `[${tierName}] unexpected skipped test: ${s.file} :: ${s.fullTitle}${annText}`;
+    },
+    errors
+  );
 
   const shouldCheckTestMatch =
     options.checkPlaywrightTestMatch !== false &&
@@ -358,6 +389,66 @@ function checkPlaywrightReport(tierName, data, tierConfig, options) {
     failed,
     skipped: skippedTests.length,
     flaky: Math.max(flaky, flakyCount),
+    errors,
+  };
+}
+
+function checkVpcscTranscriptReport(tierName, data, tierConfig) {
+  const errors = [];
+  if (!data || typeof data !== "object" || !Array.isArray(data.phases) || typeof data.result !== "string") {
+    return {
+      tier: tierName,
+      format: "vpcsc-transcript",
+      total: 0,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      flaky: 0,
+      errors: [`[${tierName}] invalid vpcsc transcript report: missing 'phases' array or 'result' string`],
+    };
+  }
+
+  let passed = 0;
+  let failed = 0;
+  const seenPhases = new Set();
+  for (let i = 0; i < data.phases.length; i++) {
+    const entry = data.phases[i];
+    if (!entry || typeof entry !== "object" || typeof entry.phase !== "string" || entry.phase.length === 0 || typeof entry.ok !== "boolean") {
+      failed++;
+      errors.push(`[${tierName}] invalid phase entry at index ${i}`);
+      continue;
+    }
+    if (seenPhases.has(entry.phase)) {
+      errors.push(`[${tierName}] duplicate phase name in transcript: ${entry.phase}`);
+    }
+    seenPhases.add(entry.phase);
+    if (entry.ok) {
+      passed++;
+    } else {
+      failed++;
+      errors.push(`[${tierName}] failed phase: ${entry.phase}`);
+    }
+  }
+
+  const total = data.phases.length;
+  if (total === 0 || passed === 0) {
+    errors.push(`[${tierName}] zero phases executed or passed (total=${total}, passed=${passed})`);
+  }
+  if (data.result !== "PASS") {
+    errors.push(`[${tierName}] transcript result was '${data.result}' (expected 'PASS')`);
+  }
+  if (passed < tierConfig.minPassed) {
+    errors.push(`[${tierName}] passed phase count ${passed} dropped below committed floor ${tierConfig.minPassed}`);
+  }
+
+  return {
+    tier: tierName,
+    format: "vpcsc-transcript",
+    total,
+    passed,
+    failed,
+    skipped: 0,
+    flaky: 0,
     errors,
   };
 }
@@ -397,13 +488,17 @@ export function evaluateReports({
       continue;
     }
 
-    const res =
-      tierConfig.format === "vitest"
-        ? checkVitestReport(tier, parsed, tierConfig)
-        : checkPlaywrightReport(tier, parsed, tierConfig, {
-            repoRoot,
-            checkPlaywrightTestMatch: checkTm,
-          });
+    let res;
+    if (tierConfig.format === "vitest") {
+      res = checkVitestReport(tier, parsed, tierConfig);
+    } else if (tierConfig.format === "vpcsc-transcript") {
+      res = checkVpcscTranscriptReport(tier, parsed, tierConfig);
+    } else {
+      res = checkPlaywrightReport(tier, parsed, tierConfig, {
+        repoRoot,
+        checkPlaywrightTestMatch: checkTm,
+      });
+    }
     summaries.push(res);
     errors.push(...res.errors);
   }

@@ -35,7 +35,8 @@ concurrency:
 jobs:
   hardware:
     name: "Tier 4: Hardware (${{ inputs.tier }} @ ${{ inputs.lab_place }})"
-    # Requires manual approval in GitHub Environments before any runner executes.
+    # References GitHub Environment 'hardware-lab'; approval rules live in repository settings
+    # and must be configured with a required reviewer before labeling any runner nfc-hardware-lab.
     environment: hardware-lab
     # Deliberately requires a dedicated self-hosted runner label that does not exist yet.
     # Provisioning a runner with this label is an explicit owner decision.
@@ -44,7 +45,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate hardware tier authorization guardrails
         env:
           HW_TIER: ${{ inputs.tier }}
@@ -100,7 +101,7 @@ jobs:
           exit 1
       - name: Upload hardware run logs
         if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hardware-${{ inputs.tier }}-logs
           path: test-results/hw/

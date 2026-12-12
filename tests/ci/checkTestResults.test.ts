@@ -10,6 +10,7 @@ import {
   parseCliArgs,
   validateAllowlist,
 } from "../../scripts/ci/check-test-results.mjs";
+import { parsePlaywrightTestMatch } from "../../scripts/check-playwright-testmatch.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const CLI_SCRIPT = path.join(REPO_ROOT, "scripts", "ci", "check-test-results.mjs");
@@ -149,7 +150,10 @@ describe("scripts/ci/check-test-results.mjs", () => {
     const tm = checkPlaywrightTestMatch(REPO_ROOT);
     expect(tm.ok).toBe(true);
     expect(tm.errors).toEqual([]);
-    expect(tm.diskSpecs.length).toBeGreaterThanOrEqual(14);
+    expect(tm.diskSpecs.length).toBeGreaterThanOrEqual(15);
+    const configContent = readFileSync(path.join(REPO_ROOT, "playwright.config.ts"), "utf8");
+    expect(parsePlaywrightTestMatch(configContent)).toEqual(tm.listedSpecs);
+    expect(parsePlaywrightTestMatch("export default {};")).toBeNull();
   });
 
   it("passes on valid Vitest and Playwright fixture reports with allow-listed skips", () => {
@@ -464,6 +468,122 @@ describe("scripts/ci/check-test-results.mjs", () => {
       expect(failedRc).toBe(1);
       expect(failedStderr).toContain("injected skip");
       expect(parseCliArgs(["--report", "unit=a.json"]).reports).toEqual([{ tier: "unit", path: "a.json" }]);
+    });
+  });
+
+  it("validates vpcsc-transcript reports against the 15-phase floor and rejects failed or missing phases", () => {
+    withTempWorkspace((dir) => {
+      const realAllowlist = JSON.parse(readFileSync(REAL_ALLOWLIST_PATH, "utf8"));
+      const phases = Array.from({ length: 15 }, (_, i) => ({
+        phase: `phase-${i + 1}`,
+        ok: true,
+        detail: "ok",
+      }));
+
+      const okTranscript = path.join(dir, "transcript-ok.json");
+      writeFileSync(okTranscript, JSON.stringify({ result: "PASS", phases }));
+      const okRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: okTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(okRes.ok, okRes.errors.join("\n")).toBe(true);
+      expect(okRes.summaries[0]?.passed).toBe(15);
+
+      const shortTranscript = path.join(dir, "transcript-short.json");
+      writeFileSync(shortTranscript, JSON.stringify({ result: "PASS", phases: phases.slice(0, 6) }));
+      const shortRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: shortTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(shortRes.ok).toBe(false);
+      expect(shortRes.errors.some((e: string) => e.includes("dropped below committed floor 15"))).toBe(true);
+
+      const failedTranscript = path.join(dir, "transcript-fail.json");
+      const withFailure = phases.map((p, i) => (i === 3 ? { ...p, ok: false } : p));
+      writeFileSync(failedTranscript, JSON.stringify({ result: "FAIL", phases: withFailure }));
+      const failRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: failedTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(failRes.ok).toBe(false);
+      expect(failRes.errors.some((e: string) => e.includes("failed phase: phase-4"))).toBe(true);
+      expect(failRes.errors.some((e: string) => e.includes("transcript result was 'FAIL'"))).toBe(true);
+
+      const dupTranscript = path.join(dir, "transcript-dup.json");
+      const withDup = [...phases.slice(0, 14), { phase: "phase-1", ok: true, detail: "dup" }];
+      writeFileSync(dupTranscript, JSON.stringify({ result: "PASS", phases: withDup }));
+      const dupRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: dupTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(dupRes.ok).toBe(false);
+      expect(dupRes.errors.some((e: string) => e.includes("duplicate phase name"))).toBe(true);
+    });
+  });
+
+  it("enforces per-rule maxCount caps on allow-listed skips and pins all four e2e-local rules", () => {
+    const realAllowlist = JSON.parse(readFileSync(REAL_ALLOWLIST_PATH, "utf8")) as {
+      tiers: Record<string, { allowedSkips: Array<{ file?: string; maxCount?: number }> }>;
+    };
+    const e2eRules = realAllowlist.tiers["e2e-local"]?.allowedSkips ?? [];
+    expect(e2eRules.map((r) => r.maxCount)).toEqual([2, 2, 7, 4]);
+
+    expect(() =>
+      validateAllowlist({
+        version: 1,
+        tiers: {
+          unit: {
+            format: "vitest",
+            minPassed: 1,
+            allowedSkips: [{ file: "tests/a.test.ts", maxCount: 0 }],
+          },
+        },
+      })
+    ).toThrow(/maxCount must be an integer >= 1/);
+
+    withTempWorkspace((dir) => {
+      writeFakePlaywrightRepo(dir, ["core.spec.ts", "hardware.spec.ts"], ["core.spec.ts", "hardware.spec.ts"]);
+      const allowlist = makeAllowlist();
+      (allowlist.tiers["e2e-local"].allowedSkips[0] as { maxCount?: number }).maxCount = 1;
+      (allowlist.tiers.unit.allowedSkips[0] as { maxCount?: number }).maxCount = 1;
+
+      const pwReport = makePlaywrightReport({ stats: { expected: 3, unexpected: 0, skipped: 2, flaky: 0 } });
+      pwReport.suites[1]!.specs.push({
+        title: "extra copied-annotation skip",
+        file: "hardware.spec.ts",
+        tests: [{ status: "skipped", annotations: [{ type: "skip", description: "Requires USB reader" }] }],
+      });
+      const pwPath = path.join(dir, "pw-over-cap.json");
+      writeFileSync(pwPath, JSON.stringify(pwReport));
+
+      const pwRes = evaluateReports({
+        reports: [{ tier: "e2e-local", path: pwPath }],
+        allowlist,
+        repoRoot: dir,
+      });
+      expect(pwRes.ok).toBe(false);
+      expect(pwRes.errors.some((e: string) => e.includes("exceeding maxCount=1"))).toBe(true);
+
+      const vitestReport = makeVitestReport({ numTotalTests: 12, numPendingTests: 2 });
+      vitestReport.testResults[1]!.assertionResults.push({
+        title: "emit-only fixture producer",
+        fullName: "producer emit-only fixture producer",
+        status: "skipped",
+      });
+      const vitestPath = path.join(dir, "vitest-over-cap.json");
+      writeFileSync(vitestPath, JSON.stringify(vitestReport));
+
+      const vRes = evaluateReports({
+        reports: [{ tier: "unit", path: vitestPath }],
+        allowlist,
+        repoRoot: dir,
+      });
+      expect(vRes.ok).toBe(false);
+      expect(vRes.errors.some((e: string) => e.includes("exceeding maxCount=1"))).toBe(true);
     });
   });
 });

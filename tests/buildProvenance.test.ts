@@ -265,10 +265,11 @@ describe("CI staging health check step (executed under bash -e)", () => {
 
   it("blocks real outbound network calls even when a script bypasses the curl function stub", () => {
     const res = runStagingHealthCheck(
-      'command curl -fsS --connect-timeout 2 --max-time 2 https://example.com/status',
+      "command curl -fsS --connect-timeout 2 --max-time 2 https://example.com/",
       { rev: "abc1234", responses: [] }
     );
-    expect(res.exitCode).not.toBe(0);
+    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(7);
+    expect(res.stderr).toMatch(/Failed to connect|Couldn't connect|Network is unreachable/i);
     expect(res.curlCalls).toBe(0);
   });
 
