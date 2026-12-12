@@ -120,6 +120,194 @@ test.describe("NFC Scanning UI", () => {
     await page.screenshot({ path: "test-results/identity-denied.png" });
   });
 
+  test("/identity — refusal after verified state clears verification and blocks emoji saving", async ({
+    page,
+    simulateNFCTap,
+  }) => {
+    const profileRequests: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/identity/profile")) {
+        profileRequests.push(req.method() + " " + req.url());
+      }
+    });
+
+    let verifyCalls = 0;
+    await page.route("**/api/verify-identity*", async (route) => {
+      verifyCalls += 1;
+      if (verifyCalls === 1) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            verified: true,
+            uid: "04b10000000001",
+            maskedUid: "04B1···0001",
+            profile: {
+              emoji: "🦊",
+              name: "Operator-04B1",
+              role: "Specialist",
+              dept: "Engineering",
+              level: "Level 2",
+            },
+            keyProvenance: "env_issuer",
+            programmingRecommended: false,
+          }),
+        });
+        return;
+      }
+      await route.abort("failed");
+    });
+
+    await page.goto("/identity", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#state-scanning")).toBeVisible({ timeout: 5000 });
+
+    await simulateNFCTap();
+
+    await expect(page.locator("#state-verified")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#emoji-save-button")).toBeEnabled();
+
+    await page.locator("#btn-reset").click();
+    await expect(page.locator("#state-scanning")).toBeVisible({ timeout: 5000 });
+
+    await simulateNFCTap();
+
+    await expect(page.locator("#state-denied")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#state-verified")).toBeHidden();
+
+    const disabledAfterRefusal = await page.locator("#emoji-save-button").isDisabled();
+    await page.locator("#emoji-save-button").evaluate((el) => {
+      (el as unknown as { click: () => void }).click();
+    });
+    await page.locator("#emoji-save-button").dispatchEvent("click");
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 150)));
+
+    expect({ disabledAfterRefusal, profileRequests }).toEqual({
+      disabledAfterRefusal: true,
+      profileRequests: [],
+    });
+    await expect(page.locator("#emoji-save-button")).toBeDisabled();
+  });
+
+  test("/identity — tap during in-flight emoji save does not throw null dereference", async ({
+    page,
+    simulateNFCTap,
+  }) => {
+    const clientErrors: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/client-error")) {
+        clientErrors.push(req.postData() ?? "client-error");
+      }
+    });
+
+    let verifyCalls = 0;
+    await page.route("**/api/verify-identity*", async (route) => {
+      verifyCalls += 1;
+      if (verifyCalls === 1) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify({
+            verified: true,
+            uid: "04b10000000001",
+            maskedUid: "04B1···0001",
+            profile: {
+              emoji: "🦊",
+              name: "Operator-04B1",
+              role: "Specialist",
+              dept: "Engineering",
+              level: "Level 2",
+            },
+            keyProvenance: "env_issuer",
+            programmingRecommended: false,
+          }),
+        });
+        return;
+      }
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          verified: false,
+          reason: "Card authentication failed",
+        }),
+      });
+    });
+
+    let saveStarted!: () => void;
+    const saveStartedPromise = new Promise<void>((resolve) => {
+      saveStarted = resolve;
+    });
+    let releaseSave!: () => void;
+    const releaseSavePromise = new Promise<void>((resolve) => {
+      releaseSave = resolve;
+    });
+
+    await page.route("**/api/identity/profile", async (route) => {
+      saveStarted();
+      await releaseSavePromise;
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({
+          success: true,
+          uid: "04b10000000001",
+          maskedUid: "04B1···0001",
+          profile: {
+            emoji: "🚀",
+            name: "Operator-04B1",
+            role: "Specialist",
+            dept: "Engineering",
+            level: "Level 2",
+          },
+        }),
+      });
+    });
+
+    await page.goto("/identity", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#state-scanning")).toBeVisible({ timeout: 5000 });
+
+    await simulateNFCTap();
+    await expect(page.locator("#state-verified")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#emoji-save-button")).toBeEnabled();
+
+    const saveResponsePromise = page.waitForResponse((r) => r.url().includes("/api/identity/profile"));
+    await page.locator("#emoji-save-button").click();
+    await saveStartedPromise;
+
+    await page.locator("#btn-reset").click();
+    await expect(page.locator("#state-scanning")).toBeVisible({ timeout: 5000 });
+    await simulateNFCTap();
+    await expect(page.locator("#state-denied")).toBeVisible({ timeout: 10000 });
+
+    releaseSave();
+    await saveResponsePromise;
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 150)));
+
+    await expect(page.locator("#state-denied")).toBeVisible();
+    await expect(page.locator("#state-verified")).toBeHidden();
+    await expect(page.locator("#emoji-save-button")).toBeDisabled();
+    await expect(page.locator("#emoji-save-status")).not.toContainText(/Cannot read properties of null/i);
+    expect(clientErrors).toEqual([]);
+  });
+
+  test("/?p=<valid>&c=<wrong> — browser entry serves identity page in denied state", async ({
+    page,
+    nfcSetupPage,
+    nfcProvider,
+  }) => {
+    const tap = await nfcProvider.tap(nfcSetupPage);
+
+    await page.goto(
+      `/?p=${encodeURIComponent(tap.p)}&c=0000000000000000`,
+      { waitUntil: "domcontentloaded" },
+    );
+
+    await expect(page.locator("#state-denied")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#error-reason")).toContainText("Card authentication failed");
+    await expect(page.locator("#state-verified")).toBeHidden();
+    await expect(page.locator("#emoji-save-button")).toBeDisabled();
+  });
+
   // ─── /2fa — Two-Factor Authentication ─────────────────────────
 
   test("/2fa — NFC tap on landing page redirects to OTP view", async ({
