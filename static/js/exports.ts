@@ -4389,21 +4389,34 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   // One card flow at a time (issue #140). A flow is a server validation and any
   // request it triggers (the wipe confirmation's terminate). A tap that arrives
   // while a flow is running is ignored, so two answers can never race over the
-  // shared card state. A flow that has run longer than FLOW_MAX_MS is treated as
-  // hung: a new tap supersedes it and its late answer is dropped.
+  // shared card state. A flow that has run for FLOW_MAX_MS or longer is treated as
+  // hung: the next tap supersedes it and its late answer is dropped.
   var FLOW_MAX_MS = 30000;
   var flowSeq = 0;
   var flowBusy = false;
   var flowStartedAt = 0;
 
   function flowBusyNow() {
-    return flowBusy && Date.now() - flowStartedAt < FLOW_MAX_MS;
+    // performance.now() is monotonic: a wall-clock step cannot stretch the bound.
+    return flowBusy && performance.now() - flowStartedAt < FLOW_MAX_MS;
+  }
+
+  // Decides for every tap whether the page takes it. A tap that is taken always
+  // supersedes a hung flow, even when the tap itself starts no request, so a
+  // hung flow's late answer can never render over what the tap shows.
+  function acceptTap() {
+    if (flowBusyNow()) return false;
+    if (flowBusy) {
+      flowSeq++;
+      flowBusy = false;
+    }
+    return true;
   }
 
   function beginFlow() {
     flowSeq++;
     flowBusy = true;
-    flowStartedAt = Date.now();
+    flowStartedAt = performance.now();
     return flowSeq;
   }
 
@@ -4423,7 +4436,11 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     debounceMs: 3000,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
     onTap: function(tap) {
-      if (flowBusyNow()) return;
+      if (!acceptTap()) {
+        // The tap was seen; say so instead of dropping it in silence.
+        document.getElementById('scan-status').textContent = 'Still verifying the previous card. Tap again in a moment.';
+        return;
+      }
       clearErrors();
       var statusEl = document.getElementById('scan-status');
       if (tap.url) {
@@ -5045,8 +5062,9 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
 
   // Returns the confirmation's promise so the caller's flow stays busy until the
   // terminate request has settled. A flow that was superseded renders nothing.
+  // The caller has already dropped stale flows; the checks below cover a flow
+  // that is superseded while this request is in flight.
   function autoConfirmWipe(result, flow) {
-    if (flowIsStale(flow)) return Promise.resolve();
     clearErrors();
     hideAllViews();
     showNdef('No NDEF record found. UID: ' + result.uidHex.toUpperCase());
@@ -5182,7 +5200,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "c571c41e01bc";
+export const LOGIN_JS_HASH = "401198372c9e";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
