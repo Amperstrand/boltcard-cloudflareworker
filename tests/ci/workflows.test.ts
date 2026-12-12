@@ -90,7 +90,7 @@ interface WorkflowStep {
 interface WorkflowJob {
   name?: string;
   uses?: string;
-  if?: string;
+  if?: string | boolean;
   needs?: string | string[];
   "continue-on-error"?: boolean | string;
   environment?: string | Record<string, unknown>;
@@ -317,8 +317,8 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(addedTierCheck.expected.has("extra-verification-tier")).toBe(true);
     expect(addedTierCheck.actual).not.toEqual(addedTierCheck.expected);
 
-    const stagingIf = ci.jobs["deploy-staging"]?.if ?? "";
-    const prodIf = ci.jobs["deploy-production"]?.if ?? "";
+    const stagingIf = String(ci.jobs["deploy-staging"]?.if ?? "");
+    const prodIf = String(ci.jobs["deploy-production"]?.if ?? "");
     expect(stagingIf, "deploy-staging.if must not override GitHub Actions success() gate").not.toMatch(
       /\b(?:always|failure|cancelled)\s*\(/
     );
@@ -328,6 +328,15 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(new Set(normalizeJobNeeds(ci.jobs["deploy-production"]?.needs))).toEqual(
       new Set(["deploy-staging"])
     );
+
+    for (const jobId of actual) {
+      const job = ci.jobs[jobId];
+      expect(job, `ci.yml deploy-staging needed job "${jobId}" must exist`).toBeDefined();
+      expect(
+        job?.if,
+        `ci.yml:${jobId} (needed by deploy-staging) must not carry a job-level if`
+      ).toBeUndefined();
+    }
 
     for (const [jobId, job] of Object.entries(ci.jobs)) {
       expect(
