@@ -11,8 +11,10 @@ How to read the labels:
 - **Inference**: a conclusion drawn here from cited facts. It is not itself a fact.
 - **Not verified**: exactly that.
 
-Status of this document: complete for this unit. All five sections are written. Section 2.1 names one thing that was asked for and
-not shown.
+Status of this document: sections 1–5 record unit F1w on the primary host (complete for F1w; section 2.1 names one thing asked for
+and not shown there). Unit F2w (`w2/F2-rig-on-small`, branched from `main@77aaa14`, 2026-12-12) moved the rig to `ai-legion-small`,
+added section 6 with measured proofs and costs there, and replaced the staged plan (section 3.6, superseded) with a plan of full
+virtualization only (section 6.6).
 
 ## 1. Inventory — what exists today
 
@@ -369,6 +371,10 @@ the same answers. Its list of card-emulation services printed three of nine; thi
 Everything in this section is a proposal. Where it rests on something measured in this unit, the section is cited.
 Where it rests on an estimate, the word estimate is used; no cost below was measured unless a section is cited.
 
+Read sections 3.1–3.5 as analysis, not as the plan. Their rows for a real phone as reader, a phone presenting a card over HCE and
+the programmer app on a real phone (3.1, rows 6–8), and every "real phone" line in 3.3–3.5, left the plan on 2026-12-12 when the
+owner took the physical phone out of this project. They stay because they say what no stage of the plan proves. The plan is 6.6.
+
 ### 3.1 Executors, and what each can and cannot prove
 
 | # | Executor | On this host today | Can prove | Cannot prove |
@@ -581,28 +587,13 @@ The film is a by-product of a journey run, never a performance: `journey run --j
 - **Publishing.** A pipeline exists for screenshots and a Nostr kind-30078 event (`scripts/publish/publish_evidence.py`;
   `AGENTS.md`, "Evidence Publishing Pipeline"). It was not run in this unit and whether it can carry video is not verified.
 
-What cannot be filmed honestly today is a real tap. That needs stage 4 of the plan.
+What cannot be filmed under the plan of this document is a real tap, because the plan is full virtualization only (section 6.6).
 
-### 3.6 A staged plan
+### 3.6 A staged plan (superseded)
 
-| Stage | What it adds | Needs that are not on this host today, one per line | Cost | The go the owner gives |
-|---|---|---|---|---|
-| 1 | Journeys as data; API and browser executors | nothing | estimate 2–3 days (`TESTING-AUTOMATION.md:210`) | "Build the scenario runner for the API and browser executors." |
-| 2 | The virtual reader and the virtual device as executors | nothing; the virtual device needs about 3.1 GB of anonymous memory in a 6 GB unit (section 2.1) | estimate 1–2 days | "Wire `tools/vpcsc` and the headless virtual device as executors." |
-| 3 | The dispatch-table assertion on a real phone | one NFC-capable Android phone | estimate 1 day, once the phone is there | "Name the NFC phone; it may be read and driven by adb." |
-| 4 | A phone as the card over HCE, read by a real reader | one NFC-capable Android phone for the card role | estimate 2–3 days | "Name the phone; the two HCE apps may be installed on it." |
-|   |   | one USB PC/SC reader, or a second NFC phone as reader |   | "Name the reader that may be opened." |
-| 5 | The writer app in the lifecycle: real provisioning | one NFC-capable Android phone | estimate 2 days | "Name the card that may be written, and how often." |
-|   |   | one NTAG 424 card that may be written and erased |   |   |
-| 6 | Physical cards at scale | a batch of cards | not estimated | "Name the cards." |
-|   |   | a bench: readers and the field arbiter of `cashu-nfc-matrix`, which belongs to another host |   | "Name the bench." |
-| Side track | A virtual NFC controller: Cuttlefish with Casimir | a Cuttlefish image and host tools (a multi-gigabyte download) | estimate 1 day to evaluate | "Allow the download and the evaluation." |
-| Side track | Authentication and key change without hardware: the Java Card applet | a Java Card runtime | not estimated | "Allow a Java Card runtime for this repository." |
-
-- Stage 1 needs no device and is the prerequisite for every film: nothing is recorded that is not green from one command.
-- Stages 3 and 4 are the first that can show a real tap. Neither can start on the attached phone: it has no NFC service.
-- For the second side track: a second `pcscd` on this host is configured for a virtual Java Card
-  (`/etc/reader.conf.d.lanes/vjavacard`, seen with `ps`). It belongs to another lane and was not touched.
+The plan drafted here for the primary host had six stages and two side tracks. Stages 3–6 each needed a physical device; they were
+withdrawn on 2026-12-12 when the owner took the physical phone out of this project, with the ask that went with them. Its table is
+not reproduced here. Section 6.6 holds the plan that replaces it and lists each withdrawn stage with the reason.
 
 ## 4. Unknowns
 
@@ -669,8 +660,10 @@ Written from verified state in unit F2w (`w2/F2-rig-on-small`, branched from `ma
 emulation track off this host onto `ai-legion-small` and took the physical phone (the S20) out of this project: the plan below is
 full virtualization only.
 
-Everything created on `ai-legion-small` lives inside one directory: `/root/boltcard-rig/`. Nothing was installed system-wide, no
-service was modified, and no existing directory on that host was touched. One `rm -rf /root/boltcard-rig` removes everything.
+Everything the rig needs on `ai-legion-small` lives inside one directory, `/root/boltcard-rig/`, and one `rm -rf /root/boltcard-rig`
+removes it (6.5). Nothing was installed system-wide and no existing file or persistent service of that host was changed; the
+lane-private `pcscd` ran as a transient unit that `tools/vpcsc/up.sh` starts and stops. Two temporary files that the emulator and
+adb wrote outside the directory were found at the end and removed by hand (6.5).
 
 ### 6.1 Preparation (verified by run)
 
@@ -694,5 +687,247 @@ What was missing on `ai-legion-small` and how it was provided (inside `/root/bol
   `step1-clone-install.log`).
 - Total footprint after Step 1: `4.9 GiB` under `/root/boltcard-rig/`.
 
-Proof A (emulator), Proof B (`vpcsc`), full cost table, and the revised virtual-only staged plan follow in subsequent commits.
+### 6.2 Proof A: the emulator (verified by run)
+
+Driver: `/root/boltcard-rig/scripts/proof-a-emulator.sh` (copy: `script-proof-a-emulator.sh`). It ran three times. The third run is
+the one cited (`proof-a-emulator.run3.log`), and it ended with `PROOF_A_RESULT=PASS`. What it did, in order; each line is in the log:
+
+1. **A throwaway device** `f2-rig` was created under `/root/boltcard-rig/avd/` (Android 34, Google Play image, x86_64).
+2. **A private adb server** was started on `tcp:5537` with `--one-device NO_USB_DEVICE_ALLOWED`, so that no USB device is served
+   (by adb's `--one-device` option; no device listing was captured). The driver and the emulator were given
+   `ANDROID_ADB_SERVER_PORT=5537`. The host's own adb server (`tcp:5037`, started by someone else) is listed with the same process
+   id before and after the run. It was not used and not stopped.
+3. **The local Worker** started from the clone on `127.0.0.1:8907` and answered `/status` after `2.19 s`.
+4. **The emulator** started headless (`-memory 1024 -no-window -no-boot-anim -no-audio -gpu swiftshader_indirect -cores 2
+   -no-snapshot`, plus `-qemu -m 1024` because the image asks for more) and booted after `36.21 s`.
+5. **What the guest is**: Android 14 (SDK 34, build `UE1A.230829.036.A4`), 2 cores, Chrome `113.0.5672.136`, and no NFC service
+   (`dumpsys nfc`: "Can't find service: nfc"). As on the primary host (section 2.1) there is no radio. The tap below is an intent
+   sent from the shell.
+6. **Who answers a tap URL**: for `NDEF_DISCOVERED http://127.0.0.1:8907/?p=…&c=…`, one handler, Chrome's `IntentDispatcher`. For
+   `lnurlw://example.com/…`, none.
+7. **`adb reverse tcp:8907 tcp:8907`**, then `screenrecord` started before the first page and stopped after the last.
+8. **`/card` in the device's Chrome**: three first-run dialogs were dismissed by tapping. The page shows "My Bolt Card", "Tap Your
+   Card", "Start NFC Scan" (`proof-a-run3-cardholder.png`).
+9. **`/card?p=<tap 1>&c=<tap 1>`**, with the tap computed on the host from the synthetic UID `04B10000000001` and the public
+   development key. The first load shows "Failed to load card info. Please try again.". After "Try again" is tapped, Android asks
+   for the browser's NFC permission ("… wants to see and change information on NFC devices …", Block / Allow). That is where the
+   still ends (`proof-a-run3-cardholder-tap-retry.png`): the device did not show the card's data. Asked from the host, the same
+   `/card/info` answered `200` with the card (state `new`, balance `0`).
+10. **The tap**: `am start -a android.nfc.action.NDEF_DISCOVERED -d 'http://127.0.0.1:8907/?p=<tap 2>&c=<tap 2>'`. Chrome opened it
+    as the identity page: "ACCESS GRANTED", profile "Backstage Guest" (`proof-a-run3-ndef-tap.png`). The Worker's log has
+    `GET /api/verify-identity` → `200` in the same second, with the warning "Identity demo fallback granted", reason "Card not
+    enrolled for identity". Asked as a wallet (`Accept: application/json`), the same URL answered `200` with
+    `{"tag":"withdrawRequest", …, "k1":"0A2954D472324319"}`, `k1` equal to `c`, and the Worker logged "LNURLW decrypted" for
+    counter 2. Tap 1 and tap 2 carry different `p` and `c`.
+
+How far those pages go as evidence:
+
+- That the reason was "Card not enrolled" matters. By reading `handlers/identityHandler.ts` (lines 103–115), it is produced only
+  after the card's `p` and `c` were decrypted and authenticated. So the tap URL arrived whole and its CMAC was accepted.
+- "ACCESS GRANTED" is not an access-control verdict. By reading the same file (lines 137–148), when authentication fails the handler
+  answers the same demo profile with `verified: true`. A journey of a later stage must take its verdict from the JSON of `GET /?p&c`
+  (`200` or `403`, as `roundtrip.py` does), never from this page.
+- Why the cardholder page's first fetch fails on the device is not known (6.7).
+
+Memory, time and CPU count. Run 3, with runs 1 and 2 in brackets:
+
+| Measure | Value |
+|---|---|
+| Boot to `sys.boot_completed` | `36.21 s` (`38.18 s`, `38.28 s`) |
+| Emulator process, peak resident (`VmHWM`) | `2,617,572 kB`, 2.50 GiB (`2,578,052`, `2,495,720`), from a start with `-memory 1024`; the boot log says "Increasing RAM size to 2560MB" (section 4, item 1) |
+| Worker process group (wrangler, node, esbuild, workerd), sum of peaks | `718,768 kB`, 702 MiB |
+| Host memory available | `28,128 MB` at the start, never below `25,209 MB` |
+| CPU count | 16 on the host; the emulator is started with `-cores 2` and the guest reports 2 |
+| Whole driver | `156.90 s` (`209.60 s`, `170.65 s`) |
+| Recording | one uncut take, `83.31 s`, h264, 720x1600, `1,547,640` bytes |
+
+Runs 1 and 2 are kept as the record of the driver's development, not for a verdict. Run 1 booted but never left Chrome's first-run
+screens. Run 2 showed the same pages as run 3, and its check looked for `withdrawRequest` in the page, which the identity page does
+not contain. Run 3 added the "Try again" step and the check on "ACCESS GRANTED".
+
+### 6.3 Proof B: the virtual reader (verified by run)
+
+Driver: `/root/boltcard-rig/scripts/proof-b-vpcsc.sh` (copy: `script-proof-b-vpcsc.sh`), from the clone at `main@09b0838`. It ran
+four times. The fourth is cited (`proof-b-vpcsc.run4.log`, transcript `proof-b-vpcsc-transcript.run4.json`). The third passed the
+same 15 phases; the two transcripts differ in one memory address.
+
+**What was missing, and how it was provided.** `tools/vpcsc/setup-venv.sh` said "vpcsc venv ready" and `up.sh` failed all the same,
+twice:
+
+- Run 1: `ModuleNotFoundError: No module named 'virtualsmartcard'`. `virtual_ntag424.py` imports it. On the primary host it comes with
+  the system package `python3-virtualsmartcard` (`3.3+dfsg-2ubuntu1`), which `ai-legion-small` does not have. Its directory (16 files,
+  `267,877` bytes) was copied with `rsync` from the primary host into the venv's `site-packages/`.
+- Run 2: `ModuleNotFoundError: No module named 'Cryptodome'`, then `'sha'`. `virtualsmartcard/CryptoUtils.py` imports `Cryptodome`. On
+  the primary host that name comes with `python3-pycryptodome` (`3.20.0+dfsg-1`); `requirements.txt` installs `pycryptodome==4.0.1`,
+  which provides `Crypto` and not `Cryptodome`. `pip install pycryptodomex` (`3.24.2`) went into the venv.
+
+Both additions are inside `/root/boltcard-rig/`. The check in `setup-venv.sh` is `import smartcard, ndef, Crypto`, so it cannot see
+either gap. The change belongs to files this unit does not own (6.7).
+
+The run:
+
+| Step | Result |
+|---|---|
+| `tools/vpcsc/setup-venv.sh` | ready. `0.04 s` with the venv already built; `9.22 s` and `78,964 kB` peak when it was built (run 1) |
+| `tools/vpcsc/sun.py` | selftest "ALL PASS (DETERMINISTIC.md K1 vector, AN12196 Table 5, round-trip, NDEF)", `0.06 s` |
+| `tools/vpcsc/roundtrip.py` | 15 of 15 phases pass, `24.78 s` |
+
+The 15 phases, as the log prints them:
+
+| Phase | Outcome |
+|---|---|
+| `worker-up` | the local Worker on `127.0.0.1:8907`, kv working |
+| `bridge-tap-1` | `scripts/pcscd-bridge.py` reads the virtual card through `pcscd`; `p` and `c` come back |
+| `worker-lnurlw-step1` | `HTTP 200`, `tag=withdrawRequest`, `k1==c` |
+| `worker-rejects-tamper` | `HTTP 403`, "CMAC validation failed" |
+| `bridge-tap-2-rotation` | a second read changes `p` and `c` |
+| `worker-lnurlw-step1-tap2` | `HTTP 200`, `withdrawRequest`, `k1==c` |
+| `error-model:card_removed_mid_read` | exit 2, `CardConnectionException: Card returned no valid response: Command successful. (0x00000000)` |
+| `error-model:reader_disconnected` | exit 2, `NoCardException: Unable to connect: No smart card inserted. (0x8010000C)` |
+| `error-model:malformed_cc` | exit 2, `NDEF File Control TLV not found in CC` |
+| `error-model:truncated_ndef` | exit 2, `Read binary at offset 10 failed: SW=6B00` |
+| `error-model:unexpected_sw` | exit 2, `Select NDEF file E104 failed: SW=6F00` |
+| `error-model:multiple_readers` | exit 2, `readers=2`, secondary reader `NoCardException … (0x8010000C)` |
+| `error-model:stale_handle` | exit 2, `Read binary at offset 0 failed: SW=6985` |
+| `error-model:timeout` | exit 124, `TimeoutExpired: bridge read exceeded 4.0s` |
+| `error-model:pcscd_restart` | exit 2, `CardConnectionException: Failed to transmit with protocol T1. Service not available. (0x8010001D)` |
+
+**How it was kept off the host's own reader stack.** `roundtrip.py` was called with `--csock /root/boltcard-rig/run/pcscd-lane-bcw-f2.comm`
+and `--unit pcscd-lane-bcw-f2`, because its defaults put the socket under `/run`. Its other arguments were `--vpcd-port 35990` and
+`--worker-port 8907`. The lane-private `pcscd` ran as a transient unit started by `up.sh`. The host's `pcscd` (ports 35963 and
+35964) is the same process in the "before" and "after" lines of every run. After the last run: unit inactive, socket gone, ports
+35990 and 8907 free, no process of the rig left.
+
+**Memory.** `roundtrip.py` peaked at `84,940 kB` resident. The host's used memory rose by at most `541 MB` over the run (sampled once
+a second; it includes the Worker, the bridge, `pcscd` and the card process). The `memwatch` line of runs 1–3 is run 1's file printed
+again, because the sampler of the driver's first version exited at once. Run 4 is the first real sample.
+
+**One line of noise.** After `pcscd_restart`, Python prints "Exception ignored in: PCSCCardConnection.__del__ … Failed to disconnect"
+when a connection object is dropped after `pcscd` went away. The verdict is not affected: exit code 0, 15 of 15.
+
+### 6.4 Cost table
+
+Wall time and peak memory on `ai-legion-small`, per step. Each row names its log.
+
+| Step | Wall time | Peak memory | Log |
+|---|---|---|---|
+| Copy `emulator/` with rsync (`859,370,912` bytes) | `232.39 s` | not measured | `step1-prepare.log` |
+| Copy `system-images/android-34/` with rsync and `zstd -3` (`3,257,678,170` bytes, `1,474,833,489` on the wire) | `482.18 s`, after an earlier attempt stopped at 600 s | not measured | `step1-rsync-sysimg.log` |
+| Shallow clone of `main@09b0838` | `2.27 s` | not measured | `step1-clone-install.log` |
+| `pnpm install --frozen-lockfile` | `76.52 s` | `1,775,020 kB` resident, 1.69 GiB | `step1-clone-install.log` |
+| Start the local Worker | `2.19 s` | Worker process group, sum of peaks `718,768 kB` | `proof-a-emulator.run3.log` |
+| Boot the emulator | `36.21 s` (`38.18 s`, `38.28 s`) | emulator `2,617,572 kB` at peak; host available never below `25,209 MB` | same |
+| Whole Proof A driver | `156.90 s` | host used memory at most `6,706 MB` (`3,788 MB` at the start) | same |
+| Build the reader's venv (`setup-venv.sh`) | `9.22 s` (`0.04 s` when built) | `78,964 kB` resident | `proof-b-vpcsc.run1.log` |
+| `roundtrip.py`, 15 phases | `24.78 s` | script `84,940 kB` resident; host used memory up by at most `541 MB` | `proof-b-vpcsc.run4.log` |
+| Whole Proof B driver | `25.51 s` | same | same |
+
+For a later tier (inference from the table):
+
+- A fresh host costs about 13 minutes of copying and installing (`793 s`) and `5.77 GiB` of disk, once.
+- One emulator journey costs about 40 s of boot and 3.2 GiB while it runs (emulator 2.50 GiB, Worker 0.69 GiB).
+- One reader journey costs about 25 s and under 1 GiB.
+- The host never had less than `25,209 MB` available. The unit's emulator rule (start only above 6 GB available) was never close to
+  binding.
+
+### 6.5 The one directory to remove
+
+`rm -rf /root/boltcard-rig` on `ai-legion-small` removes the rig. Contents at the end of the unit, `6,201,429,699` bytes on disk:
+
+| Path under `/root/boltcard-rig/` | Size | What it is |
+|---|---|---|
+| `android-sdk/` | 3.83 GiB | `emulator/` and `system-images/android-34/`, copied from the primary host; `platform-tools` is a symlink to the host's `/usr/lib/android-sdk/platform-tools` |
+| `avd/` | 976 MiB | the throwaway device `f2-rig` (`f2-rig.ini`, `f2-rig.avd/`) |
+| `boltcard-cloudflareworker/` | 806 MiB | the shallow clone with its dependencies; `.wrangler/vpcsc-venv/` (the reader's venv, with the two additions of 6.3) and `.wrangler/vpcsc/` (the rig's run state) are inside it |
+| `cache/` | 154 MiB | pnpm store, npm and pip caches |
+| `data/` | 41 MiB | pnpm home and state |
+| `tmp/` | 8.9 MiB | temporary files of the runs: adb and netsim logs, the emulator's `android-root/` |
+| `recordings/` | 1.9 MiB | logs, stills, UI dumps, the recording and the transcript of the proofs |
+| `scripts/` | 27 kB | `proof-a-emulator.sh`, `proof-b-vpcsc.sh` |
+| `android-home/` | 8 kB | the emulator's and adb's user directory: adb key, emulator flags |
+| `home/`, `config/` | 2.5 kB, 164 B | `HOME` and XDG config of the runs |
+| `run/` | empty | socket of the lane-private `pcscd` while a reader run is active |
+
+Two things were found outside the directory at the end of the unit and removed by hand: `/tmp/android-root/`, the emulator's
+crash-report database (`emu-crash-37.1.11.db`), and `/tmp/adb.0.log` (887 bytes, written by the adb server of the first attempt,
+before every process was given a `TMPDIR` inside the directory). Both were born at 14:14–14:15Z, before the first logged run
+(14:18Z): the adb log names the directory's own adb key, and no other emulator is installed on that host. The crash database is
+written by every emulator start, with or without `TMPDIR`: the third run touched its `settings.dat`. **A later tier must remove
+`/tmp/android-root` after each emulator run, or find where to redirect it.**
+
+### 6.6 The staged plan, restated: full virtualization only
+
+Home of the rig: `ai-legion-small`, one directory, `/root/boltcard-rig/`.
+
+The owner's word (2026-12-12, 13:50Z, verbatim): "the s20 is not for this project for now. you should prioritize full virtualization
+including virtualized nfc communication with a virtual card (either the virtual boltcard app or a cap file that emulatest
+ntat424)".
+
+**What was withdrawn, and why.** Stages 3–6 of the plan drafted in section 3.6 each needed a physical device. They left the plan
+when the owner took the physical phone out of this project.
+
+| What was withdrawn | What it needed | What is not proved as a result |
+|---|---|---|
+| The dispatch-table assertion on a real phone (old stage 3) | one NFC-capable phone | tag dispatch from a real read, the chooser, a wallet's behaviour (3.1, row 6) |
+| A phone presenting a card over HCE, read by a real reader or through the relay to a host card (old stage 4) | a phone for the card role; a USB reader or a second phone | a reader stack reading an HCE card; the relay against the virtual card (section 4, item 5) |
+| The writer app on a physical NTAG 424 (old stage 5) | a phone; a card that may be written | the write path on silicon. The standing rule against physical card writes said the same |
+| Physical cards at scale (old stage 6) | a batch of cards; the bench with its field arbiter, on another host | many physical cards under a real field |
+| The Java Card applet (side track) | a Java Card runtime | superseded: the model is written in TypeScript in this repository (window runbook, 2026-12-12) |
+
+The other side track of that draft, Cuttlefish with Casimir, is not scheduled and not needed by the four stages below. It would still
+be full virtualization, and it stays an option for an evaluation if the owner allows a multi-gigabyte download.
+
+**The plan.**
+
+| Stage | What it adds | State at the end of this unit | Not built | Where it is queued |
+|---|---|---|---|---|
+| 1 | Emulator, Worker and intents: the headless device on `ai-legion-small`, the local Worker reached over `adb reverse`, a tap sent as an intent | proven by a hand-written driver (6.2): boot `36 s`, 2.50 GiB; `/card` and a tap URL open in the device's browser | the executor in the journey runner; a verdict that does not use the identity page | after F4w |
+| 2 | The virtual card: the virtual NTAG 424 gets authentication, provisioning, key change and durable state, as a TypeScript model in this repository | the card process behind a real `pcscd`, read correctly, nine failure models (6.3); `virtual_ntag424.py` has no handler for an authentication command | the model itself | F3w |
+| 3 | A reader program and a virtual card that talk APDUs to each other, with no hardware: this repository's own card programming page with its NFC layer replaced by a transport to the virtual card; the third-party Bolt Card programmer app the same way, where it can be built as a debug variant | the read side only: the bridge reads the card (6.3) | the write side: the page's Web NFC calls behind a transport; the third-party app as a debug variant | F4w; the third-party app after it |
+| 4 | Scripted journeys and the film: journeys declared once, run on the executors of stages 1–3, each run recorded | the pieces: a transcript (`roundtrip.py --transcript`), one uncut take, stills (6.2, 6.3) | the runner; the journeys; captions; publishing of video (section 4, item 10) | F4w starts it; the rest after |
+
+**What the owner's "go" must cover.** One thing: for the third-party programmer app of stage 3, a download and a build under
+`/root/boltcard-rig/` on `ai-legion-small`. The earlier asks went with their stages: naming an NFC phone, a reader that may be
+opened, a card that may be written, the bench. No stage of this plan needs a physical device.
+
+**What a green run under this plan does not show.** The radio: tag discovery, field timing, a phone's NFC service and dispatch
+table, a wallet on a real phone, the limits of physical silicon. If those are wanted again, it takes a physical device and the
+owner's word to bring one back.
+
+### 6.7 What this unit left unknown
+
+1. Why the cardholder page's first fetch fails in the device's Chrome, and why the page then asks for the NFC permission (6.2, step 9).
+   Not diagnosed. The Worker's log shows a client error "Failed to fetch" at that moment.
+2. Where the emulator's crash database can be redirected. It went to `/tmp/android-root/` with `TMPDIR` set. Not searched.
+3. Whether anything can open a `lnurlw://` tap URL on the device. Nothing does on this image. Not tried.
+4. What changed in `/run/pcscd` during the last reader run. The directory's modification time changed in the second the last
+   lane-private unit stopped; the directory holds only the host's own `pcscd.comm`. Not investigated further.
+5. A fresh host needs two packages that `tools/vpcsc/setup-venv.sh` does not name (6.3). Whether they should be vendored under
+   `tools/vpcsc/` or named as a host prerequisite is for the owner of that directory to decide.
+
+### 6.8 Evidence
+
+Every file is in `evidence/F2/` under `/root/handoffs/boltcard-campaign-2026-12/`, outside the repository. The proof logs carry two
+commits: `HEAD`, this worktree, and `CLONE_HEAD`, the clone on the other host whose code ran. The proof logs were recorded with the
+worktree clean at `12d37fb`. The three preparation logs carry `HEAD=77aaa14` and were written while this document was being drafted,
+before its first commit, so their strict label is `77aaa14+dirty`: the one uncommitted file was this document, and the steps they
+record ran on the other host, not from this worktree. Nothing in the directory is committed; this document quotes lines.
+
+| Section | File | `HEAD` | What it is |
+|---|---|---|---|
+| 6.1 | `step1-prepare.log` | `77aaa14` | copying `emulator/` |
+| 6.1 | `step1-rsync-sysimg.log` | `77aaa14` | copying `system-images/android-34/` |
+| 6.1 | `step1-clone-install.log` | `77aaa14` | the clone, `pnpm install`, versions, memory |
+| 6.2 | `proof-a-emulator.run3.log`, `proof-a-emulator-boot.run3.log`, `proof-a-worker.run3.log` | `12d37fb` | the cited run: driver, emulator, Worker |
+| 6.2 | `proof-a-run3-cardholder.png`, `proof-a-run3-cardholder-tap.png`, `proof-a-run3-cardholder-tap-retry.png`, `proof-a-run3-ndef-tap.png` and their `.ui.xml` | `12d37fb` | the four stills and the text on screen |
+| 6.2 | `proof-a-emulator-recording.run3.mp4` | `12d37fb` | the uncut recording, `83.31 s` |
+| 6.2 | `proof-a-emulator.run1.log`, `proof-a-emulator-boot.run1.log`, `proof-a-worker.run1.log` | none | run 1: no `HEAD` line, first-run screens not cleared |
+| 6.2 | `proof-a-emulator.run2.log`, `proof-a-emulator-boot.run2.log`, `proof-a-worker.run2.log`, `proof-a-run2-*`, `proof-a-emulator-recording.run2.mp4` | `12d37fb` | run 2: the same pages, a check on the wrong text |
+| 6.2 | `script-proof-a-emulator.sh` | — | the driver as it last ran |
+| 6.3 | `proof-b-vpcsc.run4.log`, `proof-b-vpcsc-transcript.run4.json`, `proof-b-worker.run4.log` | `12d37fb` | the cited run and its transcript |
+| 6.3 | `proof-b-vpcsc.run3.log`, `proof-b-vpcsc-transcript.run3.json`, `proof-b-worker.run3.log` | `12d37fb` | run 3: the same 15 phases, a stale memory line |
+| 6.3 | `proof-b-vpcsc.run1.log`, `proof-b-vpcsc.run2.log` | `12d37fb` | the two setup failures |
+| 6.3 | `script-proof-b-vpcsc.sh` | — | the driver as it last ran |
+
+The unit gate's own record, when it has run, is in `evidence/w2-F2-<commit>/` beside this directory.
 
