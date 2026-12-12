@@ -4,7 +4,7 @@ Dispositions: `implemented` · `verified` · `obsolete` · `postponed` · `block
 `in progress` · `open`. An issue is only marked implemented or verified when a test on the integration
 branch demonstrates it. Nothing is closed automatically because a branch contains an attempt.
 
-State at 2026-12-12 04:06Z, on `campaign/integration` (known-good `871aaec`).
+State at 2026-12-12 04:06Z, on `campaign/integration` (known-good `e712644`).
 The open list was re-read from GitHub at 04:06Z: the fourteen issues below, unchanged, and four pull requests
 (#113 open; #114, #115 and #116 merged).
 

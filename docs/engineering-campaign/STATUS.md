@@ -79,3 +79,4 @@
 2026-12-12T04:20:28Z known-good 55ca427 · gate running on ee5c571 (node address fix, index pin) · live: review ORCH-URL · remaining: push, closeout documents, FINAL-REPORT.
 2026-12-12T04:40:35Z known-good ee5c571 · gate running on 871aaec (request-URL fix) · live: review ORCH-REQ · remaining: push, re-measured documents, FINAL-REPORT, cleanup.
 2026-12-12T04:43:54Z known-good 871aaec · closeout documents on the trunk, to be committed and pushed · review ORCH-REQ in flight · remaining: STATUS mirror, final ledger, watchdog removal, worktree cleanup.
+2026-12-12T05:03:52Z known-good e712644 · final report on the trunk · review ORCH-PAY in flight · remaining: push the documents, final ledger, stop the transient units, remove the watchdog.

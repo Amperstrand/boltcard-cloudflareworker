@@ -2,64 +2,443 @@
   "schema": 1,
   "campaign": "boltcard-cloudflareworker engineering campaign 2026-12",
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
-  "known_good": { "branch": "campaign/integration", "commit": "e712644", "gate": "PASS (typecheck, lint, unit 3041 pass + 1 explicit skip / 140 files, DO 308, integration 166 pass + 1 explicit skip / 20 files, vectors, fault suite 63, browser 134 pass / 0 fail / 15 skip / 0 flaky in 150 s) — The pay call is built from the parsed node address: the node's origin, its path without trailing slashes, and the pay path; an address that carries a question mark or a hash is refused before anything is looked up or marked; the accepted shapes assert the exact URL the node receives; a rejection message is redacted of the request strings. This closes the findings of the short review ORCH-REQ; the commit itself has a last short review in flight. Open: C3FR-4 to C3FR-8, C3FR-11, C3FR-12, C3HR-3 to C3HR-5 (low, each with a suggested change) and the owner rows. Do not deploy this branch.", "evidence": "evidence/integ-e712644" },
-  "window_utc": { "start": "2026-12-10T17:57:00Z", "checkpoint_12h": "2026-12-11T05:57:00Z", "checkpoint_24h": "2026-12-11T17:57:00Z", "end_36h": "2026-12-12T05:57:00Z" },
-  "status_values": ["todo", "queued", "running", "review", "integrated", "blocked", "owner", "dropped", "finished", "reviewed"],
+  "known_good": {
+    "branch": "campaign/integration",
+    "commit": "e712644",
+    "gate": "PASS (typecheck, lint, unit 3041 pass + 1 explicit skip / 140 files, DO 308, integration 166 pass + 1 explicit skip / 20 files, vectors, fault suite 63, browser 134 pass / 0 fail / 15 skip / 0 flaky in 150 s) \u2014 The pay call is built from the parsed node address: the node's origin, its path without trailing slashes, and the pay path; an address that carries a question mark or a hash is refused before anything is looked up or marked; the accepted shapes assert the exact URL the node receives; a rejection message is redacted of the request strings. This closes the findings of the short review ORCH-REQ; the commit itself has a last short review in flight. Open: C3FR-4 to C3FR-8, C3FR-11, C3FR-12, C3HR-3 to C3HR-5 (low, each with a suggested change) and the owner rows. Do not deploy this branch.",
+    "evidence": "evidence/integ-e712644"
+  },
+  "window_utc": {
+    "start": "2026-12-10T17:57:00Z",
+    "checkpoint_12h": "2026-12-11T05:57:00Z",
+    "checkpoint_24h": "2026-12-11T17:57:00Z",
+    "end_36h": "2026-12-12T05:57:00Z"
+  },
+  "status_values": [
+    "todo",
+    "queued",
+    "running",
+    "review",
+    "integrated",
+    "blocked",
+    "owner",
+    "dropped",
+    "finished",
+    "reviewed"
+  ],
   "tasks": [
-    {"id": "A1", "lane": "A", "title": "dev-env: one-command local environment, fail-closed Playwright, test:e2e:local", "status": "integrated", "commit": "a9dfd26", "review": "REQUEST CHANGES on A1 (11 findings); all 11 fixed by A1b (merged b9988f7) with red-first regression tests and 8/8 mutants killed; dev tooling, no re-review required", "port": 8890},
-    {"id": "A1b", "lane": "A", "title": "Fix-up for the independent review of A1", "status": "integrated", "commit": "b9988f7"},
-    {"id": "A2", "lane": "A", "title": "createTestHarness pilot and parallel Playwright shards on isolated Workers", "status": "todo"},
-    {"id": "A3", "lane": "A", "title": "Coverage via @vitest/coverage-istanbul and ratchet; evaluate migration to @cloudflare/vitest-plugin", "status": "todo"},
-    {"id": "A4", "lane": "A", "title": "Local evidence manifests and dashboard", "status": "todo"},
-    {"id": "A5", "lane": "A", "title": "Scenario framework with provider capabilities", "status": "todo"},
-    {"id": "A6", "lane": "A", "title": "Virtual-card provider hardening", "status": "todo"},
-    {"id": "B1", "lane": "B", "title": "Oracle matrix and independent conformance tests", "status": "integrated", "commit": "6c2ec7f", "review": "APPROVE WITH FOLLOW-UPS (evidence/REVIEWS.md)"},
-    {"id": "B2", "lane": "B", "title": "Conformance follow-ups and production fixes from the B1 review (BOLT11 double hash, non-hex c 500, weak assertions)", "status": "integrated", "port": 8892, "commit": "eaf32e5", "review": "APPROVE WITH FOLLOW-UPS (reviews/B2.verdict.md); follow-ups = unit B2b"},
-    {"id": "B6", "lane": "B", "title": "Level-1 protocol tap simulator CLI", "status": "todo"},
-    {"id": "B3", "lane": "B", "title": "Payment-adapter contract tests and opt-in clnrest regtest lane", "status": "reviewed", "commit": "merged at 227544f; orchestrator commits 9f8327b, 67d8cf8, db886ab; gate PASS at db886ab", "evidence": "docs/engineering-campaign/evidence/B/ADAPTER-CONTRACTS.md; raw logs under evidence/B/ in the campaign directory", "review": "the single production commit reviewed with C3f: APPROVE WITH FOLLOW-UPS"},
-    {"id": "B4", "lane": "B", "title": "Cross-language parity and vector drift job", "status": "todo"},
-    {"id": "B5", "lane": "B", "title": "Vectors LOCK provenance correction", "status": "todo"},
-    {"id": "C1", "lane": "C", "title": "Independent reference ledger and model-based tests", "status": "integrated", "branch": "campaign/C-ledger-model", "port": 8893, "commit": "1e63ea2 (rode in with the C2 merge)", "review": "the suite itself is test code; its seven findings are tracked individually: F2 and F3 fixed by C2, F5-F8 and the F3 residual by C2b, F1 is an owner decision"},
-    {"id": "C2", "lane": "C", "title": "C1 finding documents; make the ledger model seed-robust; fix F2 (withdrawal lifecycle) and F3 (claims deleted on terminate); further findings in C2b", "status": "reviewed", "port": 8893, "commit": "1e63ea2 + orchestrator test updates d428bac, 75a6d1a", "review": "APPROVE WITH FOLLOW-UPS (independent; ledger re-run on three seeds at the unit tip; two injections: restoring the terminate DELETEs is caught by the DO, integration and ledger tiers, removing requireState is caught by integration, state-machine and ledger). Follow-ups = unit C2c: C2R-1 (activation form clears the claims, double settlement reproduced), C2R-2 (stale claims block a reprogrammed card), C2R-3 (deny-list gates), missing same-keys reactivation test, evidence recorded before the fixes, design-document Q4."},
-    {"id": "C3", "lane": "C", "title": "Fault-injection harness", "status": "integrated", "commit": "dfef199", "review": "harness only (tests and docs); findings are lane-assessed, orchestrator confirmed FINDING-5 by code reading; fixes in C3b, C4, C2, C2b"},
-    {"id": "C4", "lane": "C", "title": "Event simulation with independent reconciliation", "status": "todo"},
-    {"id": "C5", "lane": "C", "title": "Issue #35 accounting audit export", "status": "todo"},
-    {"id": "C6", "lane": "C", "title": "Issue #34 operator shift handoff", "status": "todo"},
-    {"id": "C7", "lane": "C", "title": "Idempotency and reconciliation design review", "status": "dropped", "dropped_reason": "absorbed by C3c (payment intents), which writes the outcome table and the adopt/reject record"},
-    {"id": "D1", "lane": "D", "title": "Issue #33 USB keyboard-wedge POS input; fix FLAKY-1", "status": "todo", "port": 8894},
-    {"id": "D2", "lane": "D", "title": "UX and accessibility workstream", "status": "todo"},
-    {"id": "D3", "lane": "D", "title": "Issue #36 card expiry policy", "status": "owner"},
-    {"id": "D4", "lane": "D", "title": "Issue #37 QR payment links", "status": "todo"},
-    {"id": "D5", "lane": "D", "title": "Issue #14 fiat rail display on POS", "status": "todo"},
-    {"id": "D6", "lane": "D", "title": "Issue #15 cardholder PWA caching review", "status": "todo"},
-    {"id": "E1", "lane": "E", "title": "Reproducible build provenance", "status": "reviewed", "port": 8895, "commit": "ba48f25", "review": "APPROVE WITH FOLLOW-UPS (independent; 8 mutants: 7 killed, 1 killed only by the unit tier). Follow-up unit E1b: the manual `npm run deploy` path now ships BUILD_REVISION \"dev\" and constant one-year cache keys (HIGH, live on the trunk, introduced by E1); content-hash keys missing for two shell scripts and the stylesheet; audit regex misses an annotated constant; no post-deploy assertion of the revision; staticScript fallback. Follow-ups 1, 2, 3, 4 and 7 closed by unit E1b (reviewed: approve with follow-ups; E1c closes the rest) (merged 30207b8); AGENTS.md lint notes still need the owner."},
-    {"id": "E2", "lane": "E", "title": "Threat model and security review", "status": "integrated", "commit": "ed17c64", "review": "APPROVE WITH FOLLOW-UPS (reviews/E2.verdict.md); follow-ups = unit E2b"},
-    {"id": "E3", "lane": "E", "title": "Dependency and supply-chain review", "status": "integrated", "commit": "merged at ba757f0; final report 34d50ec (gate PASS)", "evidence": "docs/engineering-campaign/DEPENDENCY-REVIEW.md, evidence/E/sbom.cdx.json; raw logs e3-01 to e3-11 in the campaign evidence directory"},
-    {"id": "E4", "lane": "E", "title": "CI test tiers 0-4", "status": "reviewed", "commit": "merged at 703a8c8; orchestrator fix 6a34a05; gate PASS at 6a34a05", "evidence": "docs/engineering-campaign/evidence/E/CI-TIERS.md; raw logs e4-01 to e4-10 in the campaign evidence directory", "review": "independent review: APPROVE WITH FOLLOW-UPS (`reviews/E4.verdict.md`); the deployment path is unchanged by diff reading and all five action pins match their tag commits; follow-ups are unit E4b; the hardware approval and the CI posture are OWNER-13"},
-    {"id": "E4b", "lane": "E", "port": 8895, "status": "reviewed", "title": "CI review follow-ups: passing floors and skip caps per tier, workflow hygiene over every workflow file, the virtual reader results checked when the capability is present, python3-yaml before the workflow tests, release tags on the pinned actions (E4 review)", "review": "read by the orchestrator by diff and by the short independent review ORCH-C3F: APPROVE WITH FOLLOW-UPS (reviews/ORCH-C3F.verdict.md); triggers, needs, environment, secrets and wrangler commands unchanged; the conditional python3-yaml install in the production deploy job and the re-keyed concurrency groups are named for the owner (CI-TIERS.md section 6, OWNER-13)", "commit": "tip 5ba209b (10 commits); merged at 9cb66fb; gate PASS at 30707cf"},
-    {"id": "E5", "lane": "E", "title": "Architecture review and incremental refactor", "status": "todo"},
-    {"id": "E6", "lane": "E", "title": "StrykerJS mutation-testing pilot on the Node unit suite", "status": "todo"},
-    {"id": "E7", "lane": "E", "title": "Evidence pipeline names its production target explicitly", "status": "integrated", "commit": "6fd6ba1", "review": "with A1"},
-    {"id": "F1", "lane": "F", "title": "Virtual PC/SC reader in-repo and H0 discovery", "status": "integrated", "port": 8896, "commit": "00cdf50", "review": "not required (dev tooling, tests and docs only); orchestrator re-ran the harness: roundtrip 15/15, clean teardown (evidence/F/orch-verify)"},
-    {"id": "F2", "lane": "F", "title": "Hardware tiers, labgrid, Robot Framework", "status": "todo"},
-    {"id": "F3", "lane": "F", "title": "Physical provider parity and lab runbook", "status": "todo"},
-    {"id": "O1", "lane": "O", "title": "Campaign docs, baseline, research, H0 inventory", "status": "integrated"},
-    {"id": "O2", "lane": "O", "title": "Integration gate and draft rollup PR", "status": "integrated", "commit": "docs pushed on the trunk: ARCHITECTURE, ROUTE-INVENTORY, TEST-MATRIX, SIMULATOR-FIDELITY, ISSUE-STATUS, PERFORMANCE, DEPENDENCY-REVIEW, DECISIONS D-015 to D-027"},
-    {"id": "O3", "lane": "O", "title": "Independent reviews", "status": "integrated", "commit": "seventeen independent reviews, each read and adjudicated"},
-    {"id": "O4", "lane": "O", "title": "Final report, AGENTS.md proposal, cleanup", "status": "integrated", "commit": "FINAL-REPORT.md, the re-measured TEST-MATRIX, ISSUE-STATUS, PERFORMANCE and STATUS at 871aaec"},
-    {"id": "B2b", "lane": "B", "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)", "status": "integrated", "commit": "b8a8b14", "review": "not separately reviewed (review fix-ups); the B2 verdict required them and the conformance suite (328 tests, 9 of 9 mutants) pins them"},
-    {"id": "E2b", "lane": "E", "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)", "status": "reviewed", "commit": "7252e03 + orchestrator commit 4fd7f89 (Env binding); gate PASS at 4fd7f89", "review": "APPROVE WITH FOLLOW-UPS (seven of eight injections killed). M1 (key recovery stays open under the gate) recorded as OWNER-12; L1 default test and L2 asset parity closed by the orchestrator in a637f4a"},
-    {"id": "C2b", "lane": "C", "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)", "status": "reviewed", "commit": "e4876b4 + orchestrator fault-4 rewrite 7030a44; gate PASS at 7030a44", "review": "APPROVE WITH FOLLOW-UPS: void reversal uncapped (C3e), Durable Object void rule (C3e); unreadable top-up limit and silent listing truncation fixed by the orchestrator in 403fd0a"},
-    {"id": "C3b", "lane": "C", "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision", "status": "reviewed", "port": 8893, "commit": "545878c", "review": "APPROVE WITH FOLLOW-UPS (independent; all tiers re-run at the unit tip, fault suite 63/63 and strict 10 fail as expected; no critical, high or medium finding). Follow-ups = unit C3d: 503 instead of 500 on two config-failure paths, a Cashu case in the unit-tier routing test and a replay-bookkeeping assertion (deleting the Cashu branch's replay call passes every tier today), tests for three fail-closed call sites, one strict-GET helper, a document correction. Owner items: AGENTS.md drift (fallback semantics), an audit of card_config for rows with both proxy and cashu keys."},
-    {"id": "C3c", "lane": "C", "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)", "status": "reviewed", "port": 8893, "commit": "merged at aecb616 (tip 1a50a10, 6 commits); gate PASS at aecb616", "review": "APPROVE WITH FOLLOW-UPS: all four injections caught. M1 (non-201 2xx recorded failed; unverified against a real node), M2 (page half untested), L1 (marker can mark nothing), L2 (restore drops the marker), L3 (pages wedge on an insecure origin), L4 (manual top-up answers 500), L5 (timeout hazard) go to units C3g and C3f"},
-    {"id": "E1b", "lane": "E", "status": "reviewed", "port": 8895, "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check", "review": "APPROVE WITH FOLLOW-UPS (independent; deploy line and staging step proven with a stubbed wrangler and 19 hostile scenarios; 11 mutants, 9 killed). Survivors: the staging-step test matches text only, so a removed exit or a fail-open guard passes it; and build:css now rewrites a tracked generated file with a dead hash export. Follow-up unit E1c (also: audit false negatives, no retry in the staging check).", "commit": "30207b8"},
-    {"id": "C2c", "lane": "C", "status": "reviewed", "port": 8893, "title": "Close the C2 review follow-ups: replay claims across activation and reprovisioning (C2R-1, C2R-2, C2R-3)", "review": "APPROVE WITH FOLLOW-UPS (independent; every tier re-run at the unit tip; four injected defects, all caught). The C2 reproductions are closed and pinned. Follow-ups = unit C2d: the programming flow still clears the claims before the card proves new keys (medium, pre-existing, one remaining double-settlement path); the activation form downgrades a re-keyed card (C2R-4, confirmed by execution, rated medium); the claim-clearing condition reads a stale snapshot of the card state (low); operator-tap activation does not clear stale claims (low, availability only).", "commit": "2603ab3 (+ orchestrator commit 44498f6 that flips fault-6-b); gate PASS at 44498f6"},
-    {"id": "C3d", "lane": "C", "status": "integrated", "port": 8893, "title": "Close the C3b review follow-ups: 503 on config-failure paths, Cashu routing test with replay assertion, three call-site tests, a strict-GET helper", "review": "not separately reviewed (low follow-ups); the change is one status code on an error path (500 to 503) plus tests and a helper — the C2d review is asked to glance at it", "commit": "6a32a10"},
-    {"id": "C2d", "lane": "C", "status": "reviewed", "port": 8893, "title": "The operator activation form gives a re-keyed card its old keys back and replaces its payment method (C2R-4); operator-tap activation clears stale claims; activate page reports success as an error", "review": "APPROVE WITH FOLLOW-UPS (independent; every injected defect caught by at least one tier). Follow-ups: a third in-flight interleaving in which a callback can be debited twice (medium, from reading, not reproduced; fix = key version on each claim and an unconditional claim check), the ActivateReq type split, /reset with no production caller, a hollow mock-parity case, the form success message overstating what it does, the false claim that public/ is served", "commit": "e12c960 + orchestrator test re-pins 6d7d7d4; gate PASS at 6d7d7d4"},
-    {"id": "E1c", "lane": "E", "status": "reviewed", "port": 8895, "title": "E1b review follow-ups: execute the staging step in a test, one source of truth for the stylesheet hash, audit false negatives, bounded retry in the staging check", "review": "APPROVE WITH FOLLOW-UPS (independent; 44 scenarios in two shell modes with zero mismatches; nine injected defects all killed, three of them fail-open). Follow-ups: the zero-network property of the executed CI step holds by convention (shell-function stubs can be bypassed), so the harness needs a real network guard; optional: reject every ASCII control character in the version; the step is bash-only (fail-closed under sh); the unit tier now needs jq on PATH", "commit": "bcfbe48"},
-    {"id": "C3e", "lane": "C", "title": "Withdrawal claims and counter marks carry their key version (C2d review M1, residual 8)", "status": "reviewed", "port": 8893, "commit": "merged at f1df923 (tip 1d59fd4, 11 commits); gate PASS at f1df923", "review": "APPROVE WITH FOLLOW-UPS: M1 (the upgrade backfill misfiled the old rows of a re-provisioned card under its new version) and M2 (a counter mark without its version was caught by no tier) fixed by the orchestrator in d51c1d8; L2 with unit C3h; L1, L3, I3 and the restore behaviour recorded as residuals"},
-    {"id": "C3g", "lane": "E", "title": "Operator pages keep one idempotency key per submission, work on an insecure origin, and both facts are tested (C3c review M2, L3)", "status": "reviewed", "port": 8891, "commit": "merged at 6f6511c; docs 3a4a35d; gate PASS at 3a4a35d", "review": "reviewed with C3f: APPROVE WITH FOLLOW-UPS"},
-    {"id": "C3f", "lane": "C", "title": "Settlement fix-ups: every non-201 2xx unknown, marker fails closed, restore keeps the marker, duplicate invoice does not debit twice (C3c review M1, L1, L2, L4, L5; B3 risks)", "status": "reviewed", "port": 8894, "commit": "tip 4d3a010 (7 commits); merged at 9cd6d11; orchestrator retarget of F-EXT-10 in 1a00daf; gate PASS at 1a00daf", "review": "independent review: APPROVE WITH FOLLOW-UPS (reviews/C3f.verdict.md); covered the B3 timeout commit and unit C3g; L2, L4, L6 fixed by the orchestrator in 3d4c303; open rows C3FR-4 to C3FR-8; M1 did not hold (D-028)"},
-    {"id": "C3h", "lane": "C", "title": "The Durable Object enforces the void rule and caps the reversal; the reference ledger model follows the versioned claims (C2b review 1 and 4; C3e not-done)", "status": "reviewed", "port": 8892, "commit": "tip 46b1213 (5 commits); merged at e7a6796 (tree identical to the gated 00b6a5d)", "review": "independent review: APPROVE WITH FOLLOW-UPS (reviews/C3h.verdict.md); its M1 and L3 closed by two more probes in the ledger scenario (a77a067), each red under its injected defect; open rows C3HR-3 to C3HR-5"}
+    {
+      "id": "A1",
+      "lane": "A",
+      "title": "dev-env: one-command local environment, fail-closed Playwright, test:e2e:local",
+      "status": "integrated",
+      "commit": "a9dfd26",
+      "review": "REQUEST CHANGES on A1 (11 findings); all 11 fixed by A1b (merged b9988f7) with red-first regression tests and 8/8 mutants killed; dev tooling, no re-review required",
+      "port": 8890
+    },
+    {
+      "id": "A1b",
+      "lane": "A",
+      "title": "Fix-up for the independent review of A1",
+      "status": "integrated",
+      "commit": "b9988f7"
+    },
+    {
+      "id": "A2",
+      "lane": "A",
+      "title": "createTestHarness pilot and parallel Playwright shards on isolated Workers",
+      "status": "todo"
+    },
+    {
+      "id": "A3",
+      "lane": "A",
+      "title": "Coverage via @vitest/coverage-istanbul and ratchet; evaluate migration to @cloudflare/vitest-plugin",
+      "status": "todo"
+    },
+    {
+      "id": "A4",
+      "lane": "A",
+      "title": "Local evidence manifests and dashboard",
+      "status": "todo"
+    },
+    {
+      "id": "A5",
+      "lane": "A",
+      "title": "Scenario framework with provider capabilities",
+      "status": "todo"
+    },
+    {
+      "id": "A6",
+      "lane": "A",
+      "title": "Virtual-card provider hardening",
+      "status": "todo"
+    },
+    {
+      "id": "B1",
+      "lane": "B",
+      "title": "Oracle matrix and independent conformance tests",
+      "status": "integrated",
+      "commit": "6c2ec7f",
+      "review": "APPROVE WITH FOLLOW-UPS (evidence/REVIEWS.md)"
+    },
+    {
+      "id": "B2",
+      "lane": "B",
+      "title": "Conformance follow-ups and production fixes from the B1 review (BOLT11 double hash, non-hex c 500, weak assertions)",
+      "status": "integrated",
+      "port": 8892,
+      "commit": "eaf32e5",
+      "review": "APPROVE WITH FOLLOW-UPS (reviews/B2.verdict.md); follow-ups = unit B2b"
+    },
+    {
+      "id": "B6",
+      "lane": "B",
+      "title": "Level-1 protocol tap simulator CLI",
+      "status": "todo"
+    },
+    {
+      "id": "B3",
+      "lane": "B",
+      "title": "Payment-adapter contract tests and opt-in clnrest regtest lane",
+      "status": "reviewed",
+      "commit": "merged at 227544f; orchestrator commits 9f8327b, 67d8cf8, db886ab; gate PASS at db886ab",
+      "evidence": "docs/engineering-campaign/evidence/B/ADAPTER-CONTRACTS.md; raw logs under evidence/B/ in the campaign directory",
+      "review": "the single production commit reviewed with C3f: APPROVE WITH FOLLOW-UPS"
+    },
+    {
+      "id": "B4",
+      "lane": "B",
+      "title": "Cross-language parity and vector drift job",
+      "status": "todo"
+    },
+    {
+      "id": "B5",
+      "lane": "B",
+      "title": "Vectors LOCK provenance correction",
+      "status": "todo"
+    },
+    {
+      "id": "C1",
+      "lane": "C",
+      "title": "Independent reference ledger and model-based tests",
+      "status": "integrated",
+      "branch": "campaign/C-ledger-model",
+      "port": 8893,
+      "commit": "1e63ea2 (rode in with the C2 merge)",
+      "review": "the suite itself is test code; its seven findings are tracked individually: F2 and F3 fixed by C2, F5-F8 and the F3 residual by C2b, F1 is an owner decision"
+    },
+    {
+      "id": "C2",
+      "lane": "C",
+      "title": "C1 finding documents; make the ledger model seed-robust; fix F2 (withdrawal lifecycle) and F3 (claims deleted on terminate); further findings in C2b",
+      "status": "reviewed",
+      "port": 8893,
+      "commit": "1e63ea2 + orchestrator test updates d428bac, 75a6d1a",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; ledger re-run on three seeds at the unit tip; two injections: restoring the terminate DELETEs is caught by the DO, integration and ledger tiers, removing requireState is caught by integration, state-machine and ledger). Follow-ups = unit C2c: C2R-1 (activation form clears the claims, double settlement reproduced), C2R-2 (stale claims block a reprogrammed card), C2R-3 (deny-list gates), missing same-keys reactivation test, evidence recorded before the fixes, design-document Q4."
+    },
+    {
+      "id": "C3",
+      "lane": "C",
+      "title": "Fault-injection harness",
+      "status": "integrated",
+      "commit": "dfef199",
+      "review": "harness only (tests and docs); findings are lane-assessed, orchestrator confirmed FINDING-5 by code reading; fixes in C3b, C4, C2, C2b"
+    },
+    {
+      "id": "C4",
+      "lane": "C",
+      "title": "Event simulation with independent reconciliation",
+      "status": "todo"
+    },
+    {
+      "id": "C5",
+      "lane": "C",
+      "title": "Issue #35 accounting audit export",
+      "status": "todo"
+    },
+    {
+      "id": "C6",
+      "lane": "C",
+      "title": "Issue #34 operator shift handoff",
+      "status": "todo"
+    },
+    {
+      "id": "C7",
+      "lane": "C",
+      "title": "Idempotency and reconciliation design review",
+      "status": "dropped",
+      "dropped_reason": "absorbed by C3c (payment intents), which writes the outcome table and the adopt/reject record"
+    },
+    {
+      "id": "D1",
+      "lane": "D",
+      "title": "Issue #33 USB keyboard-wedge POS input; fix FLAKY-1",
+      "status": "todo",
+      "port": 8894
+    },
+    {
+      "id": "D2",
+      "lane": "D",
+      "title": "UX and accessibility workstream",
+      "status": "todo"
+    },
+    {
+      "id": "D3",
+      "lane": "D",
+      "title": "Issue #36 card expiry policy",
+      "status": "owner"
+    },
+    {
+      "id": "D4",
+      "lane": "D",
+      "title": "Issue #37 QR payment links",
+      "status": "todo"
+    },
+    {
+      "id": "D5",
+      "lane": "D",
+      "title": "Issue #14 fiat rail display on POS",
+      "status": "todo"
+    },
+    {
+      "id": "D6",
+      "lane": "D",
+      "title": "Issue #15 cardholder PWA caching review",
+      "status": "todo"
+    },
+    {
+      "id": "E1",
+      "lane": "E",
+      "title": "Reproducible build provenance",
+      "status": "reviewed",
+      "port": 8895,
+      "commit": "ba48f25",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; 8 mutants: 7 killed, 1 killed only by the unit tier). Follow-up unit E1b: the manual `npm run deploy` path now ships BUILD_REVISION \"dev\" and constant one-year cache keys (HIGH, live on the trunk, introduced by E1); content-hash keys missing for two shell scripts and the stylesheet; audit regex misses an annotated constant; no post-deploy assertion of the revision; staticScript fallback. Follow-ups 1, 2, 3, 4 and 7 closed by unit E1b (reviewed: approve with follow-ups; E1c closes the rest) (merged 30207b8); AGENTS.md lint notes still need the owner."
+    },
+    {
+      "id": "E2",
+      "lane": "E",
+      "title": "Threat model and security review",
+      "status": "integrated",
+      "commit": "ed17c64",
+      "review": "APPROVE WITH FOLLOW-UPS (reviews/E2.verdict.md); follow-ups = unit E2b"
+    },
+    {
+      "id": "E3",
+      "lane": "E",
+      "title": "Dependency and supply-chain review",
+      "status": "integrated",
+      "commit": "merged at ba757f0; final report 34d50ec (gate PASS)",
+      "evidence": "docs/engineering-campaign/DEPENDENCY-REVIEW.md, evidence/E/sbom.cdx.json; raw logs e3-01 to e3-11 in the campaign evidence directory"
+    },
+    {
+      "id": "E4",
+      "lane": "E",
+      "title": "CI test tiers 0-4",
+      "status": "reviewed",
+      "commit": "merged at 703a8c8; orchestrator fix 6a34a05; gate PASS at 6a34a05",
+      "evidence": "docs/engineering-campaign/evidence/E/CI-TIERS.md; raw logs e4-01 to e4-10 in the campaign evidence directory",
+      "review": "independent review: APPROVE WITH FOLLOW-UPS (`reviews/E4.verdict.md`); the deployment path is unchanged by diff reading and all five action pins match their tag commits; follow-ups are unit E4b; the hardware approval and the CI posture are OWNER-13"
+    },
+    {
+      "id": "E4b",
+      "lane": "E",
+      "port": 8895,
+      "status": "reviewed",
+      "title": "CI review follow-ups: passing floors and skip caps per tier, workflow hygiene over every workflow file, the virtual reader results checked when the capability is present, python3-yaml before the workflow tests, release tags on the pinned actions (E4 review)",
+      "review": "read by the orchestrator by diff and by the short independent review ORCH-C3F: APPROVE WITH FOLLOW-UPS (reviews/ORCH-C3F.verdict.md); triggers, needs, environment, secrets and wrangler commands unchanged; the conditional python3-yaml install in the production deploy job and the re-keyed concurrency groups are named for the owner (CI-TIERS.md section 6, OWNER-13)",
+      "commit": "tip 5ba209b (10 commits); merged at 9cb66fb; gate PASS at 30707cf"
+    },
+    {
+      "id": "E5",
+      "lane": "E",
+      "title": "Architecture review and incremental refactor",
+      "status": "todo"
+    },
+    {
+      "id": "E6",
+      "lane": "E",
+      "title": "StrykerJS mutation-testing pilot on the Node unit suite",
+      "status": "todo"
+    },
+    {
+      "id": "E7",
+      "lane": "E",
+      "title": "Evidence pipeline names its production target explicitly",
+      "status": "integrated",
+      "commit": "6fd6ba1",
+      "review": "with A1"
+    },
+    {
+      "id": "F1",
+      "lane": "F",
+      "title": "Virtual PC/SC reader in-repo and H0 discovery",
+      "status": "integrated",
+      "port": 8896,
+      "commit": "00cdf50",
+      "review": "not required (dev tooling, tests and docs only); orchestrator re-ran the harness: roundtrip 15/15, clean teardown (evidence/F/orch-verify)"
+    },
+    {
+      "id": "F2",
+      "lane": "F",
+      "title": "Hardware tiers, labgrid, Robot Framework",
+      "status": "todo"
+    },
+    {
+      "id": "F3",
+      "lane": "F",
+      "title": "Physical provider parity and lab runbook",
+      "status": "todo"
+    },
+    {
+      "id": "O1",
+      "lane": "O",
+      "title": "Campaign docs, baseline, research, H0 inventory",
+      "status": "integrated"
+    },
+    {
+      "id": "O2",
+      "lane": "O",
+      "title": "Integration gate and draft rollup PR",
+      "status": "integrated",
+      "commit": "docs pushed on the trunk: ARCHITECTURE, ROUTE-INVENTORY, TEST-MATRIX, SIMULATOR-FIDELITY, ISSUE-STATUS, PERFORMANCE, DEPENDENCY-REVIEW, DECISIONS D-015 to D-027"
+    },
+    {
+      "id": "O3",
+      "lane": "O",
+      "title": "Independent reviews",
+      "status": "integrated",
+      "commit": "seventeen independent reviews, each read and adjudicated"
+    },
+    {
+      "id": "O4",
+      "lane": "O",
+      "title": "Final report, AGENTS.md proposal, cleanup",
+      "status": "integrated",
+      "commit": "FINAL-REPORT.md, the re-measured TEST-MATRIX, ISSUE-STATUS, PERFORMANCE and STATUS at e712644"
+    },
+    {
+      "id": "B2b",
+      "lane": "B",
+      "title": "Fix-ups from the independent review of B2 (odd-length hex c 500, decoder throw, payee path, feature-bit oracle, usage audit)",
+      "status": "integrated",
+      "commit": "b8a8b14",
+      "review": "not separately reviewed (review fix-ups); the B2 verdict required them and the conformance suite (328 tests, 9 of 9 mutants) pins them"
+    },
+    {
+      "id": "E2b",
+      "lane": "E",
+      "title": "Fix-ups from the independent review of E2 (threat-model accuracy, /card/info CMAC flag, CDN mirror, no-store, flaky tests)",
+      "status": "reviewed",
+      "commit": "7252e03 + orchestrator commit 4fd7f89 (Env binding); gate PASS at 4fd7f89",
+      "review": "APPROVE WITH FOLLOW-UPS (seven of eight injections killed). M1 (key recovery stays open under the gate) recorded as OWNER-12; L1 default test and L2 asset parity closed by the orchestrator in a637f4a"
+    },
+    {
+      "id": "C2b",
+      "lane": "C",
+      "title": "Fix F5 F6 F7 F8 and prepare the refund-semantics decision (F1)",
+      "status": "reviewed",
+      "commit": "e4876b4 + orchestrator fault-4 rewrite 7030a44; gate PASS at 7030a44",
+      "review": "APPROVE WITH FOLLOW-UPS: void reversal uncapped (C3e), Durable Object void rule (C3e); unreadable top-up limit and silent listing truncation fixed by the orchestrator in 403fd0a"
+    },
+    {
+      "id": "C3b",
+      "lane": "C",
+      "title": "Fix FAULT-FINDING-5 (Cashu tap 500, pre-existing on main), FAULT-FINDING-1 (config read failover), DIV-1; DIV-2 decision",
+      "status": "reviewed",
+      "port": 8893,
+      "commit": "545878c",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; all tiers re-run at the unit tip, fault suite 63/63 and strict 10 fail as expected; no critical, high or medium finding). Follow-ups = unit C3d: 503 instead of 500 on two config-failure paths, a Cashu case in the unit-tier routing test and a replay-bookkeeping assertion (deleting the Cashu branch's replay call passes every tier today), tests for three fail-closed call sites, one strict-GET helper, a document correction. Owner items: AGENTS.md drift (fallback semantics), an audit of card_config for rows with both proxy and cashu keys."
+    },
+    {
+      "id": "C3c",
+      "lane": "C",
+      "title": "Idempotency keys for operator mutations and an honest settlement outcome model (FAULT-FINDING-2, -3)",
+      "status": "reviewed",
+      "port": 8893,
+      "commit": "merged at aecb616 (tip 1a50a10, 6 commits); gate PASS at aecb616",
+      "review": "APPROVE WITH FOLLOW-UPS: all four injections caught. M1 (non-201 2xx recorded failed; unverified against a real node), M2 (page half untested), L1 (marker can mark nothing), L2 (restore drops the marker), L3 (pages wedge on an insecure origin), L4 (manual top-up answers 500), L5 (timeout hazard) go to units C3g and C3f"
+    },
+    {
+      "id": "E1b",
+      "lane": "E",
+      "status": "reviewed",
+      "port": 8895,
+      "title": "Build-provenance review follow-ups: define the revision on the manual deploy path, content-hash keys for the remaining shell assets, tighter audits, fail-closed staging check",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; deploy line and staging step proven with a stubbed wrangler and 19 hostile scenarios; 11 mutants, 9 killed). Survivors: the staging-step test matches text only, so a removed exit or a fail-open guard passes it; and build:css now rewrites a tracked generated file with a dead hash export. Follow-up unit E1c (also: audit false negatives, no retry in the staging check).",
+      "commit": "30207b8"
+    },
+    {
+      "id": "C2c",
+      "lane": "C",
+      "status": "reviewed",
+      "port": 8893,
+      "title": "Close the C2 review follow-ups: replay claims across activation and reprovisioning (C2R-1, C2R-2, C2R-3)",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; every tier re-run at the unit tip; four injected defects, all caught). The C2 reproductions are closed and pinned. Follow-ups = unit C2d: the programming flow still clears the claims before the card proves new keys (medium, pre-existing, one remaining double-settlement path); the activation form downgrades a re-keyed card (C2R-4, confirmed by execution, rated medium); the claim-clearing condition reads a stale snapshot of the card state (low); operator-tap activation does not clear stale claims (low, availability only).",
+      "commit": "2603ab3 (+ orchestrator commit 44498f6 that flips fault-6-b); gate PASS at 44498f6"
+    },
+    {
+      "id": "C3d",
+      "lane": "C",
+      "status": "integrated",
+      "port": 8893,
+      "title": "Close the C3b review follow-ups: 503 on config-failure paths, Cashu routing test with replay assertion, three call-site tests, a strict-GET helper",
+      "review": "not separately reviewed (low follow-ups); the change is one status code on an error path (500 to 503) plus tests and a helper \u2014 the C2d review is asked to glance at it",
+      "commit": "6a32a10"
+    },
+    {
+      "id": "C2d",
+      "lane": "C",
+      "status": "reviewed",
+      "port": 8893,
+      "title": "The operator activation form gives a re-keyed card its old keys back and replaces its payment method (C2R-4); operator-tap activation clears stale claims; activate page reports success as an error",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; every injected defect caught by at least one tier). Follow-ups: a third in-flight interleaving in which a callback can be debited twice (medium, from reading, not reproduced; fix = key version on each claim and an unconditional claim check), the ActivateReq type split, /reset with no production caller, a hollow mock-parity case, the form success message overstating what it does, the false claim that public/ is served",
+      "commit": "e12c960 + orchestrator test re-pins 6d7d7d4; gate PASS at 6d7d7d4"
+    },
+    {
+      "id": "E1c",
+      "lane": "E",
+      "status": "reviewed",
+      "port": 8895,
+      "title": "E1b review follow-ups: execute the staging step in a test, one source of truth for the stylesheet hash, audit false negatives, bounded retry in the staging check",
+      "review": "APPROVE WITH FOLLOW-UPS (independent; 44 scenarios in two shell modes with zero mismatches; nine injected defects all killed, three of them fail-open). Follow-ups: the zero-network property of the executed CI step holds by convention (shell-function stubs can be bypassed), so the harness needs a real network guard; optional: reject every ASCII control character in the version; the step is bash-only (fail-closed under sh); the unit tier now needs jq on PATH",
+      "commit": "bcfbe48"
+    },
+    {
+      "id": "C3e",
+      "lane": "C",
+      "title": "Withdrawal claims and counter marks carry their key version (C2d review M1, residual 8)",
+      "status": "reviewed",
+      "port": 8893,
+      "commit": "merged at f1df923 (tip 1d59fd4, 11 commits); gate PASS at f1df923",
+      "review": "APPROVE WITH FOLLOW-UPS: M1 (the upgrade backfill misfiled the old rows of a re-provisioned card under its new version) and M2 (a counter mark without its version was caught by no tier) fixed by the orchestrator in d51c1d8; L2 with unit C3h; L1, L3, I3 and the restore behaviour recorded as residuals"
+    },
+    {
+      "id": "C3g",
+      "lane": "E",
+      "title": "Operator pages keep one idempotency key per submission, work on an insecure origin, and both facts are tested (C3c review M2, L3)",
+      "status": "reviewed",
+      "port": 8891,
+      "commit": "merged at 6f6511c; docs 3a4a35d; gate PASS at 3a4a35d",
+      "review": "reviewed with C3f: APPROVE WITH FOLLOW-UPS"
+    },
+    {
+      "id": "C3f",
+      "lane": "C",
+      "title": "Settlement fix-ups: every non-201 2xx unknown, marker fails closed, restore keeps the marker, duplicate invoice does not debit twice (C3c review M1, L1, L2, L4, L5; B3 risks)",
+      "status": "reviewed",
+      "port": 8894,
+      "commit": "tip 4d3a010 (7 commits); merged at 9cd6d11; orchestrator retarget of F-EXT-10 in 1a00daf; gate PASS at 1a00daf",
+      "review": "independent review: APPROVE WITH FOLLOW-UPS (reviews/C3f.verdict.md); covered the B3 timeout commit and unit C3g; L2, L4, L6 fixed by the orchestrator in 3d4c303; open rows C3FR-4 to C3FR-8; M1 did not hold (D-028)"
+    },
+    {
+      "id": "C3h",
+      "lane": "C",
+      "title": "The Durable Object enforces the void rule and caps the reversal; the reference ledger model follows the versioned claims (C2b review 1 and 4; C3e not-done)",
+      "status": "reviewed",
+      "port": 8892,
+      "commit": "tip 46b1213 (5 commits); merged at e7a6796 (tree identical to the gated 00b6a5d)",
+      "review": "independent review: APPROVE WITH FOLLOW-UPS (reviews/C3h.verdict.md); its M1 and L3 closed by two more probes in the ledger scenario (a77a067), each red under its injected defect; open rows C3HR-3 to C3HR-5"
+    }
   ]
 }

@@ -2,19 +2,19 @@
 
 ## Executive summary
 
-The repository was taken from `main@f6c4cbe` to `campaign/integration@871aaec`: a branch that passed the full
+The repository was taken from `main@f6c4cbe` to `campaign/integration@e712644`: a branch that passed the full
 integration gate at every known-good commit on its way, and that was never deployed. Nothing on `main` was touched
 by the campaign, because a push there auto-deploys; every change waits on the owner.
 
-The test suite grew from 2637 Vitest tests and 129 browser tests to 3510
+The test suite grew from 2637 Vitest tests and 129 browser tests to 3515
 Vitest tests and 134 browser tests, and six test layers were added: a fault suite that injects Durable
 Object, KV, payment-service and restart failures; a model-based ledger suite checked against an independent
 reference; cryptographic conformance against NXP vectors and three outside BOLT 11 decoders; adapter contract tests
 with in-process fakes of the four external payment services; an opt-in real-node lane on regtest; and a virtual
 reader rig inside the repository.
 
-On the money and key paths, the registers hold 9 ledger findings, 6 fault findings and 33 rows in the
-security findings table: 24 fixed, 9 kept open as low items with a suggested change. Of the ledger findings only one is open, and it is the owner's decision: what a refund means (the code
+On the money and key paths, the registers hold 9 ledger findings, 6 fault findings and 34 rows in the
+security findings table: 24 fixed, 10 kept open as low items with a suggested change. Of the ledger findings only one is open, and it is the owner's decision: what a refund means (the code
 credits the card, the guides describe cash back). Among the fixed defects: several ways a card could be debited twice or a terminated card could still pay; a key
 leak on a public login path that exists on `main` today; an upgrade step that would have re-opened a settled
 withdrawal for cards re-provisioned before a deploy; and a Cashu tap that answered 500 on every healthy card. Every
@@ -30,7 +30,7 @@ before this branch is merged to `main`.
 | | Commit | Note |
 |---|---|---|
 | Start | `f6c4cbe` (`main` at the campaign start) | baseline measured in `BASELINE.md` |
-| Final known-good | `campaign/integration@871aaec` | pushed; passed typecheck, lint, unit, Durable Object, integration, vectors, fault and browser tiers |
+| Final known-good | `campaign/integration@e712644` | pushed; passed typecheck, lint, unit, Durable Object, integration, vectors, fault and browser tiers |
 | `main` | `79e372b` | moved three commits, none by the campaign: two Dependabot merges (#114, #115) and one documentation pull request by the owner (#116). `campaign/integration` contains all three, so they do not conflict on the way back |
 
 `campaign/integration` carries only gated commits and documentation commits on top of a gated commit. Three
@@ -39,10 +39,10 @@ in `tasks.json` and in the campaign ledger.
 
 ## 2. Elapsed campaign duration
 
-The baseline run started 2026-12-10T18:02Z. The campaign closed at 2026-12-12T04:43Z: 34.7 hours of wall time in two
+The baseline run started 2026-12-10T18:02Z. The campaign closed at 2026-12-12T05:00Z: 35.0 hours of wall time in two
 stretches. Two session-lease failures stopped the orchestrator, one for 4 h 21 m and one for 13 h 30 m; the lanes
 kept running or were relaunched and the state survived each time in the handoff directory. That leaves about
-16.8 hours of active orchestration.
+17.1 hours of active orchestration.
 
 ## 3. Workstreams completed
 
@@ -80,13 +80,15 @@ branch, `campaign/A3-coverage`, and is not on the integration branch.
 | E4 | CI tiers | APPROVE WITH FOLLOW-UPS | CI follow-ups are unit E4b; the hardware approval and the CI posture are OWNER-13 |
 | ORCH-C3F | the orchestrator's settlement follow-ups and the E4b merge | APPROVE WITH FOLLOW-UPS | M1 (the first host check accepted any scheme), L1 and L3 fixed by the orchestrator in 3b7954a and e69ad67; L2 answered by stamped logs and D-030; L4 named for the owner in CI-TIERS.md section 6 |
 | ORCH-URL | the node address fix and the index pin | APPROVE WITH FOLLOW-UPS | its M1, L2, L3 and M2 were fixed by the orchestrator in 3133700; L1 stays open as C3FR-11 |
-| ORCH-REQ | the request-URL fix | running at the close | running at the close: the commit passed the full gate (871aaec) before its verdict arrived |
+| ORCH-REQ | the request-URL fix | APPROVE WITH FOLLOW-UPS | its M1, L1, L2 and L3 were fixed by the orchestrator in 495937b, with a red log, a green log and two injections |
+| ORCH-PAY | the pay-path fix | running at the close | running at the close: the commit passed the full gate (e712644) before its verdict arrived |
 
 B1 and B2b were not separately reviewed: their output is pinned by the conformance tier against outside oracles, and
 mutants were killed in the reviews of B2 and E2b. F1 was merged without an independent review (developer tooling
 only). Not separately reviewed either: the two ledger probes added after the C3h verdict (`a77a067`, test-only; each
 fails under the defect it was written for) and the documentation commits. The code changes the orchestrator made itself
-(`3d4c303`; `3b7954a` and `e69ad67`; `3133700`) each had their own short review (ORCH-C3F, ORCH-URL, ORCH-REQ).
+(`3d4c303`; `3b7954a` and `e69ad67`; `3133700`; `495937b`) each had their own short review (ORCH-C3F, ORCH-URL,
+ORCH-REQ, ORCH-PAY).
 
 ## 4. Substantive changes
 
@@ -101,8 +103,8 @@ fails under the defect it was written for) and the documentation commits. The co
   before the node is called and fails closed (C3c, C3f).
 - An invoice the card already settled answers like a replay and is not recorded a second time (C3f; found by B3 on a
   real node).
-- A Lightning node address is refused before anything is marked or sent unless the exact request is an http(s) URL
-  without credentials, query or fragment, and the log that names the node carries its origin only.
+- A Lightning node address must be an http(s) URL without credentials and without a query or a fragment; the pay
+  call is built from that parsed address, and the log that names the node carries its origin only.
 - The lifecycle allow-list is enforced inside the Durable Object where the balance is written: a terminated or
   wipe-pending card cannot be credited or debited, whichever handler asks (C2, C2c, C3c).
 - Only POS charges can be voided, and the reversal cannot push a card past the balance cap (C2b, C3h).
@@ -151,15 +153,15 @@ a product decision (#16); one is superseded (#69).
 |---|---|---|
 | Ledger findings (`evidence/C/FINDING-n.md`) | 2, 3, 5, 6, 7, 8, 9; 4 was retired before the ledger model landed | 1: what a refund means (owner decision) |
 | Fault findings (`evidence/C/FAULT-FINDING-n.md`) | 1 to 6, all parts | none; the accepted F-KV-08 stays pinned |
-| Security rows (`SECURITY-FINDINGS.md`, findings table) | E2-1, E2-2, E2-3, E2-4, E2-5, OBS-7 / B-F10, OBS-4, OBS-6, C2R-1, C2R-2, C2R-3, C2R-4, ORCH-1, B3-1, C3C-1, C3C-2, C3ER-1, C3FR-1, C3FR-2, C3FR-3, C3FR-10, C3FR-9, C3HR-1, C3HR-2 | C3FR-4, C3FR-5, C3FR-6, C3FR-7, C3FR-8, C3FR-11, C3HR-3, C3HR-4, C3HR-5: low, each with its suggested change |
+| Security rows (`SECURITY-FINDINGS.md`, findings table) | E2-1, E2-2, E2-3, E2-4, E2-5, OBS-7 / B-F10, OBS-4, OBS-6, C2R-1, C2R-2, C2R-3, C2R-4, ORCH-1, B3-1, C3C-1, C3C-2, C3ER-1, C3FR-1, C3FR-2, C3FR-3, C3FR-10, C3FR-9, C3HR-1, C3HR-2 | C3FR-4, C3FR-5, C3FR-6, C3FR-7, C3FR-8, C3FR-11, C3FR-12, C3HR-3, C3HR-4, C3HR-5: low, each with its suggested change |
 | Needs the owner (same file) | none can be closed by the campaign | OWNER-1, OWNER-2, OWNER-3, OWNER-4, OWNER-5, OWNER-7, OWNER-8, OWNER-9, OWNER-10, OWNER-11, OWNER-12, OWNER-13, OWNER-6 |
 | Found by the orchestrator | the UID-only login key leak; an unreadable top-up limit; a silent listing truncation; the upgrade backfill; a Cashu error status shown as a balance of zero | |
 
 ## 8. Test results before and after
 
-| Layer | Before (`f6c4cbe`) | After (`871aaec`) |
+| Layer | Before (`f6c4cbe`) | After (`e712644`) |
 |---|---|---|
-| Unit | 2296 pass, 101 files | 3036 pass + 1 explicit skip, 140 files |
+| Unit | 2296 pass, 101 files | 3041 pass + 1 explicit skip, 140 files |
 | Durable Object (real SQLite) | 250 pass, 2 files | 308 pass, 4 files |
 | Integration (real router and Durable Object) | 91 pass, 9 files | 166 pass + 1 explicit skip, 20 files |
 | Fault injection | did not exist | 63 scenarios, 15 files |
@@ -169,15 +171,15 @@ a product decision (#16); one is superseded (#69).
 | Real node (opt-in, not in the gate) | did not exist | 9 scenarios |
 | Browser (local Worker only) | 129 pass / 15 skip | 134 pass / 0 fail / 15 skip / 0 flaky |
 | Lint | failed on the build stamp | passes |
-| Whole gate | about 2 min 48 s | median 285 s over 39 passing runs |
+| Whole gate | about 2 min 48 s | median 285 s over 40 passing runs |
 
 ## 9. Performance before and after
 
 From `PERFORMANCE.md`. The developer loop got faster where it was hand-assembled: a cold start to a healthy Worker
 went from 2.19 s to 1.82 s, and the steps a developer must get right from five to two. The gate got slower because
 it does more and runs with two workers on a memory-constrained host: the unit tier from 5.5 s for 2296 tests to
-about 25 s for 3036, the integration tier from 12.7 s for 91 tests to about
-70 s for 166; the browser suite stayed at about
+about 25.0 s for 3041, the integration tier from 12.7 s for 91 tests to about
+70.0 s for 166; the browser suite stayed at about
 124 to 174 s. No runtime path of the deployed Worker was profiled: that is unmeasured.
 
 ## 10. Dependency changes
@@ -216,7 +218,7 @@ simulation. Detail in `HARDWARE-READINESS.md`.
 
 ## 14. Hardware acceptance instructions
 
-`HARDWARE-READINESS.md` holds the procedure. In short: check out `871aaec` and run the gate; run the virtual reader round
+`HARDWARE-READINESS.md` holds the procedure. In short: check out `e712644` and run the gate; run the virtual reader round
 trip first; enumerate the hardware with `tools/hw/discover.sh`; acquire the reader through labgrid by identity; run H1
 on a card the owner named with `TEST_PROVIDER=usb`; record commit, provider, reader identity, scenario and results;
 never report a simulated result as a physical one. The owner must first name and authorize the cards, and an
@@ -256,11 +258,11 @@ administrator must create the `hardware-lab` environment with a required reviewe
 6. The Python shell-out in the workflow tests: replace it with the `yaml` package (one devDependency).
 7. A 5xx with an unreadable body from a reverse proxy stays `failed` (C3FR-4); a node that sends headers and then
    stalls is outside the timeout, and no run in workerd drives the abort (C3FR-5); per-line POS prices never reach
-   the handler (C3FR-8); the dead `public/` tree.
+   the handler (C3FR-8); the settlement call follows redirects with its rune header (C3FR-12); the dead `public/` tree.
 
 ## 17. Commands to reproduce all important results
 
-From a clean checkout of `871aaec`:
+From a clean checkout of `e712644`:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -294,7 +296,7 @@ In the repository, under `docs/engineering-campaign/`: this report, `BASELINE.md
 contracts, the CI tiers, the clean-checkout proof).
 
 Outside the repository, on the campaign host only: `/root/handoffs/boltcard-campaign-2026-12/` holds the raw gate
-evidence (`evidence/integ-<sha>/` for every gate run), the lane logs, the 18 review verdicts
+evidence (`evidence/integ-<sha>/` for every gate run), the lane logs, the 19 review verdicts
 (`reviews/`), the briefs and the orchestration scripts (`bin/`), and the append-only `LEDGER.md` and `STATUS.md`.
 
 ## Readiness assessments
