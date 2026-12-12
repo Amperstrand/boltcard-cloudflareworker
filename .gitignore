@@ -1,7 +1,7 @@
 node_modules
 wrangler
 .wrangler/
-coverage/
+/coverage/
 # Archive of subagent-generated noise (kept for reference, not tracked)
 .archive/
 
