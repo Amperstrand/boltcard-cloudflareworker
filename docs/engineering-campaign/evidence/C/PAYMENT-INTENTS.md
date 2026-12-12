@@ -127,6 +127,13 @@ and would write a second audit entry for every absorbed retry.
   difference. Both are recorded as outcome 3, never as "not paid".
 - Claim behaviour is unchanged. An `unknown` tap is not claimable again: a retry of
   the same callback is refused 409 like every other attempted callback.
+- **State export and restore (C3c L2).** `POST /operator/cards/:uid/restore`
+  (`/import-state`) restores `taps.transmitted` when present (additive; older
+  exports omitting the column default to `NULL`), so an in-flight `paying` or
+  `unknown` tap keeps its transmission marker across a restore.
+  `transactions.idempotency_key` is intentionally **not** restored — after a
+  restore, a retry of a pre-restore keyed operator top-up or POS charge is
+  treated as a new operation (section 1, "What remains manual").
 - Analytics: an `unknown` tap counts in the totals and in no status bucket, exactly
   like `read`, `paying` and `expired` rows do today.
 

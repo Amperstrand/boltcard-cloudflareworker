@@ -1513,9 +1513,10 @@ export const makeReplayNamespace = (
               request_url: (t.request_url as string) || null,
               created_at: Number(t.created_at) || 0,
               updated_at: Number(t.updated_at) || 0,
-              // Real DO: the import INSERT names its columns; a restored tap
-              // carries no transmission marker.
-              transmitted: null,
+              // Real DO (C3c L2): restore preserves taps.transmitted when present
+              // (absent/null defaults to null); transactions.idempotency_key is
+              // still intentionally not restored.
+              transmitted: t.transmitted != null ? Number(t.transmitted) : null,
             });
           }
         }

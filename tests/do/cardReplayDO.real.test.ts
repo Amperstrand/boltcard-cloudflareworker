@@ -1086,4 +1086,43 @@ describe("CardReplayDO real SQLite", () => {
       expect(exported.taps).toEqual([]);
     });
   });
+
+  describe("import-state restores taps.transmitted (C3c L2)", () => {
+    it("preserves transmitted=1 when present and defaults absent transmitted to null", async () => {
+      const res = await doPost(stub, "/import-state", {
+        version: 1,
+        taps: [
+          {
+            counter: 10,
+            bolt11: "lnbc10n1inflight",
+            status: "paying",
+            payment_hash: null,
+            amount_msat: 1000,
+            user_agent: null,
+            request_url: null,
+            created_at: 100,
+            updated_at: 101,
+            transmitted: 1,
+          },
+          {
+            counter: 11,
+            bolt11: "lnbc10n1legacy",
+            status: "pending",
+            payment_hash: null,
+            amount_msat: 1000,
+            user_agent: null,
+            request_url: null,
+            created_at: 102,
+            updated_at: 102,
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+      const exported = await json(await doGet(stub, "/export-state"));
+      const tap10 = exported.taps.find((t: { counter: number }) => t.counter === 10);
+      const tap11 = exported.taps.find((t: { counter: number }) => t.counter === 11);
+      expect(tap10).toMatchObject({ counter: 10, status: "paying", transmitted: 1 });
+      expect(tap11).toMatchObject({ counter: 11, status: "pending", transmitted: null });
+    });
+  });
 });
