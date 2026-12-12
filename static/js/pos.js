@@ -177,7 +177,6 @@
   var overlayStatus = document.getElementById('overlay-status');
   var overlayCancel = document.getElementById('overlay-cancel');
   var overlayModeBadge = document.getElementById('overlay-mode-badge');
-  var overlayNfcIcon = document.getElementById('overlay-nfc-icon');
   var overlayHelp = document.getElementById('overlay-help');
   var toggleWedgeBtn = document.getElementById('toggle-wedge');
   var wedgeModeStatus = document.getElementById('wedge-mode-status');
@@ -189,13 +188,7 @@
   var wedgeSuffixInput = document.getElementById('wedge-suffix');
 
   var savedInputMode = localStorage.getItem('pos_input_mode');
-  if (wedgeInput) {
-    if (savedInputMode === 'wedge' || savedInputMode === 'nfc') {
-      inputMode = savedInputMode;
-    } else {
-      inputMode = browserSupportsNfc() ? 'nfc' : 'wedge';
-    }
-  }
+  inputMode = browserSupportsNfc() ? (savedInputMode === 'wedge' ? 'wedge' : 'nfc') : 'wedge';
 
   function setWedgeStatus(text) {
     if (wedgeStatus) wedgeStatus.textContent = text;
@@ -285,13 +278,6 @@
   cartClearBtn.addEventListener('click', clearCart);
   menuEditBtn.addEventListener('click', function() { window.location.href = '/operator/pos/menu'; });
   window.addEventListener('beforeunload', stopScanning);
-  if (typeof document.addEventListener === 'function') {
-    document.addEventListener('keydown', function(e) {
-      if (!e || e.key !== 'Escape' || appState !== 'scanning') return;
-      if (wedgeInput && e.target === wedgeInput) return;
-      cancelCharge();
-    });
-  }
 
   applyMode();
   applyInputMode();
@@ -350,10 +336,11 @@
   function applyInputMode() {
     var isWedge = inputMode === 'wedge';
     if (toggleWedgeBtn) {
-      setAttr(toggleWedgeBtn, 'aria-pressed', isWedge ? 'true' : 'false');
       toggleWedgeBtn.className = isWedge
         ? 'text-xs font-semibold bg-emerald-900/20 border border-emerald-500/40 rounded px-2 py-0.5 text-emerald-300 hover:text-white transition-colors'
         : 'text-xs font-semibold bg-gray-800 border border-gray-700 rounded px-2 py-0.5 text-gray-400 hover:text-white transition-colors';
+      toggleWedgeBtn.classList.toggle('hidden', !browserSupportsNfc());
+      setAttr(toggleWedgeBtn, 'aria-pressed', isWedge ? 'true' : 'false');
     }
     if (wedgeModeStatus) {
       wedgeModeStatus.classList.toggle('hidden', !isWedge);
@@ -476,6 +463,17 @@
     return total;
   }
 
+  function focusWedgeInput(attempts) {
+    if (appState !== 'scanning' || inputMode !== 'wedge' || !wedgeInput) return;
+    var remaining = typeof attempts === 'number' ? attempts : 10;
+    focusEl(wedgeInput);
+    if (!document || typeof document.activeElement === 'undefined') return;
+    var active = document.activeElement;
+    if (active === wedgeInput || remaining <= 0) return;
+    if (active && active !== document.body && active !== chargeButton) return;
+    setTimeout(function() { focusWedgeInput(remaining - 1); }, 30);
+  }
+
   function setState(next) { appState = next; updateView(); }
 
   function updateView() {
@@ -491,8 +489,8 @@
       tapOverlay.classList.remove('visible');
       setAttr(tapOverlay, 'aria-hidden', 'true');
     }
+    tapOverlay.classList.toggle('wedge-mode', wedgeOverlayActive);
     if (overlayModeBadge) overlayModeBadge.classList.toggle('hidden', !wedgeOverlayActive);
-    if (overlayNfcIcon) overlayNfcIcon.classList.toggle('hidden', wedgeOverlayActive);
     if (wedgeArea) wedgeArea.classList.toggle('hidden', !wedgeOverlayActive);
     if (wedgeInput) wedgeInput.disabled = !(wedgeOverlayActive && appState === 'scanning');
     if (overlayHelp) {
@@ -604,7 +602,7 @@
       wedgeCapture.setActive(true);
       setWedgeStatus('USB reader ready — scan card and press Enter');
       setState('scanning');
-      wedgeCapture.focus();
+      focusWedgeInput();
       return;
     }
 

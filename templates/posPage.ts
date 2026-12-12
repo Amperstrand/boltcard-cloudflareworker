@@ -12,6 +12,7 @@ export function renderPosPage({ host, currencyLabel }: { host: string; currencyL
       "#tap-overlay { transition: opacity 0.15s ease, visibility 0.15s ease; }",
       "#tap-overlay.visible { opacity: 1; visibility: visible; }",
       "#tap-overlay:not(.visible) { opacity: 0; visibility: hidden; pointer-events: none; }",
+      "#tap-overlay.wedge-mode #overlay-nfc-icon { display: none; }",
       "@keyframes pulse-ring { 0% { transform: scale(0.85); opacity: 0.8; } 100% { transform: scale(2); opacity: 0; } }",
       ".pulse-ring { animation: pulse-ring 1.5s cubic-bezier(0.215, 0.61, 0.355, 1) infinite; }",
       "@keyframes nfc-bounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-6px); } }",

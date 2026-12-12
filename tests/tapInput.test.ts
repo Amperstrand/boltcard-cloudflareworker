@@ -433,6 +433,7 @@ function makeFullFakeEl(
 function loadPosWithWedge(options: {
   supportsNfc?: boolean;
   fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
+  posJs?: string;
 }) {
   const elements = new Map<string, FullFakeElement>([
     ["pos-root", makeFullFakeEl("pos-root", [], { "data-currency-label": "credits" })],
@@ -484,7 +485,16 @@ function loadPosWithWedge(options: {
       if (!docListeners.has(type)) docListeners.set(type, new Set());
       docListeners.get(type)!.add(fn);
     },
+    activeElement: null as unknown,
+    body: {},
   };
+  for (const el of elements.values()) {
+    const realFocus = el.focus.bind(el);
+    el.focus = () => {
+      realFocus();
+      doc.activeElement = el;
+    };
+  }
   const win: Record<string, unknown> = {
     location: { href: "" },
     addEventListener: () => {},
@@ -526,7 +536,7 @@ function loadPosWithWedge(options: {
     "canAutoStartNfc",
     "crypto",
     "fetch",
-    POS_JS,
+    options.posJs ?? POS_JS,
   )(doc, win, localStorage, createNfcScanner, browserSupportsNfc, canAutoStartNfc, crypto, fetchWrapper);
 
   const pressKey = (key: string) => {
@@ -553,6 +563,7 @@ function loadPosWithWedge(options: {
   return {
     elements,
     storage,
+    setActiveElement: (el: unknown) => { doc.activeElement = el; },
     getScanCalls: () => scanCalls,
     enterAmount,
     clickCharge,
@@ -642,6 +653,88 @@ describe("POS + Top-Up template & script integration with tap-input.js", () => {
     expect(page.elements.get("result-title")!.textContent).toBe("Payment approved");
     expect(page.elements.get("amount-display")!.textContent).toBe("250");
     expect(page.elements.get("tap-overlay")!.classList.contains("visible")).toBe(false);
+    expect(page.elements.get("tap-overlay")!.classList.contains("wedge-mode")).toBe(false);
+  });
+
+  it("POS marks the overlay as wedge-mode only while a USB reader charge is armed, and ships the rule that hides the NFC icon", async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
+    const page = loadPosWithWedge({ supportsNfc: false, fetchImpl });
+    const overlay = page.elements.get("tap-overlay")!;
+    expect(overlay.classList.contains("wedge-mode")).toBe(false);
+
+    page.enterAmount("100");
+    await page.clickCharge();
+    expect(overlay.classList.contains("wedge-mode")).toBe(true);
+    expect(overlay.classList.contains("visible")).toBe(true);
+
+    page.elements.get("new-sale-btn")!.dispatch("click", {});
+    expect(overlay.classList.contains("wedge-mode")).toBe(false);
+
+    const nfcPage = loadPosWithWedge({ supportsNfc: true, fetchImpl });
+    nfcPage.enterAmount("100");
+    await nfcPage.clickCharge();
+    expect(nfcPage.getScanCalls()).toBe(1);
+    expect(nfcPage.elements.get("tap-overlay")!.classList.contains("wedge-mode")).toBe(false);
+
+    expect(renderPosPage({ host: "example.com", currencyLabel: "sats" })).toContain(
+      "#tap-overlay.wedge-mode #overlay-nfc-icon { display: none; }",
+    );
+  });
+
+  it("POS retries focus on the capture field while the browser refuses it, then stops once it lands", async () => {
+    const armAndCountAcceptedFocus = async (posJs?: string) => {
+      const page = loadPosWithWedge({
+        supportsNfc: false,
+        posJs,
+        fetchImpl: async () => new Response(JSON.stringify({ success: true }), { status: 200 }),
+      });
+      const input = page.elements.get("wedge-input")!;
+      const acceptedFocus = input.focus;
+      let refused = 2;
+      input.focus = () => {
+        if (refused > 0) {
+          refused--;
+          return;
+        }
+        acceptedFocus();
+      };
+      page.enterAmount("100");
+      await page.clickCharge();
+      await new Promise((r) => setTimeout(r, 200));
+      return input.focused;
+    };
+
+    expect(await armAndCountAcceptedFocus()).toBe(1);
+
+    const retryLine = "setTimeout(function() { focusWedgeInput(remaining - 1); }, 30);";
+    const withoutRetry = POS_JS.replace(retryLine, "");
+    expect(withoutRetry).not.toBe(POS_JS);
+    expect(await armAndCountAcceptedFocus(withoutRetry)).toBe(0);
+  });
+
+  it("POS keeps NFC as the default input when Web NFC exists and remembers an explicit USB reader choice", async () => {
+    const fetchImpl = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
+    const withNfc = loadPosWithWedge({ supportsNfc: true, fetchImpl });
+    const toggle = withNfc.elements.get("toggle-wedge")!;
+    expect(toggle.classList.contains("hidden")).toBe(false);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(withNfc.elements.get("wedge-mode-status")!.classList.contains("hidden")).toBe(true);
+
+    toggle.dispatch("click", {});
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(withNfc.storage.get("pos_input_mode")).toBe("wedge");
+
+    toggle.dispatch("click", {});
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(withNfc.storage.get("pos_input_mode")).toBe("nfc");
+
+    withNfc.enterAmount("100");
+    await withNfc.clickCharge();
+    expect(withNfc.getScanCalls()).toBe(1);
+    expect(withNfc.elements.get("wedge-area")!.classList.contains("hidden")).toBe(true);
+
+    const forced = loadPosWithWedge({ supportsNfc: false, fetchImpl });
+    expect(forced.elements.get("toggle-wedge")!.classList.contains("hidden")).toBe(true);
   });
 
   it("POS Escape clears partial wedge input first and cancels charge on second Escape", async () => {
