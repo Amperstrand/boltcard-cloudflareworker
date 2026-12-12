@@ -238,12 +238,21 @@ export function clnRetryForSeconds(timeoutMs: number): number {
 }
 const CLN_RETRY_FOR_SECONDS = clnRetryForSeconds(FETCH_TIMEOUT_MS);
 
-function isAbsoluteUrl(value: string): boolean {
+/**
+ * The node address must be an http(s) URL without credentials. Anything else
+ * is refused before anything is looked up or marked (review of C3f, L4, and of
+ * the orchestrator's first fix, M1): `host:port`, the likeliest typo, parses
+ * as a URL whose scheme is the host, and the runtime would refuse it only at
+ * the call, leaving an `unknown` tap to reconcile by hand.
+ */
+function parseNodeUrl(value: string): URL | null {
   try {
-    new URL(value);
-    return true;
+    const url = new URL(value);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    if (url.username !== "" || url.password !== "") return null;
+    return url;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -289,12 +298,13 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
 
     const clnrest = config.clnrest;
     const clnrest_endpoint = `${clnrest.host ?? ""}`;
-    // One pre-send failure the Worker can prove: a host that is not an
-    // absolute URL never leaves, so it is refused before anything is looked
-    // up or marked, and it is recorded `failed` (review of C3f, L4). Every
-    // rejection of the outbound call itself is `unknown` (C3c L5).
-    if (!isAbsoluteUrl(clnrest_endpoint)) {
-      logger.error("CLN REST host is not an absolute URL", { uid: normalizedUid });
+    // One pre-send failure the Worker can prove: a host that is not an http(s)
+    // URL without credentials never leaves, so it is refused before anything is
+    // looked up or marked, and it is recorded `failed` (review of C3f, L4).
+    // Every rejection of the outbound call itself is `unknown` (C3c L5).
+    const nodeUrl = parseNodeUrl(clnrest_endpoint);
+    if (!nodeUrl) {
+      logger.error("CLN REST host is not an http(s) URL without credentials", { uid: normalizedUid });
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
 
@@ -345,7 +355,7 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     try {
       logger.info("Calling CLN REST pay endpoint", {
         uid: normalizedUid,
-        endpoint: `${clnrest_endpoint}/v1/pay`,
+        endpoint: `${nodeUrl.origin}${CLN_REST_PAY_PATH}`,
       });
 
       response = await fetch(clnrest_endpoint + CLN_REST_PAY_PATH, {

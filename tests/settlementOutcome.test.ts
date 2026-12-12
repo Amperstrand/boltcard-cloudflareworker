@@ -385,23 +385,66 @@ describe("settlement record — fakewallet", () => {
   });
 });
 
-// Review of C3f, L4: one pre-send failure the Worker can prove. A host that is
-// not an absolute URL never leaves, so it is refused before anything is looked
-// up or marked, and it is recorded `failed`, not `unknown`.
-describe("settlement record — a CLN REST host that is not an absolute URL", () => {
-  it("is refused 400 as failed before the marker is written; nothing is sent", async () => {
+// Review of C3f, L4, and of the orchestrator's follow-ups, M1 and L3: one
+// pre-send failure the Worker can prove. The node address must be an http(s)
+// URL without credentials; anything else is refused before anything is looked
+// up or marked, and it is recorded `failed`, not `unknown`. `host:port`, the
+// likeliest typo, parses as a URL whose scheme is the host, so "it parses" is
+// not a check.
+describe("settlement record — the CLN REST node address", () => {
+  function envWithHost(host: string): Env {
     const env = buildEnv();
     (env.CARD_REPLAY as unknown as ReplayNamespace).__cardConfigs.set(UID, {
       K2: getDeterministicKeys(UID, env, 1).k2,
       payment_method: "clnrest",
-      clnrest: { host: "not a url", rune: "test-rune" },
+      clnrest: { host, rune: "test-rune" },
     });
+    return env;
+  }
 
+  it.each([
+    "not a url",
+    "localhost:3010",
+    "cln.example.com:3010",
+    "ftp://cln.example.com",
+    "unix:///run/cln/rest.sock",
+    "https://user:synthetic-password@cln.example.com",
+  ])("refuses %j as failed before the marker is written; nothing is sent", async (host) => {
+    const env = envWithHost(host);
     const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
     expect(res.status).toBe(400);
     expect(await json(res)).toEqual({ status: "ERROR", reason: "Invalid CLN REST configuration" });
     expect(globalThis.fetch).not.toHaveBeenCalled();
     expect(tapRow(env, 2)).toMatchObject({ status: "failed" });
     expect(tapRow(env, 2)!.transmitted).toBeFalsy();
+  });
+
+  it.each([
+    "https://cln.example.com",
+    "http://127.0.0.1:3010",
+    "https://cln.example.com:3010/node",
+    "https://[::1]:3010",
+    "HTTPS://CLN.EXAMPLE.COM",
+    "https://cln.example.com/",
+  ])("accepts %j: the request reaches the node and is completed", async (host) => {
+    const env = envWithHost(host);
+    const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
+    expect(res.status).toBe(200);
+    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(tapRow(env, 2)).toMatchObject({ status: "completed" });
+  });
+
+  it("the log line that names the node endpoint carries no credentials, path or query", async () => {
+    const lines: string[] = [];
+    for (const level of ["info", "warn", "error"] as const) {
+      vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => {
+        lines.push(JSON.stringify(args));
+      });
+    }
+    const env = envWithHost("https://user:synthetic-password@cln.example.com:3010/node?token=synthetic-token");
+    const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
+    expect(res.status).toBe(400);
+    expect(lines.join("\n")).not.toContain("synthetic-password");
+    expect(lines.join("\n")).not.toContain("synthetic-token");
   });
 });
