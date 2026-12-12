@@ -57,7 +57,7 @@ The fakes live under `tests/adapters/fakes/`. They open no socket and add no dep
 **Outbound request (pinned in `tests/adapters/clnrest.contract.test.ts` and `tests/adapters/clnrest.timeout.test.ts`):**
 
 - Method and URL: `POST {config.clnrest.host}/v1/pay` (`CLN_REST_PAY_PATH`).
-- Headers: `Content-Type: application/json`, `Rune: {config.clnrest.rune}`. Body: `{"bolt11":"<pr>"}`. No `label`, no `retry_for`, no client idempotency key.
+- Headers: `Content-Type: application/json`, `Rune: {config.clnrest.rune}`. Body: `{"bolt11":"<pr>","retry_for":8}` since unit C3f (`4d3a010`; `PAYMENT-INTENTS.md` section 5). No `label`, no client idempotency key.
 - Timeout: `AbortController` with `FETCH_TIMEOUT_MS` (10000 ms, `utils/constants.ts:18`), timer cleared in `finally` — added in `42c2759`.
 - Characterized quirk: `config.clnrest.protocol` and `config.clnrest.port` (`types/core.ts:10`) are accepted and ignored (`handlers/lnurlHandler.ts:254-255` uses `host` alone).
 
@@ -140,7 +140,7 @@ Payment-settlement path. Flagged for independent review.
 
 **What the timeout covers.** The time until the response headers arrive. The timer is cleared before the body is read, so a node that sends headers and then stalls is not covered. This is the same scope as the existing Lightning Address pattern (`utils/lightningAddress.ts:73-75`). Not changed here.
 
-**A trade-off the reviewer should see.** CLN's `pay` answers only when the payment fails or succeeds and retries for `retry_for` seconds, 60 by default (`pay.7.md:18,29`; codes `202` and `204` are retried, `pay.7.md:88`). The Worker sends no `retry_for`, and `FETCH_TIMEOUT_MS` is 10 s. Before this commit the Worker set no limit of its own and waited for the node's answer; now any payment the node is still retrying at 10 s is cut off and recorded `unknown`, while the node may still settle it. That is the correct record, and it needs a hand lookup (`PAYMENT-INTENTS.md` §2, reconciliation not built). If the owner prefers fewer `unknown` taps, either send a `retry_for` below `FETCH_TIMEOUT_MS` or raise the timeout above the node's retry window. Not measured on regtest: it needs a route that keeps failing.
+**A trade-off the reviewer should see.** CLN's `pay` answers only when the payment fails or succeeds and retries for `retry_for` seconds, 60 by default (`pay.7.md:18,29`; codes `202` and `204` are retried, `pay.7.md:88`). At the time of B3 the Worker sent no `retry_for`, so a payment the node was still retrying at 10 s was cut off and recorded `unknown` while the node could still settle it; that needs a hand lookup (`PAYMENT-INTENTS.md` §2, reconciliation not built). Unit C3f (`4d3a010`) took the first of the two ways out named here: the request now carries `retry_for: 8`, two seconds under `FETCH_TIMEOUT_MS`. The benefit is not measured (it needs a route that keeps failing), and the cost is written down in `PAYMENT-INTENTS.md` section 5; the choice is the owner's to revisit.
 
 **The guarded JSON parse was already there.** Non-JSON bodies on `201` (tap `unknown`) and on other statuses (tap `failed`) are handled at `handlers/lnurlHandler.ts:289-294`, `301-305` and `311-314`. That came from unit C3c (`2e98fc2`, merged by `aecb616`), not from this unit. This unit pins it (`clnrest.contract.test.ts`) and runs it over loopback HTTP (regtest, malformed body).
 
@@ -249,7 +249,7 @@ The two failures of the control run are the two tests in `tests/adapters/clnrest
 | D3 | Timeouts for the `proxy` relay and the Cashu balance check | rejected here, proposed as a follow-up | The brief's hardening scope was the CLN REST call. Both are read-only or relayed requests; a hang there blocks no settlement record. |
 | D4 | Rewrite the CLN fake's refusal bodies to the measured messages | rejected | The Worker maps every non-`201` answer on status alone. Section 1 states the difference. |
 | D5 | Edit `F-EXT-05` so the fault tier is green | rejected | `tests/fault/**` belongs to unit C3. Reported in section 4 with the proposed text. |
-| D6 | Hold the timeout until the node's `retry_for` window has passed | not decided, for the owner | Section 3, the trade-off. |
+| D6 | Hold the timeout until the node's `retry_for` window has passed | superseded: unit C3f sends `retry_for: 8` under the Worker's timeout; the owner may revisit | Section 3, the trade-off; `PAYMENT-INTENTS.md` section 5. |
 
 ## 8. Open Risks and Follow-Ups
 

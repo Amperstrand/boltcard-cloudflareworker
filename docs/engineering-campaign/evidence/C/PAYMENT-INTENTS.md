@@ -134,6 +134,13 @@ and would write a second audit entry for every absorbed retry.
   `transactions.idempotency_key` is intentionally **not** restored — after a
   restore, a retry of a pre-restore keyed operator top-up or POS charge is
   treated as a new operation (section 1, "What remains manual").
+- The per-version counter marks are not restored either, and a settled tap stays
+  refused without them: a restored `taps` row carries no key version and counts
+  as a claim for every version (`tests/integration/claimVersions.test.ts`, the
+  restore case, green in every gate). The review of C3f read this as an open
+  replay window (its M1); the test says otherwise, and this sentence is here so
+  the next reader does not have to re-derive it. The "transmitted" marker is
+  informational: nothing in the settlement path reads it to refuse a re-send.
 - Analytics: an `unknown` tap counts in the totals and in no status bucket, exactly
   like `read`, `paying` and `expired` rows do today.
 
@@ -304,7 +311,8 @@ Measured on regtest by unit B3: a repeated `pay` for an already-settled bolt11 a
 `201 complete` again and does not pay a second time (`doc/pay.7.md:18`; the runner
 counts the node's completed payments for the invoice). The Worker cannot tell that
 answer from a payment, so a fresh-counter tap carrying the same invoice became a second
-debit for one real payment.
+`completed` withdrawal record for one real payment. No balance is debited on the CLN REST path:
+the wrong entry is in the ledger of completed withdrawals (review of C3f, L1).
 
 - Before it sends a CLN REST payment request, the Worker asks the Durable Object
   (`POST /find-settled-invoice {bolt11}`) whether an earlier tap on the card
@@ -315,7 +323,7 @@ debit for one real payment.
 - Taps that failed, or whose outcome is `unknown`, do not count: a retry of those is a
   payment attempt, not a duplicate. **Residual**: when an earlier attempt for the same
   invoice ended `unknown`, or is still in flight, and did settle, a fresh-counter retry
-  is still sent and the node's `201 complete` debits the card again. Closing that
+  is still sent and the node's `201 complete` records a second completed withdrawal. Closing that
   takes the reconciliation of section 2, or a decision to refuse retries while an
   earlier attempt for the invoice is unresolved.
 - If the lookup itself fails, nothing is sent: 500 "Replay protection unavailable",
@@ -350,3 +358,19 @@ directory, `c3f-07-retryfor-probe*`):
 - **Not reproduced:** the retry loop itself — a route that is found and keeps
   failing quickly. It needs a third node. The benefit of `retry_for` rests on
   the node's documentation, not on a measurement.
+
+**The cost, and what is not measured (review of C3f, M2).** Before this change
+the node searched for up to 60 s, and a route found between 8 s and 60 s settled
+behind an `unknown` tap. Now the node stops at 8 s, so the same payment ends
+`failed` and the wallet is told `Payment failed with status 500` (that answer
+was never observed on the stack; it is inferred from a non-2xx being recorded
+`failed`). So this is a documented, unmeasured trade-off in the production
+request shape, and it is the owner's to revisit: accept a lower success rate on
+slow routes for a definitive status, raise `FETCH_TIMEOUT_MS` above the node's
+window, or send no `retry_for`. The bound never goes below one second
+(`clnRetryForSeconds`, review of C3f, L6).
+
+**One failure the Worker can prove (review of C3f, L4).** A CLN REST host that
+is not an absolute URL is refused `400` and recorded `failed` before anything
+is looked up or marked. It is the only pre-send failure beyond missing
+configuration, a failed settled-invoice lookup and a failed marker.
