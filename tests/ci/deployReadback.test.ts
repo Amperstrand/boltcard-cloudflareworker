@@ -454,19 +454,19 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
       options: { responses: [{ status: "500", body: JSON.stringify({ status: "OK", version: "8411be9" }) }] },
     },
     {
-      name: "HTTP 503 service unavailable",
+      name: "HTTP 503 with matching version",
       expectedCurlCalls: 1,
-      options: { responses: [{ status: "503", body: "Service Unavailable" }] },
+      options: { responses: [{ status: "503", body: JSON.stringify({ status: "OK", version: "8411be9" }) }] },
     },
     {
-      name: "HTTP 404 not found",
+      name: "HTTP 404 with matching version",
       expectedCurlCalls: 1,
-      options: { responses: [{ status: "404", body: JSON.stringify({ error: "Not found" }) }] },
+      options: { responses: [{ status: "404", body: JSON.stringify({ status: "OK", version: "8411be9" }) }] },
     },
     {
-      name: "HTTP 302 redirect",
+      name: "HTTP 302 with matching version",
       expectedCurlCalls: 1,
-      options: { responses: [{ status: "302", body: "" }] },
+      options: { responses: [{ status: "302", body: JSON.stringify({ status: "OK", version: "8411be9" }) }] },
     },
     {
       name: "unparseable JSON body",
