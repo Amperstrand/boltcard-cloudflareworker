@@ -77,7 +77,7 @@ This worker decrypts the card, validates it, and performs the requested action â
 | Method | Flow | Required Config |
 |--------|------|-----------------|
 | `fakewallet` | Internal accounting via DO balance | None |
-| `clnrest` | POST to Core Lightning REST API | `host` (the complete `http(s)` URL of the node, without credentials, query or fragment) and `rune` in card config; `protocol` and `port` are accepted and ignored |
+| `clnrest` | POST to Core Lightning REST API | `host` (the complete `http(s)` URL of the node, without credentials, query or fragment; a trailing slash is fine, a path prefix reaches the pay call only through a proxy that strips it) and `rune` in card config; `protocol` and `port` are accepted and ignored |
 | `proxy` | Relay to downstream LNBits | `baseurl` in card config |
 | `cashu` | Proxy to [lnforward](https://github.com/Amperstrand/lnforward) Cashu backend | `backend_url` in card config (e.g. `https://testnet.lnurl.psbt.me/boltcard`) |
 | `lnurlpay` | LNURL-pay flow (POS cards) | `lightning_address` in card config |
