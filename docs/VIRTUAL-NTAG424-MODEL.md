@@ -6,9 +6,14 @@ A pure-APDU TypeScript software model of the NXP NTAG 424 DNA contactless IC, ca
 
 **One TypeScript model, no Java Card applet.**
 
-- The single card model lives in `tools/ntag424/` and shares the Worker's own cryptographic primitives (`@ntag424/crypto`, `aes-js`), so the card and the verifier cannot silently drift apart.
+- The single card model lives in `tools/ntag424/`. It uses `@ntag424/crypto` v1.4.0 (shared with the Worker for AES-CMAC and deterministic key derivation) and `@noble/ciphers` (`@noble/ciphers/aes.js`, an existing devDependency, for AES-ECB/CBC). It does **not** import `aes-js` and adds no new dependencies.
+- EV2 session-key derivation (`SV1`/`SV2`), command/response IV and truncated MAC calculation, and SDM mirroring/rendering are implemented in `tools/ntag424/crypto.ts` and `tools/ntag424/sdm.ts` because `@ntag424/crypto` v1.4.0 exports only card-key derivation and SUN read-path verification primitives (no EV2 session, secure-messaging, or SDM-rendering primitives).
 - `tools/vpcsc/virtual_ntag424.py` is kept only as a thin Python `vpcd` transport adapter that spawns `node tools/ntag424/vpcd-bridge.mjs`, relays APDUs over JSON-lines, and layers the `vpcd` fault-injection error models on top.
 - **No Java Card applet (`.cap`)**: no public NTAG 424 DNA Java Card applet was found. Writing a custom `.cap` applet would be this project's own reimplementation behind a heavier Java Card / GlobalPlatform toolchain with no fidelity gain over the TypeScript model.
+
+## Runtime Requirement
+
+- `tools/ntag424/vpcd-bridge.mjs` imports TypeScript modules directly using `node:module` `registerHooks` (`tools/ntag424/ts-resolve.mjs`), which requires **Node.js 22.15 or later**. Because `tests/ntag424/vpcdBridge.test.ts` spawns `vpcd-bridge.mjs` unconditionally during `npm test`, running the unit tier also requires Node 22.15+.
 
 ## Sources of Truth
 
@@ -40,17 +45,42 @@ A pure-APDU TypeScript software model of the NXP NTAG 424 DNA contactless IC, ca
 ### File System, Keys, SDM, and Durable State
 
 - **Three standard files**: File 1 (`0xE103`, Capability Container, 32 bytes), File 2 (`0xE104`, NDEF, 256 bytes), File 3 (`0xE105`, Proprietary, 128 bytes), each with independent `Read`, `Write`, `ReadWrite`, and `Change` access nibbles (`0x0`–`0x4`, `0xE` Free, `0xF` Never).
-- **Key file**: 5 AES-128 keys (`K0`–`K4`) with per-key version bytes. Factory-fresh cards start with all-zero keys (version `0`), free NDEF read/write, and SDM disabled.
-- **Secure Dynamic Messaging (SDM / SUN)**: on each NDEF read after reset/tap, computes encrypted `PICCData` (`0xC7 || UID(7) || SDMReadCtr(3) || 5×0x00` under `K1`) and truncated 8-byte `SDMMAC` (under `K2` via `SV2`), mirrors them into the NDEF URI, and increments `SDMReadCtr`. When `SDMReadCtrLimit` is enabled and reached, reads are refused.
-- **Durable JSON state**: `card.toJSON()` and `Ntag424Card.fromJSON(json)` serialize/restore the full card state (UID, keys, versions, files, SDM settings, `SDMReadCtr`, configuration). `vpcd-bridge.mjs --state-file <path>` persists state across restarts.
+- **Key file & per-key failed-auth tracking**: 5 AES-128 keys (`K0`–`K4`) with per-key version bytes, `TotFailCtr`, `SeqFailCtr`, and per-key `authDelayActive` flags (AN12196 §7.4). Factory-fresh cards start with all-zero keys (version `0`), free NDEF read/write, and SDM disabled.
+- **Secure Dynamic Messaging (SDM / SUN)**: on each NDEF read after reset/tap, computes encrypted `PICCData` (`0xC7 || UID(7) || SDMReadCtr(3) || 5 random padding bytes` under `K1`, per AN12196 §4.4.2; `sdm.ts:420-422`), optional `SDMENCFileData` (AES-CBC under `KSesSDMFileReadENC`, `sdm.ts:440-448`, verified against AN12196 Tables 4 and 6 in `tests/ntag424/knownAnswer.test.ts`), and truncated 8-byte `SDMMAC` (under `K2` via `SV2`), mirrors them into the NDEF URI, and increments `SDMReadCtr`. When `SDMReadCtrLimit` is enabled and reached, reads are refused.
+- **Durable JSON state**: `card.toJSON()` and `Ntag424Card.fromJSON(json)` serialize/restore the full card state (UID, keys, versions, files, SDM settings, `SDMReadCtr`, configuration including per-key `totFailCtr`, `seqFailCtr`, and `authDelayActive`). `vpcd-bridge.mjs --state-file <path>` persists state across restarts.
+
+## SDM MAC Input Window Conventions & Worker Callback Behaviour
+
+### Standard Bolt Cards vs. Windowed-MAC Cards
+
+Both `Ntag424Card.boltcard()` and `vpcd-bridge.mjs` default to an **empty MAC input window** (`SDMMACInputOffset === SDMMACOffset`, NXP AN12196 §4.4.4.2.1 Table 5: `SDMMAC = MACt(KSesSDMFileReadMAC; empty)`). This matches real standard Bolt Card programmers across the ecosystem:
+
+- `bolt-card-programmer` (`app/class/NTag424.tsx:354-357` sets `SDMMACInputOffset = SDMMACOffset`; `app/utils/sunVerify.ts:44-59` verifies zero-length MAC input)
+- `bolt-nfc-android-app` (`src/class/Ntag424.js:413-416` and `BoltCardWrapper.java:180,183,206,209`)
+- `bolty-rs` (`crates/bolty-ntag/src/lib.rs:53-82` `standardize_url_template` inserts `[[` before `{mac}`, hardware-verified on ACS ACR1252 + NTAG 424 DNA; see `docs/PHYSICAL-CARD-TESTING.md`)
+- `tools/vpcsc/sun.py` (`docs/engineering-campaign/evidence/F/SIMULATOR-FIDELITY-notes.md:31`)
+
+A **non-empty URI-body MAC window** (`SDMMACInputOffset = 7`, covering the URI body up to `c=`) is written by this repository's `scripts/pcscd-bridge.py` (`_compute_sdm_offsets`, lines 792–827, `POST /burn`) and by unstandardized `ntag424` Rust crate URL templates without `[[`. The model supports it explicitly via `macInputOffset: BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET` (`7`) or `vpcd-bridge.mjs --mac-input-offset 7`.
+
+### Observed Worker Behaviour: Windowed-MAC Card (`SDMMACInputOffset = 7`) under Default `k1 = c`
+
+The model exposes an asymmetry in the Worker's MAC-window fallback (commit `abd8e1e`) that is pinned as a characterization test in `tests/ntag424/lifecycle.test.ts:318-377` (Worker source was not modified in this unit):
+
+1. **Minimal reproducing sequence**:
+   - Create a windowed-MAC card: `Ntag424Card.boltcard({ uid: "04c0ffee445566", issuerKey: "00000000000000000000000000000001", urlBase: "https://boltcard.test", macInputOffset: 7 })` (or burn a real NTAG 424 DNA card with `SDMMACInputOffset = 7`).
+   - Tap the card and send Step 1 `GET https://boltcard.test/?p=<P>&c=<C>` to the Worker in default posture (`K1_FRESH` unset, `k1 = c`) → **`200`** `withdrawRequest` (`callback = .../boltcards/api/v1/lnurl/cb/<P>`, `k1 = <C>`).
+   - Fetch an invoice and send Step 2 `GET https://boltcard.test/boltcards/api/v1/lnurl/cb/<P>?k1=<C>&pr=<bolt11>` → **`403`** (`CMAC validation failed`).
+   - Repeat with `K1_FRESH=1` → Step 1 **`200`**, Step 2 **`200`** `{ status: "OK" }`.
+2. **Probable cause**: At Step 1 (`handlers/lnurlwHandler.ts:162`), `buildMacWindowData(request.url, c)` (`boltCardHelper.ts:7-14`) extracts the URI body up to `c=`, so `validateCmac()` (`boltCardHelper.ts:106-116`) succeeds via its window fallback. At Step 2 under default `k1 = c` (`handlers/lnurlHandler.ts:70,84-89`), the callback URL carries `k1=<C>` (not `c=<C>`) so `buildMacWindowData()`'s `[?&]c=` regex returns `null`, and the callback URL path/query no longer matches the original tap URL the card MAC'd anyway. Only the empty-window check runs, rejecting the callback with `403`. Under `K1_FRESH=1`, Step 2 sets `skipCmac: true` (`handlers/lnurlHandler.ts:62-68,88`) and authorizes via the server-stored random `k1` challenge instead.
+3. **Real-card reachability**: Standard Bolt Cards (empty MAC window, `SDMMACInputOffset === SDMMACOffset`) are **not affected** — both Step 1 and Step 2 return `200` under default `k1 = c`. A real NTAG 424 DNA card programmed with `SDMMACInputOffset = 7` (for example via `scripts/pcscd-bridge.py` `POST /burn`) **can** reach this Step-1 `200` → Step-2 `403` failure under the default `k1 = c` posture.
 
 ## What Is Not Modelled
 
 - RF physical layer, ISO 14443-3/4 framing, and anti-collision protocol (the model operates at the APDU layer; `vpcd` supplies ATR and T=1 transport).
 - LRP (`AuthenticateLRP` / `0x71` with LRP mode) — only AES-128 EV2 is modelled.
-- TagTamper (`TTStatus` / physical tamper loop) and `SDMENCFileData` beyond the standard boltcard PICCData + SDMMAC layout.
+- TagTamper (`TTStatus` / physical tamper loop).
 - Real NXP ECC originality signature (`Read_Sig` returns deterministic synthetic bytes, not an NXP-signed certificate).
-- EEPROM write endurance, power-loss tearing, RF timing, or side-channel behaviour.
+- EEPROM write endurance, power-loss tearing, RF timing / FWT clock (`SpentTimeCtr`), or side-channel behaviour.
 
 ## Using the Model In Process (Tests)
 
@@ -103,4 +133,10 @@ To attach a factory-fresh card with persistent state, pass `--fresh --state-file
 
 ## Fidelity Limits (Plain Words)
 
-This model proves that our APDU sequences, EV2 session crypto, key rotation, access-right checks, SDM mirroring, and Worker verification agree with the NXP data sheet and AN12196 vectors. It does **not** prove RF field behaviour, reader firmware quirks, Android/iOS NFC stack differences, or physical card durability — those still require a real NTAG 424 DNA card on a physical reader.
+This model proves that our APDU sequences, EV2 session crypto, key rotation, access-right checks, SDM mirroring (including `SDMENCFileData`), and Worker verification agree with the NXP data sheet and AN12196 vectors. It does **not** prove RF field behaviour, reader firmware quirks, Android/iOS NFC stack differences, or physical card durability — those still require a real NTAG 424 DNA card on a physical reader.
+
+Specific model simplifications to keep in mind:
+
+- **Clockless authentication delay**: `authDelayActive` is tracked per key (matching AN12196 §7.4's per-key counter sets) and serialized in JSON state, but the model has no RF FWT clock (`SpentTimeCtr`). Calling `resetField()` clears all active authentication delays (and `ChangeKey` clears the changed key's delay and counters).
+- **`isFresh()` scope**: `card.isFresh()` (`tools/ntag424/card.ts:562-573`) checks only that all 5 keys are all-zero with version `0`, File 2 SDM is disabled, and File 2 `NLEN === 0`. It does not inspect file access rights (for example, a `Never` change right), communication modes, trailing bytes past `NLEN`, or `SetConfiguration` flags (`useRid`, `lrpEnabled`, failed-auth settings).
+- **`vpcd` error models**: the 9 transport/reader fault models in `tools/vpcsc/virtual_ntag424.py` are exercised by `tools/vpcsc/roundtrip.py` and `tests/vpcsc/vitest.vpcsc.config.js`, not by the default `npm test` unit tier.
