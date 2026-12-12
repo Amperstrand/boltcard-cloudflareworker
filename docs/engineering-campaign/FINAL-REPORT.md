@@ -76,7 +76,7 @@ branch, `campaign/A3-coverage`, and is not on the integration branch.
 | E1b | deploy revision injection | APPROVE WITH FOLLOW-UPS | follow-ups fixed in unit E1c |
 | E1c | stylesheet hash | APPROVE WITH FOLLOW-UPS | short review, accepted; two follow-ups fixed in unit E4 |
 | E2 | security review fix-ups | APPROVE WITH FOLLOW-UPS | follow-ups fixed in unit E2b |
-| E2b | security review follow-ups | APPROVE WITH FOLLOW-UPS | two test gaps closed by the orchestrator; the key-recovery residual is OWNER-12 |
+| E2b | security review follow-ups | APPROVE WITH FOLLOW-UPS | two test gaps closed by the orchestrator; the key-recovery residual (OWNER-12) was later closed by PR #139 on the standing instruction to fix defects (refuses with 403; confirmation requested on issue #133) |
 | E4 | CI tiers | APPROVE WITH FOLLOW-UPS | CI follow-ups are unit E4b; the hardware approval and the CI posture are OWNER-13 |
 | ORCH-C3F | the orchestrator's settlement follow-ups and the E4b merge | APPROVE WITH FOLLOW-UPS | M1 (the first host check accepted any scheme), L1 and L3 fixed by the orchestrator in 3b7954a and e69ad67; L2 answered by stamped logs and D-030; L4 named for the owner in CI-TIERS.md section 6 |
 | ORCH-URL | the node address fix and the index pin | APPROVE WITH FOLLOW-UPS | its M1, L2, L3 and M2 were fixed by the orchestrator in 3133700; L1 stays open as C3FR-11 |
@@ -197,7 +197,7 @@ could still be debited through a race and through the payment callback; a retrie
 operator form handed a re-keyed card its old keys; a failed configuration read turned a card into a fakewallet card;
 any truthy test-session binding authorised every operator route outside production; the UID-only login returned the
 whole key set outside the gate. Still open for the owner, with the default posture unchanged: key-material endpoints
-are open unless a binding is set (OWNER-5); key recovery stays open under that gate (OWNER-12); `/card/info` reads a
+are open unless a binding is set (OWNER-5); unverified `p`/`c` key recovery on `POST /login` was closed by PR #139 on the standing instruction to fix defects (OWNER-12, confirmation requested on issue #133); `/card/info` reads a
 balance without a CMAC unless a flag is set (OWNER-7); development defaults fail open unless `WORKER_ENV` is supplied
 (OWNER-2); no rate limit is bound in the repository's deploy config (OWNER-1).
 
@@ -227,8 +227,8 @@ administrator must create the `hardware-lab` environment with a required reviewe
 ## 15. Remaining owner decisions
 
 1. What a refund means: a cash-out debit, or a credit to the card (`evidence/C/REFUND-SEMANTICS-DECISION.md`).
-2. Whether key-material endpoints require an operator session, and whether key recovery stays open under that gate
-   (OWNER-5, OWNER-12).
+2. Whether key-material endpoints require an operator session (OWNER-5), and confirmation on issue #133 of PR #139's
+   refusal of unverified `p`/`c` taps on `POST /login` (OWNER-12, closed on the standing instruction to fix defects).
 3. Whether `/card/info` must require a CMAC, and when the flag may be flipped relative to re-programming cards
    (OWNER-7).
 4. The fiat fallback rate (OWNER-8), the missing rate limit (OWNER-1), and development defaults that fail open without

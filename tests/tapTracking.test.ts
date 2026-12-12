@@ -359,11 +359,13 @@ describe("Tap tracking — list-taps", () => {
 describe("Tap tracking — login response", () => {
   test("POST /login includes tapHistory array", async () => {
     const env = makeEnv();
+    const keys = getDeterministicKeys(TEST_UID, env);
+    const { pHex, cHex } = virtualTap(TEST_UID, 3, K1_HEX, keys.k2);
 
     const response = await makeRequest(
       "/login",
       "POST",
-      { p: WITHDRAW_P_COUNTER3, c: WITHDRAW_C_COUNTER3 },
+      { p: pHex, c: cHex },
       env,
     );
 
@@ -424,11 +426,13 @@ describe("Tap tracking — login response", () => {
 
   test("POST /login tapHistory is empty when no taps recorded", async () => {
     const env = makeEnv();
+    const keys = getDeterministicKeys(TEST_UID, env);
+    const { pHex, cHex } = virtualTap(TEST_UID, 3, K1_HEX, keys.k2);
 
     const response = await makeRequest(
       "/login",
       "POST",
-      { p: WITHDRAW_P_COUNTER3, c: WITHDRAW_C_COUNTER3 },
+      { p: pHex, c: cHex },
       env,
     );
 

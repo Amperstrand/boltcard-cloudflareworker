@@ -721,3 +721,5 @@ When a card is tapped, this project resolves keys in this priority order:
 4. **Public issuer keys** — from `generatedKeyData.js` (all CSV files in `keys/`)
 
 For each issuer key candidate, the project tries standard derivation to decrypt the `p=` parameter and validate the CMAC. Per-card keys are tried first because they're an exact match (no derivation needed).
+
+Keys are shown on `/login` only when the tap's CMAC validates against a known issuer or per-card key; an unverified tap is refused with `403` and returns no UID, state, or keys (PR #139, closing OWNER-12 on the standing instruction to fix defects; confirmation requested on issue #133). A card whose CMAC cannot be validated (for example, a key version outside the scan window or a non-standard derivation) no longer shows keys on the `/login` page. The UID-only form of `POST /login` (`{uid}`) and `/api/keys` still return the derived key set for that UID without a CMAC (ORCH-1, OWNER-5).
