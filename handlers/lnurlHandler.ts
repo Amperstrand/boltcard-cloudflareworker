@@ -316,13 +316,18 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Payment not completed" }, 202), "unknown");
     }
 
+    const isOther2xx = response.status >= 200 && response.status < 300;
+    const outcome: SettlementOutcome = isOther2xx && responseBody?.status !== "failed" ? "unknown" : "failed";
+
     logger.error("CLN REST error", { uid: normalizedUid, status: response.status });
     if (responseBody === null) {
       // The reply an unreadable body has always produced.
-      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "failed");
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), outcome);
     }
-    // The node answered with an error status: it refused the payment.
-    return settled(jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status), "failed");
+    // The node answered with an error status (or a non-201 2xx): keep the
+    // wallet reply unchanged; any non-201 2xx is unknown unless the body
+    // positively reports failure.
+    return settled(jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status), outcome);
   }
 
   logger.error("Unsupported payment method", { uid: normalizedUid, paymentMethod: config.payment_method });

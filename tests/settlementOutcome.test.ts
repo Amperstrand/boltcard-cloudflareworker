@@ -131,6 +131,30 @@ describe("settlement record — CLN REST", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
   });
 
+  it("a non-201 2xx (202 pending) is unknown, marker set, wallet reply unchanged", async () => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => Response.json({ status: "pending" }, { status: 202 }));
+    expect(res.status).toBe(202);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment failed with status 202" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+
+  it("a non-201 2xx with an unreadable body is unknown, marker set, wallet reply unchanged", async () => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => new Response("accepted", { status: 202 }));
+    expect(res.status).toBe(500);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+
+  it("a non-201 2xx whose body positively reports failure stays failed", async () => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => Response.json({ status: "failed" }, { status: 202 }));
+    expect(res.status).toBe(202);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment failed with status 202" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
+  });
+
   it("the marker cannot be written: the payment is NOT sent, the tap is failed and untransmitted", async () => {
     const env = clnEnv();
     const origGet = env.CARD_REPLAY.get.bind(env.CARD_REPLAY);

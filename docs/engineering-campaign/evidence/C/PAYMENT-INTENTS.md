@@ -105,8 +105,8 @@ and would write a second audit entry for every absorbed retry.
 | # | Outcome | What the Worker can know | What it records (tap row) | Wallet reply | What cardholder and operator see | What reconciles it |
 |---|---|---|---|---|---|---|
 | 1 | Request not transmitted | The failure happened before the outbound call was invoked (missing or invalid backend configuration, unsupported method), the transmission marker could not be written, or `fetch` rejected with something other than a `TypeError` (not a network failure — the request never reached the network layer) | `status = failed`, `transmitted` empty | the refusal it gets today (400 / 500) | `failed` — nothing could have been paid | nothing to reconcile |
-| 2 | Transmitted, rejected by the node | The node answered with an error status (non-201), whatever the body looks like | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
-| 3 | Accepted, outcome unknown | The call was invoked and no usable answer came back: the connection failed, or the node answered 201 "pending" or with a body that could not be read | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed" or 202 "Payment not completed", as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
+| 2 | Transmitted, rejected by the node | The node answered with a non-2xx error status, or a non-201 2xx whose body positively reports `status: "failed"` | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
+| 3 | Accepted, outcome unknown | The call was invoked and no usable answer came back: the connection failed or timed out, the node answered 201 "pending" or with an unreadable body, or the node answered another 2xx that did not positively report `status: "failed"` | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed", 202 "Payment not completed", or the node's status, as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
 | 4 | Accepted and settled | The node answered 201 with `status: "complete"` | `status = completed`, `transmitted = 1` | 200 OK | `completed` | nothing to reconcile |
 | 5 | Settled but local persistence failed | The node answered 201 complete, then the final tap write failed | the row stays `paying` with `transmitted = 1` | 200 OK (the wallet is paid) | `paying` — non-terminal, in flight | MANUAL: the node shows it paid; the record needs correcting |
 
@@ -247,14 +247,15 @@ FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
    record FINDING-3 is about, for the other case. Both are `unknown` with
    `transmitted = 1`; the ground truth is still asserted by the harness
    (`settledExternally` 0). Same change, deliberately, for `F-EXT-02`.
-2. **A non-201 with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
+2. **A non-2xx with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
    `failed`: an error status is the node's refusal. Caveat: a proxy that answers 5xx
-   after the node processed the request would be recorded as a refusal. Direct
-   connections to CLN REST are treated as accepting with 201 only.
-   **Unverified against a real node** (independent review of C3c, finding M1): if the node
-   answers "pending" with another 2xx, the tap is recorded `failed` while the payment may be
-   in flight. Classifying every non-201 2xx as `unknown` is prepared by unit C3f; the node's
-   real behaviour needs a regtest run (owner decision 4).
+   after the node processed the request would be recorded as a refusal. Whether direct
+   connections to CLN REST accept with 201 only is **unverified against a real node**
+   (independent review of C3c, finding M1; B3 observed 201 for complete and 500/401/403
+   for errors on CLN v26.06, and did not observe a 202 pending). Unit C3f classifies
+   every non-201 2xx (including 202 `{"status":"pending"}` and unreadable 2xx bodies) as
+   `unknown` unless the body positively reports `status: "failed"`, keeping the wallet
+   reply unchanged.
 
 `F-EXT-04`, `F-EXT-05` and `F-RST-02`/`F-RST-03` were pinned on `pending` for an
 in-flight or unsettled tap; they now assert `paying` + `transmitted = 1`, which is
