@@ -41,6 +41,7 @@ interface StubHttpResponse {
   body: string;
   curlExitCode?: number;
   emitStatusOnError?: boolean;
+  curlStderr?: string;
 }
 
 interface RunOptions {
@@ -90,6 +91,7 @@ function runInIsolatedEnv(bashArgs: string[], options: RunOptions): RunResult {
       writeFileSync(path.join(stubDir, `resp_${n}.body`), resp.body);
       writeFileSync(path.join(stubDir, `resp_${n}.rc`), String(resp.curlExitCode ?? 0));
       writeFileSync(path.join(stubDir, `resp_${n}.emit_on_err`), resp.emitStatusOnError ? "1" : "0");
+      writeFileSync(path.join(stubDir, `resp_${n}.stderr`), resp.curlStderr ?? "");
     });
 
     const gitStub = [
@@ -136,11 +138,13 @@ function runInIsolatedEnv(bashArgs: string[], options: RunOptions): RunResult {
       'out_file=""',
       'write_out=""',
       'url=""',
+      'show_error=0',
       "while [ $# -gt 0 ]; do",
       '  case "$1" in',
       '    -o) out_file="$2"; shift 2 ;;',
       '    -w) write_out="$2"; shift 2 ;;',
-      "    -s|-S|-sS|-f|-L|--silent|--show-error) shift ;;",
+      "    -S|-sS|--show-error) show_error=1; shift ;;",
+      "    -s|-f|-L|--silent) shift ;;",
       "    --max-time|--connect-timeout) shift 2 ;;",
       '    http://*|https://*) url="$1"; shift ;;',
       "    *) shift ;;",
@@ -157,6 +161,9 @@ function runInIsolatedEnv(bashArgs: string[], options: RunOptions): RunResult {
       'rc=$(cat "$STUB_DIR/resp_${pick}.rc")',
       'emit_on_err=$(cat "$STUB_DIR/resp_${pick}.emit_on_err")',
       'if [ "$rc" != "0" ]; then',
+      '  if [ "$show_error" = "1" ] && [ -s "$STUB_DIR/resp_${pick}.stderr" ]; then',
+      '    cat "$STUB_DIR/resp_${pick}.stderr" >&2',
+      "  fi",
       '  if [ "$emit_on_err" = "1" ] && [ "$write_out" = "%{http_code}" ]; then',
       '    cat "$STUB_DIR/resp_${pick}.status"',
       "  fi",
@@ -297,6 +304,11 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
   function expectCurlContract(argv: string[] | undefined, expectedUrl: string): void {
     expect(argv).toBeDefined();
     const args = argv!;
+    const hasSilent = args.includes("-s") || args.includes("-sS") || args.includes("--silent");
+    const hasShowError = args.includes("-S") || args.includes("-sS") || args.includes("--show-error");
+    expect(hasSilent, `missing silent flag (-s/-sS) in ${JSON.stringify(args)}`).toBe(true);
+    expect(hasShowError, `missing show-error flag (-S/-sS) in ${JSON.stringify(args)}`).toBe(true);
+
     const connectIdx = args.indexOf("--connect-timeout");
     expect(connectIdx, `missing --connect-timeout in ${JSON.stringify(args)}`).toBeGreaterThanOrEqual(0);
     expect(args[connectIdx + 1]).toBe("10");
@@ -580,13 +592,22 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(res.curlUrls).toEqual(Array(expectedCurlCalls).fill(TEST_STATUS_URL));
   });
 
-  it("reports HTTP 000 cleanly on curl failure without duplicated status lines", () => {
+  it("reports HTTP 000 and curl transport error cause cleanly on curl failure without duplicated status lines", () => {
     const res = runCheckScript([TEST_HOST, "8411be9", "Production"], {
-      responses: [{ status: "000", body: "", curlExitCode: 7, emitStatusOnError: true }],
+      responses: [
+        {
+          status: "000",
+          body: "",
+          curlExitCode: 7,
+          emitStatusOnError: true,
+          curlStderr: "curl: (7) Failed to connect to example.com port 443: Connection refused\n",
+        },
+      ],
     });
     expect(res.exitCode).toBe(1);
     expect(res.stdout).toContain("got HTTP 000\n");
     expect(res.stdout).not.toContain("000\n000");
+    expect(res.stderr).toContain("Failed to connect to example.com port 443: Connection refused");
   });
 
   describe("CI deploy-production health check step (extracted from ci.yml)", () => {
