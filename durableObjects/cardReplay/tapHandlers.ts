@@ -442,6 +442,10 @@ export async function handleUpdateTapStatus(sql: SqlStorage, request: Request): 
  * does not count either — that residual is written down in
  * PAYMENT-INTENTS.md §5 ("An invoice this card already settled").
  */
+/** The settled-invoice lookup of the CLN REST path. One constant, so the test that pins its query plan pins this statement. */
+export const SETTLED_INVOICE_LOOKUP_SQL =
+  "SELECT counter FROM taps WHERE status = 'completed' AND bolt11 = ? COLLATE NOCASE ORDER BY counter ASC LIMIT 1";
+
 export async function handleFindSettledInvoice(sql: SqlStorage, request: Request): Promise<Response> {
   const body = await parseJsonBody<FindSettledInvoicePayload>(request);
   if (body === null) {
@@ -452,10 +456,7 @@ export async function handleFindSettledInvoice(sql: SqlStorage, request: Request
     return Response.json({ error: "Missing bolt11" }, { status: 400 });
   }
 
-  const rows = sql.exec(
-    `SELECT counter FROM taps WHERE status = 'completed' AND bolt11 = ? COLLATE NOCASE ORDER BY counter ASC LIMIT 1`,
-    bolt11
-  ).toArray();
+  const rows = sql.exec(SETTLED_INVOICE_LOOKUP_SQL, bolt11).toArray();
 
   if (rows.length === 0) {
     return Response.json({ settled: false, counter: null });

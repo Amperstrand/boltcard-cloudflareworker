@@ -1,6 +1,7 @@
 // @ts-expect-error -- better-sqlite3 has no type declarations
 import Database from "better-sqlite3";
 import { initCardReplaySchema } from "../durableObjects/cardReplay/schema.js";
+import { SETTLED_INVOICE_LOOKUP_SQL } from "../durableObjects/cardReplay/tapHandlers.js";
 import { handleCredit, handleDebit } from "../durableObjects/cardReplay/balanceHandlers.js";
 
 interface DoDb {
@@ -809,6 +810,22 @@ const columnNames = (db: DoDb): (string | number | null | undefined)[] =>
 
 const indexNames = (db: DoDb): (string | number | null | undefined)[] =>
   db.prepare("PRAGMA index_list(transactions)").all().map((i) => i.name);
+
+// Review of the orchestrator's C3f follow-ups, L1: the settled-invoice lookup
+// of the CLN REST path must use its index. An index never changes an answer,
+// so no test of the answer can tell; the plan can.
+describe("the settled-invoice lookup uses its index, not a scan of the taps", () => {
+  it("the index exists and the lookup's own statement is a covering index search", () => {
+    const db = createDoDb();
+    initCardReplaySchema(asSqlStorage(db));
+    const indexes = db.prepare("SELECT name FROM sqlite_master WHERE type = 'index'").all().map((r) => r.name);
+    expect(indexes).toContain("taps_settled_bolt11");
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${SETTLED_INVOICE_LOOKUP_SQL}`).all("lnbc10n1test").map((r) => r.detail).join(" | ");
+    expect(plan).toContain("USING COVERING INDEX taps_settled_bolt11");
+    expect(plan).not.toContain("SCAN taps");
+    db.close();
+  });
+});
 
 describe("in-place schema upgrade: pre-change database → initCardReplaySchema", () => {
   it("starts from a database that does not have the new column", () => {
