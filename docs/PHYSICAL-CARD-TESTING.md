@@ -26,7 +26,7 @@ All 9 endpoints tested with physical card tap values. Every test PASSED.
 | 5 | SD-JWT Selective Disclosure | ✅ 7 parts (JWT + 6 disclosures) |
 | 6 | Credential Verification | ✅ Valid=true, signature verified |
 | 7 | Card Info | ✅ state=active, balance=977650 |
-| 8 | Identity Verification | ✅ verified=true, name=Backstage Guest |
+| 8 | Identity Verification | ✅ verified=true, name=Backstage Guest *(recorded before PR #141; a re-run now requires `IDENTITY_DEMO_FALLBACK="1"` for the demo profile, or expects `verified=false`, `"Card not enrolled for identity"` by default)* |
 | 9 | 2FA Codes | ✅ TOTP + HOTP generated |
 
 ## NFC Detection on Phone
