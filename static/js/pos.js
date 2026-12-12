@@ -1,9 +1,41 @@
 // pos.js — classic script (no import/export)
-// Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
+// Depends on: nfc.js (browserSupportsNfc, createNfcScanner), tap-input.js (BoltcardTapInput)
 
 (function() {
   var posRoot = document.getElementById('pos-root');
   var CURRENCY_LABEL = posRoot ? posRoot.getAttribute('data-currency-label') || 'credits' : 'credits';
+  var tapInputApi = (typeof window !== 'undefined' && window.BoltcardTapInput) ? window.BoltcardTapInput : null;
+
+  function parseTapParams(rawUrl, opts) {
+    if (tapInputApi && typeof tapInputApi.parseTapUrl === 'function') {
+      return tapInputApi.parseTapUrl(rawUrl, opts);
+    }
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
+      return { ok: false, code: 'empty', error: 'No URL on card' };
+    }
+    try {
+      var parsed = new URL(rawUrl.trim());
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return { ok: false, code: 'invalid_scheme', error: 'Unsupported URL scheme: only http and https card URLs are accepted' };
+      }
+      var p = parsed.searchParams.get('p');
+      var c = parsed.searchParams.get('c');
+      if (!p || !c) {
+        return { ok: false, code: 'missing_params', error: 'Card URL missing p or c parameters' };
+      }
+      return { ok: true, url: parsed.href, p: p, c: c };
+    } catch (_) {
+      return { ok: false, code: 'invalid_url', error: 'Invalid card URL: expected an http(s) URL with p and c parameters' };
+    }
+  }
+
+  function setAttr(el, name, value) {
+    if (el && typeof el.setAttribute === 'function') el.setAttribute(name, value);
+  }
+
+  function focusEl(el) {
+    if (el && typeof el.focus === 'function') el.focus();
+  }
 
   // Result box helpers (inlined — same as operatorShared resultBoxHelpers)
   var resultBox = document.getElementById('result-box');
@@ -37,12 +69,16 @@
   var amountInput = '0';
   var appState = 'idle';
   var posScanner = null;
+  var wedgeCapture = null;
   var autoChargeTimer = null;
   var chargeAmount = '0';
   var posMode = localStorage.getItem('pos_mode') || 'free';
   var terminalId = localStorage.getItem('terminal_id') || '';
   var menuData = { items: [] };
   var cart = [];
+  var inputMode = 'nfc';
+  var wedgePrefix = localStorage.getItem('pos_wedge_prefix') || (posRoot && posRoot.getAttribute('data-wedge-prefix')) || '';
+  var wedgeSuffix = localStorage.getItem('pos_wedge_suffix') || (posRoot && posRoot.getAttribute('data-wedge-suffix')) || '';
 
   // Payment intents (FAULT-FINDING-2): one idempotency key per charge, kept
   // across failed attempts of the same charge. A retry of a charge whose answer
@@ -98,15 +134,9 @@
     onTap: async function(data) {
       if (appState !== 'scanning') return;
       try {
-        var nfcUrl = data.url;
-        if (!nfcUrl) throw new Error('No URL on card');
-        var parsed = new URL(nfcUrl);
-        var p = parsed.searchParams.get('p');
-        var c = parsed.searchParams.get('c');
-        if (!p || !c) throw new Error('Card URL missing parameters');
-        stopScanning();
-        setState('processing');
-        await directCharge(p, c);
+        var parsed = parseTapParams(data && data.url);
+        if (!parsed.ok) throw new Error(parsed.error);
+        await submitTapParams(parsed.p, parsed.c);
        } catch (error) {
          if (typeof window.reportClientError === 'function') window.reportClientError(error, 'pos.js:nfc-tap');
          stopScanning();
@@ -146,17 +176,125 @@
   var overlayAmount = document.getElementById('overlay-amount');
   var overlayStatus = document.getElementById('overlay-status');
   var overlayCancel = document.getElementById('overlay-cancel');
+  var overlayModeBadge = document.getElementById('overlay-mode-badge');
+  var overlayNfcIcon = document.getElementById('overlay-nfc-icon');
+  var overlayHelp = document.getElementById('overlay-help');
+  var toggleWedgeBtn = document.getElementById('toggle-wedge');
+  var wedgeModeStatus = document.getElementById('wedge-mode-status');
+  var wedgeArea = document.getElementById('wedge-area');
+  var wedgeInput = document.getElementById('wedge-input');
+  var wedgeStatus = document.getElementById('wedge-status');
+  var wedgeError = document.getElementById('wedge-error');
+  var wedgePrefixInput = document.getElementById('wedge-prefix');
+  var wedgeSuffixInput = document.getElementById('wedge-suffix');
+
+  var savedInputMode = localStorage.getItem('pos_input_mode');
+  if (wedgeInput) {
+    if (savedInputMode === 'wedge' || savedInputMode === 'nfc') {
+      inputMode = savedInputMode;
+    } else {
+      inputMode = browserSupportsNfc() ? 'nfc' : 'wedge';
+    }
+  }
+
+  function setWedgeStatus(text) {
+    if (wedgeStatus) wedgeStatus.textContent = text;
+  }
+
+  function showWedgeError(message) {
+    if (!wedgeError) return;
+    wedgeError.textContent = message;
+    wedgeError.classList.remove('hidden');
+  }
+
+  function clearWedgeError() {
+    if (!wedgeError) return;
+    wedgeError.textContent = '';
+    wedgeError.classList.add('hidden');
+  }
+
+  if (wedgePrefixInput) {
+    wedgePrefixInput.value = wedgePrefix;
+    wedgePrefixInput.addEventListener('input', function() {
+      wedgePrefix = wedgePrefixInput.value;
+      localStorage.setItem('pos_wedge_prefix', wedgePrefix);
+    });
+    wedgePrefixInput.addEventListener('keydown', function(e) {
+      if (e && (e.key === 'Enter' || e.key === 'NumpadEnter')) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        focusEl(wedgeInput);
+      }
+    });
+  }
+
+  if (wedgeSuffixInput) {
+    wedgeSuffixInput.value = wedgeSuffix;
+    wedgeSuffixInput.addEventListener('input', function() {
+      wedgeSuffix = wedgeSuffixInput.value;
+      localStorage.setItem('pos_wedge_suffix', wedgeSuffix);
+    });
+    wedgeSuffixInput.addEventListener('keydown', function(e) {
+      if (e && (e.key === 'Enter' || e.key === 'NumpadEnter')) {
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        focusEl(wedgeInput);
+      }
+    });
+  }
+
+  if (wedgeInput && tapInputApi && typeof tapInputApi.createWedgeCapture === 'function') {
+    wedgeCapture = tapInputApi.createWedgeCapture({
+      input: wedgeInput,
+      getPrefix: function() { return wedgePrefix; },
+      getSuffix: function() { return wedgeSuffix; },
+      isBusy: function() { return appState !== 'scanning'; },
+      onPartial: function() {
+        clearWedgeError();
+        setWedgeStatus('Reading card data — press Enter to submit or Escape to clear');
+      },
+      onClear: function() {
+        clearWedgeError();
+        setWedgeStatus('Card input cleared — ready for USB reader scan');
+      },
+      onEmptyEscape: function() {
+        if (appState === 'scanning') cancelCharge();
+      },
+      onBusy: function() {
+        setWedgeStatus('Processing previous scan — wait a moment');
+      },
+      onError: function(err) {
+        var msg = (err && err.error) || 'Invalid card input';
+        showWedgeError(msg);
+        setWedgeStatus('Invalid scan — try again');
+        focusEl(wedgeInput);
+      },
+      onTap: function(parsed) {
+        clearWedgeError();
+        setWedgeStatus('Card read — processing payment...');
+        return submitTapParams(parsed.p, parsed.c);
+      },
+    });
+    wedgeCapture.setActive(false);
+  }
 
   document.getElementById('keypad').addEventListener('click', function(e) { var btn = e.target.closest('[data-key]'); if (btn) handleKeypadInput(btn.dataset.key); });
   chargeButton.addEventListener('click', startChargeFlow);
   newSaleButton.addEventListener('click', resetSale);
   overlayCancel.addEventListener('click', cancelCharge);
   modeToggle.addEventListener('click', toggleMode);
+  if (toggleWedgeBtn) toggleWedgeBtn.addEventListener('click', toggleInputMode);
   cartClearBtn.addEventListener('click', clearCart);
   menuEditBtn.addEventListener('click', function() { window.location.href = '/operator/pos/menu'; });
   window.addEventListener('beforeunload', stopScanning);
+  if (typeof document.addEventListener === 'function') {
+    document.addEventListener('keydown', function(e) {
+      if (!e || e.key !== 'Escape' || appState !== 'scanning') return;
+      if (wedgeInput && e.target === wedgeInput) return;
+      cancelCharge();
+    });
+  }
 
   applyMode();
+  applyInputMode();
   loadMenu();
   updateView();
 
@@ -198,6 +336,28 @@
     amountInput = '0';
     clearResult();
     updateView();
+  }
+
+  function toggleInputMode() {
+    if (appState === 'charging' || appState === 'scanning' || appState === 'processing') return;
+    inputMode = inputMode === 'wedge' ? 'nfc' : 'wedge';
+    localStorage.setItem('pos_input_mode', inputMode);
+    clearTimeout(autoChargeTimer);
+    applyInputMode();
+    updateView();
+  }
+
+  function applyInputMode() {
+    var isWedge = inputMode === 'wedge';
+    if (toggleWedgeBtn) {
+      setAttr(toggleWedgeBtn, 'aria-pressed', isWedge ? 'true' : 'false');
+      toggleWedgeBtn.className = isWedge
+        ? 'text-xs font-semibold bg-emerald-900/20 border border-emerald-500/40 rounded px-2 py-0.5 text-emerald-300 hover:text-white transition-colors'
+        : 'text-xs font-semibold bg-gray-800 border border-gray-700 rounded px-2 py-0.5 text-gray-400 hover:text-white transition-colors';
+    }
+    if (wedgeModeStatus) {
+      wedgeModeStatus.classList.toggle('hidden', !isWedge);
+    }
   }
 
   function applyMode() {
@@ -322,11 +482,23 @@
     amountDisplay.textContent = formatDisplayOnly(amountInput);
     var totalForCharge = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(amountInput), 10) || 0;
     var overlayActive = appState === 'charging' || appState === 'scanning' || appState === 'processing';
+    var wedgeOverlayActive = overlayActive && inputMode === 'wedge' && Boolean(wedgeArea);
     if (overlayActive) {
       tapOverlay.classList.add('visible');
+      setAttr(tapOverlay, 'aria-hidden', 'false');
       overlayAmount.textContent = (posMode === 'menu' ? getCartTotal() : formatDisplayOnly(chargeAmount)) + ' ' + CURRENCY_LABEL;
     } else {
       tapOverlay.classList.remove('visible');
+      setAttr(tapOverlay, 'aria-hidden', 'true');
+    }
+    if (overlayModeBadge) overlayModeBadge.classList.toggle('hidden', !wedgeOverlayActive);
+    if (overlayNfcIcon) overlayNfcIcon.classList.toggle('hidden', wedgeOverlayActive);
+    if (wedgeArea) wedgeArea.classList.toggle('hidden', !wedgeOverlayActive);
+    if (wedgeInput) wedgeInput.disabled = !(wedgeOverlayActive && appState === 'scanning');
+    if (overlayHelp) {
+      overlayHelp.textContent = wedgeOverlayActive
+        ? 'Tap card on USB reader, or enter card URL and press Enter'
+        : 'Hold the boltcard against the back of your device';
     }
     if (appState === 'charging' || appState === 'scanning') {
       overlayStatus.textContent = 'TAP CARD TO PAY';
@@ -344,10 +516,10 @@
     if (appState === 'idle' && !editingLocked) {
       var hasAmount = (posMode === 'menu' && getCartTotal() > 0) || (posMode === 'free' && !amountIsZero(amountInput));
       clearTimeout(autoChargeTimer);
-      if (hasAmount && browserSupportsNfc()) {
+      if (hasAmount && inputMode === 'nfc' && browserSupportsNfc()) {
         canAutoStartNfc().then(function(canAuto) {
-          if (canAuto && appState === 'idle') {
-            autoChargeTimer = setTimeout(function() { if (appState === 'idle') startChargeFlow(); }, 1000);
+          if (canAuto && appState === 'idle' && inputMode === 'nfc') {
+            autoChargeTimer = setTimeout(function() { if (appState === 'idle' && inputMode === 'nfc') startChargeFlow(); }, 1000);
           }
         });
       }
@@ -365,9 +537,23 @@
     updateView();
   }
 
-  function resetSale() { stopScanning(); amountInput = '0'; chargeAmount = '0'; clearCart(); clearResult(); setState('idle'); }
-  function cancelCharge() { stopScanning(); setState('idle'); showResult('error', 'Cancelled', 'Charge cancelled'); }
-  function stopScanning() { posScanner.stop(); clearTimeout(autoChargeTimer); }
+  function resetSale() { stopScanning(); clearWedgeError(); amountInput = '0'; chargeAmount = '0'; clearCart(); clearResult(); setState('idle'); }
+  function cancelCharge() { stopScanning(); clearWedgeError(); setState('idle'); showResult('error', 'Cancelled', 'Charge cancelled'); focusEl(chargeButton); }
+  function stopScanning() {
+    posScanner.stop();
+    clearTimeout(autoChargeTimer);
+    if (wedgeCapture) {
+      wedgeCapture.setActive(false);
+      wedgeCapture.clear();
+    }
+  }
+
+  async function submitTapParams(p, c) {
+    if (appState !== 'scanning') return;
+    stopScanning();
+    setState('processing');
+    await directCharge(p, c);
+  }
 
   async function directCharge(p, c) {
     var amount = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(chargeAmount), 10);
@@ -388,15 +574,18 @@
         setState('success');
         showResult('success', 'Payment approved', (data.idempotentReplay ? 'This charge was already applied — showing its original result. ' : '') + (posMode === 'menu' ? getCartTotal() : formatDisplayOnly(chargeAmount)) + ' charged. Balance: ' + data.balance);
         if (posMode === 'menu') clearCart();
+        focusEl(newSaleButton);
       } else {
         if (resp.status === 409) newIdempotencyKey();
         setState('failed');
         showResult('error', 'Payment failed', resp.status === 409 ? 'An earlier attempt of this charge was already applied for a different amount. Check the balance before charging again.' : (data.error || data.reason || 'Unknown error'));
+        focusEl(chargeButton);
       }
     } catch (error) {
       if (typeof window.reportClientError === 'function') window.reportClientError(error, 'pos.js:network');
       setState('failed');
       showResult('error', 'Payment failed', (error && error.message) || 'Could not reach server');
+      focusEl(chargeButton);
     }
   }
 
@@ -406,8 +595,18 @@
 
     chargeAmount = posMode === 'menu' ? String(getCartTotal()) : normalizeAmount(amountInput);
     clearResult();
+    clearWedgeError();
     stopScanning();
     setState('charging');
+
+    if (inputMode === 'wedge' && wedgeCapture) {
+      wedgeCapture.clear();
+      wedgeCapture.setActive(true);
+      setWedgeStatus('USB reader ready — scan card and press Enter');
+      setState('scanning');
+      wedgeCapture.focus();
+      return;
+    }
 
     try {
       await posScanner.scan();

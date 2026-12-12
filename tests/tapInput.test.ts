@@ -1,5 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
-import { TAP_INPUT_JS } from "../static/js/exports.js";
+import { TAP_INPUT_JS, POS_JS, TOPUP_JS } from "../static/js/exports.js";
+import { renderPosPage } from "../templates/posPage.js";
+import { renderTopupPage } from "../templates/topupPage.js";
 
 interface ParseTapSuccess {
   ok: true;
@@ -350,5 +352,386 @@ describe("static/js/tap-input.js", () => {
       input.dispatch("keydown", { key: "Enter" });
       expect(onTap).not.toHaveBeenCalled();
     });
+  });
+});
+
+interface FullFakeElement {
+  id: string;
+  value: string;
+  textContent: string;
+  className: string;
+  disabled: boolean;
+  dataset: Record<string, string>;
+  attrs: Record<string, string>;
+  focused: number;
+  classList: {
+    contains: (cls: string) => boolean;
+    add: (cls: string) => void;
+    remove: (cls: string) => void;
+    toggle: (cls: string, force?: boolean) => void;
+  };
+  getAttribute: (name: string) => string | null;
+  setAttribute: (name: string, value: string) => void;
+  replaceChildren: () => void;
+  focus: () => void;
+  addEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => void;
+  removeEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => void;
+  dispatch: (type: string, event?: Record<string, unknown>) => void;
+}
+
+function makeFullFakeEl(
+  id: string,
+  initialClasses: string[] = [],
+  initialAttrs: Record<string, string> = {},
+): FullFakeElement {
+  const classes = new Set<string>(initialClasses);
+  const attrs: Record<string, string> = { ...initialAttrs };
+  const listeners = new Map<string, Set<(e: Record<string, unknown>) => void>>();
+  return {
+    id,
+    value: "",
+    textContent: "",
+    className: initialClasses.join(" "),
+    disabled: false,
+    dataset: {},
+    attrs,
+    focused: 0,
+    classList: {
+      contains: (cls) => classes.has(cls),
+      add: (cls) => { classes.add(cls); },
+      remove: (cls) => { classes.delete(cls); },
+      toggle: (cls, force) => {
+        if (force === undefined) {
+          if (classes.has(cls)) classes.delete(cls);
+          else classes.add(cls);
+        } else if (force) {
+          classes.add(cls);
+        } else {
+          classes.delete(cls);
+        }
+      },
+    },
+    getAttribute: (name) => attrs[name] ?? null,
+    setAttribute: (name, value) => { attrs[name] = value; },
+    replaceChildren: () => {},
+    focus() { this.focused++; },
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type)!.add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatch(type, event = {}) {
+      for (const fn of listeners.get(type) ?? []) {
+        fn(event);
+      }
+    },
+  };
+}
+
+function loadPosWithWedge(options: {
+  supportsNfc?: boolean;
+  fetchImpl: (url: string, init?: RequestInit) => Promise<Response>;
+}) {
+  const elements = new Map<string, FullFakeElement>([
+    ["pos-root", makeFullFakeEl("pos-root", [], { "data-currency-label": "credits" })],
+    ["result-box", makeFullFakeEl("result-box", ["hidden"])],
+    ["result-icon", makeFullFakeEl("result-icon")],
+    ["result-title", makeFullFakeEl("result-title")],
+    ["result-message", makeFullFakeEl("result-message")],
+    ["idempotency-key", makeFullFakeEl("idempotency-key")],
+    ["terminal-id", makeFullFakeEl("terminal-id")],
+    ["amount-display", makeFullFakeEl("amount-display")],
+    ["charge-btn", makeFullFakeEl("charge-btn")],
+    ["new-sale-btn", makeFullFakeEl("new-sale-btn", ["hidden"])],
+    ["mode-toggle", makeFullFakeEl("mode-toggle")],
+    ["toggle-wedge", makeFullFakeEl("toggle-wedge", [], { "aria-pressed": "false" })],
+    ["wedge-mode-status", makeFullFakeEl("wedge-mode-status", ["hidden"])],
+    ["mode-free", makeFullFakeEl("mode-free", ["flex"])],
+    ["mode-menu", makeFullFakeEl("mode-menu", ["hidden"])],
+    ["menu-grid", makeFullFakeEl("menu-grid")],
+    ["menu-items", makeFullFakeEl("menu-items")],
+    ["menu-empty", makeFullFakeEl("menu-empty")],
+    ["menu-edit-btn", makeFullFakeEl("menu-edit-btn")],
+    ["cart-total", makeFullFakeEl("cart-total")],
+    ["cart-count", makeFullFakeEl("cart-count")],
+    ["cart-bar", makeFullFakeEl("cart-bar", ["hidden"])],
+    ["cart-items", makeFullFakeEl("cart-items")],
+    ["cart-clear-btn", makeFullFakeEl("cart-clear-btn")],
+    ["tap-overlay", makeFullFakeEl("tap-overlay", [], { "aria-hidden": "true" })],
+    ["overlay-amount", makeFullFakeEl("overlay-amount")],
+    ["overlay-status", makeFullFakeEl("overlay-status")],
+    ["overlay-cancel", makeFullFakeEl("overlay-cancel")],
+    ["overlay-mode-badge", makeFullFakeEl("overlay-mode-badge", ["hidden"])],
+    ["overlay-nfc-icon", makeFullFakeEl("overlay-nfc-icon")],
+    ["overlay-help", makeFullFakeEl("overlay-help")],
+    ["wedge-area", makeFullFakeEl("wedge-area", ["hidden"])],
+    ["wedge-input", makeFullFakeEl("wedge-input")],
+    ["wedge-status", makeFullFakeEl("wedge-status")],
+    ["wedge-error", makeFullFakeEl("wedge-error", ["hidden"])],
+    ["wedge-prefix", makeFullFakeEl("wedge-prefix")],
+    ["wedge-suffix", makeFullFakeEl("wedge-suffix")],
+    ["keypad", makeFullFakeEl("keypad")],
+  ]);
+  elements.get("wedge-input")!.disabled = true;
+
+  const docListeners = new Map<string, Set<(e: Record<string, unknown>) => void>>();
+  const doc = {
+    getElementById: (id: string) => elements.get(id) ?? null,
+    querySelectorAll: () => [],
+    addEventListener: (type: string, fn: (e: Record<string, unknown>) => void) => {
+      if (!docListeners.has(type)) docListeners.set(type, new Set());
+      docListeners.get(type)!.add(fn);
+    },
+  };
+  const win: Record<string, unknown> = {
+    location: { href: "" },
+    addEventListener: () => {},
+    reportClientError: () => {},
+  };
+  const storage = new Map<string, string>();
+  const localStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => { storage.set(k, v); },
+  };
+  let scanCalls = 0;
+  let capturedOnTap: ((data: { url: string }) => Promise<void>) | null = null;
+  const createNfcScanner = (opts: { onTap?: (data: { url: string }) => Promise<void> }) => {
+    capturedOnTap = opts.onTap ?? null;
+    return {
+      scan: () => {
+        scanCalls++;
+        return Promise.resolve();
+      },
+      stop: () => {},
+    };
+  };
+  const browserSupportsNfc = () => Boolean(options.supportsNfc);
+  const canAutoStartNfc = () => Promise.resolve(false);
+  const fetchWrapper = (url: string, init?: RequestInit) => {
+    if (url.startsWith("/api/pos/menu")) {
+      return Promise.resolve(new Response(JSON.stringify({ items: [] }), { status: 200 }));
+    }
+    return options.fetchImpl(url, init);
+  };
+
+  new Function("window", TAP_INPUT_JS)(win);
+  new Function(
+    "document",
+    "window",
+    "localStorage",
+    "createNfcScanner",
+    "browserSupportsNfc",
+    "canAutoStartNfc",
+    "crypto",
+    "fetch",
+    POS_JS,
+  )(doc, win, localStorage, createNfcScanner, browserSupportsNfc, canAutoStartNfc, crypto, fetchWrapper);
+
+  const pressKey = (key: string) => {
+    elements.get("keypad")!.dispatch("click", {
+      target: { closest: () => ({ dataset: { key } }) },
+    });
+  };
+  const enterAmount = (digits: string) => {
+    pressKey("clear");
+    for (const ch of digits) pressKey(ch);
+  };
+  const clickCharge = async () => {
+    elements.get("charge-btn")!.dispatch("click", {});
+    await new Promise((r) => setTimeout(r, 10));
+  };
+  const wedgeScan = async (raw: string) => {
+    const input = elements.get("wedge-input")!;
+    input.value = raw;
+    input.dispatch("input", {});
+    input.dispatch("keydown", { key: "Enter", preventDefault: () => {} });
+    await new Promise((r) => setTimeout(r, 25));
+  };
+
+  return {
+    elements,
+    storage,
+    getScanCalls: () => scanCalls,
+    enterAmount,
+    clickCharge,
+    wedgeScan,
+    tapNfc: async (url: string) => {
+      await capturedOnTap?.({ url });
+      await new Promise((r) => setTimeout(r, 25));
+    },
+  };
+}
+
+describe("POS + Top-Up template & script integration with tap-input.js", () => {
+  it("renders tap-input.js before pos.js and topup.js with accessible wedge controls on POS", () => {
+    const posHtml = renderPosPage({ host: "example.com", currencyLabel: "sats" });
+    expect(posHtml.indexOf("/static/js/tap-input.js")).toBeGreaterThan(-1);
+    expect(posHtml.indexOf("/static/js/tap-input.js")).toBeLessThan(posHtml.indexOf("/static/js/pos.js"));
+    expect(posHtml).toContain('id="toggle-wedge"');
+    expect(posHtml).toContain('id="wedge-input"');
+    expect(posHtml).toContain('id="wedge-status"');
+    expect(posHtml).toContain('aria-live="polite"');
+    expect(posHtml).toContain('id="wedge-error"');
+    expect(posHtml).toContain('aria-live="assertive"');
+    expect(posHtml).toContain('id="wedge-prefix"');
+    expect(posHtml).toContain('id="wedge-suffix"');
+
+    const topupHtml = renderTopupPage({ host: "example.com", currencyLabel: "sats" });
+    expect(topupHtml.indexOf("/static/js/tap-input.js")).toBeGreaterThan(-1);
+    expect(topupHtml.indexOf("/static/js/tap-input.js")).toBeLessThan(topupHtml.indexOf("/static/js/topup.js"));
+  });
+
+  it("POS defaults to wedge mode without Web NFC, never auto-submits when idle, and charges on valid scan", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const page = loadPosWithWedge({
+      supportsNfc: false,
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ success: true, amount: 250, balance: 750 }), { status: 200 });
+      },
+    });
+
+    expect(page.elements.get("toggle-wedge")!.getAttribute("aria-pressed")).toBe("true");
+    expect(page.elements.get("wedge-mode-status")!.classList.contains("hidden")).toBe(false);
+    expect(page.elements.get("wedge-input")!.disabled).toBe(true);
+
+    page.enterAmount("250");
+    await page.wedgeScan("https://example.com/?p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=BBBBBBBBBBBBBBBB");
+    expect(bodies).toHaveLength(0);
+
+    await page.clickCharge();
+    expect(page.getScanCalls()).toBe(0);
+    expect(page.elements.get("tap-overlay")!.classList.contains("visible")).toBe(true);
+    expect(page.elements.get("wedge-area")!.classList.contains("hidden")).toBe(false);
+    expect(page.elements.get("wedge-input")!.disabled).toBe(false);
+    expect(page.elements.get("wedge-input")!.focused).toBeGreaterThan(0);
+
+    await page.wedgeScan("garbage-input");
+    expect(bodies).toHaveLength(0);
+    expect(page.elements.get("wedge-error")!.classList.contains("hidden")).toBe(false);
+    expect(page.elements.get("wedge-error")!.textContent).toContain("Invalid card URL");
+    expect(page.elements.get("amount-display")!.textContent).toBe("250");
+    expect(page.elements.get("overlay-amount")!.textContent).toBe("250 credits");
+
+    await page.wedgeScan("javascript:alert(1)?p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=BBBBBBBBBBBBBBBB");
+    expect(bodies).toHaveLength(0);
+    expect(page.elements.get("wedge-error")!.textContent).toContain("Unsupported URL scheme");
+
+    await page.wedgeScan("https://example.com/");
+    expect(bodies).toHaveLength(0);
+    expect(page.elements.get("wedge-error")!.textContent).toContain("missing p or c");
+
+    const prefixEl = page.elements.get("wedge-prefix")!;
+    prefixEl.value = "B";
+    prefixEl.dispatch("input", {});
+    const suffixEl = page.elements.get("wedge-suffix")!;
+    suffixEl.value = ";";
+    suffixEl.dispatch("input", {});
+    expect(page.storage.get("pos_wedge_prefix")).toBe("B");
+    expect(page.storage.get("pos_wedge_suffix")).toBe(";");
+
+    await page.wedgeScan("Bhttps://example.com/?p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=BBBBBBBBBBBBBBBB;\r\n");
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({
+      p: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      c: "BBBBBBBBBBBBBBBB",
+      amount: 250,
+    });
+    expect(page.elements.get("result-title")!.textContent).toBe("Payment approved");
+    expect(page.elements.get("amount-display")!.textContent).toBe("250");
+    expect(page.elements.get("tap-overlay")!.classList.contains("visible")).toBe(false);
+  });
+
+  it("POS Escape clears partial wedge input first and cancels charge on second Escape", async () => {
+    const page = loadPosWithWedge({
+      supportsNfc: false,
+      fetchImpl: async () => new Response(JSON.stringify({ success: true }), { status: 200 }),
+    });
+
+    page.enterAmount("100");
+    await page.clickCharge();
+    const wedgeInput = page.elements.get("wedge-input")!;
+    wedgeInput.value = "https://example.com/?p=PARTIAL";
+    wedgeInput.dispatch("input", {});
+    expect(page.elements.get("wedge-status")!.textContent).toContain("Reading card data");
+
+    wedgeInput.dispatch("keydown", { key: "Escape", preventDefault: () => {} });
+    expect(wedgeInput.value).toBe("");
+    expect(page.elements.get("tap-overlay")!.classList.contains("visible")).toBe(true);
+
+    wedgeInput.dispatch("keydown", { key: "Escape", preventDefault: () => {} });
+    expect(page.elements.get("tap-overlay")!.classList.contains("visible")).toBe(false);
+    expect(page.elements.get("result-title")!.textContent).toBe("Cancelled");
+    expect(page.elements.get("amount-display")!.textContent).toBe("100");
+  });
+
+  it("Top-Up page uses tap-input.js and rejects non-http(s) wedge URLs without fetching", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const elements = new Map<string, FullFakeElement>([
+      ["result-box", makeFullFakeEl("result-box", ["hidden"])],
+      ["result-icon", makeFullFakeEl("result-icon")],
+      ["result-title", makeFullFakeEl("result-title")],
+      ["result-message", makeFullFakeEl("result-message")],
+      ["amount-display", makeFullFakeEl("amount-display")],
+      ["keypad", makeFullFakeEl("keypad")],
+      ["nfc-tap-btn", makeFullFakeEl("nfc-tap-btn")],
+      ["wedge-area", makeFullFakeEl("wedge-area", ["hidden"])],
+      ["wedge-input", makeFullFakeEl("wedge-input")],
+      ["nfc-btn-area", makeFullFakeEl("nfc-btn-area")],
+      ["toggle-wedge", makeFullFakeEl("toggle-wedge")],
+      ["logout-btn", makeFullFakeEl("logout-btn")],
+      ["idempotency-key", makeFullFakeEl("idempotency-key")],
+    ]);
+    const doc = { getElementById: (id: string) => elements.get(id) ?? null };
+    const win: Record<string, unknown> = { location: { href: "" }, addEventListener: () => {}, reportClientError: () => {} };
+    new Function("window", TAP_INPUT_JS)(win);
+    new Function(
+      "document",
+      "window",
+      "createNfcScanner",
+      "browserSupportsNfc",
+      "canAutoStartNfc",
+      "crypto",
+      "fetch",
+      TOPUP_JS,
+    )(
+      doc,
+      win,
+      () => ({ scan: () => Promise.resolve(), stop: () => {} }),
+      () => false,
+      () => Promise.resolve(false),
+      crypto,
+      async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ success: true, amount: 500, balance: 500 }), { status: 200 });
+      },
+    );
+
+    const press = (key: string) =>
+      elements.get("keypad")!.dispatch("click", { target: { closest: () => ({ dataset: { key } }) } });
+    press("5");
+    press("0");
+    press("0");
+
+    const wedgeInput = elements.get("wedge-input")!;
+    wedgeInput.value = "javascript:alert(1)?p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=BBBBBBBBBBBBBBBB";
+    wedgeInput.dispatch("keydown", { key: "Enter", preventDefault: () => {} });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(bodies).toHaveLength(0);
+    expect(elements.get("result-title")!.textContent).toBe("Invalid card read");
+    expect(elements.get("result-message")!.textContent).toContain("Unsupported URL scheme");
+
+    wedgeInput.value = "https://example.com/?p=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&c=BBBBBBBBBBBBBBBB\r\n";
+    wedgeInput.dispatch("keydown", { key: "Enter", preventDefault: () => {} });
+    await new Promise((r) => setTimeout(r, 25));
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({
+      p: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      c: "BBBBBBBBBBBBBBBB",
+      amount: 500,
+    });
+    expect(elements.get("result-title")!.textContent).toBe("Top-up successful");
   });
 });
