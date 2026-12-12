@@ -72,7 +72,7 @@ function makeSyntheticTap(uidHex: string, counter: number): { p: string; c: stri
 test.describe("Cardholder /card?p&c direct tap URL", () => {
   test.use({ storageState: { cookies: [], origins: [] } });
 
-  test("shows card without asking for NFC and first /card/info fetch succeeds even with active service worker", async ({ page, request }) => {
+  test("shows the card from the URL without waiting for NFC, asks for the reader once, and the first /card/info fetch succeeds even with an active service worker", async ({ page, request }) => {
     const tap = makeSyntheticTap("04B10000000077", 1);
     const tapResp = await request.get(`/?p=${tap.p}&c=${tap.c}`, {
       headers: { Accept: "application/json" },
@@ -113,7 +113,10 @@ test.describe("Cardholder /card?p&c direct tap URL", () => {
     const scanCalls = await page.evaluate(
       () => (window as unknown as Record<string, number>).__nfcScanCalls
     );
-    expect(scanCalls).toBe(0);
+    // Issue #128: a visible page asks for the reader once (the passive gate in nfc-gate.js), so that a
+    // second tap cannot be handed to another application. The card itself comes from the URL; nothing
+    // waits for the reader. Asking once is not asking again and again.
+    expect(scanCalls).toBe(1);
     expect(consoleErrors).toEqual([]);
   });
 });
