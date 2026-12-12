@@ -213,6 +213,34 @@ describe("coverage ratchet core logic", () => {
     expect(failRes.failures.some((f) => f.includes("total lines dropped"))).toBe(true);
   });
 
+  it("reads per-scope tolerance from the baseline tier when no CLI override is given, and fails when a drop exceeds it", () => {
+    const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const integrationBase = buildTierBaseline(baseReport, { tolerance: 0.5 });
+    integrationBase.areas["financial-handlers"]!.branches = Number(
+      (baseReport.areas["financial-handlers"]!.metrics.branches + 0.24).toFixed(2)
+    );
+
+    // Within per-scope tolerance (0.24 <= 0.50) -> PASS using baselineTier.tolerance.
+    const within = evaluateTier({ tier: "integration", report: baseReport, baselineTier: integrationBase });
+    expect(within.ok, within.failures.join("; ")).toBe(true);
+    expect(within.tolerance).toBe(0.5);
+
+    // Seeded drop larger than per-scope tolerance (0.51 > 0.50) -> FAIL.
+    const over = structuredClone(integrationBase);
+    over.areas["financial-handlers"]!.branches = Number(
+      (baseReport.areas["financial-handlers"]!.metrics.branches + 0.51).toFixed(2)
+    );
+    const exceeded = evaluateTier({ tier: "integration", report: baseReport, baselineTier: over });
+    expect(exceeded.ok).toBe(false);
+    expect(exceeded.tolerance).toBe(0.5);
+    expect(exceeded.failures.some((f) => f.includes('area "financial-handlers" branches dropped'))).toBe(true);
+
+    // Explicit tolerance override still overrides baselineTier.tolerance.
+    const overridden = evaluateTier({ tier: "integration", report: baseReport, baselineTier: integrationBase, tolerance: 0.1 });
+    expect(overridden.ok).toBe(false);
+    expect(overridden.tolerance).toBe(0.1);
+  });
+
   it("fails when any financially or security-critical area drops below tolerance", () => {
     const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
     const baselineTier = buildTierBaseline(baseReport);
@@ -364,7 +392,7 @@ describe("coverage ratchet core logic", () => {
   it("parses CLI arguments with safe defaults", () => {
     const defaults = parseCliArgs([]);
     expect(defaults.tier).toBe("unit");
-    expect(defaults.tolerance).toBe(DEFAULT_TOLERANCE);
+    expect(defaults.tolerance).toBeNull();
     expect(defaults.updateBaseline).toBe(false);
 
     const explicit = parseCliArgs([

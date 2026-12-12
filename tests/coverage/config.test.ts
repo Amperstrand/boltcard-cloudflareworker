@@ -12,6 +12,7 @@ import {
   COVERAGE_NO_EXECUTABLE_STATEMENTS,
   COVERAGE_TYPE_ONLY_EXCLUDES,
   CRITICAL_AREAS,
+  DEFAULT_SCOPE_TOLERANCES,
   DEFAULT_TOLERANCE,
   createCoverageConfig,
 } from "../../scripts/coverage/config.mjs";
@@ -27,6 +28,7 @@ interface AreaBaseline extends Record<MetricName, number> {
   counts: Record<MetricName, number>;
 }
 interface TierBaselineJson {
+  tolerance: number;
   total: Record<MetricName, number>;
   counts: Record<MetricName, number>;
   areas: Record<string, AreaBaseline>;
@@ -150,6 +152,9 @@ describe("committed coverage baseline", () => {
     for (const scope of ALL_BASELINE_SCOPES) {
       const tier = baseline.tiers[scope];
       expect(validateBaselineTier(scope, tier), `${scope} baseline invalid`).toEqual([]);
+      expect(tier!.tolerance, `${scope} baseline tolerance`).toBe(
+        DEFAULT_SCOPE_TOLERANCES[scope as keyof typeof DEFAULT_SCOPE_TOLERANCES]
+      );
       const diskCheck = checkBaselineFilesAgainstDisk({
         baselineFiles: tier!.files,
         onDisk,

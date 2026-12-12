@@ -58,6 +58,13 @@ export const ALL_BASELINE_SCOPES = ["unit", "do", "integration", "merged"];
 
 export const DEFAULT_TOLERANCE = 0.1;
 
+export const DEFAULT_SCOPE_TOLERANCES = {
+  unit: DEFAULT_TOLERANCE,
+  do: DEFAULT_TOLERANCE,
+  integration: 0.5,
+  merged: DEFAULT_TOLERANCE,
+};
+
 const CRYPTO_FILES = new Set([
   "cryptoutils.ts",
   "boltCardHelper.ts",

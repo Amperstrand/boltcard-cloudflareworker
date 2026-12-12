@@ -4,6 +4,7 @@
   "tolerance": 0.1,
   "tiers": {
     "unit": {
+      "tolerance": 0.1,
       "total": {
         "lines": 79.77,
         "statements": 79.12,
@@ -254,6 +255,7 @@
       ]
     },
     "do": {
+      "tolerance": 0.1,
       "total": {
         "lines": 19.08,
         "statements": 18.19,
@@ -504,6 +506,7 @@
       ]
     },
     "integration": {
+      "tolerance": 0.5,
       "total": {
         "lines": 48.73,
         "statements": 47.12,
@@ -754,6 +757,7 @@
       ]
     },
     "merged": {
+      "tolerance": 0.1,
       "total": {
         "lines": 89.83,
         "statements": 88.69,

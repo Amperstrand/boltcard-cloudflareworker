@@ -7,6 +7,7 @@ import {
   COVERAGE_METRICS,
   COVERAGE_NO_EXECUTABLE_STATEMENTS,
   CRITICAL_AREAS,
+  DEFAULT_SCOPE_TOLERANCES,
   DEFAULT_TOLERANCE,
 } from "./config.mjs";
 import { loadIstanbulModules } from "./merge.mjs";
@@ -67,6 +68,7 @@ const FLOAT_EPSILON = 1e-9;
  * @property {number} branches
  *
  * @typedef {object} TierBaseline
+ * @property {number} tolerance
  * @property {MetricPcts} total
  * @property {MetricTotals} counts
  * @property {Record<string, { fileCount: number, counts: MetricTotals } & MetricPcts>} areas
@@ -286,9 +288,14 @@ function extractTotals(metricCounts) {
 
 /**
  * @param {NormalizedReport} report
+ * @param {{ tolerance?: number }} [options]
  * @returns {TierBaseline}
  */
-export function buildTierBaseline(report) {
+export function buildTierBaseline(report, options = {}) {
+  const tolerance = options.tolerance ?? DEFAULT_TOLERANCE;
+  if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0) {
+    throw new Error(`Invalid tolerance: ${String(tolerance)} (expected non-negative finite number)`);
+  }
   const areas = {};
   for (const area of CRITICAL_AREAS) {
     const entry = report.areas[area.name];
@@ -299,6 +306,7 @@ export function buildTierBaseline(report) {
     };
   }
   return {
+    tolerance,
     total: { ...report.total },
     counts: extractTotals(report.totalCounts),
     areas,
@@ -315,6 +323,13 @@ export function validateBaselineTier(tier, baselineTier) {
   const errors = [];
   if (!baselineTier || typeof baselineTier !== "object" || Array.isArray(baselineTier)) {
     return [`baseline missing tier "${tier}"`];
+  }
+  if (
+    typeof baselineTier.tolerance !== "number" ||
+    !Number.isFinite(baselineTier.tolerance) ||
+    baselineTier.tolerance < 0
+  ) {
+    errors.push(`baseline tier "${tier}" invalid tolerance`);
   }
   if (!baselineTier.total || typeof baselineTier.total !== "object") {
     errors.push(`baseline tier "${tier}" missing total metrics`);
@@ -374,27 +389,38 @@ export function validateBaselineTier(tier, baselineTier) {
  * @param {string} p.tier
  * @param {NormalizedReport} p.report
  * @param {TierBaseline | undefined} p.baselineTier
- * @param {number} [p.tolerance]
+ * @param {number | null} [p.tolerance]
  * @param {boolean} [p.failOnNewUntested]
  */
 export function evaluateTier({
   tier,
   report,
   baselineTier,
-  tolerance = DEFAULT_TOLERANCE,
+  tolerance = undefined,
   failOnNewUntested = tier === "merged",
 }) {
-  if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0) {
-    throw new Error(`Invalid tolerance: ${String(tolerance)} (expected non-negative finite number)`);
+  if (tolerance !== undefined && tolerance !== null) {
+    if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0) {
+      throw new Error(`Invalid tolerance: ${String(tolerance)} (expected non-negative finite number)`);
+    }
   }
 
   const failures = [];
   const validationErrors = validateBaselineTier(tier, baselineTier);
+  const effectiveTolerance =
+    tolerance !== undefined && tolerance !== null
+      ? tolerance
+      : typeof baselineTier?.tolerance === "number" &&
+          Number.isFinite(baselineTier.tolerance) &&
+          baselineTier.tolerance >= 0
+        ? baselineTier.tolerance
+        : DEFAULT_TOLERANCE;
+
   if (validationErrors.length > 0) {
     return {
       ok: false,
       tier,
-      tolerance,
+      tolerance: effectiveTolerance,
       failures: validationErrors,
       missingFiles: [],
       newFiles: [],
@@ -415,9 +441,9 @@ export function evaluateTier({
     const baseVal = baselineTier.total[metric];
     const actualVal = report.total[metric];
     const drop = baseVal - actualVal;
-    if (drop > tolerance + FLOAT_EPSILON) {
+    if (drop > effectiveTolerance + FLOAT_EPSILON) {
       failures.push(
-        `[${tier}] total ${metric} dropped from ${baseVal.toFixed(2)}% to ${actualVal.toFixed(2)}% (-${drop.toFixed(2)} pts, tolerance ${tolerance})`
+        `[${tier}] total ${metric} dropped from ${baseVal.toFixed(2)}% to ${actualVal.toFixed(2)}% (-${drop.toFixed(2)} pts, tolerance ${effectiveTolerance})`
       );
     }
     if (missingFiles.length === 0) {
@@ -447,9 +473,9 @@ export function evaluateTier({
       const baseVal = baseArea[metric];
       const actualVal = actualArea.metrics[metric];
       const drop = baseVal - actualVal;
-      if (drop > tolerance + FLOAT_EPSILON) {
+      if (drop > effectiveTolerance + FLOAT_EPSILON) {
         failures.push(
-          `[${tier}] area "${areaName}" ${metric} dropped from ${baseVal.toFixed(2)}% to ${actualVal.toFixed(2)}% (-${drop.toFixed(2)} pts, tolerance ${tolerance})`
+          `[${tier}] area "${areaName}" ${metric} dropped from ${baseVal.toFixed(2)}% to ${actualVal.toFixed(2)}% (-${drop.toFixed(2)} pts, tolerance ${effectiveTolerance})`
         );
       }
       if (!areaMissingFile) {
@@ -480,7 +506,7 @@ export function evaluateTier({
   return {
     ok: failures.length === 0,
     tier,
-    tolerance,
+    tolerance: effectiveTolerance,
     failures,
     missingFiles,
     newFiles,
@@ -544,6 +570,7 @@ export function diffTierBaseline(tier, oldTier, newTier) {
   const lines = [`[${tier}] baseline diff:`];
   if (!oldTier) {
     lines.push("  (new tier baseline)");
+    lines.push(`  tolerance: ${newTier.tolerance}`);
     for (const metric of COVERAGE_METRICS) {
       lines.push(`  total.${metric}: (none) -> ${newTier.total[metric].toFixed(2)}% (count ${newTier.counts[metric]})`);
     }
@@ -557,6 +584,10 @@ export function diffTierBaseline(tier, oldTier, newTier) {
   }
 
   let changed = false;
+  if (oldTier.tolerance !== newTier.tolerance) {
+    lines.push(`  tolerance: ${oldTier.tolerance ?? "n/a"} -> ${newTier.tolerance}`);
+    changed = true;
+  }
   for (const metric of COVERAGE_METRICS) {
     const o = oldTier.total?.[metric];
     const n = newTier.total[metric];
@@ -646,7 +677,7 @@ export function formatZeroTestFiles(zeroTestFiles, label) {
 
 /**
  * @param {string[]} argv
- * @returns {{ tier: string, baselinePath: string, coverageDir: string, reportPath: string | null, tolerance: number, updateBaseline: boolean }}
+ * @returns {{ tier: string, baselinePath: string, coverageDir: string, reportPath: string | null, tolerance: number | null, updateBaseline: boolean }}
  */
 export function parseCliArgs(argv) {
   const opts = {
@@ -654,7 +685,7 @@ export function parseCliArgs(argv) {
     baselinePath: DEFAULT_BASELINE_PATH,
     coverageDir: DEFAULT_COVERAGE_DIR,
     reportPath: null,
-    tolerance: DEFAULT_TOLERANCE,
+    tolerance: null,
     updateBaseline: false,
   };
 
@@ -680,7 +711,7 @@ export function parseCliArgs(argv) {
   if (opts.tier !== "all" && !ALL_BASELINE_SCOPES.includes(opts.tier)) {
     throw new Error(`Invalid --tier "${opts.tier}" (expected one of: ${ALL_BASELINE_SCOPES.join(", ")}, all)`);
   }
-  if (!Number.isFinite(opts.tolerance) || opts.tolerance < 0) {
+  if (opts.tolerance !== null && (!Number.isFinite(opts.tolerance) || opts.tolerance < 0)) {
     throw new Error(`Invalid --tolerance "${opts.tolerance}" (expected non-negative number)`);
   }
   if (opts.reportPath && opts.tier === "all") {
@@ -714,7 +745,7 @@ function inventoryFailures(tier, inventory) {
  * @param {string} [options.baselinePath]
  * @param {string} [options.coverageDir]
  * @param {string | null} [options.reportPath]
- * @param {number} [options.tolerance]
+ * @param {number | null} [options.tolerance]
  * @param {boolean} [options.updateBaseline]
  * @param {string[]} [options.onDisk] repo-relative files matched by coverage.include (read from disk when omitted)
  * @param {(msg: string) => void} [options.log]
@@ -731,7 +762,7 @@ export async function runRatchet(options = {}) {
   const baselinePath = options.baselinePath ?? DEFAULT_BASELINE_PATH;
   const coverageDir = options.coverageDir ?? DEFAULT_COVERAGE_DIR;
   const reportPath = options.reportPath ?? null;
-  const tolerance = options.tolerance ?? DEFAULT_TOLERANCE;
+  const cliTolerance = options.tolerance ?? null;
   const updateBaseline = options.updateBaseline ?? false;
   const log = options.log ?? ((msg) => console.log(msg));
   const logError = options.logError ?? ((msg) => console.error(msg));
@@ -786,7 +817,13 @@ export async function runRatchet(options = {}) {
     };
 
     for (const t of targetTiers) {
-      const nextTier = buildTierBaseline(reports[t]);
+      const existingTol = existing.tiers?.[t]?.tolerance;
+      const tierTolerance =
+        cliTolerance ??
+        (typeof existingTol === "number" && Number.isFinite(existingTol) && existingTol >= 0
+          ? existingTol
+          : DEFAULT_SCOPE_TOLERANCES[t] ?? DEFAULT_TOLERANCE);
+      const nextTier = buildTierBaseline(reports[t], { tolerance: tierTolerance });
       const diffLines = diffTierBaseline(t, existing.tiers?.[t] ?? null, nextTier);
       for (const line of diffLines) log(line);
       updated.tiers[t] = nextTier;
@@ -830,7 +867,7 @@ export async function runRatchet(options = {}) {
       tier: t,
       report: reports[t],
       baselineTier: baseline.tiers[t],
-      tolerance,
+      ...(cliTolerance !== null ? { tolerance: cliTolerance } : {}),
     });
     res.failures.push(...inventoryFailures(t, inventories[t]));
     res.ok = res.failures.length === 0;
@@ -838,7 +875,7 @@ export async function runRatchet(options = {}) {
     const tot = reports[t].total;
     const status = res.ok ? "PASS" : "FAIL";
     log(
-      `[coverage-ratchet:${t}] ${status} — lines ${tot.lines.toFixed(2)}%, stmts ${tot.statements.toFixed(2)}%, funcs ${tot.functions.toFixed(2)}%, branches ${tot.branches.toFixed(2)}% (${reports[t].fileList.length} files, tolerance ${tolerance})`
+      `[coverage-ratchet:${t}] ${status} — lines ${tot.lines.toFixed(2)}%, stmts ${tot.statements.toFixed(2)}%, funcs ${tot.functions.toFixed(2)}%, branches ${tot.branches.toFixed(2)}% (${reports[t].fileList.length} files, tolerance ${res.tolerance})`
     );
     if (!res.ok) {
       allOk = false;
