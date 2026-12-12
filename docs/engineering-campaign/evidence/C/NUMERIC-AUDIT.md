@@ -30,7 +30,7 @@ This document traces every monetary amount path in the Boltcard Cloudflare Worke
 - **Input**: JSON body `transactionId`.
 - **Parsing**: `parsePositiveInt(transactionId)` (`handlers/voidHandler.ts:26`, fixed in `ffa72b6`).
 - **DO bind**: `handleVoid` (`durableObjects/cardReplay/balanceHandlers.ts:113-131`) computes `voidAmount = Math.abs(txn.amount)` and `newBalance = currentBalance + voidAmount`.
-- **Observation O3**: `handleVoid` does not check `newBalance > MAX_BALANCE`; voiding a charge after a top-up near `MAX_BALANCE` can lift `card_state.balance` above `MAX_BALANCE`.
+- **Observation O3**: `handleVoid` did not check `newBalance > MAX_BALANCE`; voiding a charge after a top-up near `MAX_BALANCE` could lift `card_state.balance` above `MAX_BALANCE`. Fixed in unit C3h (`7fbdeb8`): the Durable Object refuses the reversal with `400` and writes nothing (`FINDING-6.md`).
 
 ### 5. LNURL-Withdraw Callback (`GET /boltcards/api/v1/lnurl/cb/:p?k1=...&pr=...&amount=...`)
 - **Input**: Query params `amount` (optional) and `pr` (optional bolt11 invoice).
