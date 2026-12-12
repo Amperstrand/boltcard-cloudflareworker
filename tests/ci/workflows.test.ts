@@ -175,6 +175,14 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(pkg.packageManager).toMatch(/^pnpm@11\.\d+\.\d+$/);
 
     for (const file of repoOwnedWorkflows) {
+      const raw = readFileSync(path.join(WORKFLOWS_DIR, file), "utf8");
+      for (const line of raw.split(/\r?\n/)) {
+        if (/^\s*(?:-\s+)?uses:\s*/.test(line)) {
+          expect(line, `${file} action pin must carry full semver tag comment (# vX.Y.Z)`).toMatch(
+            /^\s*(?:-\s+)?uses:\s*[^@\s]+@[0-9a-f]{40}\s+#\s+v\d+\.\d+\.\d+\s*$/
+          );
+        }
+      }
       const doc = parseWorkflowYaml(file);
       expect(doc.permissions, `${file} missing workflow permissions`).toEqual({ contents: "read" });
       expect(doc.concurrency, `${file} missing concurrency`).toBeTruthy();
