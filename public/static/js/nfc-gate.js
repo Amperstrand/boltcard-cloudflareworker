@@ -19,7 +19,6 @@
   BoltcardNfc._subscribe(gateSub);
 
   function startGate() {
-    if (window._nfcPageHandler) return;
     BoltcardNfc.acquire().catch(function() {});
   }
 

@@ -899,14 +899,16 @@ function normalizeBrowserNfcUrl(rawUrl) {
 
 var BoltcardNfc = (function initBoltcardNfc() {
   var holdEnabled = true;
-  var hasAcquiredOnce = false;
   var state = browserSupportsNfc() ? 'released' : 'unavailable';
   var reason = browserSupportsNfc() ? '' : 'Web NFC not supported';
   var abortCtrl = null;
   var activeReader = null;
   var scanInFlight = false;
+  var scanPromise = null;
   var retryTimer = null;
   var retryAttempt = 0;
+  var gestureListening = false;
+  var GESTURE_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'mousedown', 'keydown'];
   var BASE_BACKOFF_MS = 200;
   var MAX_BACKOFF_MS = 5000;
   var MAX_RETRIES = 6;
@@ -914,7 +916,8 @@ var BoltcardNfc = (function initBoltcardNfc() {
   var subscribers = [];
 
   function formatStatusText(st, rsn) {
-    if (st === 'held') return 'NFC: held';
+    if (st === 'held') return rsn ? 'NFC: held, ' + rsn : 'NFC: held';
+    if (st === 'idle') return 'NFC: tap the page to start';
     if (st === 'unavailable') return 'NFC: unavailable';
     if (st === 'refused') return 'NFC: refused' + (rsn ? ' (' + rsn + ')' : '');
     if (st === 'lost') {
@@ -924,6 +927,10 @@ var BoltcardNfc = (function initBoltcardNfc() {
       return 'NFC: lost' + (rsn ? ' (' + rsn + ')' : '');
     }
     return 'NFC: released' + (rsn ? ' (' + rsn + ')' : '');
+  }
+
+  function isScanAlive() {
+    return state === 'held' && !!activeReader && !!abortCtrl && !abortCtrl.signal.aborted;
   }
 
   function syncHoldBar() {
@@ -967,26 +974,64 @@ var BoltcardNfc = (function initBoltcardNfc() {
     }
   }
 
+  function isActivationTriggeringInput(e) {
+    if (!e) return false;
+    if (e.type === 'pointerdown') return e.pointerType === 'mouse';
+    if (e.type === 'pointerup') return !!e.pointerType && e.pointerType !== 'mouse';
+    if (e.type === 'touchend' || e.type === 'mousedown') return true;
+    if (e.type === 'keydown') return e.key !== 'Escape';
+    return false;
+  }
+
+  function onFirstGesture(e) {
+    if (!isActivationTriggeringInput(e)) return;
+    if (e.target && e.target.closest && e.target.closest('#nfc-hold-toggle')) return;
+    detachGestureListeners();
+    if (state === 'idle' && holdEnabled) {
+      retryAttempt = 0;
+      acquire({ fromGesture: true });
+    }
+  }
+
+  function attachGestureListeners() {
+    if (gestureListening || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    gestureListening = true;
+    for (var i = 0; i < GESTURE_EVENTS.length; i++) {
+      document.addEventListener(GESTURE_EVENTS[i], onFirstGesture, { capture: true, passive: true });
+    }
+  }
+
+  function detachGestureListeners() {
+    if (!gestureListening || typeof document === 'undefined' || typeof document.removeEventListener !== 'function') return;
+    gestureListening = false;
+    for (var i = 0; i < GESTURE_EVENTS.length; i++) {
+      document.removeEventListener(GESTURE_EVENTS[i], onFirstGesture, { capture: true });
+    }
+  }
+
   function releaseHardware(nextState, nextReason) {
     clearRetry();
+    detachGestureListeners();
     if (abortCtrl) {
       try { abortCtrl.abort(); } catch (e) {}
       abortCtrl = null;
     }
     activeReader = null;
     scanInFlight = false;
+    scanPromise = null;
     setState(nextState, nextReason);
   }
 
   function scheduleRetry(errMsg) {
     if (!holdEnabled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-    if (abortCtrl) {
-      try { abortCtrl.abort(); } catch (e) {}
-      abortCtrl = null;
-    }
+    abortCtrl = null;
     activeReader = null;
     scanInFlight = false;
+    scanPromise = null;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      setState('lost', errMsg || 'NFC scan error');
+      return;
+    }
     if (retryAttempt >= MAX_RETRIES) {
       setState('lost', 'Tap to resume');
       return;
@@ -1001,43 +1046,56 @@ var BoltcardNfc = (function initBoltcardNfc() {
     }, delay);
   }
 
-  async function acquire(opts) {
+  function hasUserActivation(options) {
+    if (typeof navigator !== 'undefined' && navigator.userActivation) {
+      return !!navigator.userActivation.isActive;
+    }
+    return !!(options && options.fromGesture);
+  }
+
+  function acquire(opts) {
     var options = opts || {};
     if (!browserSupportsNfc()) {
+      detachGestureListeners();
       setState('unavailable', 'Web NFC not supported');
-      return false;
+      return Promise.resolve(false);
     }
     if (!holdEnabled) {
+      detachGestureListeners();
       setState('released', 'hold off');
-      return false;
+      return Promise.resolve(false);
     }
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-      setState('released', 'page hidden');
-      return false;
+    if (isScanAlive()) {
+      return Promise.resolve(true);
     }
-    if (state === 'held' && activeReader && abortCtrl && !abortCtrl.signal.aborted) {
-      return true;
+    if (scanInFlight && scanPromise) {
+      return scanPromise;
     }
-    if (scanInFlight) return false;
     clearRetry();
+    detachGestureListeners();
     scanInFlight = true;
-    if (abortCtrl) {
-      try { abortCtrl.abort(); } catch (e) {}
-    }
+    var hadGesture = hasUserActivation(options);
     var ctrl = new AbortController();
     abortCtrl = ctrl;
+
+    var ndef;
+    var rawScanPromise;
     try {
-      var ndef = new NDEFReader();
-      await ndef.scan({ signal: ctrl.signal });
-      if (ctrl.signal.aborted) {
-        scanInFlight = false;
+      ndef = new NDEFReader();
+      rawScanPromise = ndef.scan({ signal: ctrl.signal });
+    } catch (syncError) {
+      rawScanPromise = Promise.reject(syncError);
+    }
+
+    scanPromise = rawScanPromise.then(function() {
+      if (abortCtrl !== ctrl) return false;
+      scanInFlight = false;
+      scanPromise = null;
+      if (ctrl.signal.aborted || !holdEnabled) {
         return false;
       }
       activeReader = ndef;
-      hasAcquiredOnce = true;
       retryAttempt = 0;
-      scanInFlight = false;
-      setState('held', '');
 
       ndef.onreadingerror = function() {
         var subs = subscribers.slice();
@@ -1046,7 +1104,6 @@ var BoltcardNfc = (function initBoltcardNfc() {
             try { subs[i].onReadingError(); } catch (e) {}
           }
         }
-        scheduleRetry('NFC read error');
       };
 
       ndef.onreading = function(event) {
@@ -1058,9 +1115,16 @@ var BoltcardNfc = (function initBoltcardNfc() {
         }
       };
 
+      var hiddenNow = typeof document !== 'undefined' && document.visibilityState === 'hidden';
+      setState('held', hiddenNow ? 'page hidden' : '');
       return true;
-    } catch (error) {
+    }, async function(error) {
+      if (abortCtrl !== ctrl) return false;
       scanInFlight = false;
+      scanPromise = null;
+      if (ctrl.signal.aborted || !holdEnabled) {
+        return false;
+      }
       if (error && error.name === 'AbortError') {
         return false;
       }
@@ -1069,16 +1133,27 @@ var BoltcardNfc = (function initBoltcardNfc() {
         return false;
       }
       if (error && error.name === 'NotAllowedError') {
-        if (options.fromResume && hasAcquiredOnce) {
-          setState('lost', 'Tap to resume');
+        var perm = await getNfcPermissionState();
+        if (abortCtrl !== ctrl) {
+          return false;
+        }
+        if (ctrl.signal.aborted || !holdEnabled || isScanAlive()) {
+          return isScanAlive();
+        }
+        if (perm !== 'denied' && (!hadGesture || perm === 'prompt')) {
+          setState('idle', '');
+          attachGestureListeners();
         } else {
+          detachGestureListeners();
           setState('refused', 'permission denied');
         }
         return false;
       }
       scheduleRetry((error && error.message) || 'NFC scan error');
       return false;
-    }
+    });
+
+    return scanPromise;
   }
 
   function setHoldEnabled(enabled) {
@@ -1087,7 +1162,7 @@ var BoltcardNfc = (function initBoltcardNfc() {
       releaseHardware('released', 'hold off');
     } else {
       retryAttempt = 0;
-      acquire();
+      acquire({ fromGesture: true });
     }
   }
 
@@ -1126,9 +1201,9 @@ var BoltcardNfc = (function initBoltcardNfc() {
     if (statusEl && !statusEl._nfcBound) {
       statusEl._nfcBound = true;
       statusEl.addEventListener('click', function() {
-        if (state === 'lost' || (state === 'released' && holdEnabled)) {
+        if (state === 'lost' || state === 'idle' || (state === 'released' && holdEnabled)) {
           retryAttempt = 0;
-          acquire();
+          acquire({ fromGesture: true });
         }
       });
     }
@@ -1138,11 +1213,17 @@ var BoltcardNfc = (function initBoltcardNfc() {
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', function() {
       if (document.visibilityState === 'hidden') {
-        if (state === 'held' || scanInFlight || retryTimer !== null) {
-          releaseHardware('released', 'page hidden');
+        if (isScanAlive()) {
+          setState('held', 'page hidden');
         }
       } else if (document.visibilityState === 'visible') {
-        if (holdEnabled && hasAcquiredOnce && state !== 'held' && state !== 'refused' && state !== 'unavailable') {
+        if (isScanAlive()) {
+          if (reason === 'page hidden') {
+            setState('held', '');
+          }
+          return;
+        }
+        if (holdEnabled && state === 'lost') {
           acquire({ fromResume: true });
         }
       }
@@ -1156,15 +1237,11 @@ var BoltcardNfc = (function initBoltcardNfc() {
 
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('focus', function() {
-      if (holdEnabled && hasAcquiredOnce && state !== 'held' && state !== 'refused' && state !== 'unavailable') {
+      if (isScanAlive()) return;
+      if (holdEnabled && state === 'lost' &&
+          (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         acquire({ fromResume: true });
       }
-    });
-    window.addEventListener('pagehide', function() {
-      releaseHardware('released', 'page closed');
-    });
-    window.addEventListener('beforeunload', function() {
-      releaseHardware('released', 'page closed');
     });
   }
 
@@ -1217,6 +1294,12 @@ function createNfcScanner(opts) {
     }
   };
   BoltcardNfc._subscribe(sub);
+  BoltcardNfc.onStateChange(function(st) {
+    if (st.state === 'held' && sub.armed && !_active) {
+      _active = true;
+      if (o.onStatus) o.onStatus('scanning');
+    }
+  });
 
   async function scan() {
     if (!browserSupportsNfc()) {
@@ -1308,7 +1391,7 @@ function provenanceColor(p) {
   if (p === 'env_issuer') return 'text-emerald-400';
   return 'text-gray-300';
 }`;
-export const NFC_JS_HASH = "f8c95b26da3f";
+export const NFC_JS_HASH = "6062a400208c";
 
 export const NFC_GATE_JS = `// nfc-gate.js — passive NFC capture to prevent Android OS from intercepting taps
 (function() {
@@ -1331,7 +1414,6 @@ export const NFC_GATE_JS = `// nfc-gate.js — passive NFC capture to prevent An
   BoltcardNfc._subscribe(gateSub);
 
   function startGate() {
-    if (window._nfcPageHandler) return;
     BoltcardNfc.acquire().catch(function() {});
   }
 
@@ -1348,7 +1430,7 @@ export const NFC_GATE_JS = `// nfc-gate.js — passive NFC capture to prevent An
 
   startGate();
 })();`;
-export const NFC_GATE_JS_HASH = "92c0a21a952a";
+export const NFC_GATE_JS_HASH = "df658fd8937a";
 
 export const TAP_INPUT_JS = `// tap-input.js — classic script (no import/export)
 // Shared NDEF URL parser and keyboard-wedge capture helper for POS and Top-Up.
