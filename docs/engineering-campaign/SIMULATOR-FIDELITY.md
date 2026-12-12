@@ -56,8 +56,13 @@ changing or physical card programming, and no result from it may be reported as 
 
 - They confirm the Worker's logic against published cryptographic vectors, independent decoders, an independent
   reference ledger and the real Durable Object and reader stacks, on four layers.
-- They cannot confirm anything about a physical card batch, a real Lightning node, a real Cashu mint, real Web NFC, or
-  the deployed Cloudflare configuration. Each of those is listed as not exercised in `TEST-MATRIX.md`.
+- They cannot confirm anything about a physical card batch, a real Cashu mint, real Web NFC, or the deployed
+  Cloudflare configuration. Each of those is listed as not exercised in `TEST-MATRIX.md`.
+- A real Lightning node was used, opt-in and locally: `tests/regtest/` runs Core Lightning v26.06 in Docker on regtest
+  (9 scenarios: rune refusals, an invalid, an expired and an over-capacity invoice, a repeated `pay` of a settled
+  invoice, a paused node and the Worker's timeout). It measured how one node version answers; it is not part of the
+  gate, and it says nothing about mainnet, about other node versions, or about `xpay`, which replaces `pay` after
+  v27.03.
 - A simulator that shares a helper with the code under it can agree while both are wrong. The conformance layer is
   built so that this cannot pass unnoticed for the cryptography (outside vectors and decoders); for the ledger, the
   reference model may mirror a rule a lane decided — it then detects a mismatch, not a wrong decision, and says so.
