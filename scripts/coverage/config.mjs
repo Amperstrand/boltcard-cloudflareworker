@@ -32,9 +32,13 @@ export const COVERAGE_GENERATED_MODULES = [
   "utils/generatedKeyData.js",
 ];
 
+export const COVERAGE_TYPE_ONLY_EXCLUDES = [
+  "durableObjects/cardReplay/routes.ts",
+];
+
 export const COVERAGE_EXCLUDE = [
   "**/*.d.ts",
-  "durableObjects/cardReplay/routes.ts",
+  ...COVERAGE_TYPE_ONLY_EXCLUDES,
   ...COVERAGE_GENERATED_MODULES,
 ];
 

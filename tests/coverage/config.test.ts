@@ -10,6 +10,7 @@ import {
   COVERAGE_INCLUDE,
   COVERAGE_METRICS,
   COVERAGE_NO_EXECUTABLE_STATEMENTS,
+  COVERAGE_TYPE_ONLY_EXCLUDES,
   CRITICAL_AREAS,
   DEFAULT_TOLERANCE,
   createCoverageConfig,
@@ -42,6 +43,18 @@ function readBaseline(): BaselineJson {
 
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*$/gm, "");
+}
+
+function loadEsbuild() {
+  const repoReq = createRequire(path.join(REPO_ROOT, "package.json"));
+  const vitestReq = createRequire(repoReq.resolve("vitest/package.json"));
+  return vitestReq("esbuild") as {
+    build: (options: Record<string, unknown>) => Promise<{
+      metafile: { inputs: Record<string, unknown> };
+      outputFiles: { text: string }[];
+    }>;
+    transform: (input: string, options: Record<string, unknown>) => Promise<{ code: string }>;
+  };
 }
 
 describe("committed coverage configuration", () => {
@@ -196,6 +209,20 @@ describe("committed coverage baseline", () => {
       }
     }
   });
+
+  it("excludes by name only *.d.ts, generated modules, and files that emit zero runtime JavaScript", async () => {
+    expect(COVERAGE_EXCLUDE).toEqual(["**/*.d.ts", ...COVERAGE_TYPE_ONLY_EXCLUDES, ...COVERAGE_GENERATED_MODULES]);
+    expect(COVERAGE_TYPE_ONLY_EXCLUDES).toContain("durableObjects/cardReplay/routes.ts");
+    const esbuild = loadEsbuild();
+    for (const rel of COVERAGE_TYPE_ONLY_EXCLUDES) {
+      const source = readFileSync(path.join(REPO_ROOT, rel), "utf8");
+      const transformed = await esbuild.transform(source, { loader: "ts" });
+      expect(
+        stripComments(transformed.code).trim(),
+        `${rel} emits runtime JavaScript; remove it from COVERAGE_TYPE_ONLY_EXCLUDES`
+      ).toBe("");
+    }
+  });
 });
 
 describe("coverage tooling stays out of the Worker bundle", () => {
@@ -205,15 +232,7 @@ describe("coverage tooling stays out of the Worker bundle", () => {
   beforeAll(async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-bundle-"));
     try {
-      const repoReq = createRequire(path.join(REPO_ROOT, "package.json"));
-      // esbuild is resolved through vitest, as tests/fault does through the pool: it is not a direct dependency.
-      const vitestReq = createRequire(repoReq.resolve("vitest/package.json"));
-      const esbuild = vitestReq("esbuild") as {
-        build: (options: Record<string, unknown>) => Promise<{
-          metafile: { inputs: Record<string, unknown> };
-          outputFiles: { text: string }[];
-        }>;
-      };
+      const esbuild = loadEsbuild();
       const res = await esbuild.build({
         absWorkingDir: REPO_ROOT,
         entryPoints: ["index.ts"],
