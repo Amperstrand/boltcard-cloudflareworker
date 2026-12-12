@@ -74,6 +74,7 @@ const CHROME_MOCK_NFC_SCRIPT = `
   var grantOnPrompt = window.__nfcGrantOnPrompt !== false;
 
   var origSetTimeout = window.setTimeout.bind(window);
+  var currentInputEvent = null;
   var mock = {
     readers: [],
     scanCount: 0,
@@ -84,6 +85,9 @@ const CHROME_MOCK_NFC_SCRIPT = `
     grantOnPrompt: grantOnPrompt,
     nextScanError: null,
     failAllScansWith: null,
+    deferNextScans: false,
+    pendingScans: [],
+    lastScanTrigger: null,
     simulateTap: function(url, serialNumber) {
       if (mock.suspended) return 0;
       var active = mock.readers.slice();
@@ -127,6 +131,23 @@ const CHROME_MOCK_NFC_SCRIPT = `
   };
   window.__nfcHoldMock = mock;
 
+  ['pointerdown', 'pointerup', 'touchend', 'mousedown', 'keydown'].forEach(function(evtType) {
+    window.addEventListener(evtType, function(e) {
+      var info = {
+        type: e.type,
+        pointerType: e.pointerType || '',
+        userActivation: !!(navigator.userActivation && navigator.userActivation.isActive),
+      };
+      currentInputEvent = info;
+      origSetTimeout(function() {
+        if (currentInputEvent === info) currentInputEvent = null;
+      }, 0);
+    }, { capture: true, passive: true });
+    window.addEventListener(evtType, function() {
+      currentInputEvent = null;
+    }, { capture: false, passive: true });
+  });
+
   window.setTimeout = function(fn, delay) {
     mock.timerCount++;
     return origSetTimeout.apply(window, arguments);
@@ -153,6 +174,44 @@ const CHROME_MOCK_NFC_SCRIPT = `
     var self = this;
     var signal = options && options.signal ? options.signal : null;
     mock.scanCount++;
+    mock.lastScanTrigger = currentInputEvent;
+
+    if (mock.deferNextScans) {
+      return new Promise(function(resolve, reject) {
+        var settled = false;
+        var entry = {
+          reader: self,
+          signal: signal,
+          aborted: !!(signal && signal.aborted),
+          resolve: function() {
+            if (settled) return;
+            settled = true;
+            if (!entry.aborted) {
+              self._active = true;
+              mock.readers.push(self);
+            }
+            resolve();
+          },
+          reject: function(err) {
+            if (settled) return;
+            settled = true;
+            reject(err || new DOMException('Aborted', 'AbortError'));
+          },
+        };
+        if (signal) {
+          signal.addEventListener('abort', function() {
+            entry.aborted = true;
+            if (self._active) {
+              self._active = false;
+              mock.abortCount++;
+              var idx = mock.readers.indexOf(self);
+              if (idx !== -1) mock.readers.splice(idx, 1);
+            }
+          });
+        }
+        mock.pendingScans.push(entry);
+      });
+    }
 
     return new Promise(function(resolve, reject) {
       if (signal && signal.aborted) {
@@ -228,6 +287,18 @@ async function setVisibility(page: import("@playwright/test").Page, state: "hidd
   }, state);
 }
 
+type PendingScanEntry = {
+  aborted: boolean;
+  resolve: () => void;
+  reject: (err?: unknown) => void;
+};
+
+type ScanTriggerInfo = {
+  type: string;
+  pointerType: string;
+  userActivation: boolean;
+};
+
 type HoldMockApi = {
   scanCount: number;
   abortCount: number;
@@ -237,6 +308,9 @@ type HoldMockApi = {
   grantOnPrompt: boolean;
   nextScanError: { name: string; message?: string } | null;
   failAllScansWith: { name: string; message?: string } | null;
+  deferNextScans: boolean;
+  pendingScans: PendingScanEntry[];
+  lastScanTrigger: ScanTriggerInfo | null;
   simulateTap: (url: string, serial?: string) => number;
   simulateReadingError: () => number;
   activeCount: () => number;
@@ -252,6 +326,8 @@ async function getMockStats(page: import("@playwright/test").Page) {
       suspended: m.suspended,
       permissionState: m.permissionState,
       activeCount: m.activeCount(),
+      pendingCount: m.pendingScans.length,
+      lastScanTrigger: m.lastScanTrigger,
     };
   });
 }
@@ -632,5 +708,290 @@ test.describe("NFC continuous reader hold (#128)", () => {
         row.text
       );
     }
+  });
+
+  test("one-shot scanner disarms after tap 1, ignores tap 2 while reader stays held, and accepts tap 3 after scan()", async ({
+    page,
+  }) => {
+    await page.goto("/debug", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "held", {
+      timeout: 5000,
+    });
+    await expect(page.locator("#nfc-hold-status")).toHaveText(statusFor("held"));
+
+    const before = await getMockStats(page);
+    expect(before.activeCount).toBe(1);
+
+    await page.evaluate(async () => {
+      const w = window as unknown as {
+        __tapUrls: string[];
+        __oneShotScanner: { scan: () => Promise<void>; isActive: () => boolean };
+        createNfcScanner: (o: unknown) => { scan: () => Promise<void>; isActive: () => boolean };
+      };
+      w.__tapUrls = [];
+      w.__oneShotScanner = w.createNfcScanner({
+        continuous: false,
+        debounceMs: 0,
+        onTap: (t: { url: string }) => {
+          w.__tapUrls.push(t.url);
+        },
+      });
+      await w.__oneShotScanner.scan();
+    });
+
+    const activeBeforeTap1 = await page.evaluate(
+      () => (window as unknown as { __oneShotScanner: { isActive: () => boolean } }).__oneShotScanner.isActive()
+    );
+    expect(activeBeforeTap1).toBe(true);
+
+    const url1 = buildNfcUrl(page.url(), "00000000000000000000000000000011", "1111111111111111");
+    const url2 = buildNfcUrl(page.url(), "00000000000000000000000000000012", "2222222222222222");
+    const url3 = buildNfcUrl(page.url(), "00000000000000000000000000000013", "3333333333333333");
+
+    const delivered1 = await page.evaluate((u) => {
+      return (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock.simulateTap(u);
+    }, url1);
+    expect(delivered1).toBe(1);
+
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __tapUrls: string[] }).__tapUrls.length))
+      .toBe(1);
+
+    const afterTap1 = await page.evaluate(() => ({
+      active: (window as unknown as { __oneShotScanner: { isActive: () => boolean } }).__oneShotScanner.isActive(),
+      tapUrls: (window as unknown as { __tapUrls: string[] }).__tapUrls.slice(),
+    }));
+    expect(afterTap1.active).toBe(false);
+    expect(afterTap1.tapUrls).toHaveLength(1);
+
+    const statsAfterTap1 = await getMockStats(page);
+    expect(statsAfterTap1.activeCount).toBe(1);
+    expect(statsAfterTap1.abortCount).toBe(before.abortCount);
+    await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "held");
+
+    const delivered2 = await page.evaluate((u) => {
+      return (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock.simulateTap(u);
+    }, url2);
+    expect(delivered2).toBe(1);
+
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 20)));
+    const afterTap2 = await page.evaluate(() => ({
+      active: (window as unknown as { __oneShotScanner: { isActive: () => boolean } }).__oneShotScanner.isActive(),
+      tapUrls: (window as unknown as { __tapUrls: string[] }).__tapUrls.slice(),
+    }));
+    expect(afterTap2.active).toBe(false);
+    expect(afterTap2.tapUrls).toHaveLength(1);
+
+    const statsAfterTap2 = await getMockStats(page);
+    expect(statsAfterTap2.activeCount).toBe(1);
+    expect(statsAfterTap2.abortCount).toBe(before.abortCount);
+
+    await page.evaluate(async () => {
+      await (window as unknown as { __oneShotScanner: { scan: () => Promise<void> } }).__oneShotScanner.scan();
+    });
+    const statsAfterRearm = await getMockStats(page);
+    expect(statsAfterRearm.scanCount).toBe(before.scanCount);
+    expect(statsAfterRearm.activeCount).toBe(1);
+
+    const delivered3 = await page.evaluate((u) => {
+      return (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock.simulateTap(u);
+    }, url3);
+    expect(delivered3).toBe(1);
+
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __tapUrls: string[] }).__tapUrls.length))
+      .toBe(2);
+
+    const afterTap3 = await page.evaluate(() => ({
+      active: (window as unknown as { __oneShotScanner: { isActive: () => boolean } }).__oneShotScanner.isActive(),
+      tapUrls: (window as unknown as { __tapUrls: string[] }).__tapUrls.slice(),
+    }));
+    expect(afterTap3.active).toBe(false);
+    expect(afterTap3.tapUrls).toHaveLength(2);
+
+    const statsAfterTap3 = await getMockStats(page);
+    expect(statsAfterTap3.activeCount).toBe(1);
+    expect(statsAfterTap3.abortCount).toBe(before.abortCount);
+  });
+
+  test("stale aborted scan settling while a newer acquire is in flight keeps one reader and Hold off leaves none", async ({
+    page,
+  }) => {
+    await page.addInitScript({
+      content: `window.__nfcHoldMock.deferNextScans = true;`,
+    });
+    await page.goto("/debug", { waitUntil: "domcontentloaded" });
+
+    await expect.poll(async () => (await getMockStats(page)).pendingCount).toBe(1);
+
+    const runStaleSettlementPhase = async (mode: "reject" | "resolve", expectedBaseCount: number) => {
+      await page.locator("#nfc-hold-toggle").click();
+      await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "released", {
+        timeout: 3000,
+      });
+
+      await page.locator("#nfc-hold-toggle").click();
+      await expect.poll(async () => (await getMockStats(page)).pendingCount).toBe(expectedBaseCount + 1);
+
+      const staleIndex = expectedBaseCount - 1;
+      const newerIndex = expectedBaseCount;
+
+      await page.evaluate(
+        async ({ idx, settleMode }) => {
+          const m = (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock;
+          const stale = m.pendingScans[idx];
+          if (!stale) throw new Error(`Missing stale scan at index ${idx}`);
+          if (settleMode === "reject") {
+            stale.reject(new DOMException("Aborted", "AbortError"));
+          } else {
+            stale.resolve();
+          }
+          await Promise.resolve();
+          await Promise.resolve();
+          (window as unknown as { BoltcardNfc: { acquire: () => Promise<boolean> } }).BoltcardNfc.acquire();
+        },
+        { idx: staleIndex, settleMode: mode }
+      );
+
+      await page.evaluate((startIdx) => {
+        const m = (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock;
+        for (let i = startIdx; i < m.pendingScans.length; i++) {
+          m.pendingScans[i]?.resolve();
+        }
+      }, newerIndex);
+
+      await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "held", {
+        timeout: 3000,
+      });
+
+      const statsWhileHeld = await getMockStats(page);
+      expect(statsWhileHeld.pendingCount, `mode=${mode}: third acquire must share in-flight scan`).toBe(
+        expectedBaseCount + 1
+      );
+      expect(statsWhileHeld.activeCount, `mode=${mode}: exactly one reader registered`).toBe(1);
+
+      await page.locator("#nfc-hold-toggle").click();
+      await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "released", {
+        timeout: 3000,
+      });
+
+      const statsAfterOff = await getMockStats(page);
+      expect(statsAfterOff.activeCount, `mode=${mode}: Hold off must leave zero readers`).toBe(0);
+    };
+
+    await runStaleSettlementPhase("reject", 1);
+
+    await page.locator("#nfc-hold-toggle").click();
+    await expect.poll(async () => (await getMockStats(page)).pendingCount).toBe(3);
+    await runStaleSettlementPhase("resolve", 3);
+  });
+
+  test("scan start failure while hidden transitions to lost and resumes automatically when visible without a tap", async ({
+    page,
+  }) => {
+    await page.addInitScript({
+      content: `
+        Object.defineProperty(document, 'visibilityState', {
+          configurable: true,
+          get: () => 'hidden',
+        });
+        window.__nfcHoldMock.suspended = true;
+        window.__nfcHoldMock.failAllScansWith = { name: 'NetworkError', message: 'NFC adapter busy' };
+      `,
+    });
+    await page.goto("/debug", { waitUntil: "domcontentloaded" });
+
+    await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "lost", {
+      timeout: 5000,
+    });
+    await expect(page.locator("#nfc-hold-status")).toHaveText("NFC: lost (NFC adapter busy)");
+
+    const whileHidden = await getMockStats(page);
+    expect(whileHidden.activeCount).toBe(0);
+
+    await page.waitForTimeout(250);
+    const stillHidden = await getMockStats(page);
+    expect(stillHidden.scanCount).toBe(whileHidden.scanCount);
+    expect(stillHidden.activeCount).toBe(0);
+
+    await page.evaluate(() => {
+      (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock.failAllScansWith = null;
+    });
+    await setVisibility(page, "visible");
+
+    await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "held", {
+      timeout: 5000,
+    });
+    await expect(page.locator("#nfc-hold-status")).toHaveText(statusFor("held"));
+
+    const afterVisible = await getMockStats(page);
+    expect(afterVisible.activeCount).toBe(1);
+    expect(afterVisible.scanCount).toBe(whileHidden.scanCount + 1);
+
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    const afterFocus = await getMockStats(page);
+    expect(afterFocus.activeCount).toBe(1);
+    expect(afterFocus.scanCount).toBe(afterVisible.scanCount);
+
+    await page.evaluate(async () => {
+      const w = window as unknown as {
+        __tapUrls: string[];
+        createNfcScanner: (o: unknown) => { scan: () => Promise<void> };
+      };
+      w.__tapUrls = [];
+      const scanner = w.createNfcScanner({
+        continuous: true,
+        debounceMs: 0,
+        onTap: (t: { url: string }) => {
+          w.__tapUrls.push(t.url);
+        },
+      });
+      await scanner.scan();
+    });
+
+    const url = buildNfcUrl(page.url(), "00000000000000000000000000000014", "4444444444444444");
+    const delivered = await page.evaluate((u) => {
+      return (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock.simulateTap(u);
+    }, url);
+    expect(delivered).toBe(1);
+
+    await expect
+      .poll(() => page.evaluate(() => (window as unknown as { __tapUrls: string[] }).__tapUrls.length))
+      .toBe(1);
+  });
+
+  test.describe("touch input", () => {
+    test.use({ hasTouch: true });
+
+    test("real touch tap starts the hold from idle via pointerup or touchend", async ({ page }) => {
+      await page.addInitScript({
+        content: `window.__nfcHoldMock.permissionState = 'prompt';`,
+      });
+      await page.goto("/credential", { waitUntil: "domcontentloaded" });
+
+      await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "idle", {
+        timeout: 5000,
+      });
+      await expect(page.locator("#nfc-hold-status")).toHaveText(statusFor("idle"));
+
+      const heading = page.locator("h1").first();
+      const box = await heading.boundingBox();
+      expect(box).not.toBeNull();
+      if (!box) throw new Error("Missing h1 bounding box");
+
+      await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+
+      await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "held", {
+        timeout: 5000,
+      });
+      await expect(page.locator("#nfc-hold-status")).toHaveText(statusFor("held"));
+
+      const afterTouch = await getMockStats(page);
+      expect(afterTouch.activeCount).toBe(1);
+      expect(afterTouch.permissionState).toBe("granted");
+      expect(afterTouch.lastScanTrigger).not.toBeNull();
+      expect(["pointerup", "touchend"]).toContain(afterTouch.lastScanTrigger?.type);
+      expect(afterTouch.lastScanTrigger?.userActivation).toBe(true);
+    });
   });
 });
