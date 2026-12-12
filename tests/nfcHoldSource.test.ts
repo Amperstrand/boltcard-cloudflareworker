@@ -3,7 +3,20 @@ import fs from "node:fs";
 import path from "node:path";
 
 const STATIC_JS_DIR = path.resolve(process.cwd(), "static/js");
+const DOC_PATH = path.resolve(process.cwd(), "docs/nfc-reader-hold.md");
 const ALLOWED_CONSTRUCTOR_FILES = new Set(["nfc.js", "exports.ts"]);
+
+const DOCUMENTED_STATUS_TEXTS = [
+  "NFC: held",
+  "NFC: held, page hidden",
+  "NFC: tap the page to start",
+  "NFC: released",
+  "NFC: released (hold off)",
+  "NFC: refused (permission denied)",
+  "NFC: unavailable",
+  "NFC: lost (Retrying\u2026)",
+  "NFC: lost \u2014 tap to resume",
+];
 
 function findNdefReaderConstructions(dir: string): Array<{ file: string; line: number; text: string }> {
   const hits: Array<{ file: string; line: number; text: string }> = [];
@@ -32,5 +45,18 @@ describe("NFC single-reader ownership", () => {
   test("nfc.js constructs NDEFReader", () => {
     const nfcSrc = fs.readFileSync(path.join(STATIC_JS_DIR, "nfc.js"), "utf8");
     expect(/\bnew\s+NDEFReader\s*\(/.test(nfcSrc)).toBe(true);
+  });
+
+  test("nfc.js does not abort on pagehide or beforeunload", () => {
+    const nfcSrc = fs.readFileSync(path.join(STATIC_JS_DIR, "nfc.js"), "utf8");
+    expect(nfcSrc).not.toMatch(/addEventListener\s*\(\s*['"]pagehide['"]/);
+    expect(nfcSrc).not.toMatch(/addEventListener\s*\(\s*['"]beforeunload['"]/);
+  });
+
+  test("docs/nfc-reader-hold.md lists every documented hold status text", () => {
+    const doc = fs.readFileSync(DOC_PATH, "utf8");
+    for (const statusText of DOCUMENTED_STATUS_TEXTS) {
+      expect(doc, `missing status text in docs/nfc-reader-hold.md: ${statusText}`).toContain(statusText);
+    }
   });
 });
