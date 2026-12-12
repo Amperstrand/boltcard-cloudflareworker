@@ -351,8 +351,12 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
     const cb1 = new URL(w1.callback);
     cb1.searchParams.set("k1", w1.k1);
     cb1.searchParams.set("pr", inv1.pr);
+    expect(buildMacWindowData(cb1.toString(), c1)).toBeNull();
     const step2Default = await handleRequest(new Request(cb1.toString()), envDefault);
     expect(step2Default.status).toBe(403);
+    expect(((await step2Default.json()) as { status: string; reason: string }).reason).toBe(
+      "CMAC validation failed",
+    );
 
     const envFresh = buildCardTestEnv({
       uid,

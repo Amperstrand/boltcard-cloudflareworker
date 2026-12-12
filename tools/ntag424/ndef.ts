@@ -69,7 +69,6 @@ export function buildBoltcardUrlTemplate(urlBase: string): string {
  * (`buildMacWindowData` in `boltCardHelper.ts`).
  */
 export const BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET = 7;
-export const BOLT_CARD_MAC_INPUT_OFFSET = BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET;
 export const AN_EXAMPLE_MAC_INPUT_OFFSET = 0x43;
 
 export function computeBoltcardSdmOffsets(

@@ -53,14 +53,14 @@ A pure-APDU TypeScript software model of the NXP NTAG 424 DNA contactless IC, ca
 
 ### Standard Bolt Cards vs. Windowed-MAC Cards
 
-Both `Ntag424Card.boltcard()` and `vpcd-bridge.mjs` default to an **empty MAC input window** (`SDMMACInputOffset === SDMMACOffset`, NXP AN12196 §4.4.4.2.1 Table 5: `SDMMAC = MACt(KSesSDMFileReadMAC; empty)`). This matches real standard Bolt Card programmers across the ecosystem:
+Both `Ntag424Card.boltcard()` and `vpcd-bridge.mjs` default to an **empty MAC input window** (`SDMMACInputOffset === SDMMACOffset`, NXP AN12196 §4.4.4.2.1 Table 5: `SDMMAC = MACt(KSesSDMFileReadMAC; empty)`). `bolty-rs` records the same rule for the card verifiers: "Standard Bolt Card services (LNbits, sdm-backend, boltcard.org) configure cards with `SDM_MAC_Input_Offset == SDM_MAC_Offset`, producing an empty MAC input range" (`crates/bolty-ntag/src/lib.rs:53-63`), hardware-audited 2026-06-15 on an ACS ACR1252 + NTAG 424 DNA (full burn → read cycle, `mac=true`). The empty window is what every programmer in this line writes:
 
-- `bolt-card-programmer` (`app/class/NTag424.tsx:354-357` sets `SDMMACInputOffset = SDMMACOffset`; `app/utils/sunVerify.ts:44-59` verifies zero-length MAC input)
+- `bolt-card-programmer` (`app/class/NTag424.tsx:354-357` sets `SDMMACInputOffset = SDMMACOffset`; `app/utils/sunVerify.ts:51` verifies a zero-length MAC input)
 - `bolt-nfc-android-app` (`src/class/Ntag424.js:413-416` and `BoltCardWrapper.java:180,183,206,209`)
-- `bolty-rs` (`crates/bolty-ntag/src/lib.rs:53-82` `standardize_url_template` inserts `[[` before `{mac}`, hardware-verified on ACS ACR1252 + NTAG 424 DNA; see `docs/PHYSICAL-CARD-TESTING.md`)
+- `bolty-rs` (`crates/bolty-ntag/src/lib.rs:77-82` `standardize_url_template` inserts `[[` before `{mac}`)
 - `tools/vpcsc/sun.py` (`docs/engineering-campaign/evidence/F/SIMULATOR-FIDELITY-notes.md:31`)
 
-A **non-empty URI-body MAC window** (`SDMMACInputOffset = 7`, covering the URI body up to `c=`) is written by this repository's `scripts/pcscd-bridge.py` (`_compute_sdm_offsets`, lines 792–827, `POST /burn`) and by unstandardized `ntag424` Rust crate URL templates without `[[`. The model supports it explicitly via `macInputOffset: BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET` (`7`) or `vpcd-bridge.mjs --mac-input-offset 7`.
+A **non-empty URI-body MAC window** (`SDMMACInputOffset = 7`, covering the URI body up to the `c=` value) is what the `ntag424` Rust crate writes for a URL template without `[[` (`crates/bolty-ntag/src/lib.rs:55-56`) and what this repository's `scripts/pcscd-bridge.py` computes (`_compute_sdm_offsets`, lines 792–827, applied by its `POST /burn`). The model supports it explicitly via `macInputOffset: BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET` (`7`) or `vpcd-bridge.mjs --mac-input-offset 7`.
 
 ### Observed Worker Behaviour: Windowed-MAC Card (`SDMMACInputOffset = 7`) under Default `k1 = c`
 
@@ -69,10 +69,10 @@ The model exposes an asymmetry in the Worker's MAC-window fallback (commit `abd8
 1. **Minimal reproducing sequence**:
    - Create a windowed-MAC card: `Ntag424Card.boltcard({ uid: "04c0ffee445566", issuerKey: "00000000000000000000000000000001", urlBase: "https://boltcard.test", macInputOffset: 7 })` (or burn a real NTAG 424 DNA card with `SDMMACInputOffset = 7`).
    - Tap the card and send Step 1 `GET https://boltcard.test/?p=<P>&c=<C>` to the Worker in default posture (`K1_FRESH` unset, `k1 = c`) → **`200`** `withdrawRequest` (`callback = .../boltcards/api/v1/lnurl/cb/<P>`, `k1 = <C>`).
-   - Fetch an invoice and send Step 2 `GET https://boltcard.test/boltcards/api/v1/lnurl/cb/<P>?k1=<C>&pr=<bolt11>` → **`403`** (`CMAC validation failed`).
+   - Fetch an invoice and send Step 2 `GET https://boltcard.test/boltcards/api/v1/lnurl/cb/<P>?k1=<C>&pr=<bolt11>` → **`403`** `{ status: "ERROR", reason: "CMAC validation failed" }`.
    - Repeat with `K1_FRESH=1` → Step 1 **`200`**, Step 2 **`200`** `{ status: "OK" }`.
 2. **Probable cause**: At Step 1 (`handlers/lnurlwHandler.ts:162`), `buildMacWindowData(request.url, c)` (`boltCardHelper.ts:7-14`) extracts the URI body up to `c=`, so `validateCmac()` (`boltCardHelper.ts:106-116`) succeeds via its window fallback. At Step 2 under default `k1 = c` (`handlers/lnurlHandler.ts:70,84-89`), the callback URL carries `k1=<C>` (not `c=<C>`) so `buildMacWindowData()`'s `[?&]c=` regex returns `null`, and the callback URL path/query no longer matches the original tap URL the card MAC'd anyway. Only the empty-window check runs, rejecting the callback with `403`. Under `K1_FRESH=1`, Step 2 sets `skipCmac: true` (`handlers/lnurlHandler.ts:62-68,88`) and authorizes via the server-stored random `k1` challenge instead.
-3. **Real-card reachability**: Standard Bolt Cards (empty MAC window, `SDMMACInputOffset === SDMMACOffset`) are **not affected** — both Step 1 and Step 2 return `200` under default `k1 = c`. A real NTAG 424 DNA card programmed with `SDMMACInputOffset = 7` (for example via `scripts/pcscd-bridge.py` `POST /burn`) **can** reach this Step-1 `200` → Step-2 `403` failure under the default `k1 = c` posture.
+3. **Real-card reachability**: Standard Bolt Cards (empty MAC window, `SDMMACInputOffset === SDMMACOffset`) are **not affected** — both Step 1 and Step 2 return `200` under default `k1 = c`. A real NTAG 424 DNA card programmed with a non-empty window **can** reach this Step-1 `200` → Step-2 `403` failure under the default `k1 = c` posture: the window is a standard card feature (AN12196 Table 6), and both the `ntag424` crate default and this repository's `scripts/pcscd-bridge.py` settings produce it. Not verified here: a physical windowed card on a reader (this unit is hardware-free), and whether the bridge's `POST /burn` still completes on hardware — commit `9144f1b` records the Playwright USB provider burning through `bolty-cli` (empty window) instead. The one physical card in this repository's records (`041065FA967380`, `docs/PHYSICAL-CARD-TESTING.md`) was burned with `bolty-cli` and is therefore not affected. Reported as a Worker finding; the Worker source is unchanged in this unit.
 
 ## What Is Not Modelled
 
