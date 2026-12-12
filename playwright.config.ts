@@ -33,6 +33,7 @@ export default defineConfig({
     "dashboard.spec.ts",
     "nostr-pairing.spec.ts",
     "health-dashboard.spec.ts",
+    "idempotency.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,
