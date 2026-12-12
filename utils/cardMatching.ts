@@ -41,6 +41,10 @@ export interface MatchResult {
   versionAttempts?: CmacScanAttempt[];
 }
 
+/**
+ * Injectable test seam for `matchCardIssuer`. Exists solely for deterministic unit tests;
+ * production callers must omit `deps` and must never construct it from request data.
+ */
 export interface MatchCardIssuerDeps {
   getCandidates?: (env: Env) => KeyCandidate[];
   decrypt?: (pHex: string, issuerKeyHex: string, env: Env) => ReturnType<typeof extractUIDAndCounter>;
