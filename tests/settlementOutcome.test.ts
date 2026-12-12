@@ -409,14 +409,14 @@ describe("settlement record — the CLN REST node address", () => {
     "ftp://cln.example.com",
     "unix:///run/cln/rest.sock",
     "https://user:synthetic-password@cln.example.com",
-    // The exact request string must parse too: a trailing space survives the
-    // parse of the address alone and lands inside the authority once the path
-    // is appended (review ORCH-URL, M1).
-    "https://cln.example.com ",
     // A node address is a base URL: a query or a fragment would be sent as part
     // of the path (review ORCH-URL, L2).
     "https://cln.example.com/node?token=synthetic-token",
     "https://cln.example.com#fragment",
+    // A bare delimiter reads as an empty query or fragment, which is none: the
+    // pay path would be appended into it (review ORCH-REQ, M1).
+    "https://cln.example.com#",
+    "https://cln.example.com?",
   ])("refuses %j as failed before the marker is written; nothing is sent", async (host) => {
     const env = envWithHost(host);
     const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
@@ -427,18 +427,31 @@ describe("settlement record — the CLN REST node address", () => {
     expect(tapRow(env, 2)!.transmitted).toBeFalsy();
   });
 
+  // The request the node receives, written out: an accepted address is one
+  // thing, the exact URL another (review ORCH-REQ, L1 and L2). A trailing slash
+  // is dropped, so the pay path lands where the node routes it.
   it.each([
-    "https://cln.example.com",
-    "http://127.0.0.1:3010",
-    "https://cln.example.com:3010/node",
-    "https://[::1]:3010",
-    "HTTPS://CLN.EXAMPLE.COM",
-    "https://cln.example.com/",
-  ])("accepts %j: the request reaches the node and is completed", async (host) => {
+    ["https://cln.example.com", "https://cln.example.com/v1/pay"],
+    ["http://cln.example.com:3010", "http://cln.example.com:3010/v1/pay"],
+    ["https://cln.example.com:3010/node", "https://cln.example.com:3010/node/v1/pay"],
+    ["https://[::1]:3010", "https://[::1]:3010/v1/pay"],
+    ["HTTPS://CLN.EXAMPLE.COM", "https://cln.example.com/v1/pay"],
+    ["https://cln.example.com/", "https://cln.example.com/v1/pay"],
+    ["https://cln.example.com//", "https://cln.example.com/v1/pay"],
+    // A trailing space used to pass the check and break the request (review
+    // ORCH-URL, M1); the request is built from the parsed address now, so the
+    // address is accepted and the request is well formed.
+    ["https://cln.example.com ", "https://cln.example.com/v1/pay"],
+  ])("accepts %j and sends the pay call to exactly %j", async (host, expectedHref) => {
     const env = envWithHost(host);
-    const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
+    const fetchMock = vi.fn().mockImplementation(async () => Response.json({ status: "complete" }, { status: 201 }));
+    globalThis.fetch = fetchMock as unknown as typeof fetch;
+    const keys = getDeterministicKeys(UID, env, 1);
+    const { pHex, cHex } = virtualTap(UID, 2, keys.k1, keys.k2);
+    const res = await handleLnurlpPayment(new Request(callbackUrl(pHex, cHex, { pr: "lnbc10n1test" })), env);
     expect(res.status).toBe(200);
-    expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]![0])).toBe(expectedHref);
     expect(tapRow(env, 2)).toMatchObject({ status: "completed" });
   });
 
@@ -465,15 +478,20 @@ describe("settlement record — the CLN REST node address", () => {
     expect(emitted).not.toContain("/node");
   });
 
-  it("a rejection of the outbound call does not put the request URL into the log", async () => {
+  it.each([
+    ["https://cln.example.com:3010/node", "Failed to parse URL from https://cln.example.com:3010/node/v1/pay"],
+    ["http://cln.example.com:3010/node", "Invalid URL: http://cln.example.com:3010/node/v1/pay"],
+    // The runtime could quote the request without its scheme.
+    ["https://cln.example.com:3010/node", "Invalid URL: cln.example.com:3010/node/v1/pay"],
+  ])("a rejection message that quotes the request of %j never reaches the log as it came", async (host, message) => {
     const lines = recordLogLines();
-    const env = envWithHost("https://cln.example.com:3010/node");
+    const env = envWithHost(host);
     const res = await callback(env, 2, async () => {
-      throw new TypeError("Failed to parse URL from https://cln.example.com:3010/node/v1/pay");
+      throw new TypeError(message);
     });
     expect(res.status).toBe(500);
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown" });
-    expect(lines.join("\n")).not.toContain("cln.example.com:3010/node");
+    expect(lines.join("\n")).not.toContain("/node/v1/pay");
     expect(lines.join("\n")).toContain("<url>");
   });
 });

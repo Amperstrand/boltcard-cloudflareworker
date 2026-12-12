@@ -250,6 +250,15 @@ function redactUrls(message: string): string {
   return message.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url>");
 }
 
+/** The request strings go first: the runtime can quote the URL with or without its scheme (review ORCH-REQ, L3). */
+function redactRequestUrls(message: string, requestUrl: URL): string {
+  let out = message;
+  for (const part of [requestUrl.href, `${requestUrl.host}${requestUrl.pathname}`, requestUrl.host]) {
+    out = out.split(part).join("<url>");
+  }
+  return redactUrls(out);
+}
+
 function parseNodeUrl(value: string): URL | null {
   try {
     const url = new URL(value);
@@ -303,15 +312,22 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
 
     const clnrest = config.clnrest;
     const clnrest_endpoint = `${clnrest.host ?? ""}`;
-    // One pre-send failure the Worker can prove: the request the Worker would
-    // send must be an http(s) URL without credentials, query or fragment. The
-    // exact request string is parsed, not the address alone: a trailing space
-    // survives the first parse and lands inside the authority once the path is
-    // appended (reviews: C3f L4; ORCH-C3F M1; ORCH-URL M1 and L2). Every
-    // rejection of the outbound call itself is `unknown` (C3c L5).
+    // One pre-send failure the Worker can prove: the address must be an http(s)
+    // URL without credentials, query or fragment. The request is then built
+    // from the parsed address and never by appending to the raw string: a
+    // trailing space survived the first parse and landed inside the authority
+    // once the path was appended. An address that carries a `?` or a `#` is
+    // refused by the delimiter itself, because a bare one reads as an empty
+    // query or fragment (reviews: C3f L4; ORCH-C3F M1; ORCH-URL M1 and L2;
+    // ORCH-REQ M1 and L1). Every rejection of the outbound call itself is
+    // `unknown` (C3c L5).
     const nodeUrl = parseNodeUrl(clnrest_endpoint);
-    const requestUrl = nodeUrl ? parseNodeUrl(`${clnrest_endpoint}${CLN_REST_PAY_PATH}`) : null;
-    if (!nodeUrl || !requestUrl || nodeUrl.search !== "" || nodeUrl.hash !== "") {
+    // The pay path is resolved on the node's origin: a trailing slash on the
+    // base address is dropped, a path prefix is kept.
+    const requestUrl = nodeUrl
+      ? parseNodeUrl(`${nodeUrl.origin}${nodeUrl.pathname.replace(/\/+$/, "")}${CLN_REST_PAY_PATH}`)
+      : null;
+    if (!nodeUrl || !requestUrl || /[?#]/.test(clnrest_endpoint)) {
       logger.error("CLN REST host is not a usable http(s) node address", { uid: normalizedUid });
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
@@ -375,7 +391,7 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     } catch (error: unknown) {
       // The runtime's message can quote the whole request URL; it is redacted
       // before it reaches the log (review ORCH-URL, L3).
-      logger.error("CLN REST pay request failed", { uid: normalizedUid, error: redactUrls(getErrorMessage(error)) });
+      logger.error("CLN REST pay request failed", { uid: normalizedUid, error: redactRequestUrls(getErrorMessage(error), requestUrl) });
       // Once the transmission marker is written and fetch() has been invoked,
       // any rejection (TypeError, AbortError/TimeoutError from our signal or
       // the runtime, or workerd's Error("Network connection lost")) leaves the
