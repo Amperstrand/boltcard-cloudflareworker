@@ -27,7 +27,7 @@ The top-up desk is where attendees trade cash for card balance.
 ### Input Modes
 
 - **NFC tap** (default): Tap the card directly on the phone. Works on Android with Chrome.
-- **USB reader**: Toggle the switch at the top of the page. Card data comes in as keyboard input from a USB NFC reader.
+- **USB reader**: Toggle the switch at the top of the page. Card data comes in as keyboard input from a USB NFC reader. Only a card address (`https://…/?p=…&c=…`) followed by Enter is accepted; anything else shows "Invalid card read".
 
 ### Tips
 
@@ -46,13 +46,20 @@ The POS terminal is where attendees pay for goods at stalls.
 1. Open `https://pay.<your-venue>.com/operator/pos`
 2. Log in with the PIN
 3. Set your terminal ID (defaults to "pos-1", change if you have multiple terminals at the same stall)
-4. Choose your input mode: NFC tap or USB reader
+4. Choose your input mode: NFC tap or USB reader (see Input Modes below)
+
+### Input Modes
+
+- **NFC tap** (default where the browser has Web NFC): after you type an amount, the page starts listening and the attendee taps the card on the phone.
+- **USB reader**: press `USB READER` at the top (on a device without Web NFC this is the only mode and the button is hidden). Type the amount, press **CHARGE**, then tap the card on the reader. The reader types the card's address and Enter into the "USB Keyboard-Wedge Card Input" field; the line under the field says "USB reader ready — scan card and press Enter".
+
+The browser remembers the mode you chose.
 
 ### Free Amount Mode
 
 1. Make sure the mode toggle says "Free Amount"
 2. Type the price on the keypad
-3. Attendee taps their card
+3. With NFC: attendee taps their card. With a USB reader: press **CHARGE**, then attendee taps their card on the reader
 4. Screen shows success or "Insufficient balance" with current balance
 
 ### Menu Mode
@@ -61,8 +68,17 @@ The POS terminal is where attendees pay for goods at stalls.
 2. Tap items to add them to the cart (tap again to increase quantity)
 3. The cart bar at the bottom shows the total
 4. Tap "Charge Card" in the cart bar
-5. Attendee taps their card
+5. Attendee taps their card (on the phone with NFC, or on the USB reader)
 6. Screen shows success with remaining balance
+
+### Using a USB Reader
+
+- The reader must type the card's address (`https://…/?p=…&c=…`) followed by Enter. Readers that end with Tab are not supported.
+- If the reader adds characters before or after the address, open "Reader prefix / suffix" on the payment screen and enter them once. The browser remembers them.
+- Anything that is not a card address is shown in red under the field and nothing is sent to the server. The amount stays as you typed it: scan again.
+- Press Escape to clear a half-read card. Press Escape again, or **CANCEL**, to cancel the charge.
+- A card scanned while a payment is processing is ignored. Wait for the result, press **NEW SALE**, and scan again.
+- A card scanned before you press **CHARGE** is not read by the payment screen and the amount does not change. Press **CHARGE**, then scan again.
 
 ### Editing the Menu
 
