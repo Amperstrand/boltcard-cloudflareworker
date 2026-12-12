@@ -365,6 +365,7 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
   it.each([
     { name: "wrong commit SHA", version: "deadbee" },
     { name: "unbaked dev version", version: "dev" },
+    { name: "reported version extends the expected revision", version: "8411be90" },
   ])("fails after bounded retries for $name", ({ version }) => {
     const res = runCheckScript([TEST_HOST, "8411be9", "Production"], {
       responses: [{ status: "200", body: JSON.stringify({ status: "OK", version }) }],
