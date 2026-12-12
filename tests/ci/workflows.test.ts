@@ -379,4 +379,34 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
       rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("checks and conditionally installs PyYAML before running the unit tier in every job that runs it", () => {
+    const unitTierRunPattern = /(?:^|\n)\s*(?:npm test\b|npx vitest run\s+--maxWorkers=)/;
+    const matchedJobs: string[] = [];
+
+    for (const file of repoOwnedWorkflows) {
+      const doc = parseWorkflowYaml(file);
+      for (const [jobId, job] of Object.entries(doc.jobs)) {
+        const steps = job.steps ?? [];
+        const unitIdx = steps.findIndex((s) => s.run && unitTierRunPattern.test(s.run));
+        if (unitIdx === -1) continue;
+        matchedJobs.push(`${file}:${jobId}`);
+
+        const yamlIdx = steps.findIndex(
+          (s) =>
+            s.run &&
+            s.run.includes('python3 -c "import yaml"') &&
+            s.run.includes("python3-yaml")
+        );
+        expect(yamlIdx, `${file}:${jobId} missing PyYAML prerequisite check step`).toBeGreaterThanOrEqual(0);
+        expect(yamlIdx, `${file}:${jobId} must check PyYAML before running unit tests`).toBeLessThan(unitIdx);
+      }
+    }
+
+    expect(matchedJobs.sort()).toEqual([
+      "ci-extended.yml:vitest-core",
+      "ci.yml:deploy-production",
+      "ci.yml:test",
+    ]);
+  });
 });

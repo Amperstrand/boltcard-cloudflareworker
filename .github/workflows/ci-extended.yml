@@ -28,6 +28,12 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Ensure PyYAML for workflow YAML tests
+        run: |
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
       - run: node scripts/sync-js-exports.mjs
       - run: npm run typecheck
       - run: npm run lint
