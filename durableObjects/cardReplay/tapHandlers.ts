@@ -62,8 +62,12 @@ function raiseGlobalMark(sql: SqlStorage, counterValue: number): void {
 
 /**
  * The claim filed for a counter. With a key version: that version's claim.
- * Without: the claim of any version. A `taps` row with no key version (one
- * restored by /import-state) counts for every version.
+ * Without: the claim of any version.
+ *
+ * A `taps` row counts as well — the table held the claims before they were
+ * filed per version. A row with no key version (one restored by
+ * /import-state) counts for every version; a row with one counts for that
+ * version (a row from before the upgrade, filed under the card's version).
  */
 function findClaim(sql: SqlStorage, keyVersion: number | null, counter: number): ClaimRow | null {
   const scoped =
@@ -84,9 +88,16 @@ function findClaim(sql: SqlStorage, keyVersion: number | null, counter: number):
   if (scoped.length > 0) {
     return scoped[0] as ClaimRow;
   }
-  const legacy = sql
-    .exec(`SELECT bolt11, status, amount_msat FROM taps WHERE counter = ? AND key_version IS NULL AND ${CLAIMED}`, counter)
-    .toArray();
+  const legacy =
+    keyVersion === null
+      ? sql.exec(`SELECT bolt11, status, amount_msat FROM taps WHERE counter = ? AND ${CLAIMED}`, counter).toArray()
+      : sql
+          .exec(
+            `SELECT bolt11, status, amount_msat FROM taps WHERE counter = ? AND (key_version IS NULL OR key_version = ?) AND ${CLAIMED}`,
+            counter,
+            keyVersion
+          )
+          .toArray();
   return (legacy[0] as ClaimRow | undefined) ?? null;
 }
 

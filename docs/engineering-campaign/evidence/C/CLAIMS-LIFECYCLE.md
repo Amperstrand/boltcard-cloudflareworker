@@ -108,9 +108,9 @@ Two defects had the same root: the clear removed evidence.
 | `counter_marks` (new table) | `key_version INTEGER PRIMARY KEY`, `last_counter` | The counter high-water mark **of one key version**. A version that has never tapped has no row, so its first tap is always accepted. | `/check` and `/record-tap` when they accept a counter |
 | `replay_state.last_counter` (existing) | one integer | The **global** high-water mark: the highest counter accepted under any version. It only moves up, so every existing reader (export, fault harness, `/check-readonly`) keeps its meaning. | the same two routes |
 | `taps` (existing table, unchanged key) | one row per `counter` | The settlement and display record: status, amounts, the transmission marker (C3c). When a newer version reuses a counter, its row replaces the older version's row **here only**; the older claim stays in `tap_claims`. | `/record-read`, `/record-tap`, `/claim-tap`, `/update-tap-status`, `/mark-transmitted` (the last two are not changed by C3e) |
-| `taps.key_version` (new column, nullable) | integer | The version that wrote the `taps` row. **A `taps` row with no version counts as a claim for every version** (conservative). | the three claim routes; left empty by `/import-state`, which C3e does not own |
+| `taps.key_version` (new column, nullable) | integer | The version that wrote the `taps` row. **A claimed `taps` row counts as a claim: for every version when it has none (conservative), else for the version written on it.** | the three claim routes; left empty by `/import-state`, which C3e does not own |
 
-**Upgrade in place.** `initCardReplaySchema` creates the two tables, adds the column, and — once, recorded in a marker row — sets `key_version` on rows that existed before the change to the card's current version. A card with a history therefore keeps exactly the claims it had.
+**Upgrade in place.** `initCardReplaySchema` creates the two tables, adds the column, and — once, recorded in a marker row — sets `key_version` on rows that existed before the change to the card's current version. A card with a history therefore keeps exactly the claims it had: a row filed before the upgrade stays claimed under the version it was filed with (`tests/claimSchema.test.ts`, which was red before the claim lookup consulted such rows).
 
 ### What a request without a key version means
 

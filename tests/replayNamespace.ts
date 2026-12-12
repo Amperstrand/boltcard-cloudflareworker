@@ -196,8 +196,13 @@ export const makeReplayNamespace = (
       mine = claim && isClaimed(claim) ? claim : undefined;
     }
     if (mine) return { bolt11: mine.bolt11 };
+    // Real DO: a `taps` row counts too — for every version when it has none
+    // (restored by /import-state), else for the version written on it.
     const legacy = taps.get(`${uid}:${counter}`);
-    return legacy && legacy.key_version == null && isClaimed(legacy) ? { bolt11: legacy.bolt11 } : null;
+    if (legacy && isClaimed(legacy) && (keyVersion === null || legacy.key_version == null || legacy.key_version === keyVersion)) {
+      return { bolt11: legacy.bolt11 };
+    }
+    return null;
   };
   const currentKeyVersion = (uid: string): number => {
     const state = cardStates.get(uid);
