@@ -10,6 +10,7 @@ import {
   parseCliArgs,
   validateAllowlist,
 } from "../../scripts/ci/check-test-results.mjs";
+import { parsePlaywrightTestMatch } from "../../scripts/check-playwright-testmatch.js";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const CLI_SCRIPT = path.join(REPO_ROOT, "scripts", "ci", "check-test-results.mjs");
@@ -149,7 +150,10 @@ describe("scripts/ci/check-test-results.mjs", () => {
     const tm = checkPlaywrightTestMatch(REPO_ROOT);
     expect(tm.ok).toBe(true);
     expect(tm.errors).toEqual([]);
-    expect(tm.diskSpecs.length).toBeGreaterThanOrEqual(14);
+    expect(tm.diskSpecs.length).toBeGreaterThanOrEqual(15);
+    const configContent = readFileSync(path.join(REPO_ROOT, "playwright.config.ts"), "utf8");
+    expect(parsePlaywrightTestMatch(configContent)).toEqual(tm.listedSpecs);
+    expect(parsePlaywrightTestMatch("export default {};")).toBeNull();
   });
 
   it("passes on valid Vitest and Playwright fixture reports with allow-listed skips", () => {

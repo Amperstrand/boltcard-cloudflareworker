@@ -2,6 +2,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parsePlaywrightTestMatch } from "../check-playwright-testmatch.js";
 
 const DEFAULT_REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const DEFAULT_ALLOWLIST_PATH = path.join(import.meta.dirname, "skip-allowlist.json");
@@ -108,8 +109,8 @@ export function checkPlaywrightTestMatch(repoRoot = DEFAULT_REPO_ROOT) {
     .filter((f) => f.endsWith(".spec.ts"))
     .sort();
   const configContent = readFileSync(configFile, "utf8");
-  const arrayMatch = configContent.match(/testMatch\s*:\s*\[([^\]]*)\]/);
-  if (!arrayMatch) {
+  const listedSpecs = parsePlaywrightTestMatch(configContent);
+  if (!listedSpecs) {
     return {
       ok: false,
       diskSpecs,
@@ -117,7 +118,6 @@ export function checkPlaywrightTestMatch(repoRoot = DEFAULT_REPO_ROOT) {
       errors: ["testMatch audit: cannot find testMatch array in playwright.config.ts"],
     };
   }
-  const listedSpecs = [...arrayMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
   const unlisted = diskSpecs.filter((f) => !listedSpecs.includes(f));
   const orphaned = listedSpecs.filter((f) => !diskSpecs.includes(f));
 

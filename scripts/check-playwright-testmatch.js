@@ -8,41 +8,52 @@
 //   - testMatch entry with no matching file on disk (stale entry)
 
 import { readdirSync, readFileSync } from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
+import { fileURLToPath } from "url";
 
-const E2E_DIR = join(import.meta.dirname, "..", "tests", "e2e");
-const CONFIG_FILE = join(import.meta.dirname, "..", "playwright.config.ts");
-
-const diskSpecs = readdirSync(E2E_DIR)
-  .filter((f) => f.endsWith(".spec.ts"))
-  .sort();
-
-const configContent = readFileSync(CONFIG_FILE, "utf8");
-const arrayMatch = configContent.match(/testMatch\s*:\s*\[([^\]]*)\]/);
-if (!arrayMatch) {
-  console.error("testMatch audit: cannot find testMatch array in playwright.config.ts");
-  process.exit(1);
-}
-const listedSpecs = [...arrayMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
-
-const unlisted = diskSpecs.filter((f) => !listedSpecs.includes(f));
-const orphaned = listedSpecs.filter((f) => !diskSpecs.includes(f));
-
-if (unlisted.length > 0 || orphaned.length > 0) {
-  console.error("testMatch audit: MISMATCH between tests/e2e/ and playwright.config.ts testMatch\n");
-  if (unlisted.length > 0) {
-    console.error("Spec files on disk but NOT in testMatch (they would silently never run):");
-    for (const f of unlisted) console.error(`  tests/e2e/${f}`);
+export function parsePlaywrightTestMatch(configContent) {
+  const arrayMatch = configContent.match(/testMatch\s*:\s*\[([^\]]*)\]/);
+  if (!arrayMatch) {
+    return null;
   }
-  if (orphaned.length > 0) {
-    console.error("testMatch entries with NO matching file on disk:");
-    for (const f of orphaned) console.error(`  ${f}`);
-  }
-  console.error(
-    "\nFix: add new specs to testMatch in playwright.config.ts (it is an allowlist); remove stale entries."
-  );
-  process.exit(1);
+  return [...arrayMatch[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
 }
 
-console.log(`testMatch audit: ${diskSpecs.length} spec files, ${listedSpecs.length} testMatch entries, fully consistent. OK.`);
-process.exit(0);
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const E2E_DIR = join(import.meta.dirname, "..", "tests", "e2e");
+  const CONFIG_FILE = join(import.meta.dirname, "..", "playwright.config.ts");
+
+  const diskSpecs = readdirSync(E2E_DIR)
+    .filter((f) => f.endsWith(".spec.ts"))
+    .sort();
+
+  const configContent = readFileSync(CONFIG_FILE, "utf8");
+  const listedSpecs = parsePlaywrightTestMatch(configContent);
+  if (!listedSpecs) {
+    console.error("testMatch audit: cannot find testMatch array in playwright.config.ts");
+    process.exit(1);
+  }
+
+  const unlisted = diskSpecs.filter((f) => !listedSpecs.includes(f));
+  const orphaned = listedSpecs.filter((f) => !diskSpecs.includes(f));
+
+  if (unlisted.length > 0 || orphaned.length > 0) {
+    console.error("testMatch audit: MISMATCH between tests/e2e/ and playwright.config.ts testMatch\n");
+    if (unlisted.length > 0) {
+      console.error("Spec files on disk but NOT in testMatch (they would silently never run):");
+      for (const f of unlisted) console.error(`  tests/e2e/${f}`);
+    }
+    if (orphaned.length > 0) {
+      console.error("testMatch entries with NO matching file on disk:");
+      for (const f of orphaned) console.error(`  ${f}`);
+    }
+    console.error(
+      "\nFix: add new specs to testMatch in playwright.config.ts (it is an allowlist); remove stale entries."
+    );
+    process.exit(1);
+  }
+
+  console.log(`testMatch audit: ${diskSpecs.length} spec files, ${listedSpecs.length} testMatch entries, fully consistent. OK.`);
+  process.exit(0);
+}
