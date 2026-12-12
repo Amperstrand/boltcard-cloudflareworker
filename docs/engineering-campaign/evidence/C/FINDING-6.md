@@ -47,3 +47,18 @@ LEDGER_STRICT=1 bash tests/ledger/run-ledger-model.sh -t "FINDING-6"
   only). Low today: the binding is reachable from Worker code only.
 - Test defects named by the review are fixed in `403fd0a`: the refusal tests assert the reason ("Only POS charges can
   be voided"), not only the status 400.
+
+## Closed in unit C3h — the rule is enforced where the balance is written
+
+- `handleVoid` (`durableObjects/cardReplay/balanceHandlers.ts`) now refuses, with `400` and no write, a row that is not a POS charge — the handler's own
+  predicate: a negative amount whose note starts with `pos:` — a row that is already voided, and a reversal that would lift the balance above
+  `MAX_BALANCE`. It answers the handler's reasons (`"Only POS charges can be voided"`, `"Balance would exceed maximum"`, `"Transaction already voided"`),
+  so a direct Durable Object call gets the same refusal as the route. Fix `7fbdeb8`, red first in `ab3ac3a`. The in-memory Durable Object mirrors the rule
+  by hand (`tests/replayNamespace.ts`); the `/void` conformance cases pin the two together (`tests/do/mockConformanceCases.ts`).
+- Evidence (`/root/handoffs/boltcard-campaign-2026-12/evidence/C/`), red at `600e9be`: `c3h-void-red.log` — `tests/do/voidRule.real.test.ts`, a direct call
+  voided a settled withdrawal and an untyped debit and a void at the cap answered `200` (4 failed | 4 passed); `c3h-void-integration-red.log` —
+  `tests/integration/void-cap.test.ts`, the review's sequence (charge 500, top up to the cap, void the charge) answered `200`. Green logs: `c3h-final-*.log`.
+- The reference model follows (`90029f0`): `void()` refuses a reversal above `MAX_BALANCE`. The random ledger run reaches the sequence on seed `424242`
+  (top up to the cap, charge 394, top up 247, void the charge).
+- Not edited here, outside the unit's ownership: `NUMERIC-AUDIT.md` observation O3 still describes the uncapped `handleVoid`, and
+  `tests/do/cardReplayDO.real.test.ts` ("a void writes no key") voids a debit without a `pos:` note and expects `200`.
