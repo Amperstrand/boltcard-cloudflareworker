@@ -156,6 +156,14 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
       const doc = parseWorkflowYaml(file);
       expect(doc.permissions, `${file} missing workflow permissions`).toEqual({ contents: "read" });
       expect(doc.concurrency, `${file} missing concurrency`).toBeTruthy();
+      if ("pull_request" in doc.on) {
+        expect(doc.concurrency?.group, `${file} PR concurrency must key on pull_request.number || ref`).toContain(
+          "github.event.pull_request.number || github.ref"
+        );
+        expect(doc.concurrency?.group, `${file} PR concurrency must not key on head_ref`).not.toContain(
+          "github.head_ref"
+        );
+      }
 
       for (const [jobId, job] of Object.entries(doc.jobs)) {
         expect(job.permissions, `${file}:${jobId} missing job permissions`).toEqual({ contents: "read" });

@@ -9,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-fast-${{ github.event_name == 'pull_request' && github.head_ref || github.ref }}
+  group: ci-fast-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
