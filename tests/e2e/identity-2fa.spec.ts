@@ -22,7 +22,7 @@ test.describe(`Identity & 2FA (${provider.name} provider)`, () => {
 
   // ─── Identity Verification ───
 
-  test("identity verify API validates card tap", async ({ page }) => {
+  test("identity verify API refuses unenrolled card by default", async ({ page }) => {
     const api = makeApiHelpers(provider, page);
     const tap = await api.tap();
 
@@ -34,10 +34,12 @@ test.describe(`Identity & 2FA (${provider.name} provider)`, () => {
       "/api/verify-identity?p=" + encodeURIComponent(tap.p) + "&c=" + encodeURIComponent(tap.c),
     );
 
-    expect(result.ok).toBeTruthy();
-    // Card is in discovered/active state — identity check should return uid info
-    expect(result.data.uid).toBeDefined();
-    expect(result.data.maskedUid).toBeDefined();
+    expect(result.status).toBe(200);
+    expect(result.data.verified).toBe(false);
+    expect(result.data.reason).toMatch(/not enrolled/i);
+    expect(result.data.demoMode).toBeUndefined();
+    expect(result.data.profile).toBeUndefined();
+    expect(result.data.uid).toBeUndefined();
   });
 
   test("identity page renders with status indicators", async ({ page }) => {
@@ -128,15 +130,42 @@ test.describe(`Identity Edge Cases (${provider.name} provider)`, () => {
     expect(disc.ok).toBeTruthy();
   });
 
-  test("identity verify with invalid p falls back to demo mode", async ({ page }) => {
-    const result = await page.evaluate(async (): Promise<ApiResult> => {
+  test("identity verify fails closed on invalid p, wrong CMAC, and missing params", async ({ page }) => {
+    const api = makeApiHelpers(provider, page);
+    const tap = await api.tap();
+
+    const invalidResult = await page.evaluate(async (): Promise<ApiResult> => {
       const r = await fetch("/api/verify-identity?p=invalid&c=invalid");
       return { ok: r.ok, status: r.status, data: await r.json() };
     });
+    expect(invalidResult.status).toBe(400);
+    expect(invalidResult.data.verified).toBe(false);
+    expect(invalidResult.data.reason).toMatch(/Invalid card data/i);
+    expect(invalidResult.data.demoMode).toBeUndefined();
+    expect(invalidResult.data.profile).toBeUndefined();
 
-    expect(result.ok).toBeTruthy();
-    expect(result.data.demoMode).toBe(true);
-    expect(result.data.fallbackReason).toBeDefined();
+    const wrongCmacResult = await page.evaluate(
+      async (pHex: string): Promise<ApiResult> => {
+        const r = await fetch("/api/verify-identity?p=" + encodeURIComponent(pHex) + "&c=0000000000000000");
+        return { ok: r.ok, status: r.status, data: await r.json() };
+      },
+      tap.p,
+    );
+    expect(wrongCmacResult.status).toBe(200);
+    expect(wrongCmacResult.data.verified).toBe(false);
+    expect(wrongCmacResult.data.reason).toMatch(/authentication failed/i);
+    expect(wrongCmacResult.data.demoMode).toBeUndefined();
+    expect(wrongCmacResult.data.profile).toBeUndefined();
+
+    const missingResult = await page.evaluate(async (): Promise<ApiResult> => {
+      const r = await fetch("/api/verify-identity");
+      return { ok: r.ok, status: r.status, data: await r.json() };
+    });
+    expect(missingResult.status).toBe(400);
+    expect(missingResult.data.verified).toBe(false);
+    expect(missingResult.data.reason).toMatch(/Missing card parameters/i);
+    expect(missingResult.data.demoMode).toBeUndefined();
+    expect(missingResult.data.profile).toBeUndefined();
   });
 
   test("identify-card with tampered c returns error", async ({ page }) => {

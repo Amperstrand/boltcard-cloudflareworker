@@ -64,6 +64,11 @@
     profile.emojiSaveStatus.textContent = message;
   }
 
+  function clearVerificationState() {
+    currentVerification = null;
+    setEmojiSelection(null);
+  }
+
   function hydrateVerifiedProfile(result, verificationParams) {
     var profileData = result.profile || {};
     profile.avatar.textContent = profileData.emoji || '\uD83D\uDC64';
@@ -152,6 +157,7 @@
   }
 
   async function processNdefUrl(url) {
+    clearVerificationState();
     setState('scanning');
     try {
       var parsed = new URL(url);
@@ -165,14 +171,16 @@
       var response = await fetch('/api/verify-identity?p=' + encodeURIComponent(p) + '&c=' + encodeURIComponent(c));
       var data = await response.json();
 
-      if (data.verified) {
+      if (response.ok && data && data.verified === true) {
         hydrateVerifiedProfile(data, { p: p, c: c });
         setState('verified');
       } else {
-        profile.reason.textContent = data.reason || 'Verification failed';
+        clearVerificationState();
+        profile.reason.textContent = (data && (data.reason || data.error)) || 'Verification failed';
         setState('denied');
       }
      } catch (err) {
+       clearVerificationState();
        if (typeof window.reportClientError === 'function') window.reportClientError(err, 'identity.js:verify');
        profile.reason.textContent = err.message || 'Network error';
        setState('denied');
@@ -194,6 +202,7 @@
           ui.noNfcMsg.classList.remove('hidden');
           ui.btnScan.classList.remove('hidden');
         } else {
+          clearVerificationState();
           profile.reason.textContent = err.message || 'Scan failed';
           setState('denied');
         }
@@ -224,16 +233,19 @@
   }
 
   ui.btnScan.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
 
   ui.btnRetry.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
 
   ui.btnReset.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });

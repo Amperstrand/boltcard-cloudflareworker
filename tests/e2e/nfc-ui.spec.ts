@@ -85,24 +85,39 @@ test.describe("NFC Scanning UI", () => {
 
   // ─── /identity — Identity Verification ────────────────────────
 
-  test("/identity — NFC tap triggers identity verification flow", async ({
+  test("/identity — refused NFC tap shows denied state with reason and no emoji saving", async ({
     page,
+    nfcSetupPage,
+    nfcProvider,
     simulateNFCTap,
   }) => {
-    await page.goto("/identity", { waitUntil: "domcontentloaded" });
+    const profileRequests: string[] = [];
+    page.on("request", (req) => {
+      if (req.url().includes("/api/identity/profile")) {
+        profileRequests.push(req.method() + " " + req.url());
+      }
+    });
 
-    // The identity page auto-starts scanning when NFC is available.
-    // Wait for the scanning state to appear (panel border changes to blue).
+    await page.goto("/identity", { waitUntil: "domcontentloaded" });
     await expect(page.locator("#state-scanning")).toBeVisible({ timeout: 5000 });
 
-    // Simulate NFC tap
-    await simulateNFCTap();
+    const tap = await nfcProvider.tap(nfcSetupPage);
+    const pageUrl = new URL(page.url());
+    const wrongCmacUrl =
+      `https://${pageUrl.hostname}${pageUrl.port ? ":" + pageUrl.port : ""}/?p=` +
+      encodeURIComponent(tap.p) +
+      "&c=0000000000000000";
 
-    // In local dev, /api/verify-identity always returns verified:true (demo mode).
-    // The page should show the verified state.
-    await expect(page.locator("#state-verified")).toBeVisible({ timeout: 10000 });
+    await simulateNFCTap(wrongCmacUrl);
 
-    await page.screenshot({ path: "test-results/identity-verified.png" });
+    await expect(page.locator("#state-denied")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#error-reason")).toContainText("Card authentication failed");
+    await expect(page.locator("#state-verified")).toBeHidden();
+    await expect(page.locator("#emoji-save-button")).toBeHidden();
+    await expect(page.locator("#emoji-save-button")).toBeDisabled();
+    expect(profileRequests).toEqual([]);
+
+    await page.screenshot({ path: "test-results/identity-denied.png" });
   });
 
   // ─── /2fa — Two-Factor Authentication ─────────────────────────
