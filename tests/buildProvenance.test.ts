@@ -253,9 +253,24 @@ describe("manual deploy script provenance", () => {
   });
 });
 
+// Note (E1c follow-up): the CI staging health-check step is bash-only (`for ((...))` fails
+// closed with exit 2 under POSIX `sh -e`). This unit suite executes the step under `bash -e`
+// and calls the real `jq` binary, so running `npm test` requires both `bash` and `jq` on PATH.
+// Real outbound network calls are blocked by construction via closed-loopback proxy env vars
+// plus `unshare -rn` network namespace isolation when available.
 describe("CI staging health check step (executed under bash -e)", () => {
+  const STAGING_STATUS_URL = "https://boltcard-staging.psbt.me/status";
   const ciYaml = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   const stepScript = extractStagingHealthCheckScript(ciYaml);
+
+  it("blocks real outbound network calls even when a script bypasses the curl function stub", () => {
+    const res = runStagingHealthCheck(
+      'command curl -fsS --connect-timeout 2 --max-time 2 https://example.com/status',
+      { rev: "abc1234", responses: [] }
+    );
+    expect(res.exitCode).not.toBe(0);
+    expect(res.curlCalls).toBe(0);
+  });
 
   it("exits 0 only when HTTP 200 and /status .version matches $REV", () => {
     const matching = runStagingHealthCheck(stepScript, {
@@ -265,7 +280,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     expect(matching.exitCode).toBe(0);
     expect(matching.stdout).toContain("Staging health check passed (200, version=abc1234)");
     expect(matching.curlCalls).toBe(1);
-    expect(matching.curlUrls).toEqual(["https://boltcard-staging.psbt.me/status"]);
+    expect(matching.curlUrls).toEqual([STAGING_STATUS_URL]);
   });
 
   it("retries on stale version and exits 0 when wrong on the first attempt and right on the third", () => {
@@ -280,6 +295,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(0);
     expect(res.stdout).toContain("Staging health check passed (200, version=abc1234)");
     expect(res.curlCalls).toBe(3);
+    expect(res.curlUrls).toEqual(Array(3).fill(STAGING_STATUS_URL));
     expect(res.sleeps).toEqual(["5", "5", "5"]);
   });
 
@@ -304,12 +320,14 @@ describe("CI staging health check step (executed under bash -e)", () => {
     const res = runStagingHealthCheck(stepScript, options);
     expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
     expect(res.curlCalls).toBe(10);
+    expect(res.curlUrls).toEqual(Array(10).fill(STAGING_STATUS_URL));
     expect(res.sleeps).toHaveLength(10);
   });
 
   const immediateFailCases: Array<{
     name: string;
     expectedCurlCalls: number;
+    expectedExitCode?: number;
     options: StagingCheckRunOptions;
   }> = [
     {
@@ -350,6 +368,46 @@ describe("CI staging health check step (executed under bash -e)", () => {
       options: {
         rev: "abc1234",
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: { sha: "abc1234" } }) }],
+      },
+    },
+    {
+      name: "trailing NUL byte in version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234\u0000" }) }],
+      },
+    },
+    {
+      name: "embedded NUL byte in version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc\u00001234" }) }],
+      },
+    },
+    {
+      name: "ASCII DEL control character in version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234\u007f" }) }],
+      },
+    },
+    {
+      name: "carriage return in version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234\r" }) }],
+      },
+    },
+    {
+      name: "newline in version",
+      expectedCurlCalls: 1,
+      options: {
+        rev: "abc1234",
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234\n" }) }],
       },
     },
     {
@@ -414,13 +472,26 @@ describe("CI staging health check step (executed under bash -e)", () => {
         responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "" }) }],
       },
     },
+    {
+      name: "git rev-parse failure",
+      expectedCurlCalls: 0,
+      expectedExitCode: 128,
+      options: {
+        gitFail: true,
+        responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234" }) }],
+      },
+    },
   ];
 
-  it.each(immediateFailCases)("exits 1 immediately for $name", ({ expectedCurlCalls, options }) => {
-    const res = runStagingHealthCheck(stepScript, options);
-    expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
-    expect(res.curlCalls).toBe(expectedCurlCalls);
-  });
+  it.each(immediateFailCases)(
+    "exits immediately for $name",
+    ({ expectedCurlCalls, expectedExitCode = 1, options }) => {
+      const res = runStagingHealthCheck(stepScript, options);
+      expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(expectedExitCode);
+      expect(res.curlCalls).toBe(expectedCurlCalls);
+      expect(res.curlUrls).toEqual(Array(expectedCurlCalls).fill(STAGING_STATUS_URL));
+    }
+  );
 });
 
 interface StubHttpResponse {
@@ -497,6 +568,17 @@ function extractStagingHealthCheckScript(ciYaml: string): string {
   }
   return script;
 }
+
+const CLOSED_LOOPBACK_PROXY = "http://127.0.0.1:1";
+
+const HAS_UNSHARE_NET = (() => {
+  try {
+    execFileSync("unshare", ["-rn", "true"], { stdio: "ignore", timeout: 2_000 });
+    return true;
+  } catch {
+    return false;
+  }
+})();
 
 function runStagingHealthCheck(
   stepScript: string,
@@ -582,12 +664,22 @@ function runStagingHealthCheck(
     let exitCode: number | null = 0;
     let stdout = "";
     let stderr = "";
+    const cmd = HAS_UNSHARE_NET ? "unshare" : "bash";
+    const args = HAS_UNSHARE_NET ? ["-rn", "bash", "-e", "-c", harness] : ["-e", "-c", harness];
     try {
-      stdout = execFileSync("bash", ["-e", "-c", harness], {
+      stdout = execFileSync(cmd, args, {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "pipe"],
         env: {
           ...process.env,
+          http_proxy: CLOSED_LOOPBACK_PROXY,
+          https_proxy: CLOSED_LOOPBACK_PROXY,
+          all_proxy: CLOSED_LOOPBACK_PROXY,
+          HTTP_PROXY: CLOSED_LOOPBACK_PROXY,
+          HTTPS_PROXY: CLOSED_LOOPBACK_PROXY,
+          ALL_PROXY: CLOSED_LOOPBACK_PROXY,
+          no_proxy: "",
+          NO_PROXY: "",
           STUB_DIR: stubDir,
           STUB_REV: options.rev ?? "abc1234",
           STUB_GIT_FAIL: options.gitFail ? "1" : "0",

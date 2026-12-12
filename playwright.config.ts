@@ -5,8 +5,15 @@ import { buildWebServer, resolvePlaywrightTarget, resolveResultsDir } from "./sc
 // non-loopback host without PLAYWRIGHT_ALLOW_REMOTE=1 — before any test runs. The
 // suite performs financial operations, so it has no default target any more (it used
 // to fall back to the production deployment). Logic + unit tests: scripts/dev/, tests/dev/.
-const target = resolvePlaywrightTarget(process.env);
-const results = resolveResultsDir(process.env);
+const target = resolvePlaywrightTarget({
+  PLAYWRIGHT_BASE_URL: process.env.PLAYWRIGHT_BASE_URL,
+  PLAYWRIGHT_ALLOW_REMOTE: process.env.PLAYWRIGHT_ALLOW_REMOTE,
+  PLAYWRIGHT_PORT: process.env.PLAYWRIGHT_PORT,
+  PLAYWRIGHT_WEB_SERVER: process.env.PLAYWRIGHT_WEB_SERVER,
+});
+const results = resolveResultsDir({
+  PLAYWRIGHT_RESULTS_DIR: process.env.PLAYWRIGHT_RESULTS_DIR,
+});
 
 export default defineConfig({
   testDir: "./tests/e2e",

@@ -1,0 +1,185 @@
+name: "CI Tier 2: Extended"
+
+on:
+  schedule:
+    # 03:17 UTC daily — destaggered off top-of-hour and away from posture-watch (05:37) and gitleaks (05:53).
+    - cron: "17 3 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-extended-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vitest-core:
+    name: "Tier 2: Core Vitest (Vectors, Unit, DO, Integration)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/sync-js-exports.mjs
+      - run: npm run typecheck
+      - run: npm run lint
+      - name: Run core Vitest suites
+        run: |
+          mkdir -p test-results/extended
+          npx vitest run tests/ntag424Vectors.test.ts --reporter=default --reporter=json --outputFile=test-results/extended/vectors.json
+          npx vitest run --maxWorkers=2 --reporter=default --reporter=json --outputFile=test-results/extended/unit.json
+          npm run test:do -- --maxWorkers=2 --reporter=default --reporter=json --outputFile=test-results/extended/do.json
+          npm run test:integration -- --maxWorkers=2 --reporter=default --reporter=json --outputFile=test-results/extended/integration.json
+      - name: Check core test results
+        run: |
+          node scripts/ci/check-test-results.mjs \
+            --report vectors=test-results/extended/vectors.json \
+            --report unit=test-results/extended/unit.json \
+            --report do=test-results/extended/do.json \
+            --report integration=test-results/extended/integration.json
+      - name: Upload core reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extended-vitest-core-reports
+          path: test-results/extended/
+          retention-days: 7
+          if-no-files-found: warn
+
+  e2e-local:
+    name: "Tier 2: Local Browser E2E"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/sync-js-exports.mjs
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Run local browser E2E
+        # TODO(A5): tests/e2e/scenarios.spec.ts runs here automatically once added to playwright.config.ts testMatch.
+        run: npm run test:e2e:local
+      - name: Check Playwright results
+        run: node scripts/ci/check-test-results.mjs --report e2e-local=test-results/e2e-local/report.json
+      - name: Upload local E2E report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extended-e2e-local-report
+          path: test-results/e2e-local/
+          retention-days: 7
+          if-no-files-found: warn
+
+  property-and-fault:
+    name: "Tier 2: Property, Ledger Model, Fault Injection"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/sync-js-exports.mjs
+      - name: Run property-based suites
+        run: |
+          mkdir -p test-results/extended-deep
+          npx vitest run \
+            tests/property-based.test.ts \
+            tests/property/cardLifecycle.property.test.ts \
+            tests/property/validation.property.test.ts \
+            --maxWorkers=2 \
+            --reporter=default --reporter=json --outputFile=test-results/extended-deep/property.json
+      - name: Run ledger model property suite with 1000-op stress batch
+        env:
+          LEDGER_STRESS: "1"
+        run: |
+          bash tests/ledger/run-ledger-model.sh \
+            --reporter=default --reporter=json --outputFile=test-results/extended-deep/ledger-stress.json
+      - name: Run fault-injection suite
+        run: |
+          npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2 \
+            --reporter=default --reporter=json --outputFile=test-results/extended-deep/fault.json
+      # TODO(A3): enable once unit A3 merges `coverage:check` into package.json.
+      # - name: Coverage ratchet
+      #   run: npm run coverage:check
+      - name: Check extended test results
+        run: |
+          node scripts/ci/check-test-results.mjs \
+            --report property=test-results/extended-deep/property.json \
+            --report ledger-stress=test-results/extended-deep/ledger-stress.json \
+            --report fault=test-results/extended-deep/fault.json
+      - name: Upload property and fault reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extended-property-fault-reports
+          path: test-results/extended-deep/
+          retention-days: 7
+          if-no-files-found: warn
+
+  vpcsc-roundtrip:
+    name: "Tier 2: Virtual PC/SC Roundtrip (Capability-Gated)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+          cache: pnpm
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
+      - run: pnpm install --frozen-lockfile
+      - name: Install PC/SC packages (best-effort for vpcd driver)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pcscd libpcsclite-dev swig python3-venv
+          # vsmartcard-vpcd is not in stock Ubuntu repositories on all runners; install if available.
+          sudo apt-get install -y --no-install-recommends vsmartcard-vpcd || true
+      - name: Check virtual PC/SC capabilities and run roundtrip
+        run: |
+          mkdir -p test-results/vpcsc
+          VPCD_DRIVER="${VPCSC_DRIVER:-/usr/lib/pcsc/drivers/serial/libifdvpcd.so}"
+          MISSING=()
+          [ -x /usr/sbin/pcscd ] || MISSING+=("/usr/sbin/pcscd")
+          [ -f "$VPCD_DRIVER" ] || MISSING+=("$VPCD_DRIVER")
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::warning::Tier 2 vpcsc-roundtrip SKIPPED (capability absent): missing ${MISSING[*]}"
+            printf '{"status":"skipped-missing-capability","missing":"%s"}\n' "${MISSING[*]}" > test-results/vpcsc/capability.json
+            exit 0
+          fi
+          bash tools/vpcsc/setup-venv.sh
+          npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js \
+            --reporter=default --reporter=json --outputFile=test-results/vpcsc/vpcsc.json
+      - name: Upload virtual PC/SC reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: extended-vpcsc-reports
+          path: test-results/vpcsc/
+          retention-days: 7
+          if-no-files-found: warn

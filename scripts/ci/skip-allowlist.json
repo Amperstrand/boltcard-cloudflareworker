@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "tiers": {
+    "vectors": {
+      "format": "vitest",
+      "minPassed": 49,
+      "allowedSkips": []
+    },
+    "unit": {
+      "format": "vitest",
+      "minPassed": 2800,
+      "allowedSkips": [
+        {
+          "file": "tests/conformance/tools/workerProducer.test.ts",
+          "title": "prints the Worker-side outputs for every case",
+          "reason": "Emit-mode-only B1 conformance fixture producer (runs only when EMIT_CONFORMANCE=1)"
+        }
+      ]
+    },
+    "do": {
+      "format": "vitest",
+      "minPassed": 250,
+      "allowedSkips": []
+    },
+    "integration": {
+      "format": "vitest",
+      "minPassed": 150,
+      "allowedSkips": [
+        {
+          "file": "tests/integration/ledger/ledgerModel.test.ts",
+          "title": "1000 concurrent mixed operations over 5 cards reconcile with the model (opt-in: LEDGER_STRESS=1 — about 20 seconds)",
+          "reason": "Opt-in 1000-op stress batch; executed explicitly in Tier 2 extended with LEDGER_STRESS=1"
+        }
+      ]
+    },
+    "fault": {
+      "format": "vitest",
+      "minPassed": 60,
+      "allowedSkips": []
+    },
+    "property": {
+      "format": "vitest",
+      "minPassed": 100,
+      "allowedSkips": []
+    },
+    "ledger-stress": {
+      "format": "vitest",
+      "minPassed": 25,
+      "allowedSkips": []
+    },
+    "soak-load": {
+      "format": "vitest",
+      "minPassed": 10,
+      "allowedSkips": []
+    },
+    "e2e-local": {
+      "format": "playwright",
+      "minPassed": 125,
+      "maxFlaky": 0,
+      "checkPlaywrightTestMatch": true,
+      "allowedSkips": [
+        {
+          "file": "dashboard.spec.ts",
+          "annotation": "Production-only: queries public Nostr relays for published evidence events",
+          "reason": "Queries public Nostr relays for published production evidence; skipped against local Worker"
+        },
+        {
+          "file": "dashboard.spec.ts",
+          "annotation": "Dashboard UI tests are inherently flaky — depend on real-time relay WebSocket responses and SPA rendering timing. The relay verification tests above provide the same coverage more reliably.",
+          "reason": "Declared flaky relay-dependent UI checks in dashboard.spec.ts"
+        },
+        {
+          "file": "hardware-financial.spec.ts",
+          "annotation": "Hardware tests require TEST_PROVIDER=usb",
+          "reason": "Requires physical USB NFC reader (TEST_PROVIDER=usb)"
+        },
+        {
+          "file": "hardware-lifecycle.spec.ts",
+          "annotation": "Requires physical USB card reader",
+          "reason": "Requires physical USB NFC reader (TEST_PROVIDER=usb)"
+        }
+      ]
+    }
+  }
+}
