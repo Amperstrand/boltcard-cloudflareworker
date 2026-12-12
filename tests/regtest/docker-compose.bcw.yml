@@ -9,6 +9,8 @@ services:
   bitcoind:
     image: lncm/bitcoind:v25.1
     container_name: bcw-regtest-bitcoind
+    labels:
+      - ai-legion.lane=bcw-regtest
     command:
       - -regtest
       - -datadir=/data
@@ -23,6 +25,8 @@ services:
   payer:
     image: elementsproject/lightningd:v26.06
     container_name: bcw-regtest-payer
+    labels:
+      - ai-legion.lane=bcw-regtest
     depends_on:
       - bitcoind
     command:
@@ -47,6 +51,8 @@ services:
   payee:
     image: elementsproject/lightningd:v26.06
     container_name: bcw-regtest-payee
+    labels:
+      - ai-legion.lane=bcw-regtest
     depends_on:
       - bitcoind
     command:

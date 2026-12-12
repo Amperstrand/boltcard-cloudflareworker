@@ -200,13 +200,13 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
 
   runFaultScenario({
     id: "F-EXT-05",
-    title: "CLN REST held in-flight: no outbound timeout signal, yet concurrent duplicate callback is blocked before egress",
+    title: "CLN REST held in-flight: the outbound call carries its timeout signal, and a concurrent duplicate callback is blocked before egress",
     seed: 5005,
     expectedDurableOutcome:
       "While CLN REST fetch is held in-flight, the tap is already durably `paying` with transmitted=1 in DO (the marker is " +
       "written before the outbound call) so a concurrent duplicate callback " +
       "immediately returns 409 without reaching CLN REST. Once released, the original settles exactly once (total 1). " +
-      "Documents that clnrest fetch carries no explicit AbortSignal.",
+      "Documents that the clnrest fetch carries an explicit AbortSignal (FETCH_TIMEOUT_MS), far longer than this hold.",
     async run(ctx) {
       const { uid, k1, k2 } = await setupAdapterCard(ctx, (k2) => ({
         K2: k2,
@@ -231,9 +231,9 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
       const dupResp = await ctx.lnurlCallback(tap.pHex, tap.cHex, "lnbc10n1ext05", 1000);
       expect(dupResp.status).toBe(409);
       expect(ctx.external.getCalls("clnrest")).toHaveLength(1);
-      expect(ctx.external.getCalls("clnrest")[0]!.hasExplicitSignal).toBe(false);
+      expect(ctx.external.getCalls("clnrest")[0]!.hasExplicitSignal).toBe(true);
 
-      // Confirm the Worker has no short timeout of its own, then release.
+      // A 60 ms hold must not trip the 10 s timeout: the tap is still paying when the hold ends.
       let settledEarly = false;
       firstPromise.then(() => {
         settledEarly = true;
