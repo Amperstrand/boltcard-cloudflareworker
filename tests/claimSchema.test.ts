@@ -149,8 +149,10 @@ describe("the claims schema upgrade (C3e)", () => {
     insertTap(db, 9, "lnbc9", "completed");
     initCardReplaySchema(asSqlStorage(db));
 
+    // No card_state row: no active version is known, so the row is filed under none and
+    // counts as a claim for every version (over-refusal only).
     expect(db.prepare("SELECT counter, key_version FROM taps ORDER BY counter").all()).toEqual([
-      { counter: 3, key_version: 1 },
+      { counter: 3, key_version: null },
       { counter: 9, key_version: null },
     ]);
   });
@@ -169,6 +171,25 @@ describe("the claims schema upgrade (C3e)", () => {
 
     expect([recorded.status, claimed.status, unversioned.status]).toEqual([409, 409, 409]);
     expect(db.prepare("SELECT bolt11, status FROM taps WHERE counter = 3").get()).toEqual({ bolt11: "lnbc3", status: "completed" });
+  });
+
+  it("a card re-provisioned before the upgrade but not yet tapped keeps its old rows out of the new version", async () => {
+    // C3e review, finding M1. /deliver-keys sets active_version to NULL and raises
+    // latest_issued_version: the rows below were made with the PREVIOUS keys. Filing them
+    // under the new version let a callback that authenticates with the old K2 settle a
+    // withdrawal a second time.
+    db = databaseFromBeforeTheChange();
+    db.prepare("INSERT INTO card_state (singleton, state, latest_issued_version, active_version) VALUES (1, 'keys_delivered', 2, NULL)").run();
+    insertTap(db, 7, "lnbc7", "completed");
+    initCardReplaySchema(asSqlStorage(db));
+
+    expect(db.prepare("SELECT key_version FROM taps WHERE counter = 7").get()).toEqual({ key_version: null });
+
+    const settled = { bolt11: "lnbc7-replay", amountMsat: 100 };
+    const asOldKeys = await post("/record-tap", { counterValue: 7, keyVersion: 1, ...settled });
+    const asNewKeys = await post("/record-tap", { counterValue: 7, keyVersion: 2, ...settled });
+    expect([asOldKeys.status, asNewKeys.status]).toEqual([409, 409]);
+    expect(db.prepare("SELECT bolt11, status FROM taps WHERE counter = 7").get()).toEqual({ bolt11: "lnbc7", status: "completed" });
   });
 
   it("a tap row without a version is a claim for every version", async () => {

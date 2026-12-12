@@ -1046,6 +1046,9 @@ export const CONTRACT_CASES: ContractCase[] = [
       // The new version has a mark of its own: a re-programmed card may
       // start again below the old mark ...
       () => post("/check", { counterValue: 1, keyVersion: 2 }),
+      // That check raised version 2's own mark: the same counter is refused
+      // again under version 2, and the mock and the real object must agree.
+      () => post("/check", { counterValue: 1, keyVersion: 2 }),
       // ... while the global mark — the highest counter under any version —
       // did not move down.
       () => post("/check-readonly", { counterValue: 4 }),

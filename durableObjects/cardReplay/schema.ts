@@ -119,14 +119,17 @@ export function initCardReplaySchema(sql: SqlStorage): void {
   `);
   try { sql.exec(`ALTER TABLE taps ADD COLUMN key_version INTEGER`); } catch (_e: unknown) {}
   // A taps row that existed before this change was written by the keys the
-  // card held at the time: file it under the card's current version, once.
-  // A row restored later by /import-state gets no version and counts as a
-  // claim for every version. The marker row turns the backfill into a single
-  // pass: the schema init is statements only, nothing is read back.
+  // card held at the time: file it under the card's ACTIVE version, once.
+  // Only the active version is known to have made those rows. A card that was
+  // re-provisioned has no active version (deliver-keys clears it) and its
+  // latest issued version is the NEW one, so filing under it would hand the
+  // previous keys' settled taps to the new version (C3e review, finding M1).
+  // When no active version is known the row keeps none and counts as a claim
+  // for every version: over-refusal only. The marker row turns the backfill
+  // into a single pass: the schema init is statements only, nothing is read back.
   sql.exec(`CREATE TABLE IF NOT EXISTS claim_versions (singleton INTEGER PRIMARY KEY CHECK (singleton = 1))`);
   sql.exec(`
-    UPDATE taps SET key_version = COALESCE(
-        (SELECT COALESCE(active_version, NULLIF(latest_issued_version, 0), 1) FROM card_state WHERE singleton = 1), 1)
+    UPDATE taps SET key_version = (SELECT active_version FROM card_state WHERE singleton = 1)
       WHERE key_version IS NULL
         AND NOT EXISTS (SELECT 1 FROM claim_versions)
   `);

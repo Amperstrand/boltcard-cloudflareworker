@@ -204,10 +204,15 @@ describe("claims and counter marks carry their key version (C3e)", () => {
     const globalMark = await doJson(uid, "/check-readonly", { counterValue: 7 });
     const version1Replay = await doJson(uid, "/check-readonly", { counterValue: 7, keyVersion: 1 });
     const version2Fresh = await doJson(uid, "/check-readonly", { counterValue: 2, keyVersion: 2 });
+    // The proving top-up raised version 2's own mark to 1: the same counter is
+    // refused again under version 2 (C3e review, finding M2: a mark stored
+    // without its version would leave this accepted).
+    const version2Replay = await doJson(uid, "/check-readonly", { counterValue: 1, keyVersion: 2 });
 
     expect(globalMark.json.accepted).toBe(false);
     expect(version1Replay.json.accepted).toBe(false);
     expect(version2Fresh.json.accepted).toBe(true);
+    expect(version2Replay.json.accepted).toBe(false);
     // Nothing was advanced by a read-only check.
     expect(await balance(uid)).toBe(1010);
   });
