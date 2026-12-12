@@ -38,6 +38,7 @@ export default defineConfig({
     "nfc-hold.spec.ts",
     "card-tap-url.spec.ts",
     "card-audit-method.spec.ts",
+    "login-tap-race.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,
