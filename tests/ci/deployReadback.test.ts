@@ -282,14 +282,15 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     const prodSteps = ci.jobs["deploy-production"]?.steps ?? [];
 
     const stagingDeployIdx = stagingSteps.findIndex((s) => s.name === "Deploy to staging");
-    const stagingCheckIdx = stagingSteps.findIndex((s) => s.name === "Staging health check");
+    const stagingCheckIdx = stagingSteps.findIndex((s) => s.name === "Staging revision read-back");
     expect(stagingDeployIdx).toBeGreaterThanOrEqual(0);
     expect(stagingCheckIdx).toBeGreaterThan(stagingDeployIdx);
     expect(stagingSteps[stagingCheckIdx]?.run).toContain("scripts/ci/check-deploy-version.sh");
     expect(stagingSteps[stagingCheckIdx]?.run).toContain("https://boltcard-staging.psbt.me");
+    expect(stagingSteps[stagingCheckIdx]?.env).toBeUndefined();
 
     const prodDeployIdx = prodSteps.findIndex((s) => s.name === "Deploy to production");
-    const prodCheckIdx = prodSteps.findIndex((s) => s.name === "Production health check");
+    const prodCheckIdx = prodSteps.findIndex((s) => s.name === "Production revision read-back");
     const prodSmokeIdx = prodSteps.findIndex((s) => s.name === "Production smoke test");
     expect(prodDeployIdx).toBeGreaterThanOrEqual(0);
     expect(prodCheckIdx).toBeGreaterThan(prodDeployIdx);
@@ -299,6 +300,22 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(prodSteps[prodCheckIdx]?.run).toContain("https://boltcardpoc.psbt.me");
     expect(prodSteps[prodCheckIdx]?.env).toBeUndefined();
     expect(prodSteps[prodSmokeIdx]?.run).toContain("node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me");
+  });
+
+  it("does not expose CLOUDFLARE_API_TOKEN to either revision read-back step", () => {
+    const ci = parseCiWorkflow();
+    const stagingStep = (ci.jobs["deploy-staging"]?.steps ?? []).find(
+      (s) => s.name === "Staging revision read-back"
+    );
+    const prodStep = (ci.jobs["deploy-production"]?.steps ?? []).find(
+      (s) => s.name === "Production revision read-back"
+    );
+    expect(stagingStep, "Staging revision read-back step missing from deploy-staging").toBeDefined();
+    expect(prodStep, "Production revision read-back step missing from deploy-production").toBeDefined();
+    for (const step of [stagingStep!, prodStep!]) {
+      expect(step.env).toBeUndefined();
+      expect(JSON.stringify(step)).not.toContain("CLOUDFLARE_API_TOKEN");
+    }
   });
 
   function expectCurlContract(argv: string[] | undefined, expectedUrl: string): void {
@@ -616,15 +633,15 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(res.stderr).toContain("Failed to connect to example.com port 443: Connection refused");
   });
 
-  describe("CI deploy-production health check step (extracted from ci.yml)", () => {
+  describe("CI deploy-production revision read-back step (extracted from ci.yml)", () => {
     const PROD_STATUS_URL = "https://boltcardpoc.psbt.me/status";
 
     function getProductionCheckRun(): string {
       const ci = parseCiWorkflow();
       const step = (ci.jobs["deploy-production"]?.steps ?? []).find(
-        (s) => s.name === "Production health check"
+        (s) => s.name === "Production revision read-back"
       );
-      expect(step?.run, "Production health check step missing from deploy-production").toBeTruthy();
+      expect(step?.run, "Production revision read-back step missing from deploy-production").toBeTruthy();
       return step!.run!;
     }
 
@@ -695,10 +712,10 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
       expect(gitFail.curlCalls).toBe(0);
     });
 
-    it("also keeps deploy-staging health check working via the shared script", () => {
+    it("also keeps deploy-staging revision read-back working via the shared script", () => {
       const ci = parseCiWorkflow();
       const step = (ci.jobs["deploy-staging"]?.steps ?? []).find(
-        (s) => s.name === "Staging health check"
+        (s) => s.name === "Staging revision read-back"
       );
       expect(step?.run).toBeTruthy();
       const res = runWorkflowStep(step!.run!, {

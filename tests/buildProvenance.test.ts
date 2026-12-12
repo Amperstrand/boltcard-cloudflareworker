@@ -519,9 +519,9 @@ interface StagingCheckRunResult {
 
 function extractStagingHealthCheckScript(ciYaml: string): string {
   const lines = ciYaml.split(/\r?\n/);
-  const nameIdx = lines.findIndex((line) => /^\s*-\s+name:\s*Staging health check\s*$/.test(line));
+  const nameIdx = lines.findIndex((line) => /^\s*-\s+name:\s*Staging revision read-back\s*$/.test(line));
   if (nameIdx < 0) {
-    throw new Error("Could not find 'Staging health check' step in ci.yml");
+    throw new Error("Could not find 'Staging revision read-back' step in ci.yml");
   }
 
   let runIdx = -1;
