@@ -91,7 +91,6 @@ function normalizeBrowserNfcUrl(rawUrl) {
 
 var BoltcardNfc = (function initBoltcardNfc() {
   var holdEnabled = true;
-  var hasAcquiredOnce = false;
   var state = browserSupportsNfc() ? 'released' : 'unavailable';
   var reason = browserSupportsNfc() ? '' : 'Web NFC not supported';
   var abortCtrl = null;
@@ -217,11 +216,14 @@ var BoltcardNfc = (function initBoltcardNfc() {
 
   function scheduleRetry(errMsg) {
     if (!holdEnabled) return;
-    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     abortCtrl = null;
     activeReader = null;
     scanInFlight = false;
     scanPromise = null;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      setState('lost', errMsg || 'NFC scan error');
+      return;
+    }
     if (retryAttempt >= MAX_RETRIES) {
       setState('lost', 'Tap to resume');
       return;
@@ -278,13 +280,13 @@ var BoltcardNfc = (function initBoltcardNfc() {
     }
 
     scanPromise = rawScanPromise.then(function() {
+      if (abortCtrl !== ctrl) return false;
       scanInFlight = false;
       scanPromise = null;
       if (ctrl.signal.aborted || !holdEnabled) {
         return false;
       }
       activeReader = ndef;
-      hasAcquiredOnce = true;
       retryAttempt = 0;
 
       ndef.onreadingerror = function() {
@@ -309,6 +311,7 @@ var BoltcardNfc = (function initBoltcardNfc() {
       setState('held', hiddenNow ? 'page hidden' : '');
       return true;
     }, async function(error) {
+      if (abortCtrl !== ctrl) return false;
       scanInFlight = false;
       scanPromise = null;
       if (ctrl.signal.aborted || !holdEnabled) {
@@ -323,6 +326,9 @@ var BoltcardNfc = (function initBoltcardNfc() {
       }
       if (error && error.name === 'NotAllowedError') {
         var perm = await getNfcPermissionState();
+        if (abortCtrl !== ctrl) {
+          return false;
+        }
         if (ctrl.signal.aborted || !holdEnabled || isScanAlive()) {
           return isScanAlive();
         }
@@ -409,7 +415,7 @@ var BoltcardNfc = (function initBoltcardNfc() {
           }
           return;
         }
-        if (holdEnabled && hasAcquiredOnce && state === 'lost') {
+        if (holdEnabled && state === 'lost') {
           acquire({ fromResume: true });
         }
       }
@@ -424,7 +430,7 @@ var BoltcardNfc = (function initBoltcardNfc() {
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('focus', function() {
       if (isScanAlive()) return;
-      if (holdEnabled && hasAcquiredOnce && state === 'lost' &&
+      if (holdEnabled && state === 'lost' &&
           (typeof document === 'undefined' || document.visibilityState === 'visible')) {
         acquire({ fromResume: true });
       }
