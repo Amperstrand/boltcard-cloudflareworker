@@ -656,6 +656,37 @@ describe("POS + Top-Up template & script integration with tap-input.js", () => {
     expect(page.elements.get("tap-overlay")!.classList.contains("wedge-mode")).toBe(false);
   });
 
+  it("POS drops focus from a keypad key after a pointer click, so a reader's Enter cannot repeat it", async () => {
+    const page = loadPosWithWedge({
+      supportsNfc: false,
+      fetchImpl: async () => new Response(JSON.stringify({ success: true }), { status: 200 }),
+    });
+    let blurs = 0;
+    const clickKey = (key: string, detail: number) => {
+      page.elements.get("keypad")!.dispatch("click", {
+        detail,
+        target: {
+          closest: () => ({
+            dataset: { key },
+            blur: () => {
+              blurs++;
+            },
+          }),
+        },
+      });
+    };
+
+    clickKey("2", 1);
+    clickKey("5", 1);
+    clickKey("0", 1);
+    expect(page.elements.get("amount-display")!.textContent).toBe("250");
+    expect(blurs).toBe(3);
+
+    clickKey("0", 0);
+    expect(blurs).toBe(3);
+    expect(page.elements.get("amount-display")!.textContent).toBe("2,500");
+  });
+
   it("POS marks the overlay as wedge-mode only while a USB reader charge is armed, and ships the rule that hides the NFC icon", async () => {
     const fetchImpl = async () => new Response(JSON.stringify({ success: true }), { status: 200 });
     const page = loadPosWithWedge({ supportsNfc: false, fetchImpl });

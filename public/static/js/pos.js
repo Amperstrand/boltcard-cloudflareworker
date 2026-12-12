@@ -269,7 +269,12 @@
     wedgeCapture.setActive(false);
   }
 
-  document.getElementById('keypad').addEventListener('click', function(e) { var btn = e.target.closest('[data-key]'); if (btn) handleKeypadInput(btn.dataset.key); });
+  document.getElementById('keypad').addEventListener('click', function(e) {
+    var btn = e.target.closest('[data-key]');
+    if (!btn) return;
+    if (e.detail > 0 && typeof btn.blur === 'function') btn.blur();
+    handleKeypadInput(btn.dataset.key);
+  });
   chargeButton.addEventListener('click', startChargeFlow);
   newSaleButton.addEventListener('click', resetSale);
   overlayCancel.addEventListener('click', cancelCharge);

@@ -6604,7 +6604,12 @@ export const POS_JS = `// pos.js — classic script (no import/export)
     wedgeCapture.setActive(false);
   }
 
-  document.getElementById('keypad').addEventListener('click', function(e) { var btn = e.target.closest('[data-key]'); if (btn) handleKeypadInput(btn.dataset.key); });
+  document.getElementById('keypad').addEventListener('click', function(e) {
+    var btn = e.target.closest('[data-key]');
+    if (!btn) return;
+    if (e.detail > 0 && typeof btn.blur === 'function') btn.blur();
+    handleKeypadInput(btn.dataset.key);
+  });
   chargeButton.addEventListener('click', startChargeFlow);
   newSaleButton.addEventListener('click', resetSale);
   overlayCancel.addEventListener('click', cancelCharge);
@@ -6954,7 +6959,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
        }
   }
 })();`;
-export const POS_JS_HASH = "6b4ba7f9acb2";
+export const POS_JS_HASH = "4f8d62e919a6";
 
 export const TOPUP_JS = `// topup.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner), tap-input.js (BoltcardTapInput)

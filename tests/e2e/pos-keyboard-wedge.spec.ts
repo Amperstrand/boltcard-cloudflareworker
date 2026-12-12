@@ -111,6 +111,11 @@ test.describe("POS USB keyboard-wedge input (issue #33)", () => {
       const origin = new URL(page.url()).origin;
       const tapUrl = buildTapUrl(origin, tap.p, tap.c);
 
+      await page.keyboard.type(tapUrl);
+      await page.keyboard.press("Enter");
+      await expect(page.locator("#amount-display")).toHaveText("250");
+      expect(sentPayloads).toHaveLength(0);
+
       await page.locator("#charge-btn").click();
       await expectWedgeArmed(page, "250");
 
