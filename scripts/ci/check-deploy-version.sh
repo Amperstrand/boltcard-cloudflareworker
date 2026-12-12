@@ -20,8 +20,8 @@ while [[ "$BASE_URL" == */ ]]; do
   BASE_URL="${BASE_URL%/}"
 done
 
-if [[ ! "$BASE_URL" =~ ^https?://[^[:space:][:cntrl:]/\?#]+(/[^[:space:][:cntrl:]\?#]*)?$ ]]; then
-  printf '%s\n' "$LABEL health check failed: invalid target URL '$TARGET_URL'"
+if [[ ! "$BASE_URL" =~ ^https://[^[:space:][:cntrl:]/\?#]+(/[^[:space:][:cntrl:]\?#]*)?$ ]]; then
+  printf '%s\n' "$LABEL health check failed: invalid target URL '$TARGET_URL' (must be https://)"
   exit 1
 fi
 
@@ -45,7 +45,7 @@ ACTUAL_REV=""
 for ((ATTEMPT = 1; ATTEMPT <= MAX_ATTEMPTS; ATTEMPT++)); do
   sleep "$RETRY_DELAY"
   : > "$BODY_FILE"
-  if ! STATUS=$(curl -s --connect-timeout 10 --max-time 30 -o "$BODY_FILE" -w "%{http_code}" "$BASE_URL/status"); then
+  if ! STATUS=$(curl -sS --connect-timeout 10 --max-time 30 -o "$BODY_FILE" -w "%{http_code}" "$BASE_URL/status"); then
     STATUS="000"
   fi
   if [ "$STATUS" != "200" ]; then

@@ -1,8 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import {
+  getCiWorkflowStepRun,
+  type IsolatedBashRunOptions,
+  runWorkflowStep,
+} from "./ci/buildProvenanceHarness.js";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
 import { getStaticJsHashes } from "../static/js/registry.js";
 import { TAILWIND_CSS, TAILWIND_CSS_HASH } from "../static/tailwind-css.js";
@@ -260,12 +262,11 @@ describe("manual deploy script provenance", () => {
 // plus `unshare -rn` network namespace isolation when available.
 describe("CI staging health check step (executed under bash -e)", () => {
   const STAGING_STATUS_URL = "https://boltcard-staging.psbt.me/status";
-  const ciYaml = readFileSync(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  const stepScript = extractStagingHealthCheckScript(ciYaml);
+  const stepScript = getCiWorkflowStepRun("deploy-staging", "Staging revision read-back");
 
-  it("blocks real outbound network calls even when a script bypasses the curl function stub", () => {
-    const res = runStagingHealthCheck(
-      "command curl -fsS --connect-timeout 2 --max-time 2 https://example.com/",
+  it("blocks real outbound network calls even when a script bypasses the curl stub", () => {
+    const res = runWorkflowStep(
+      '"$REAL_CURL" -fsS --connect-timeout 2 --max-time 2 https://example.com/',
       { rev: "abc1234", responses: [] }
     );
     expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(7);
@@ -274,7 +275,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
   });
 
   it("exits 0 only when HTTP 200 and /status .version matches $REV", () => {
-    const matching = runStagingHealthCheck(stepScript, {
+    const matching = runWorkflowStep(stepScript, {
       rev: "abc1234",
       responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "abc1234" }) }],
     });
@@ -285,7 +286,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
   });
 
   it("retries on stale version and exits 0 when wrong on the first attempt and right on the third", () => {
-    const res = runStagingHealthCheck(stepScript, {
+    const res = runWorkflowStep(stepScript, {
       rev: "abc1234",
       responses: [
         { status: "200", body: JSON.stringify({ status: "OK", version: "old0001" }) },
@@ -300,7 +301,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     expect(res.sleeps).toEqual(["5", "5", "5"]);
   });
 
-  const retryExhaustedCases: Array<{ name: string; options: StagingCheckRunOptions }> = [
+  const retryExhaustedCases: Array<{ name: string; options: IsolatedBashRunOptions }> = [
     {
       name: "dev version",
       options: {
@@ -318,7 +319,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
   ];
 
   it.each(retryExhaustedCases)("exits 1 after bounded retries for $name", ({ options }) => {
-    const res = runStagingHealthCheck(stepScript, options);
+    const res = runWorkflowStep(stepScript, options);
     expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(1);
     expect(res.curlCalls).toBe(10);
     expect(res.curlUrls).toEqual(Array(10).fill(STAGING_STATUS_URL));
@@ -329,7 +330,7 @@ describe("CI staging health check step (executed under bash -e)", () => {
     name: string;
     expectedCurlCalls: number;
     expectedExitCode?: number;
-    options: StagingCheckRunOptions;
+    options: IsolatedBashRunOptions;
   }> = [
     {
       name: "missing version",
@@ -487,239 +488,13 @@ describe("CI staging health check step (executed under bash -e)", () => {
   it.each(immediateFailCases)(
     "exits immediately for $name",
     ({ expectedCurlCalls, expectedExitCode = 1, options }) => {
-      const res = runStagingHealthCheck(stepScript, options);
+      const res = runWorkflowStep(stepScript, options);
       expect(res.exitCode, `stdout=${res.stdout} stderr=${res.stderr}`).toBe(expectedExitCode);
       expect(res.curlCalls).toBe(expectedCurlCalls);
       expect(res.curlUrls).toEqual(Array(expectedCurlCalls).fill(STAGING_STATUS_URL));
     }
   );
 });
-
-interface StubHttpResponse {
-  status?: string;
-  body: string;
-  curlExitCode?: number;
-}
-
-interface StagingCheckRunOptions {
-  rev?: string;
-  gitFail?: boolean;
-  jqMissing?: boolean;
-  responses: StubHttpResponse[];
-}
-
-interface StagingCheckRunResult {
-  exitCode: number | null;
-  stdout: string;
-  stderr: string;
-  curlCalls: number;
-  curlUrls: string[];
-  sleeps: string[];
-}
-
-function extractStagingHealthCheckScript(ciYaml: string): string {
-  const lines = ciYaml.split(/\r?\n/);
-  const nameIdx = lines.findIndex((line) => /^\s*-\s+name:\s*Staging health check\s*$/.test(line));
-  if (nameIdx < 0) {
-    throw new Error("Could not find 'Staging health check' step in ci.yml");
-  }
-
-  let runIdx = -1;
-  let runIndent = -1;
-  for (let i = nameIdx + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    const runMatch = line.match(/^(\s*)run:\s*\|\s*$/);
-    if (runMatch) {
-      runIdx = i;
-      runIndent = runMatch[1]!.length;
-      break;
-    }
-    if (/^\s*-\s+name:/.test(line)) {
-      break;
-    }
-  }
-  if (runIdx < 0) {
-    throw new Error("Could not find 'run: |' block in 'Staging health check' step");
-  }
-
-  const blockLines: string[] = [];
-  let bodyIndent = -1;
-  for (let i = runIdx + 1; i < lines.length; i++) {
-    const line = lines[i]!;
-    if (line.trim() === "") {
-      blockLines.push("");
-      continue;
-    }
-    const leadingSpaces = line.match(/^(\s*)/)?.[1]?.length ?? 0;
-    if (leadingSpaces <= runIndent) {
-      break;
-    }
-    if (bodyIndent === -1) {
-      bodyIndent = leadingSpaces;
-    }
-    blockLines.push(line.slice(Math.min(bodyIndent, leadingSpaces)));
-  }
-
-  while (blockLines.length > 0 && blockLines[blockLines.length - 1] === "") {
-    blockLines.pop();
-  }
-  const script = blockLines.join("\n");
-  if (script.length === 0) {
-    throw new Error("Extracted empty 'Staging health check' run script");
-  }
-  return script;
-}
-
-const CLOSED_LOOPBACK_PROXY = "http://127.0.0.1:1";
-
-const HAS_UNSHARE_NET = (() => {
-  try {
-    execFileSync("unshare", ["-rn", "true"], { stdio: "ignore", timeout: 2_000 });
-    return true;
-  } catch {
-    return false;
-  }
-})();
-
-function runStagingHealthCheck(
-  stepScript: string,
-  options: StagingCheckRunOptions
-): StagingCheckRunResult {
-  const stubDir = mkdtempSync(join(tmpdir(), "bcw-staging-check-"));
-  try {
-    writeFileSync(join(stubDir, "curl_count"), "0");
-    writeFileSync(join(stubDir, "curl_urls"), "");
-    writeFileSync(join(stubDir, "sleeps"), "");
-    writeFileSync(join(stubDir, "step.sh"), `${stepScript}\n`);
-
-    options.responses.forEach((resp, index) => {
-      const n = index + 1;
-      writeFileSync(join(stubDir, `resp_${n}.status`), resp.status ?? "200");
-      writeFileSync(join(stubDir, `resp_${n}.body`), resp.body);
-      writeFileSync(join(stubDir, `resp_${n}.rc`), String(resp.curlExitCode ?? 0));
-    });
-
-    const harness = [
-      `git() {`,
-      `  if [ "$1" = "rev-parse" ] && [ "$2" = "--short" ] && [ "$3" = "HEAD" ]; then`,
-      `    if [ "\${STUB_GIT_FAIL:-0}" = "1" ]; then`,
-      `      return 128`,
-      `    fi`,
-      `    printf '%s\\n' "$STUB_REV"`,
-      `    return 0`,
-      `  fi`,
-      `  echo "unexpected git invocation: $*" >&2`,
-      `  return 1`,
-      `}`,
-      `sleep() {`,
-      `  printf '%s\\n' "$*" >> "$STUB_DIR/sleeps"`,
-      `  return 0`,
-      `}`,
-      `jq() {`,
-      `  if [ "\${STUB_JQ_MISSING:-0}" = "1" ]; then`,
-      `    echo "bash: jq: command not found" >&2`,
-      `    return 127`,
-      `  fi`,
-      `  command jq "$@"`,
-      `}`,
-      `curl() {`,
-      `  local out_file=""`,
-      `  local write_out=""`,
-      `  local url=""`,
-      `  while [ $# -gt 0 ]; do`,
-      `    case "$1" in`,
-      `      -o) out_file="$2"; shift 2 ;;`,
-      `      -w) write_out="$2"; shift 2 ;;`,
-      `      -s|-S|-sS|-f|-L|--silent|--show-error) shift ;;`,
-      `      --max-time|--connect-timeout) shift 2 ;;`,
-      `      http://*|https://*) url="$1"; shift ;;`,
-      `      *) shift ;;`,
-      `    esac`,
-      `  done`,
-      `  local idx`,
-      `  idx=$(cat "$STUB_DIR/curl_count")`,
-      `  idx=$((idx + 1))`,
-      `  printf '%s' "$idx" > "$STUB_DIR/curl_count"`,
-      `  printf '%s\\n' "$url" >> "$STUB_DIR/curl_urls"`,
-      `  local pick="$idx"`,
-      `  if [ "$pick" -gt "$STUB_RESPONSE_COUNT" ]; then`,
-      `    pick="$STUB_RESPONSE_COUNT"`,
-      `  fi`,
-      `  if [ -n "$out_file" ]; then`,
-      `    cp "$STUB_DIR/resp_\${pick}.body" "$out_file"`,
-      `  fi`,
-      `  local rc`,
-      `  rc=$(cat "$STUB_DIR/resp_\${pick}.rc")`,
-      `  if [ "$rc" != "0" ]; then`,
-      `    return "$rc"`,
-      `  fi`,
-      `  if [ "$write_out" = "%{http_code}" ]; then`,
-      `    cat "$STUB_DIR/resp_\${pick}.status"`,
-      `  fi`,
-      `  return 0`,
-      `}`,
-      `source "$STUB_DIR/step.sh"`,
-      ``,
-    ].join("\n");
-
-    let exitCode: number | null = 0;
-    let stdout = "";
-    let stderr = "";
-    const cmd = HAS_UNSHARE_NET ? "unshare" : "bash";
-    const args = HAS_UNSHARE_NET ? ["-rn", "bash", "-e", "-c", harness] : ["-e", "-c", harness];
-    try {
-      stdout = execFileSync(cmd, args, {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-        env: {
-          ...process.env,
-          http_proxy: CLOSED_LOOPBACK_PROXY,
-          https_proxy: CLOSED_LOOPBACK_PROXY,
-          all_proxy: CLOSED_LOOPBACK_PROXY,
-          HTTP_PROXY: CLOSED_LOOPBACK_PROXY,
-          HTTPS_PROXY: CLOSED_LOOPBACK_PROXY,
-          ALL_PROXY: CLOSED_LOOPBACK_PROXY,
-          no_proxy: "",
-          NO_PROXY: "",
-          STUB_DIR: stubDir,
-          STUB_REV: options.rev ?? "abc1234",
-          STUB_GIT_FAIL: options.gitFail ? "1" : "0",
-          STUB_JQ_MISSING: options.jqMissing ? "1" : "0",
-          STUB_RESPONSE_COUNT: String(options.responses.length),
-        },
-        timeout: 10_000,
-      });
-    } catch (err: unknown) {
-      if (typeof err === "object" && err !== null) {
-        const execErr = err as { status?: number | null; stdout?: string; stderr?: string };
-        exitCode = typeof execErr.status === "number" ? execErr.status : null;
-        stdout = typeof execErr.stdout === "string" ? execErr.stdout : "";
-        stderr = typeof execErr.stderr === "string" ? execErr.stderr : "";
-      } else {
-        throw err;
-      }
-    }
-
-    const curlCalls = Number(readFileSync(join(stubDir, "curl_count"), "utf8").trim() || "0");
-    const curlUrls = readFileSync(join(stubDir, "curl_urls"), "utf8")
-      .split("\n")
-      .filter((l) => l.length > 0);
-    const sleeps = readFileSync(join(stubDir, "sleeps"), "utf8")
-      .split("\n")
-      .filter((l) => l.length > 0);
-
-    return {
-      exitCode,
-      stdout,
-      stderr,
-      curlCalls,
-      curlUrls,
-      sleeps,
-    };
-  } finally {
-    rmSync(stubDir, { recursive: true, force: true });
-  }
-}
 
 async function sha256Prefix12(text: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
