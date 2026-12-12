@@ -202,6 +202,13 @@ bash tools/hw/discover.sh
    - Pushes to `main` now serialize under concurrency group `ci-refs/heads/main` with `cancel-in-progress: false`, so a second push queues behind the first (including any wait at `environment: production`).
    - The `test` job that gates `deploy-staging` and `deploy-production` now runs full `npm run typecheck` (instead of `typecheck:src`), `vectors:check`, and `scripts/ci/check-test-results.mjs` (fail-closed on floor breaches, unexpected/excess skips, or Vitest JSON schema changes).
 
+4. **Approve or revert two more deploy-path changes (found by the short review of the orchestrator's change, L4)**:
+   - `.github/workflows/ci.yml`, job `deploy-production`: a conditional step, before its unit tests, that runs `sudo apt-get update`
+     and installs `python3-yaml` when the module is missing (`ce127e1`). A no-op on today's `ubuntu-latest` image, but a package
+     install inside the production deploy job.
+   - The concurrency groups of `ci.yml` and `ci-fast.yml` are keyed on `github.event.pull_request.number || github.ref`
+     (`fd3540f`): equivalent to the old expression for push and pull request; a push to `main` is never cancelled.
+
 ### What Could NOT Be Validated Without a GitHub Runner
 
 State plainly — the following were **not** executed against GitHub Actions:
