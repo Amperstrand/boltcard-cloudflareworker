@@ -118,42 +118,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       - name: Staging health check
         run: |
-          STAGING_URL="https://boltcard-staging.psbt.me"
           REV=$(git rev-parse --short HEAD)
-          if [ -z "$REV" ]; then
-            echo "Staging health check failed: could not determine expected git revision"
-            exit 1
-          fi
-          MAX_ATTEMPTS=10
-          RETRY_DELAY=5
-          echo "Checking $STAGING_URL/status (expecting version=$REV, up to $MAX_ATTEMPTS attempts) ..."
-          BODY_FILE=$(mktemp)
-          trap 'rm -f "$BODY_FILE"' EXIT
-          ACTUAL_REV=""
-          for ((ATTEMPT = 1; ATTEMPT <= MAX_ATTEMPTS; ATTEMPT++)); do
-            sleep "$RETRY_DELAY"
-            STATUS=$(curl -s -o "$BODY_FILE" -w "%{http_code}" "$STAGING_URL/status" || echo "000")
-            if [ "$STATUS" != "200" ]; then
-              echo "Staging health check failed on attempt $ATTEMPT/$MAX_ATTEMPTS: got HTTP $STATUS"
-              cat "$BODY_FILE" || true
-              exit 1
-            fi
-            if ! ACTUAL_REV=$(jq -sr 'if length == 1 and (.[0] | type) == "object" and (.[0].version | type) == "string" and (.[0].version | length) > 0 and (.[0].version | explode | all(. >= 32 and . != 127)) then .[0].version else error("invalid") end' "$BODY_FILE" 2>/dev/null); then
-              echo "Staging health check failed on attempt $ATTEMPT/$MAX_ATTEMPTS: unreadable /status body or missing jq"
-              cat "$BODY_FILE" || true
-              exit 1
-            fi
-            if [ "$ACTUAL_REV" = "$REV" ]; then
-              echo "Staging health check passed (200, version=$ACTUAL_REV) on attempt $ATTEMPT/$MAX_ATTEMPTS"
-              exit 0
-            fi
-            if [ "$ATTEMPT" -lt "$MAX_ATTEMPTS" ]; then
-              echo "Staging health check attempt $ATTEMPT/$MAX_ATTEMPTS: expected version=$REV, got version=$ACTUAL_REV; retrying in ${RETRY_DELAY}s ..."
-            fi
-          done
-          echo "Staging health check failed after $MAX_ATTEMPTS attempts: expected version=$REV, got version=${ACTUAL_REV:-<missing>}"
-          cat "$BODY_FILE" || true
-          exit 1
+          source scripts/ci/check-deploy-version.sh "https://boltcard-staging.psbt.me" "$REV" "Staging"
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
@@ -191,6 +157,10 @@ jobs:
           npx wrangler deploy --define "__BUILD_REVISION__:\"$REV\""
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Production health check
+        run: |
+          REV=$(git rev-parse --short HEAD)
+          source scripts/ci/check-deploy-version.sh "https://boltcardpoc.psbt.me" "$REV" "Production"
       - name: Production smoke test
         run: node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me
         env:
