@@ -51,6 +51,8 @@ export function renderTopupPage({ host, currencyLabel }: { host: string; currenc
         <p class="text-gray-600 text-xs text-center mt-1">USB NFC reader mode</p>
       </div>
 
+      <!-- Payment intents (FAULT-FINDING-2): one idempotency key per form submission, written by topup.js -->
+      <input type="hidden" id="idempotency-key" name="idempotencyKey" value="">
       <div id="nfc-btn-area" class="w-full max-w-xs mb-4">
         <button id="nfc-tap-btn" type="button" class="w-full bg-emerald-600 hover:bg-emerald-500 disabled:bg-gray-700 disabled:text-gray-500 text-white font-bold py-4 px-4 rounded-xl transition-colors text-lg">
           SCANNING FOR CARD...

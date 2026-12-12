@@ -180,24 +180,32 @@ describe("CardReplayDO real SQLite", () => {
       expect(res.status).toBe(400);
     });
 
-    it("terminate clears taps and counters", async () => {
+    it("terminate preserves tap claims and the counter high-water mark", async () => {
       await doPost(stub, "/deliver-keys");
       await doPost(stub, "/activate", { active_version: 1 });
       await doPost(stub, "/check", { counterValue: 5 });
-      await doPost(stub, "/record-tap", { counterValue: 5, bolt11: "lnbc100" });
+      // Counter 6 has not been seen, so the claim is recorded (a repeat of 5 would
+      // be refused as a replay and would record nothing).
+      const claimed = await json(await doPost(stub, "/record-tap", { counterValue: 6, bolt11: "lnbc100" }));
+      expect(claimed.tapRecorded).toBe(true);
 
       const res = await doPost(stub, "/terminate");
       const data = await json(res);
       expect(data.state).toBe("terminated");
       expect(data.terminated_at).toBeGreaterThan(0);
 
+      // Ledger FINDING-3: a settled tap stays claimed after terminate, so a
+      // recorded callback cannot be settled twice. The claims are cleared by
+      // the wipe paths (reprovisioning), not by terminate.
       const counterTaps = json(await doGet(stub, "/list-taps")).then(d =>
         d.taps.filter((t: Record<string, any>) => t.counter !== null)
       );
-      expect(await counterTaps).toHaveLength(0);
+      expect(await counterTaps).toHaveLength(1);
 
-      const checkRes = await doPost(stub, "/check", { counterValue: 1 });
-      expect((await json(checkRes)).accepted).toBe(true);
+      const checkRes = await doPost(stub, "/check", { counterValue: 6 });
+      expect((await json(checkRes)).accepted).toBe(false);
+      const nextRes = await doPost(stub, "/check", { counterValue: 7 });
+      expect((await json(nextRes)).accepted).toBe(true);
     });
 
     it("request-wipe transitions to wipe_requested", async () => {
@@ -289,6 +297,176 @@ describe("CardReplayDO real SQLite", () => {
       const res = await doGet(stub, "/transactions", "?limit=2");
       const data = await json(res);
       expect(data.transactions.length).toBe(2);
+    });
+  });
+
+  describe("lifecycle gate on /credit and /debit (FAULT-FINDING-6a)", () => {
+    it("refuses a debit on a terminated card and leaves the ledger untouched", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400, note: "pos-1" });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card has been terminated. Re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+      expect((await json(await doGet(stub, "/transactions"))).transactions).toHaveLength(1);
+    });
+
+    it("refuses a credit on a terminated card and leaves the ledger untouched", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      const res = await doPost(stub, "/credit", { amount: 500 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card has been terminated. Re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+      expect((await json(await doGet(stub, "/transactions"))).transactions).toHaveLength(1);
+    });
+
+    it("refuses a wipe-requested card with the pending-wipe reason", async () => {
+      await doPost(stub, "/activate", { active_version: 1 });
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/request-wipe");
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card is pending wipe. Complete wipe and re-activate to use." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+    });
+
+    it("refuses a lifecycle state it does not know (allow-list)", async () => {
+      await doPost(stub, "/import-state", {
+        version: 1,
+        card_state: { state: "archived", latest_issued_version: 1, active_version: 1, balance: 1000 },
+      });
+      const res = await doPost(stub, "/debit", { counter: 1, amount: 400 });
+      expect(res.status).toBe(403);
+      expect(await json(res)).toEqual({ ok: false, reason: "Card is not available for this operation." });
+      expect((await json(await doGet(stub, "/balance"))).balance).toBe(1000);
+    });
+
+    it("serves the card again after re-activation", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      await doPost(stub, "/terminate");
+      await doPost(stub, "/activate", { active_version: 1 });
+      const res = await doPost(stub, "/credit", { amount: 100 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).balance).toBe(1100);
+    });
+
+    it("serves a card that has no card_state row yet (treated as new)", async () => {
+      const res = await doPost(stub, "/credit", { amount: 100 });
+      expect(res.status).toBe(200);
+      expect((await json(res)).balance).toBe(100);
+    });
+  });
+
+  describe("idempotency key on /credit and /debit (FAULT-FINDING-2)", () => {
+    const KEY = "3f1e2d4c-0000-4000-8000-000000000001";
+    const balance = async () => (await json(await doGet(stub, "/balance"))).balance as number;
+    const journal = async () => (await json(await doGet(stub, "/transactions"))).transactions as Record<string, unknown>[];
+
+    it("credit: the same key twice applies once and answers with the original transaction", async () => {
+      const first = await json(await doPost(stub, "/credit", { amount: 1000, note: "topup:s1", idempotencyKey: KEY }));
+      expect(first).toEqual({ ok: true, balance: 1000, transaction: { id: 1, amount: 1000, balance_after: 1000, created_at: expect.any(Number) } });
+      expect(first.idempotentReplay).toBeUndefined();
+
+      const retryRes = await doPost(stub, "/credit", { amount: 1000, note: "topup:s1", idempotencyKey: KEY });
+      expect(retryRes.status).toBe(200);
+      expect(await json(retryRes)).toEqual({ ok: true, balance: 1000, transaction: first.transaction, idempotentReplay: true });
+
+      expect(await balance()).toBe(1000);
+      const rows = await journal();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.idempotency_key).toBe(KEY);
+    });
+
+    it("credit: different keys are different operations", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: "key-a" });
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: "key-b" });
+      expect(await balance()).toBe(2000);
+      expect(await journal()).toHaveLength(2);
+    });
+
+    it("credit: a key reused for another amount is refused 409 and applies nothing", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      const res = await doPost(stub, "/credit", { amount: 500, idempotencyKey: KEY });
+      expect(res.status).toBe(409);
+      expect(await json(res)).toEqual({ ok: false, reason: "Idempotency key already used for a different operation" });
+      expect(await balance()).toBe(1000);
+    });
+
+    it("debit: the same key twice debits once; the retry is answered even after the balance dropped", async () => {
+      await doPost(stub, "/credit", { amount: 500 });
+      const first = await json(await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:1", idempotencyKey: "key-debit" }));
+      expect(first).toMatchObject({ ok: true, balance: 100, transaction: { id: 2, amount: -400, balance_after: 100 } });
+      expect(await balance()).toBe(100);
+
+      const retry = await json(await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:1", idempotencyKey: "key-debit" }));
+      expect(retry).toEqual({ ok: true, balance: 100, transaction: first.transaction, idempotentReplay: true });
+      expect(await balance()).toBe(100);
+      expect(await journal()).toHaveLength(2);
+
+      // The unkeyed repeat of the same debit is refused: the balance really is 100.
+      const unkeyed = await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:1" });
+      expect(unkeyed.status).toBe(400);
+      expect((await json(unkeyed)).reason).toBe("Insufficient balance");
+    });
+
+    it("a key shared between a credit and a debit names another operation (409)", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      const res = await doPost(stub, "/debit", { counter: 3, amount: 1000, idempotencyKey: KEY });
+      expect(res.status).toBe(409);
+      expect(await balance()).toBe(1000);
+    });
+
+    it("a refused operation records no key — the retried request is re-evaluated", async () => {
+      await doPost(stub, "/credit", { amount: 100 });
+      const refused = await doPost(stub, "/debit", { counter: 3, amount: 150, note: "pos:1", idempotencyKey: "key-retry" });
+      expect(refused.status).toBe(400);
+      expect((await json(refused)).reason).toBe("Insufficient balance");
+
+      await doPost(stub, "/credit", { amount: 1000 });
+      const applied = await json(await doPost(stub, "/debit", { counter: 3, amount: 150, note: "pos:1", idempotencyKey: "key-retry" }));
+      expect(applied).toMatchObject({ ok: true, balance: 950 });
+      expect(applied.idempotentReplay).toBeUndefined();
+    });
+
+    it("a malformed key is refused 400 and applies nothing", async () => {
+      expect((await doPost(stub, "/credit", { amount: 100, idempotencyKey: "" })).status).toBe(400);
+      expect((await doPost(stub, "/credit", { amount: 100, idempotencyKey: 42 })).status).toBe(400);
+      expect((await doPost(stub, "/credit", { amount: 100, idempotencyKey: "x".repeat(129) })).status).toBe(400);
+      expect((await doPost(stub, "/debit", { counter: 3, amount: 100, idempotencyKey: true })).status).toBe(400);
+      expect(await balance()).toBe(0);
+      expect(await journal()).toHaveLength(0);
+    });
+
+    it("a null key means no key: today's behaviour", async () => {
+      const first = await json(await doPost(stub, "/credit", { amount: 100, idempotencyKey: null }));
+      const second = await json(await doPost(stub, "/credit", { amount: 100, idempotencyKey: null }));
+      expect(first.idempotentReplay).toBeUndefined();
+      expect(second.idempotentReplay).toBeUndefined();
+      expect(await balance()).toBe(200);
+    });
+
+    it("the replay is answered before the lifecycle gate; an unrecorded key meets the gate", async () => {
+      await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      await doPost(stub, "/terminate");
+      const replayRes = await doPost(stub, "/credit", { amount: 1000, idempotencyKey: KEY });
+      expect(replayRes.status).toBe(200);
+      expect((await json(replayRes)).idempotentReplay).toBe(true);
+      const blocked = await doPost(stub, "/credit", { amount: 1000, idempotencyKey: "key-never-recorded" });
+      expect(blocked.status).toBe(403);
+      expect(await balance()).toBe(1000);
+    });
+
+    it("a void writes no key (its compensating row is unkeyed)", async () => {
+      await doPost(stub, "/credit", { amount: 1000 });
+      // Only a POS charge can be voided since unit C3h: the row carries the pos: note.
+      const debit = await json(
+        await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:test-shift:test-terminal", idempotencyKey: "key-voided" })
+      );
+      const res = await doPost(stub, "/void", { transactionId: debit.transaction.id });
+      expect(res.status).toBe(200);
+      const keys = (await journal()).map((t) => t.idempotency_key);
+      expect(keys).toEqual([null, "key-voided", null]);
     });
   });
 
@@ -416,6 +594,25 @@ describe("CardReplayDO real SQLite", () => {
       const res = await doGet(stub, "/list-taps", "?limit=3");
       const data = await json(res);
       expect(data.taps.length).toBe(3);
+    });
+
+    // Fixed timestamps: the order is an oracle, not a timing outcome.
+    const seedTapAndTerminated = (terminatedAt: number) => ({
+      version: 1,
+      card_state: { state: "terminated", latest_issued_version: 1, active_version: 1, activated_at: 200, terminated_at: terminatedAt, balance: 0 },
+      taps: [{ counter: 5, bolt11: null, status: "read", payment_hash: null, amount_msat: null, user_agent: null, request_url: null, created_at: 250, updated_at: 250 }],
+    });
+
+    it("lists a lifecycle row of a later second before an earlier tap", async () => {
+      await doPost(stub, "/import-state", seedTapAndTerminated(251));
+      const data = await json(await doGet(stub, "/list-taps"));
+      expect(data.taps.map((t: Record<string, any>) => t.status)).toEqual(["terminated", "read", "activated"]);
+    });
+
+    it("lists a tap before a lifecycle row of the same second", async () => {
+      await doPost(stub, "/import-state", seedTapAndTerminated(250));
+      const data = await json(await doGet(stub, "/list-taps"));
+      expect(data.taps.map((t: Record<string, any>) => t.status)).toEqual(["read", "terminated", "activated"]);
     });
   });
 
@@ -548,29 +745,18 @@ describe("CardReplayDO real SQLite", () => {
     });
   });
 
-  describe("reset", () => {
-    it("clears counters and taps", async () => {
+  describe("/reset is retired (C3e)", () => {
+    it("the route is gone: the counter mark, the claim and the k1 challenge stand", async () => {
       await doPost(stub, "/record-tap", { counterValue: 10, bolt11: "lnbc1" });
-
-      await doPost(stub, "/reset", {});
-
-      const checkRes = await doPost(stub, "/check", { counterValue: 1 });
-      expect((await json(checkRes)).accepted).toBe(true);
-
-      const counterTaps = await json(await doGet(stub, "/list-taps")).then(d =>
-        d.taps.filter((t: Record<string, any>) => t.counter !== null)
-      );
-      expect(counterTaps).toHaveLength(0);
-    });
-
-    it("clears outstanding k1 challenges (K1_FRESH)", async () => {
       const issued = await json(await doPost(stub, "/k1-issue", { counterValue: 3, maxAgeSec: 60 }));
       expect(issued.k1).toMatch(/^[0-9a-f]{32}$/);
 
-      await doPost(stub, "/reset", {});
+      const resetRes = await doPost(stub, "/reset", {});
 
-      const verdict = await json(await doPost(stub, "/k1-verify", { k1: issued.k1, counterValue: 3, ttlSeconds: 60 }));
-      expect(verdict.valid).toBe(false);
+      expect(resetRes.status).toBe(404);
+      expect((await json(await doPost(stub, "/check", { counterValue: 1 }))).accepted).toBe(false);
+      expect((await json(await doPost(stub, "/claim-tap", { counter: 10, bolt11: "lnbc1-again" }))).claimed).toBe(false);
+      expect((await json(await doPost(stub, "/k1-verify", { k1: issued.k1, counterValue: 3, ttlSeconds: 60 }))).valid).toBe(true);
     });
   });
 
@@ -909,6 +1095,96 @@ describe("CardReplayDO real SQLite", () => {
       const list = await json(await doGet(stub, "/list-taps"));
       // SQLite auto-assigns largest-so-far + 1: -5 pulls the null to -4.
       expect(list.taps.map((t: { counter: number }) => t.counter).sort((a: number, b: number) => b - a)).toEqual([9, -4, -5]);
+    });
+  });
+
+  describe("/mark-transmitted fail-closed (C3c L1)", () => {
+    it("answers 404 {updated:false} when no tap row matches and creates nothing", async () => {
+      const res = await doPost(stub, "/mark-transmitted", { counter: 42 });
+      expect(res.status).toBe(404);
+      const data = await json(res);
+      expect(data).toMatchObject({ updated: false });
+      const exported = await json(await doGet(stub, "/export-state"));
+      expect(exported.taps).toEqual([]);
+    });
+  });
+
+  describe("import-state restores taps.transmitted (C3c L2)", () => {
+    it("preserves transmitted=1 when present and defaults absent transmitted to null", async () => {
+      const res = await doPost(stub, "/import-state", {
+        version: 1,
+        taps: [
+          {
+            counter: 10,
+            bolt11: "lnbc10n1inflight",
+            status: "paying",
+            payment_hash: null,
+            amount_msat: 1000,
+            user_agent: null,
+            request_url: null,
+            created_at: 100,
+            updated_at: 101,
+            transmitted: 1,
+          },
+          {
+            counter: 11,
+            bolt11: "lnbc10n1legacy",
+            status: "pending",
+            payment_hash: null,
+            amount_msat: 1000,
+            user_agent: null,
+            request_url: null,
+            created_at: 102,
+            updated_at: 102,
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+      const exported = await json(await doGet(stub, "/export-state"));
+      const tap10 = exported.taps.find((t: { counter: number }) => t.counter === 10);
+      const tap11 = exported.taps.find((t: { counter: number }) => t.counter === 11);
+      expect(tap10).toMatchObject({ counter: 10, status: "paying", transmitted: 1 });
+      expect(tap11).toMatchObject({ counter: 11, status: "pending", transmitted: null });
+    });
+  });
+
+  describe("/find-settled-invoice (B3 duplicate debit)", () => {
+    it("answers with the earliest completed tap carrying exactly this invoice; failed, unknown and unsent taps do not count", async () => {
+      await doPost(stub, "/record-tap", { counterValue: 2, bolt11: "lnbc10n1unsettled", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 2, status: "failed" });
+      await doPost(stub, "/record-tap", { counterValue: 3, bolt11: "lnbc10n1unsettled", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 3, status: "unknown" });
+      await doPost(stub, "/record-tap", { counterValue: 4, bolt11: "lnbc10n1settled", amountMsat: 1000 });
+
+      // A failed, an unknown and a merely recorded tap: none of them settled the invoice.
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1unsettled" }))).toEqual({ settled: false, counter: null });
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1settled" }))).toEqual({ settled: false, counter: null });
+
+      await doPost(stub, "/update-tap-status", { counter: 4, status: "completed" });
+      await doPost(stub, "/record-tap", { counterValue: 5, bolt11: "LNBC10N1SETTLED", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 5, status: "completed" });
+
+      // bech32 is case-insensitive; the earliest completed tap is the one reported.
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1settled" }))).toEqual({ settled: true, counter: 4 });
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "LNBC10N1Settled" }))).toEqual({ settled: true, counter: 4 });
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1settledx" }))).toEqual({ settled: false, counter: null });
+
+      for (const body of [{ bolt11: "" }, {}, { bolt11: 123 }]) {
+        expect((await doPost(stub, "/find-settled-invoice", body)).status).toBe(400);
+      }
+    });
+
+    it("leaves every tap row untouched — the lookup only reads", async () => {
+      await doPost(stub, "/record-tap", { counterValue: 6, bolt11: "lnbc10n1readonly", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 6, status: "completed" });
+      const { exported_at: _exportedBefore, ...before } = await json(await doGet(stub, "/export-state"));
+
+      await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1readonly" });
+      await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1absent" });
+      await doPost(stub, "/find-settled-invoice", {});
+
+      const { exported_at: _exportedAfter, ...after } = await json(await doGet(stub, "/export-state"));
+      expect(after).toEqual(before);
     });
   });
 });

@@ -1,0 +1,6547 @@
+{
+  "$schema": "http://cyclonedx.org/schema/bom-1.7.schema.json",
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.7",
+  "serialNumber": "urn:uuid:73a9f8af-e729-4d6f-b8e1-a6b65e614ae8",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-11T23:38:37.374Z",
+    "lifecycles": [
+      {
+        "phase": "build"
+      }
+    ],
+    "tools": {
+      "components": [
+        {
+          "type": "application",
+          "name": "pnpm",
+          "version": "12.23.0"
+        }
+      ]
+    },
+    "component": {
+      "type": "application",
+      "name": "boltcard-poc",
+      "version": "0.0.0",
+      "purl": "pkg:npm/boltcard-poc@0.0.0",
+      "bom-ref": "pkg:npm/boltcard-poc@0.0.0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "base",
+      "version": "2.4.0",
+      "purl": "pkg:npm/%40scure/base@2.4.0",
+      "bom-ref": "pkg:npm/%40scure/base@2.4.0",
+      "group": "@scure",
+      "description": "Secure, audited & 0-dep implementation of base64, bech32, base58, base32 & base16",
+      "authors": [
+        {
+          "name": "Paul Miller (https://paulmillr.com)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@scure/base/-/base-2.4.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "b616754ee27017005b94e860b230cabef1a2ac1c4da7ec12bd8fc347ab490493930e174001c1c9f156ebd9e167a9ac5e71ae3eb748bd2817feb876065b064e46"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/#scure"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/paulmillr/scure-base.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "hashes",
+      "version": "2.5.0",
+      "purl": "pkg:npm/%40noble/hashes@2.5.0",
+      "bom-ref": "pkg:npm/%40noble/hashes@2.5.0",
+      "group": "@noble",
+      "description": "Audited & minimal 0-dependency JS implementation of SHA, RIPEMD, BLAKE, HMAC, HKDF, PBKDF & Scrypt",
+      "authors": [
+        {
+          "name": "Paul Miller (https://paulmillr.com)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@noble/hashes/-/hashes-2.5.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "48957c74ac875dd497dd8bdeba917d2c6a0fe5fcc2655b01d2e0bd9b7d337346f7fcaeb212542ae152806829f0d3acabdbfb339e813b16b04115156d8948bb9c"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/paulmillr/noble-hashes.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "secp256k1",
+      "version": "3.2.0",
+      "purl": "pkg:npm/%40noble/secp256k1@3.2.0",
+      "bom-ref": "pkg:npm/%40noble/secp256k1@3.2.0",
+      "group": "@noble",
+      "description": "Fastest 5KB JS implementation of secp256k1 ECDH & ECDSA signatures compliant with RFC6979",
+      "authors": [
+        {
+          "name": "Paul Miller (https://paulmillr.com)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@noble/secp256k1/-/secp256k1-3.2.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "67764058e4f127412e4ee6538bb63af622bb1a0acb1e1f2c826e399550e183f6f7364d53a4088a862724d8a9198ac1eeba979ea5293223274dfc9e39f52757d7"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/paulmillr/noble-secp256k1.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "itty-router",
+      "version": "5.0.24",
+      "purl": "pkg:npm/itty-router@5.0.24",
+      "bom-ref": "pkg:npm/itty-router@5.0.24",
+      "description": "A tiny, zero-dependency router, designed to make beautiful APIs in any environment.",
+      "authors": [
+        {
+          "name": "Kevin R. Whitley <krwhitley@gmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/itty-router/-/itty-router-5.0.24.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "3d78a3d6a18ab44ea383774b82b4d1761fc5ae8be5e5673802febbb03db17e10cfae036de2eefdfbefe297cfdcfce7d91a4843ffcb9826e6fcb63a3e1f5eb9ac"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://itty.dev/itty-router"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/kwhitley/itty-router.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/kwhitley/itty-router/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "valibot",
+      "version": "1.6.0",
+      "purl": "pkg:npm/valibot@1.6.0",
+      "bom-ref": "pkg:npm/valibot@1.6.0",
+      "description": "The modular and type safe schema library for validating structural data",
+      "authors": [
+        {
+          "name": "Fabian Hiller"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/valibot/-/valibot-1.6.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "afc0a9bb7f337a175f38da7c29bb560c30054774b7b249664a6d21027eb5c82e5650a26f32be0b4ddb3e737910aa48f0e1b2a5887968dbd768a9993499b8935d"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://valibot.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/open-circle/valibot"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "typescript",
+      "version": "7.0.2",
+      "purl": "pkg:npm/typescript@7.0.2",
+      "bom-ref": "pkg:npm/typescript@7.0.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "TypeScript is a language for application scale JavaScript development",
+      "authors": [
+        {
+          "name": "Microsoft Corp."
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/typescript/-/typescript-7.0.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "f0561abbdea8dcd28e85b8ca8bfa8dbc6fd6e63873c646dd9b9b23f406d9ff94f9b16aa7de12602df1b1dbbb11299593bf2cc23fc74b4414dfe6d05349155434"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://www.typescriptlang.org/"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/microsoft/TypeScript.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/microsoft/TypeScript/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "typescript-linux-x64",
+      "version": "7.0.2",
+      "purl": "pkg:npm/%40typescript/typescript-linux-x64@7.0.2",
+      "bom-ref": "pkg:npm/%40typescript/typescript-linux-x64@7.0.2",
+      "group": "@typescript",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "TypeScript is a language for application scale JavaScript development",
+      "authors": [
+        {
+          "name": "Microsoft Corp."
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@typescript/typescript-linux-x64/-/typescript-linux-x64-7.0.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "11875fd9c360eeb8025899f109d27e177577f4ef2285bdfb78702ed4b2bca00162ce04d06cf38aef31c75db3edf2b5f6e023aa3835de237b087f47c25c6ec7fc"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://www.typescriptlang.org/"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/microsoft/TypeScript.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/microsoft/TypeScript/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "crypto",
+      "version": "1.4.0",
+      "purl": "pkg:npm/%40ntag424/crypto@1.4.0",
+      "bom-ref": "pkg:npm/%40ntag424/crypto@1.4.0",
+      "group": "@ntag424",
+      "description": "NTAG424 DNA cryptographic primitives for boltcard authentication",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://codeload.github.com/Amperstrand/ntag424-crypto/tar.gz/436d9074be9cf02bbb1f44370bc0a76dbe8119cb",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5cfda75e9229f02a054a03f412fde79fcf9745123fb16b65f3c727fed45afa9d2b6a5e91f9082ca07db578c0c214f3726c7f088e326a032f720ae77a0f77ee13"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ciphers",
+      "version": "2.4.0",
+      "purl": "pkg:npm/%40noble/ciphers@2.4.0",
+      "bom-ref": "pkg:npm/%40noble/ciphers@2.4.0",
+      "group": "@noble",
+      "description": "Audited & minimal JS implementation of Salsa20, ChaCha and AES",
+      "authors": [
+        {
+          "name": "Paul Miller (https://paulmillr.com)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@noble/ciphers/-/ciphers-2.4.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "0278c59f426ff7695a024bccae0865159ab8a9008837fe03c4557f7a8a2ab42d984e307b90178b312d93f4a257e039fe6555cb3b02b495282a0edc7d82fc6d8b"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://paulmillr.com/noble/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/paulmillr/noble-ciphers.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "test",
+      "version": "1.65.0",
+      "purl": "pkg:npm/%40playwright/test@1.65.0",
+      "bom-ref": "pkg:npm/%40playwright/test@1.65.0",
+      "group": "@playwright",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A high-level API to automate web browsers",
+      "authors": [
+        {
+          "name": "Microsoft Corporation"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@playwright/test/-/test-1.65.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "8865112c6b8a0cb6a448497b3e07eff21edff972d3f95f3ad567e1cf4ce5125e67c85b8a528a5d90504f2aa4e5953529d3a68ec0fb87f22b9411bdf2a773296d"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://playwright.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/microsoft/playwright.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "playwright",
+      "version": "1.65.0",
+      "purl": "pkg:npm/playwright@1.65.0",
+      "bom-ref": "pkg:npm/playwright@1.65.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A high-level API to automate web browsers",
+      "authors": [
+        {
+          "name": "Microsoft Corporation"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/playwright/-/playwright-1.65.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "17700c59c478e2a301b7892afba29bea65fb6e3197b2192d28538f50b77bade103e992567af8db351ab2b0feeaf8001313d91d3c464189b7b1d4162cbe956878"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://playwright.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/microsoft/playwright.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "playwright-core",
+      "version": "1.65.0",
+      "purl": "pkg:npm/playwright-core@1.65.0",
+      "bom-ref": "pkg:npm/playwright-core@1.65.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A high-level API to automate web browsers",
+      "authors": [
+        {
+          "name": "Microsoft Corporation"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.65.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "bcd48a807e98aad37b71d4ff2f7df8ce8d1af98c24ae989ccab1c995658f226fd0f8d9f64962278a5d35a13d266eef7a5381a0a11b426100fd0b3250823bbe94"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://playwright.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/microsoft/playwright.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "aes-js",
+      "version": "3.1.2",
+      "purl": "pkg:npm/aes-js@3.1.2",
+      "bom-ref": "pkg:npm/aes-js@3.1.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A pure JavaScript implementation of the AES block cipher and all common modes of operation.",
+      "authors": [
+        {
+          "name": "Richard Moore <me@ricmoo.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/aes-js/-/aes-js-3.1.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "7b9a446b69019c13a047863fa76d29b245c8ef8504cfb75ef19195a39f1ab0eb6f4951b96006c97842cf6713a6b7e067cf7ad7ef9dd82a17c89f85f89753cf45"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/ricmoo/aes-js.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "http://github.com/ricmoo/aes-js/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cli",
+      "version": "4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/cli@4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/cli@4.3.5",
+      "group": "@tailwindcss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A utility-first CSS framework for rapidly building custom user interfaces.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@tailwindcss/cli/-/cli-4.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "f9ebebacb64480d3c35e0748c43e997dcdb75a1498650786c2788ee6ef4ce330bdda46c4b488ca77c97641678eeddbbc925e2017ccfb600ae75061c6e32d89ce"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://tailwindcss.com"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/tailwindlabs/tailwindcss.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/tailwindlabs/tailwindcss/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "oxide",
+      "version": "4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide@4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide@4.3.5",
+      "group": "@tailwindcss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@tailwindcss/oxide/-/oxide-4.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "3f29ea18b66c66fc0cf6da83fc253190e21fc9de8ae5e959d8ca286aecc9af23ff52a5d8822df261bb6ddcdd177be30757f78528f1500847c8280aa5012d4206"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tailwindlabs/tailwindcss.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "oxide-wasm32-wasi",
+      "version": "4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5",
+      "group": "@tailwindcss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@tailwindcss/oxide-wasm32-wasi/-/oxide-wasm32-wasi-4.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "3898459a511f77332bf9abc009d8b8d113ed9e45b407a857cb12fff2bfad9c41c15998e2dfa098463117aebbe0066698b03de810e06ac181512ac62fcc57bb07"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tailwindlabs/tailwindcss.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "oxide-linux-x64-gnu",
+      "version": "4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5",
+      "group": "@tailwindcss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@tailwindcss/oxide-linux-x64-gnu/-/oxide-linux-x64-gnu-4.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e2ec50bed06f3ee21d975dd67d4063f713191c7d783ed1d9f0e65db4b99dc83b46ebab026b5b79f7d3594fe8da82453346d5a1bae975a91650d67009b1c5cde6"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tailwindlabs/tailwindcss.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "node",
+      "version": "4.3.5",
+      "purl": "pkg:npm/%40tailwindcss/node@4.3.5",
+      "bom-ref": "pkg:npm/%40tailwindcss/node@4.3.5",
+      "group": "@tailwindcss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A utility-first CSS framework for rapidly building custom user interfaces.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@tailwindcss/node/-/node-4.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "c93e7717357891ed1caff060b83c6158ca66e4c26ed4eda6bb393eb4ac3a94a1e338302c600ac16d6c056c989a92c7f316fd6da643bd4071b399fb358494faea"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://tailwindcss.com"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/tailwindlabs/tailwindcss.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/tailwindlabs/tailwindcss/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "jiti",
+      "version": "2.7.0",
+      "purl": "pkg:npm/jiti@2.7.0",
+      "bom-ref": "pkg:npm/jiti@2.7.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Runtime typescript and ESM support for Node.js",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/jiti/-/jiti-2.7.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "002ffb2687c9bd91abae779635a12725e38b531f89946b7bb4d6b4c198913d3e0c635c267ca8eddbee8eda9daecf6fac92597c39966624c36a7a47bb90a6cd81"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/unjs/jiti.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "enhanced-resolve",
+      "version": "5.26.1",
+      "purl": "pkg:npm/enhanced-resolve@5.26.1",
+      "bom-ref": "pkg:npm/enhanced-resolve@5.26.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Offers a async require.resolve function. It's highly configurable.",
+      "authors": [
+        {
+          "name": "Tobias Koppers @sokra"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/enhanced-resolve/-/enhanced-resolve-5.26.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "3cf9e7489ab76b328e21ec1747fba9a4157fea1f7c769ac127f59a43d4208f5d315f59492cd7e0f974a1a5bb2b4aa7034b2db2618ca17d7335c1685fb6a832cf"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/webpack/enhanced-resolve#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/webpack/enhanced-resolve.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tapable",
+      "version": "2.3.3",
+      "purl": "pkg:npm/tapable@2.3.3",
+      "bom-ref": "pkg:npm/tapable@2.3.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Just a little module for plugins.",
+      "authors": [
+        {
+          "name": "Tobias Koppers @sokra"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tapable/-/tapable-2.3.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "bb173fce9a8583ac7b0bcbce13b961e8b6dd6bc7842fdce6566fcf2de4cf051861d710a0756690f89d42522786a487e6d8776db14a51bfe1ec8626ac04c71ce8"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/webpack/tapable"
+        },
+        {
+          "type": "vcs",
+          "url": "http://github.com/webpack/tapable.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "graceful-fs",
+      "version": "4.2.11",
+      "purl": "pkg:npm/graceful-fs@4.2.11",
+      "bom-ref": "pkg:npm/graceful-fs@4.2.11",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A drop-in replacement for fs, making various improvements.",
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/graceful-fs/-/graceful-fs-4.2.11.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "45b279fe398570d342703579a3d7939c12c9fc7b33595d0fef76dcf857f89d2feb263f98692e881b288e2f45680585fe9755ab97793ade1fcaac7fa7849d17bd"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/isaacs/node-graceful-fs"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lightningcss",
+      "version": "1.33.0",
+      "purl": "pkg:npm/lightningcss@1.33.0",
+      "bom-ref": "pkg:npm/lightningcss@1.33.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A CSS parser, transformer, and minifier written in Rust",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/lightningcss/-/lightningcss-1.33.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5a4503ae88ee26cd3192019fdae756c5adf21814713edc54901efd8ba68264b46073b3ccf1f65ef53a2c7cf0dcbc4a5065bb850129c762644b04b51b98b38820"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/parcel-bundler/lightningcss.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "lightningcss-linux-x64-gnu",
+      "version": "1.33.0",
+      "purl": "pkg:npm/lightningcss-linux-x64-gnu@1.33.0",
+      "bom-ref": "pkg:npm/lightningcss-linux-x64-gnu@1.33.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A CSS parser, transformer, and minifier written in Rust",
+      "licenses": [
+        {
+          "license": {
+            "id": "MPL-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/lightningcss-linux-x64-gnu/-/lightningcss-linux-x64-gnu-1.33.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "6abf89bbb2e670dd09a381692f88691726f0346f7fdc0fc1af9296da7da3c8e0e0dcc1195da0d800375e9a8352f810cd7cc80abf29492e3e12e6dc9101cb6e02"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/parcel-bundler/lightningcss.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "detect-libc",
+      "version": "2.1.2",
+      "purl": "pkg:npm/detect-libc@2.1.2",
+      "bom-ref": "pkg:npm/detect-libc@2.1.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Node.js module to detect the C standard library (libc) implementation family and version",
+      "authors": [
+        {
+          "name": "Lovell Fuller <npm@lovell.info>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/detect-libc/-/detect-libc-2.1.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "06d8f604e38ef37a375b21f9f5ef0c817b3111055c6ab9143a9118aee6c1d2eaf09cdd74c90dfae2bb22072535d67665a966199b4e62fe87fb8a8e26ce2841b5"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/lovell/detect-libc.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "remapping",
+      "version": "2.3.5",
+      "purl": "pkg:npm/%40jridgewell/remapping@2.3.5",
+      "bom-ref": "pkg:npm/%40jridgewell/remapping@2.3.5",
+      "group": "@jridgewell",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Remap sequential sourcemaps through transformations to point at the original source code",
+      "authors": [
+        {
+          "name": "Justin Ridgewell <justin@ridgewell.name>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@jridgewell/remapping/-/remapping-2.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2c8f6effe95a606e03b354c3292256d983eb22571560ec22d9f502eb1078de5b9e0a383157895f7ce0990ad605887e9334e5feb50297c7ded3e082876e1c8711"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/jridgewell/sourcemaps/tree/main/packages/remapping"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jridgewell/sourcemaps.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "trace-mapping",
+      "version": "0.3.31",
+      "purl": "pkg:npm/%40jridgewell/trace-mapping@0.3.31",
+      "bom-ref": "pkg:npm/%40jridgewell/trace-mapping@0.3.31",
+      "group": "@jridgewell",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Trace the original position through a source map",
+      "authors": [
+        {
+          "name": "Justin Ridgewell <justin@ridgewell.name>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@jridgewell/trace-mapping/-/trace-mapping-0.3.31.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "cf3351f9275048327373c8e869e3fc410a0242bf0db98c76748232b65d507811191c9f6e5ba85e6ecad881bcfc849c1441aa374d608cb667d5f0dbb5b7038b03"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/jridgewell/sourcemaps/tree/main/packages/trace-mapping"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jridgewell/sourcemaps.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "resolve-uri",
+      "version": "3.1.2",
+      "purl": "pkg:npm/%40jridgewell/resolve-uri@3.1.2",
+      "bom-ref": "pkg:npm/%40jridgewell/resolve-uri@3.1.2",
+      "group": "@jridgewell",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Resolve a URI relative to an optional base URI",
+      "authors": [
+        {
+          "name": "Justin Ridgewell <justin@ridgewell.name>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@jridgewell/resolve-uri/-/resolve-uri-3.1.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "6d12128022233f6d3fb5b5923d63048b9e1054f45913192e0fd9492fe508c542adc15240f305b54eb6f58ccb354455e8d42053359ff98690bd42f98a59da292b"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/jridgewell/resolve-uri"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sourcemap-codec",
+      "version": "1.6.0",
+      "purl": "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0",
+      "bom-ref": "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0",
+      "group": "@jridgewell",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Encode/decode sourcemap mappings",
+      "authors": [
+        {
+          "name": "Justin Ridgewell <justin@ridgewell.name>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@jridgewell/sourcemap-codec/-/sourcemap-codec-1.6.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "4fb8dffb9ce0b191f0349e25bd0eff69ecdbca4d27357fb32555a998703b558b04c7b6bbaabe5183921bb4916a920cdee58dacaeeab545463c43cdfb39dee217"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/jridgewell/sourcemaps/tree/main/packages/sourcemap-codec"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jridgewell/sourcemaps.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "gen-mapping",
+      "version": "0.3.13",
+      "purl": "pkg:npm/%40jridgewell/gen-mapping@0.3.13",
+      "bom-ref": "pkg:npm/%40jridgewell/gen-mapping@0.3.13",
+      "group": "@jridgewell",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Generate source maps",
+      "authors": [
+        {
+          "name": "Justin Ridgewell <justin@ridgewell.name>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@jridgewell/gen-mapping/-/gen-mapping-0.3.13.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "da492dffb9e227a32010fc45d1b61d43a7ad65a03e7d0bc370b29c921cb5c8840ecdaa0a8c10634a3eb7fda2d58d8137aa146de5dbccfae5327c283a50a0816c"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/jridgewell/sourcemaps/tree/main/packages/gen-mapping"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jridgewell/sourcemaps.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "magic-string",
+      "version": "1.4.5",
+      "purl": "pkg:npm/magic-string@1.4.5",
+      "bom-ref": "pkg:npm/magic-string@1.4.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Modify strings, generate sourcemaps",
+      "authors": [
+        {
+          "name": "Rich Harris"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/magic-string/-/magic-string-1.4.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a0b2c2dbe62f4147c06bebf1a2e7c4ff273589c6fceccf625c846a02847fd84844ffc71bdd217ff868b4736072d41fb9573d9edaf42d52f1e2bb5fbadd99e1fb"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/Rich-Harris/magic-string.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tailwindcss",
+      "version": "4.3.5",
+      "purl": "pkg:npm/tailwindcss@4.3.5",
+      "bom-ref": "pkg:npm/tailwindcss@4.3.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A utility-first CSS framework for rapidly building custom user interfaces.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tailwindcss/-/tailwindcss-4.3.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "15c424f41b9f7e610724fd86d17981d92a6553568b4c8ee3d3b2ae9e4f94ef8372f978963adcd7cfd6ae8c567f6af9edc357b670ebffdcf920cdf950ee05f6bd"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://tailwindcss.com"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/tailwindlabs/tailwindcss.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/tailwindlabs/tailwindcss/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "source-map-js",
+      "version": "1.2.2",
+      "purl": "pkg:npm/source-map-js@1.2.2",
+      "bom-ref": "pkg:npm/source-map-js@1.2.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Generates and consumes source maps",
+      "authors": [
+        {
+          "name": "Valentin 7rulnik Semirulnik <v7rulnik@gmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "BSD-3-Clause"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/source-map-js/-/source-map-js-1.2.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2868fff18e37c77e5a6550edb7e27898ad61a0b18750b3187d290e0c93508cd0c2de85b53ea3e8c4cc28d292d4b1633f5041b338dfcdc5e1f2c047cd5cd3f757"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/7rulnik/source-map-js"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/7rulnik/source-map-js.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "picocolors",
+      "version": "1.1.1",
+      "purl": "pkg:npm/picocolors@1.1.1",
+      "bom-ref": "pkg:npm/picocolors@1.1.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The tiniest and the fastest library for terminal output formatting with ANSI colors",
+      "authors": [
+        {
+          "name": "Alexey Raspopov"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/picocolors/-/picocolors-1.1.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "c5c787dac9e1b5be4cf658aa0ec984c39ea57b7efa993664117fe311bfd1c4d1727a036e97b78db250973fd1438ff2dcbb45fc284c8c71e3f69eda5a1eb0c454"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/alexeyraspopov/picocolors.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "mri",
+      "version": "1.2.0",
+      "purl": "pkg:npm/mri@1.2.0",
+      "bom-ref": "pkg:npm/mri@1.2.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Quickly scan for CLI flags and arguments",
+      "authors": [
+        {
+          "name": "Luke Edwards"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/mri/-/mri-1.2.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "b73cec91bddb1bc2ef606145fe60d3a6ade3a48e90f707372c49816a086ef83742b2c77515a90dec17348553661321aad5bab74607e409bddc9902e934f3aba0"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/lukeed/mri.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "watcher",
+      "version": "2.6.0",
+      "purl": "pkg:npm/%40parcel/watcher@2.6.0",
+      "bom-ref": "pkg:npm/%40parcel/watcher@2.6.0",
+      "group": "@parcel",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A native C++ Node module for querying and subscribing to filesystem events. Used by Parcel 2.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@parcel/watcher/-/watcher-2.6.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "ec535e365f0d084eda20dc7b59788a42b3d86560bf86fad3b2693ace6c5b23b2d35c4ee155e93f9fc01f560a5edb2f36ce5df0d07bc21cdd1b54a301a09702d3"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/parcel-bundler/watcher.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "watcher-linux-x64-glibc",
+      "version": "2.6.0",
+      "purl": "pkg:npm/%40parcel/watcher-linux-x64-glibc@2.6.0",
+      "bom-ref": "pkg:npm/%40parcel/watcher-linux-x64-glibc@2.6.0",
+      "group": "@parcel",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A native C++ Node module for querying and subscribing to filesystem events. Used by Parcel 2.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@parcel/watcher-linux-x64-glibc/-/watcher-linux-x64-glibc-2.6.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "ba5184eb1e8ecfa880c20ef94fc6104a882e0566ac9e221b5fe416a5a60f7029c33a97565f793ee316c460f6552f13aea0923eb2f2493c3dec123f06ee5ad0dc"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/parcel-bundler/watcher.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "is-glob",
+      "version": "4.0.3",
+      "purl": "pkg:npm/is-glob@4.0.3",
+      "bom-ref": "pkg:npm/is-glob@4.0.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Returns `true` if the given string looks like a glob pattern or an extglob pattern. This makes it easy to create code that only uses external modules like node-glob when necessary, resulting in much faster code execution and initialization time, and a better user experience.",
+      "authors": [
+        {
+          "name": "Jon Schlinkert (https://github.com/jonschlinkert)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/is-glob/-/is-glob-4.0.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "c5e9526b21c7dfa66013b6568658bba56df884d6cd97c3a3bf92959a4243e2105d0f7b61f137e4f6f61ab0b33e99758e6611648197f184b4a7af046be1e9524a"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/micromatch/is-glob"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/micromatch/is-glob.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/micromatch/is-glob/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "is-extglob",
+      "version": "2.1.1",
+      "purl": "pkg:npm/is-extglob@2.1.1",
+      "bom-ref": "pkg:npm/is-extglob@2.1.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Returns true if a string has an extglob.",
+      "authors": [
+        {
+          "name": "Jon Schlinkert (https://github.com/jonschlinkert)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/is-extglob/-/is-extglob-2.1.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "49b29b00d90deb4dd58b88c466fe3d2de549327e321b0b1bcd9c28ac4a32122badb0dde725875b3b7eb37e1189e90103a4e6481640ed9eae494719af9778eca1"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/jonschlinkert/is-extglob"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jonschlinkert/is-extglob.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/jonschlinkert/is-extglob/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "picomatch",
+      "version": "4.0.7",
+      "purl": "pkg:npm/picomatch@4.0.7",
+      "bom-ref": "pkg:npm/picomatch@4.0.7",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Blazing fast and accurate glob matcher written in JavaScript, with no dependencies and full support for standard and extended Bash glob features, including braces, extglobs, POSIX brackets, and regular expressions.",
+      "authors": [
+        {
+          "name": "Jon Schlinkert (https://github.com/jonschlinkert)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/picomatch/-/picomatch-4.0.7.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a9c26ef3c436216a89b030f9dbd24a31dc069bf76f2275b81ef427470887f49b62849bf318eb1c0ed1c4df1d6904a794393cac43c91598b9c9da426eef285c18"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/micromatch/picomatch"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/micromatch/picomatch.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/micromatch/picomatch/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "node-addon-api",
+      "version": "7.1.1",
+      "purl": "pkg:npm/node-addon-api@7.1.1",
+      "bom-ref": "pkg:npm/node-addon-api@7.1.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Node.js API (Node-API)",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/node-addon-api/-/node-addon-api-7.1.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e66ddbb32ae3156135c5fee7cfb61774de2e76756d5caebf61f827e6a9da84be9b0a47f6c8ab789379ee4ca02d4f8af7206f09351da772c20c759b80cc98c741"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/nodejs/node-addon-api"
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/nodejs/node-addon-api.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/nodejs/node-addon-api/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "vitest-pool-workers",
+      "version": "0.23.0",
+      "purl": "pkg:npm/%40cloudflare/vitest-pool-workers@0.23.0",
+      "bom-ref": "pkg:npm/%40cloudflare/vitest-pool-workers@0.23.0",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Workers Vitest integration for writing Vitest unit and integration tests that run inside the Workers runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/vitest-pool-workers/-/vitest-pool-workers-0.23.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e208994777ee63d19c4f1e896fb8195f7dd250e81e63bad04a6f6a49d7fd4cf7c8f22ddf3fe3f5640f0133dacc392a0cb4ba70a3e670e73cb7bf6531ee202f34"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk/tree/main/packages/vitest-pool-workers#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "miniflare",
+      "version": "5.20260815.0-alpha",
+      "purl": "pkg:npm/miniflare@5.20260815.0-alpha",
+      "bom-ref": "pkg:npm/miniflare@5.20260815.0-alpha",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fun, full-featured, fully-local simulator for Cloudflare Workers",
+      "authors": [
+        {
+          "name": "MrBBot <me@mrbbot.dev>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/miniflare/-/miniflare-5.20260815.0-alpha.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "6006868f84a1e5fe1fa872a2310f334470ce38ce4819456d3219cb21eca3b907d4fbd3fa85c393ac7515b5b7e3fd93dacbd2b38a4e295842c1dfda4681e7e389"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk/tree/main/packages/miniflare#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "workerd",
+      "version": "1.20260815.1",
+      "purl": "pkg:npm/workerd@1.20260815.1",
+      "bom-ref": "pkg:npm/workerd@1.20260815.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "👷 workerd, Cloudflare's JavaScript/Wasm Runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/workerd/-/workerd-1.20260815.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "f1b02b1641e6969eea1442953f23730f31f34b7e607367e0d0f601703b5a34b17b5020ebc825f60509e99149131d8232f36e0846b1ce4f0384a138f4b143b616"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workerd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "workerd-linux-64",
+      "version": "1.20260815.1",
+      "purl": "pkg:npm/%40cloudflare/workerd-linux-64@1.20260815.1",
+      "bom-ref": "pkg:npm/%40cloudflare/workerd-linux-64@1.20260815.1",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "👷 workerd for Linux 64-bit, Cloudflare's JavaScript/Wasm Runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20260815.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "32ea8a2073e8d10ca8f0c64c9b2d253f60793de00bedfe13f45bb852c93741d6d5e0922b286fcea326cddc8827ee6fc37dff8bd4ea3f647c9d07e844835b9e17"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workerd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "ws",
+      "version": "8.21.0",
+      "purl": "pkg:npm/ws@8.21.0",
+      "bom-ref": "pkg:npm/ws@8.21.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Simple to use, blazing fast and thoroughly tested websocket client and server for Node.js",
+      "authors": [
+        {
+          "name": "Einar Otto Stangvik <einaros@gmail.com> (http://2x.io)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/ws/-/ws-8.21.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "56ca76f1bec345c8a6150bebaaed967a4df3d626310c25aa1d807c42c9e4fd2e117da090ccf18fc8136e563255ddc77a5222ad52da7ab0d33bee05afcdc087fa"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/websockets/ws"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/websockets/ws.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/websockets/ws/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "source-map-support",
+      "version": "0.8.1",
+      "purl": "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+      "bom-ref": "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+      "group": "@cspotcode",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fixes stack traces for files with source maps",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cspotcode/source-map-support/-/source-map-support-0.8.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "21c84d7fa74de2d1e8305227ffb384f0b599d7d63aabfebb0667fabe719112ff1149b0556fd2cf27111c9f0adcc17ea2c52bda886a2898052fbb8612c57ad583"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cspotcode/node-source-map-support"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cspotcode/node-source-map-support/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "trace-mapping",
+      "version": "0.3.9",
+      "purl": "pkg:npm/%40jridgewell/trace-mapping@0.3.9",
+      "bom-ref": "pkg:npm/%40jridgewell/trace-mapping@0.3.9",
+      "group": "@jridgewell",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Trace the original position through a source map",
+      "authors": [
+        {
+          "name": "Justin Ridgewell <justin@ridgewell.name>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@jridgewell/trace-mapping/-/trace-mapping-0.3.9.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "dc17a5b7ab5d73c6cf800b5b72676d349962ad5a139846f97b6802f783e7930116f6323a0801d47a81bce6d8d63f95aabaa7dabe832d330886e0ff76e9928ab9"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jridgewell/trace-mapping.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sharp",
+      "version": "0.35.5",
+      "purl": "pkg:npm/sharp@0.35.5",
+      "bom-ref": "pkg:npm/sharp@0.35.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "High performance Node.js image processing, the fastest module to resize JPEG, PNG, WebP, GIF, AVIF and TIFF images",
+      "authors": [
+        {
+          "name": "Lovell Fuller <npm@lovell.info>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/sharp/-/sharp-0.35.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "6309f83a7cc6ba4a7b08332ba74f11439d182a6bb01b8edbad980854f4ef05a6807d095197282b46a4abc5d0a22fd33e2e5ccb06227af0847542abf31f28c2ee"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://sharp.pixelplumbing.com"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/lovell/sharp.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sharp-linux-x64",
+      "version": "0.35.5",
+      "purl": "pkg:npm/%40img/sharp-linux-x64@0.35.5",
+      "bom-ref": "pkg:npm/%40img/sharp-linux-x64@0.35.5",
+      "group": "@img",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Prebuilt sharp for use with Linux (glibc) x64",
+      "authors": [
+        {
+          "name": "Lovell Fuller <npm@lovell.info>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@img/sharp-linux-x64/-/sharp-linux-x64-0.35.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "4b116d2d378922784003d43cdfa92ec76bd935e381404c7ae7caaf6dba1949caf4c08011ca6dc8706996ecaa550f9b1b560d0e8f2fae74541d6b2608672a0da2"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://sharp.pixelplumbing.com"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/lovell/sharp.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "sharp-libvips-linux-x64",
+      "version": "1.3.4",
+      "purl": "pkg:npm/%40img/sharp-libvips-linux-x64@1.3.4",
+      "bom-ref": "pkg:npm/%40img/sharp-libvips-linux-x64@1.3.4",
+      "group": "@img",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Prebuilt libvips and dependencies for use with sharp on Linux (glibc) x64",
+      "authors": [
+        {
+          "name": "Lovell Fuller <npm@lovell.info>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "LGPL-3.0-or-later"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@img/sharp-libvips-linux-x64/-/sharp-libvips-linux-x64-1.3.4.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "189fff4925db9f04837acd36ba60779c324b15c433c3c6b5f15f1fca1aabead579d79b4e10c7489a38f18f502869f311cf9e85dcf1e07ed9e3d5010a494d7393"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://sharp.pixelplumbing.com"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/lovell/sharp-libvips.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "colour",
+      "version": "1.1.0",
+      "purl": "pkg:npm/%40img/colour@1.1.0",
+      "bom-ref": "pkg:npm/%40img/colour@1.1.0",
+      "group": "@img",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The ESM-only 'color' package made compatible for use with CommonJS runtimes",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@img/colour/-/colour-1.1.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "4ddefaabb8f9ee8fed2d57604bbe3a7180117d2cb193c8847d1c5ec0bf61e0e3336216d6e1301ca69974993e1ecaa5dd761e8bfe3c2833be66a3b8b16bfa4279"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/lovell/colour.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "semver",
+      "version": "7.8.6",
+      "purl": "pkg:npm/semver@7.8.6",
+      "bom-ref": "pkg:npm/semver@7.8.6",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The semantic version parser used by npm.",
+      "authors": [
+        {
+          "name": "GitHub Inc."
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/semver/-/semver-7.8.6.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "f65a52494e0c972de6aedaeec0bb3578b2bafa0cdbcea78117044d8c88c4fbd2ee0e959d61cb6b4254377a3d489608bb8249e9b134673e82cff03a421ea1c827"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/npm/node-semver.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "undici",
+      "version": "8.12.4",
+      "purl": "pkg:npm/undici@8.12.4",
+      "bom-ref": "pkg:npm/undici@8.12.4",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "An HTTP/1.1 client, written from scratch for Node.js",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/undici/-/undici-8.12.4.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "f0cc7eb8d28a111d9b03801db5e764a916f050220916bda725c91745ee72ac3ab378fab02cfed535c72d37cfd77660d26c5ee64be8c9288b3394bfaf6da9b554"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://undici.nodejs.org"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/nodejs/undici.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/nodejs/undici/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "youch",
+      "version": "4.1.0-beta.10",
+      "purl": "pkg:npm/youch@4.1.0-beta.10",
+      "bom-ref": "pkg:npm/youch@4.1.0-beta.10",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Pretty print JavaScript errors on the Web and the Terminal",
+      "authors": [
+        {
+          "name": "Harminder Virk <virk@adonisjs.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/youch/-/youch-4.1.0-beta.10.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "acb7d52c1e058109de0ebd1dbf5a1d74255998a8dc27ac97ea64b8a54f3632afc3b7d6b770b650eb6a4304be0050efae56b0afb56cf764550bd87140149fc15d"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/poppinss/youch#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/poppinss/youch.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/poppinss/youch/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "core",
+      "version": "1.2.24",
+      "purl": "pkg:npm/%40speed-highlight/core@1.2.24",
+      "bom-ref": "pkg:npm/%40speed-highlight/core@1.2.24",
+      "group": "@speed-highlight",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "🌈 Light, fast, and easy to use, dependencies free javascript syntax highlighter, with automatic language detection",
+      "authors": [
+        {
+          "name": "matubu"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "CC0-1.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@speed-highlight/core/-/core-1.2.24.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a9e5b67b597bf1a7f0f158513df3d0d468e3f8a5395c543f385579b62e9e4daf5baee3bb989c99b40e2fc34a1faa6037b4a0a444e13dc4b937559a1e45cf7c9f"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/speed-highlight/core#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/speed-highlight/core.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/speed-highlight/core/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "dumper",
+      "version": "0.6.5",
+      "purl": "pkg:npm/%40poppinss/dumper@0.6.5",
+      "bom-ref": "pkg:npm/%40poppinss/dumper@0.6.5",
+      "group": "@poppinss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Pretty print JavaScript data types in the terminal and the browser",
+      "authors": [
+        {
+          "name": "Harminder Virk <virk@adonisjs.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@poppinss/dumper/-/dumper-0.6.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "34175821bf7427b2df388df674e7b0288d6bef09e4887ea6f76d29b90dea1d47999313644221675d55a813a62d152bfa40e88f3dfef2b3a8be1d659e703cfbb3"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/poppinss/dumper#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/poppinss/dumper.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/poppinss/dumper/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "supports-color",
+      "version": "10.2.2",
+      "purl": "pkg:npm/supports-color@10.2.2",
+      "bom-ref": "pkg:npm/supports-color@10.2.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Detect whether a terminal supports color",
+      "authors": [
+        {
+          "name": "Sindre Sorhus"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/supports-color/-/supports-color-10.2.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "492fa3c78e461754238045d0c78349655f489aa98ed8d3f3e4536c207aec0e387662c1e76b0a5a9fb48d435a3c36e86b6c7672f4066122809488279a5bf0bcd2"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/chalk/supports-color.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "is",
+      "version": "7.2.0",
+      "purl": "pkg:npm/%40sindresorhus/is@7.2.0",
+      "bom-ref": "pkg:npm/%40sindresorhus/is@7.2.0",
+      "group": "@sindresorhus",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Type check values",
+      "authors": [
+        {
+          "name": "Sindre Sorhus"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@sindresorhus/is/-/is-7.2.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "3f50b3d5d59a15f478211f94d779aaaa21ac2c57f529b6b2c9b5b075ddaf7dcb5d57a843a54920098d2728e2cb4cc4a845dfe324d8ed6eacdfd772bc0c209743"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/sindresorhus/is.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "colors",
+      "version": "4.1.6",
+      "purl": "pkg:npm/%40poppinss/colors@4.1.6",
+      "bom-ref": "pkg:npm/%40poppinss/colors@4.1.6",
+      "group": "@poppinss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A wrapper on top of kleur with ability to write test against the color functions",
+      "authors": [
+        {
+          "name": "virk"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@poppinss/colors/-/colors-4.1.6.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "1fdc6421d16cc1b4bc9f577abe645df3e735d2dd907bead92136db0c71e4422c47e7edb1d450c69a2ff42be5a05a2a9014a3d2948601ee3947e8aa5f9fa1657a"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/poppinss/colors#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/poppinss/colors.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/poppinss/colors/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kleur",
+      "version": "4.1.5",
+      "purl": "pkg:npm/kleur@4.1.5",
+      "bom-ref": "pkg:npm/kleur@4.1.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The fastest Node.js library for formatting terminal text with ANSI colors~!",
+      "authors": [
+        {
+          "name": "Luke Edwards"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/kleur/-/kleur-4.1.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a3e34efbc5ab462404138ffb9f044984dd475a9566266e75d690475313cbb69d015084b3941a653916129937250a726f42adad2aefec825df156991ced95ae41"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/lukeed/kleur.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "youch-core",
+      "version": "0.3.3",
+      "purl": "pkg:npm/youch-core@0.3.3",
+      "bom-ref": "pkg:npm/youch-core@0.3.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Error parser to parse an error instance into a collection of frames",
+      "authors": [
+        {
+          "name": "Harminder Virk <virk@adonisjs.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/youch-core/-/youch-core-0.3.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "868ed7b868cb689da1587a0af32167b141b2d98e6e0e9a924ead459072cae3fa2a2adc945350056ce3b16382290bd7f47d32e3c186ec954cf43e8e41a43d70ac"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/poppinss/youch-core#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/poppinss/youch-core.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/poppinss/youch-core/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "exception",
+      "version": "1.2.3",
+      "purl": "pkg:npm/%40poppinss/exception@1.2.3",
+      "bom-ref": "pkg:npm/%40poppinss/exception@1.2.3",
+      "group": "@poppinss",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Utility to create custom exceptions",
+      "authors": [
+        {
+          "name": "Harminder Virk <virk@adonisjs.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@poppinss/exception/-/exception-1.2.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "742103f9044285355ab44f626eda1ac5cf9691dcce4a36132a2ffeb9a707588b1fa1d55fa6cb9ea37f832a9814e4fc7ca978e0997912be15ef482cf77e73fd97"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/poppinss/exception#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/poppinss/exception.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/poppinss/exception/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "error-stack-parser-es",
+      "version": "1.0.5",
+      "purl": "pkg:npm/error-stack-parser-es@1.0.5",
+      "bom-ref": "pkg:npm/error-stack-parser-es@1.0.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Cross-browser Error parser",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/error-stack-parser-es/-/error-stack-parser-es-1.0.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e6ab9c56dd9772e18c7041a0588ee2fb26699a907243c27594785c2fb3f0a82c2ef453cfdd5517cd3e25b477b98b6cfd75e3f010770354e01f4a71ec3a509744"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/antfu/error-stack-parser-es#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/antfu/error-stack-parser-es.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/antfu/error-stack-parser-es/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cookie",
+      "version": "1.1.1",
+      "purl": "pkg:npm/cookie@1.1.1",
+      "bom-ref": "pkg:npm/cookie@1.1.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "HTTP server cookie parsing and serialization",
+      "authors": [
+        {
+          "name": "Roman Shtylman <shtylman@gmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/cookie/-/cookie-1.1.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "7a2f00a2cee36b4c1e469173267100f541c9ffb5d09aa8256d1c277f60138dc07d5aaf3be15287f647e38e2acce94854dbf1397c561a77297284595d72a4a275"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/jshttp/cookie.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "zod",
+      "version": "4.4.3",
+      "purl": "pkg:npm/zod@4.4.3",
+      "bom-ref": "pkg:npm/zod@4.4.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "TypeScript-first schema declaration and validation library with static type inference",
+      "authors": [
+        {
+          "name": "Colin McDonnell <zod@colinhacks.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/zod/-/zod-4.4.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "cad10d163209165d94c1882575eda37215b61f09b818914b0e249759d4eb25004837d15cca9ee7e0387124489634024c575fc1a967d6fe4920ef55037072724d"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://zod.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/colinhacks/zod.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/colinhacks/zod/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "wrangler",
+      "version": "4.124.0",
+      "purl": "pkg:npm/wrangler@4.124.0",
+      "bom-ref": "pkg:npm/wrangler@4.124.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Command-line interface for all things Cloudflare Workers",
+      "authors": [
+        {
+          "name": "wrangler@cloudflare.com"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/wrangler/-/wrangler-4.124.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "ef97aea192a3553258172f9785cb6dff926564be0ce80e319a8bd9b1495ea7ee861dc0a6d789fd56d746ccd2326ce5b6b7cc2e371463e62314c234f913b0ada2"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "esbuild",
+      "version": "0.28.1",
+      "purl": "pkg:npm/esbuild@0.28.1",
+      "bom-ref": "pkg:npm/esbuild@0.28.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "An extremely fast JavaScript and CSS bundler and minifier.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/esbuild/-/esbuild-0.28.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "1eb26bbd9bf96b2c41ccf7f0a613a837393338822589fce4d0a26b18ad9cf11e3e2caa4cb6960b41e51d8e7c235affcb665907da569993ee30efca62f7d0f857"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/evanw/esbuild.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "linux-x64",
+      "version": "0.28.1",
+      "purl": "pkg:npm/%40esbuild/linux-x64@0.28.1",
+      "bom-ref": "pkg:npm/%40esbuild/linux-x64@0.28.1",
+      "group": "@esbuild",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The Linux 64-bit binary for esbuild, a JavaScript bundler.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "bbf6a73581769a654e103c0bb67435c0eaf7119f6c4cd18b5abb18198c075b3180dd28bce083a41d795b5930f5341fbdff595c9f079828ee78ba1c59c9d3737c"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/evanw/esbuild.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "unenv-preset",
+      "version": "2.16.1",
+      "purl": "pkg:npm/%40cloudflare/unenv-preset@2.16.1",
+      "bom-ref": "pkg:npm/%40cloudflare/unenv-preset@2.16.1",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "cloudflare preset for unenv",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/unenv-preset/-/unenv-preset-2.16.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "102c4e6eb31fc939796e141ffe56425f0a391bac57f48014a3e9c330a2b8499f26e09befc69e76be2971cb24925a1d984d9cfcf87434eea187ff6ac4a26d6f0f"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "unenv",
+      "version": "2.0.0-rc.24",
+      "purl": "pkg:npm/unenv@2.0.0-rc.24",
+      "bom-ref": "pkg:npm/unenv@2.0.0-rc.24",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/unenv/-/unenv-2.0.0-rc.24.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "8bba910a6638db3982c2762587d1f64af2c4ca91051b27b989198430a8dc1a2ef393d52aba28118c5b532f3d1362aaf46462d985a30797f7e8cb56d947e0b097"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/unjs/unenv.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pathe",
+      "version": "2.0.3",
+      "purl": "pkg:npm/pathe@2.0.3",
+      "bom-ref": "pkg:npm/pathe@2.0.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Universal filesystem path utils",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/pathe/-/pathe-2.0.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5948c6700a8fd6041a72841ef8e049b0503b2dde03c97b9422367971cef970b1ef27b76d36c4ee8298712000f0b294be02b68051e3c22ab495b4f2c58ff17cf3"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/unjs/pathe.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "path-to-regexp",
+      "version": "6.3.0",
+      "purl": "pkg:npm/path-to-regexp@6.3.0",
+      "bom-ref": "pkg:npm/path-to-regexp@6.3.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Express style path to RegExp utility",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/path-to-regexp/-/path-to-regexp-6.3.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "621a70e13f42ea13e980f780dbcbacd3b3897aa67913341391b7f0ba1b14834736dfb468985a044c9826a76b1adc5ff8d607cb13a1b972a718c339e678478e95"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/pillarjs/path-to-regexp.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "kv-asset-handler",
+      "version": "0.5.0",
+      "purl": "pkg:npm/%40cloudflare/kv-asset-handler@0.5.0",
+      "bom-ref": "pkg:npm/%40cloudflare/kv-asset-handler@0.5.0",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Routes requests to KV assets",
+      "authors": [
+        {
+          "name": "wrangler@cloudflare.com"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/kv-asset-handler/-/kv-asset-handler-0.5.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "8f1418923f1d488cdcd1c0fa70c30d74e7355158ea4aabbc059768af9b3c7068d6d88f018ce0edfe458f55d63ebbdce3de6b3be50e6a699827c5469df37f9e02"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "blake3-wasm",
+      "version": "2.1.5",
+      "purl": "pkg:npm/blake3-wasm@2.1.5",
+      "bom-ref": "pkg:npm/blake3-wasm@2.1.5",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "BLAKE3 hashing for JavaScript: native Node bindings (where available) and WebAssembly",
+      "authors": [
+        {
+          "name": "Connor Peet <connor@peet.io>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/blake3-wasm/-/blake3-wasm-2.1.5.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "175f8af046df399138f5db683ed9b1510ae95da048977202bdab0b87e9c9b5ad31933fbd905ffbb9eb7d7cb9f02aa843ae68fa83ee8add3c3dc903d483691ae6"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/connor4312/blake3#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/connor4312/blake3.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/connor4312/blake3/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "snapshot",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/snapshot@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/snapshot@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Vitest snapshot manager",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/snapshot/-/snapshot-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "928d72d5081bfec97343d9abf9bf3d0aeaae77c586d532adb0f0fcafb65405dbd5386b7ce407f61f00aa1ee8eb87026af7986cffd44cedf7003e0e7ba35be5cf"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://vitest.dev/guide/snapshot"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "magic-string",
+      "version": "0.30.21",
+      "purl": "pkg:npm/magic-string@0.30.21",
+      "bom-ref": "pkg:npm/magic-string@0.30.21",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Modify strings, generate sourcemaps",
+      "authors": [
+        {
+          "name": "Rich Harris"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/magic-string/-/magic-string-0.30.21.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "bddd85e1853211728670b1e8abe4c4c828f1b9e49e1e7171cb28cda7cd328345d5e2f5219c37abfe5bef96a33f6ab0796d740de4adbfde88a7c82472c7c4f609"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/Rich-Harris/magic-string.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pretty-format",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/pretty-format@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/pretty-format@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fork of pretty-format with support for ESM",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/pretty-format/-/pretty-format-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5d6f4ef3e331c785690ad91874c24b650430b15af23fdc24edc3ca0f1b5715fc126a4eb2461e7ed9f7a9fd8d1717f12506f247abc6dc61d8ba69eb9a8b4a2964"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/vitest-dev/vitest/tree/main/packages/pretty-format"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tinyrainbow",
+      "version": "3.2.0",
+      "purl": "pkg:npm/tinyrainbow@3.2.0",
+      "bom-ref": "pkg:npm/tinyrainbow@3.2.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A small library to print colourful messages.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tinyrainbow/-/tinyrainbow-3.2.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2e03b70fdc99263029522b947e5f62140c2bb5a5f8fa5a24df0248aadb46a0a08795652a1ea6d0a67c427fcd8bf058e02ac878886a3bf21a89c202fc17a4e8d8"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/tinylibs/tinyrainbow#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tinylibs/tinyrainbow.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/tinylibs/tinyrainbow/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "utils",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/utils@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/utils@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Shared Vitest utility functions",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/utils/-/utils-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "4376b05ebc0e7c457ea9cdd698ee4e372134c8eed0d6043dfe8c87c462d9fe997b37734efd9ceda90c0a2eec0c915f8203525848878ede09079d10c8a3801568"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/vitest-dev/vitest/tree/main/packages/utils"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "convert-source-map",
+      "version": "2.0.0",
+      "purl": "pkg:npm/convert-source-map@2.0.0",
+      "bom-ref": "pkg:npm/convert-source-map@2.0.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Converts a source-map from/to  different formats and allows adding/changing properties.",
+      "authors": [
+        {
+          "name": "Thorsten Lorenz"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/convert-source-map/-/convert-source-map-2.0.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2afa78e7d1eb576144275080b22d4abbe318de46ac1f5f53172913cf6c5698c7aae9b936354dd75ef7c9f90eb59b4c64b56c2dfb51d261fdc966c4e6b3769126"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/thlorenz/convert-source-map"
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/thlorenz/convert-source-map.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "vitest",
+      "version": "4.1.12",
+      "purl": "pkg:npm/vitest@4.1.12",
+      "bom-ref": "pkg:npm/vitest@4.1.12",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Next generation testing framework powered by Vite",
+      "authors": [
+        {
+          "name": "Anthony Fu <anthonyfu117@hotmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/vitest/-/vitest-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e5e59dcf6c9bdda8f1585dc2f02e138e45e5ec51a6de7d84fd595acc02eb407ccaee760c486167099b68d1b6cf365efb03090e6552e4d189c101e8d4bb436258"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://vitest.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "runner",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/runner@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/runner@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Vitest test runner",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/runner/-/runner-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "34a955282af942709ef238a374c9e69291c753e593aa22c547a1b4a478e2f6e4635caf71265d64d674f0e85de938e8f63c372c0edd86290308ef022c693e3dd7"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://vitest.dev/api/advanced/runner"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "why-is-node-running",
+      "version": "2.3.0",
+      "purl": "pkg:npm/why-is-node-running@2.3.0",
+      "bom-ref": "pkg:npm/why-is-node-running@2.3.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Node is running but you don't know why? why-is-node-running is here to help you.",
+      "authors": [
+        {
+          "name": "Mathias Buus (@mafintosh)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/why-is-node-running/-/why-is-node-running-2.3.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "854ae669605d543731bd8aa7ca1d3dcee9cacd13968db65388dcbc741123912ede8440d089b5c9ed7be59ad6f0b9372552223237e0b25d00f8566928f1f366f3"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/mafintosh/why-is-node-running"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/mafintosh/why-is-node-running.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/mafintosh/why-is-node-running/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "stackback",
+      "version": "0.0.2",
+      "purl": "pkg:npm/stackback@0.0.2",
+      "bom-ref": "pkg:npm/stackback@0.0.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "return list of CallSite objects from a captured stacktrace",
+      "authors": [
+        {
+          "name": "Roman Shtylman <shtylman@gmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/stackback/-/stackback-0.0.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "d573091397d0a358c61fa63fede6e7c0f3811242049d3e10177d9de51d7e557757bde334201309b7ccdf6b15f53f7421570ad87bee7bebe8e400db524b69816f"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/shtylman/node-stackback.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "siginfo",
+      "version": "2.0.0",
+      "purl": "pkg:npm/siginfo@2.0.0",
+      "bom-ref": "pkg:npm/siginfo@2.0.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Utility module to print pretty messages on SIGINFO/SIGUSR1",
+      "authors": [
+        {
+          "name": "Emil Bay <github@tixz.dk>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "ISC"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/siginfo/-/siginfo-2.0.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "c9bc7458ed7ff1b4812c459766f11dee0316dd29f7245956dd3bd7d674446c32d135035a78d37c58ad26781c0f74068e23b4ed4514499ff12cd7386bac21eeee"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/emilbayes/siginfo#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/emilbayes/siginfo.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/emilbayes/siginfo/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "vite",
+      "version": "8.3.7",
+      "purl": "pkg:npm/vite@8.3.7",
+      "bom-ref": "pkg:npm/vite@8.3.7",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Native-ESM powered web dev build tool",
+      "authors": [
+        {
+          "name": "Evan You"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/vite/-/vite-8.3.7.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a3187474cc6b6b206bdf749c26fbc12761c14368dcd5306b5ca4763722ff309f563ee5f5f663760d75949b2c0a772c39445550068f219ad6f614c0b42c7ae79e"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://vite.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitejs/vite.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitejs/vite/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "esbuild",
+      "version": "0.28.2",
+      "purl": "pkg:npm/esbuild@0.28.2",
+      "bom-ref": "pkg:npm/esbuild@0.28.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "An extremely fast JavaScript and CSS bundler and minifier.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/esbuild/-/esbuild-0.28.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "1ca54b4bc76f208fb1a0a5bd926ab16d12ab9d61177c926bfc56618499a2a880747b4e7740d605a8e068b9330efe4e6c203e0cbc28940afbfc6fd338877db020"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/evanw/esbuild.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "linux-x64",
+      "version": "0.28.2",
+      "purl": "pkg:npm/%40esbuild/linux-x64@0.28.2",
+      "bom-ref": "pkg:npm/%40esbuild/linux-x64@0.28.2",
+      "group": "@esbuild",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The Linux 64-bit binary for esbuild, a JavaScript bundler.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@esbuild/linux-x64/-/linux-x64-0.28.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e314d9af5154992a105b85c85a68addedcd0ad44d933e3773f45d5f3144e298179d177c8ef178ef74fb56d9bcdc3122e7d0f610d0551247e588603d517c03f1d"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/evanw/esbuild.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "rolldown",
+      "version": "1.2.18",
+      "purl": "pkg:npm/rolldown@1.2.18",
+      "bom-ref": "pkg:npm/rolldown@1.2.18",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fast JavaScript/TypeScript bundler in Rust with Rollup-compatible API.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/rolldown/-/rolldown-1.2.18.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "0b5bae4f7511eb449286e09a3d0140019c9e7c909666500a074d8157706e3c4d91b387debd1425b442a814edad5795bdfde261539462795eaf263ddebae95f35"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://rolldown.rs/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/rolldown/rolldown.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/rolldown/rolldown/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "binding-linux-x64-gnu",
+      "version": "1.2.18",
+      "purl": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.18",
+      "bom-ref": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.18",
+      "group": "@rolldown",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fast JavaScript/TypeScript bundler in Rust with Rollup-compatible API.",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@rolldown/binding-linux-x64-gnu/-/binding-linux-x64-gnu-1.2.18.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "c57d53b78a398d43266b4bc9b17a79791640f673aeca281bd9d28930ccd9466cccc4b60613d3da28a4aa1cfccfbd242033c64e11a7124d0c0341cc167e1d3199"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://rolldown.rs/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/rolldown/rolldown.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/rolldown/rolldown/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pluginutils",
+      "version": "1.1.0",
+      "purl": "pkg:npm/%40rolldown/pluginutils@1.1.0",
+      "bom-ref": "pkg:npm/%40rolldown/pluginutils@1.1.0",
+      "group": "@rolldown",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Plugin utilities for Rolldown",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@rolldown/pluginutils/-/pluginutils-1.1.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2be354d870c211e9b8b029601c7e19657c1d25e345909a3e851938efd0c8c1d22f8803cdda11491f52871f083c0b11d05ef8b43395d8e1d7935c835f222486eb"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/rolldown/plugins/tree/main/packages/pluginutils#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/rolldown/plugins.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/rolldown/plugins/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "types",
+      "version": "0.156.0",
+      "purl": "pkg:npm/%40oxc-project/types@0.156.0",
+      "bom-ref": "pkg:npm/%40oxc-project/types@0.156.0",
+      "group": "@oxc-project",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Types for Oxc AST nodes",
+      "authors": [
+        {
+          "name": "Boshen and oxc contributors"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@oxc-project/types/-/types-0.156.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "d43bb2838f1374935dca1101f179f52f7e9b4fd3efe8652d94a8c7c4ecacf3191a17fad0ab75c913e6c0bab48afc0808cf998616c6fbedc9fd3dbdb4f9609273"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://oxc.rs"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/oxc-project/oxc.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/oxc-project/oxc/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "postcss",
+      "version": "8.5.32",
+      "purl": "pkg:npm/postcss@8.5.32",
+      "bom-ref": "pkg:npm/postcss@8.5.32",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Tool for transforming styles with JS plugins",
+      "authors": [
+        {
+          "name": "Andrey Sitnik <andrey@sitnik.es>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/postcss/-/postcss-8.5.32.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2c994a08201414a3ae6718a951d630d4dcc821312c3dc832386f4b92f449bee2a3fdb4736ee458d00457bcbd29586a6c66f9fc8e4bbe2cc7a9d9e534b1e1e9f2"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://postcss.org/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/postcss/postcss.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/postcss/postcss/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "nanoid",
+      "version": "3.3.20",
+      "purl": "pkg:npm/nanoid@3.3.20",
+      "bom-ref": "pkg:npm/nanoid@3.3.20",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A tiny (116 bytes), secure URL-friendly unique string ID generator",
+      "authors": [
+        {
+          "name": "Andrey Sitnik <andrey@sitnik.ru>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/nanoid/-/nanoid-3.3.20.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "b8a760d86dc63422909fd6f260ea716c6aab4f67c63b9291b7927ff1bde9a24f2b4faab119617a871332262118b407fe155c98b83f6145a0ea5f9b8f15827865"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/ai/nanoid.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tinyglobby",
+      "version": "0.2.17",
+      "purl": "pkg:npm/tinyglobby@0.2.17",
+      "bom-ref": "pkg:npm/tinyglobby@0.2.17",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A fast and minimal alternative to globby and fast-glob",
+      "authors": [
+        {
+          "name": "Superchupu"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tinyglobby/-/tinyglobby-0.2.17.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "c1747f758a5ca8a99f5a911d66388a24ec023459dd0f40cc9eb5bf7188d51adb449017d581c2c51e836b963e3b9a339589cf72c8dbbae5a96c805e0d4324dada"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://superchupu.dev/tinyglobby"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/SuperchupuDev/tinyglobby.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/SuperchupuDev/tinyglobby/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fdir",
+      "version": "6.5.0",
+      "purl": "pkg:npm/fdir@6.5.0",
+      "bom-ref": "pkg:npm/fdir@6.5.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The fastest directory crawler & globbing alternative to glob, fast-glob, & tiny-glob. Crawls 1m files in < 1s",
+      "authors": [
+        {
+          "name": "thecodrr <thecodrr@protonmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/fdir/-/fdir-6.5.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "b486d8b596ee70eb340511aa3c992c84951874bf920c7edd54cf208f2f84469dd60148cb105244fb4da46a7c87b708d63a7c2b298062c0098cd29e242c90275e"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/thecodrr/fdir#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/thecodrr/fdir.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/thecodrr/fdir/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "es-module-lexer",
+      "version": "2.3.2",
+      "purl": "pkg:npm/es-module-lexer@2.3.2",
+      "bom-ref": "pkg:npm/es-module-lexer@2.3.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Lexes ES modules returning their import/export metadata",
+      "authors": [
+        {
+          "name": "Guy Bedford"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/es-module-lexer/-/es-module-lexer-2.3.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a681c6a4e4400688c926e72757d29b39abc44d6f250559e98645bbec4479fc1439173ee85d2a0235e93b207def4799d18ddb04cfddba89b1585fc2ad2d099dcb"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/guybedford/es-module-lexer#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/guybedford/es-module-lexer.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/guybedford/es-module-lexer/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "spy",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/spy@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/spy@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Lightweight Jest compatible spy implementation",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/spy/-/spy-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "446abdc7824d18d4d91c4271bcdd284a2263792084c66d27da064a28964763d717e40540e8ced52482c14f7649fed27fd09f6e593edf11357dfdbb688bffef4a"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://vitest.dev/api/mock"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "expect-type",
+      "version": "1.4.0",
+      "purl": "pkg:npm/expect-type@1.4.0",
+      "bom-ref": "pkg:npm/expect-type@1.4.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/expect-type/-/expect-type-1.4.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "29f61b9a9466d156cb8c4bd56bdc86c028bd188df8c6f8bb03f1d761640eeb90920f6bb731ccd4252bb05ca148c651ac801422cd5f6ae49f4d1e3e151b49fea4"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/mmkal/expect-type#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/mmkal/expect-type.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "obug",
+      "version": "2.2.1",
+      "purl": "pkg:npm/obug@2.2.1",
+      "bom-ref": "pkg:npm/obug@2.2.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A lightweight JavaScript debugging utility, forked from debug, featuring TypeScript and ESM support.",
+      "authors": [
+        {
+          "name": "Kevin Deng <sxzz@sxzz.moe>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/obug/-/obug-2.2.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5ebb2b853e6cc9bb4a23ac1a92bd923ce9466565986d45d9edad234fcfd039e00f6aefb55ff6d27a035ee5847be6826611941b2a78a7822ae618e10908893ad5"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/sxzz/obug#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/sxzz/obug.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/sxzz/obug/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tinybench",
+      "version": "2.9.0",
+      "purl": "pkg:npm/tinybench@2.9.0",
+      "bom-ref": "pkg:npm/tinybench@2.9.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tinybench/-/tinybench-2.9.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "d3e0d4bea58c55a94b9a16ba96be240fc88030ad47cd5d3f68a9c2b566fdbfdeb8d539cffcc15becf7366f1a314234d7004aebc9756050e7efd98a8d965a867a"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tinylibs/tinybench.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "std-env",
+      "version": "4.3.0",
+      "purl": "pkg:npm/std-env@4.3.0",
+      "bom-ref": "pkg:npm/std-env@4.3.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Runtime agnostic JS utils",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/std-env/-/std-env-4.3.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "3ad53f1204359089b92b0a90a410ba644317ad946e8b5d70f3381f4d6a7c71d3bd07c39a3ec6c0f1b4c73b63fe1cda3556551318c541c0f87276eea9a1e5e26a"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/unjs/std-env.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "mocker",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/mocker@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/mocker@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Vitest module mocker implementation",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/mocker/-/mocker-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "7ca4a1369299ceea5666e634cfb7a0c9dbcbd2ca96e08344641104c4c04c01aea2ce510d1151f0a1781d69309a059e5fc25af8c5fda8d705c2f379fd4693be34"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/vitest-dev/vitest/tree/main/packages/mocker"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "estree-walker",
+      "version": "3.0.3",
+      "purl": "pkg:npm/estree-walker@3.0.3",
+      "bom-ref": "pkg:npm/estree-walker@3.0.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Traverse an ESTree-compliant AST",
+      "authors": [
+        {
+          "name": "Rich Harris"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/estree-walker/-/estree-walker-3.0.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "ed150a7d781230c933b7a66e5e6a9aa4ebab2c63cf7e08fa97db9167b9511a896f934cb6ca871cdf92dd731282e4f419767d8332a8a8010d8da1672b4ca9a6ea"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/Rich-Harris/estree-walker"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "estree",
+      "version": "1.0.10",
+      "purl": "pkg:npm/%40types/estree@1.0.10",
+      "bom-ref": "pkg:npm/%40types/estree@1.0.10",
+      "group": "@types",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "TypeScript definitions for estree",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@types/estree/-/estree-1.0.10.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "953c8e32739c991073742bfaff8cd4642ac4855d31aea422519059b5571b98b1c15ca2e737cabcf6fff029117f4341dbc15b2a6c81b7a391c3a0597db1db8cfa"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/estree"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "expect",
+      "version": "4.1.12",
+      "purl": "pkg:npm/%40vitest/expect@4.1.12",
+      "bom-ref": "pkg:npm/%40vitest/expect@4.1.12",
+      "group": "@vitest",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Jest's expect matchers as a Chai plugin",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@vitest/expect/-/expect-4.1.12.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "bc5953b7e604bbd581a4d8dd19ac8d9a5315ceb58f8b5facbfce77ffbb76154ee1a4ee6000504a1f3426902ab95e3a6bf9ebde805dbdf782d04f7845de6465a9"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://vitest.dev/api/expect"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/vitest-dev/vitest.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/vitest-dev/vitest/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "spec",
+      "version": "1.1.0",
+      "purl": "pkg:npm/%40standard-schema/spec@1.1.0",
+      "bom-ref": "pkg:npm/%40standard-schema/spec@1.1.0",
+      "group": "@standard-schema",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A family of specs for interoperable TypeScript",
+      "authors": [
+        {
+          "name": "Colin McDonnell"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@standard-schema/spec/-/spec-1.1.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "976685cb98c02e19e21b91e0aab0fa8d72e2feb516acabea37fa89c7aca826c80a85b95577e8aaa94e110976af9bf8cf8adc83a394c2bca327a632a73ab8b2d3"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://standardschema.dev"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/standard-schema/standard-schema"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "chai",
+      "version": "5.2.3",
+      "purl": "pkg:npm/%40types/chai@5.2.3",
+      "bom-ref": "pkg:npm/%40types/chai@5.2.3",
+      "group": "@types",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "TypeScript definitions for chai",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@types/chai/-/chai-5.2.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "330e79f28780f5f15bbfae7fcb8987b570ecf5b3e714c6402ff8f174f154a4e1c72175fdd667201076d2e4b6a1afea7064547c03b19095e456788e9c1850b650"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/chai"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "assertion-error",
+      "version": "2.0.1",
+      "purl": "pkg:npm/assertion-error@2.0.1",
+      "bom-ref": "pkg:npm/assertion-error@2.0.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Error constructor for test and validation frameworks that implements standardized AssertionError specification.",
+      "authors": [
+        {
+          "name": "Jake Luer <jake@qualiancy.com> (http://qualiancy.com)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/assertion-error/-/assertion-error-2.0.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2338bc45071f7ea09e3558058a02a58b5b2c92521ba479c261ce809275c662807a82b26ac9e6f2ee3bf5d895108264c09c80e76dc935bb192c4f87733773d604"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/chaijs/assertion-error.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "deep-eql",
+      "version": "4.0.2",
+      "purl": "pkg:npm/%40types/deep-eql@4.0.2",
+      "bom-ref": "pkg:npm/%40types/deep-eql@4.0.2",
+      "group": "@types",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "TypeScript definitions for deep-eql",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@types/deep-eql/-/deep-eql-4.0.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "73d87d75554c8a030f7386f04ef0b9771aada8967040f78fb168cf96948e9e88dba2bea91aa764e78d657c0ec0a8542be6907505176ad23b98f5d6fcd41c3217"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/DefinitelyTyped/DefinitelyTyped/tree/master/types/deep-eql"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/DefinitelyTyped/DefinitelyTyped.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "chai",
+      "version": "6.3.0",
+      "purl": "pkg:npm/chai@6.3.0",
+      "bom-ref": "pkg:npm/chai@6.3.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "BDD/TDD assertion library for node.js and the browser. Test framework agnostic.",
+      "authors": [
+        {
+          "name": "Jake Luer <jake@alogicalparadox.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/chai/-/chai-6.3.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5d602dc09e8e1cefad8f410a0acd18d946a69f23b1b1e65696d538c76536c21f20e008a0763c2fb548ef2cfdadaa403f6afc4712dcf135aa86abf6063707242a"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "http://chaijs.com"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/chaijs/chai"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/chaijs/chai/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "tinyexec",
+      "version": "1.3.1",
+      "purl": "pkg:npm/tinyexec@1.3.1",
+      "bom-ref": "pkg:npm/tinyexec@1.3.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "A minimal library for executing processes in Node",
+      "authors": [
+        {
+          "name": "James Garbutt (https://github.com/43081j)"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/tinyexec/-/tinyexec-1.3.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "182bc1ddaa32b3de88b8314131c4c1e3a24e47a99d32d013a2ac225bc2655a1b288759a11e2ff19fdb2cfc383b379e791a227212ddaace81bf3470b033a87510"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/tinylibs/tinyexec#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/tinylibs/tinyexec.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/tinylibs/tinyexec/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "cjs-module-lexer",
+      "version": "1.2.3",
+      "purl": "pkg:npm/cjs-module-lexer@1.2.3",
+      "bom-ref": "pkg:npm/cjs-module-lexer@1.2.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Lexes CommonJS modules, returning their named exports metadata",
+      "authors": [
+        {
+          "name": "Guy Bedford"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/cjs-module-lexer/-/cjs-module-lexer-1.2.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "d133621acb5b426085c2de1a9238c1839a4b4534b28ff3e4590d59a0edb39ed9a0f722ea491c7011ae2209f40b1a3aa18aa05f3896bb5bf13cc1f1ab4c39a565"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/nodejs/cjs-module-lexer#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/nodejs/cjs-module-lexer.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/nodejs/cjs-module-lexer/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "fast-check",
+      "version": "4.10.2",
+      "purl": "pkg:npm/fast-check@4.10.2",
+      "bom-ref": "pkg:npm/fast-check@4.10.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Property based testing framework for JavaScript (like QuickCheck)",
+      "authors": [
+        {
+          "name": "Nicolas DUBIEN <github@dubien.org>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/fast-check/-/fast-check-4.10.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "88ad9ff98adc9a8786aa4e9f03479ad9ba6d72efe2b4c226e0d7c4a33aba376e7e686ea1eece4765b07f935695edbe70e6c14b3026dbb5152c4d547e0600b7c7"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://fast-check.dev/"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/dubzzz/fast-check.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/dubzzz/fast-check/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "pure-rand",
+      "version": "8.4.2",
+      "purl": "pkg:npm/pure-rand@8.4.2",
+      "bom-ref": "pkg:npm/pure-rand@8.4.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": " Pure random number generator written in TypeScript",
+      "authors": [
+        {
+          "name": "Nicolas DUBIEN <github@dubien.org>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/pure-rand/-/pure-rand-8.4.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "befb8e1a072e3c9022ae51efb90c354eb3a2c3ba6d6885d79886cdba234e63a94d189247e3d3d0d4a8f89ddefcde73dd42141d89c80e8d5236c88ffd043ebf36"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/dubzzz/pure-rand#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/dubzzz/pure-rand.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/dubzzz/pure-rand/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "better-sqlite3",
+      "version": "13.0.3",
+      "purl": "pkg:npm/better-sqlite3@13.0.3",
+      "bom-ref": "pkg:npm/better-sqlite3@13.0.3",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "The fastest and simplest library for SQLite in Node.js.",
+      "authors": [
+        {
+          "name": "Joshua Wise <joshuathomaswise@gmail.com>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/better-sqlite3/-/better-sqlite3-13.0.3.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "45b381c662c11bcbaf154735e57f7ef5215e98a710d1606e212055929ba2694076a9b942f145a51c48dd595a19f007614b09a8120b225ca7e8a57d0243168009"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "http://github.com/WiseLibs/better-sqlite3"
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/WiseLibs/better-sqlite3.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "node-addon-api",
+      "version": "8.9.2",
+      "purl": "pkg:npm/node-addon-api@8.9.2",
+      "bom-ref": "pkg:npm/node-addon-api@8.9.2",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Node.js API (Node-API)",
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/node-addon-api/-/node-addon-api-8.9.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5628cb5db8b750008debd2342555c9b17e2d8c00a336840382fda04c5eacc76c16122f2d912836797f29e60488162f33dbe0cbde81e663a3b229c7b7f120e896"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/nodejs/node-addon-api"
+        },
+        {
+          "type": "vcs",
+          "url": "git://github.com/nodejs/node-addon-api.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/nodejs/node-addon-api/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "husky",
+      "version": "9.1.7",
+      "purl": "pkg:npm/husky@9.1.7",
+      "bom-ref": "pkg:npm/husky@9.1.7",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Modern native Git hooks",
+      "authors": [
+        {
+          "name": "typicode"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/husky/-/husky-9.1.7.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "e60b39cad68d8c1ae1e4ec37cebbdd51463ed15c48b9654be22f62aede9fae257e06a7427e6575d4241358c8816161db5e1728f89d641df4ce52478f8420ef30"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "git+https://github.com/typicode/husky.git"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "miniflare",
+      "version": "4.20260730.0",
+      "purl": "pkg:npm/miniflare@4.20260730.0",
+      "bom-ref": "pkg:npm/miniflare@4.20260730.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fun, full-featured, fully-local simulator for Cloudflare Workers",
+      "authors": [
+        {
+          "name": "MrBBot <me@mrbbot.dev>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/miniflare/-/miniflare-4.20260730.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "d59f5207daffa3fffcd14034d917b7421b5c79c4870320237f911c2817d056542b0a0ecc8b2efd865d8fbed93014b21a279adcace3dd0dc46be7bee893064fb2"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk/tree/main/packages/miniflare#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "workerd",
+      "version": "1.20260730.1",
+      "purl": "pkg:npm/workerd@1.20260730.1",
+      "bom-ref": "pkg:npm/workerd@1.20260730.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "👷 workerd, Cloudflare's JavaScript/Wasm Runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/workerd/-/workerd-1.20260730.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "ce67cd223c18496158e5c84604e8d6b47df1004ee9f7b1530babd1e04a7df36f74868e8078047f3557010f6ef86022c4518cea9bccb176d665c4cc9b53c6b78c"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workerd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "workerd-linux-64",
+      "version": "1.20260730.1",
+      "purl": "pkg:npm/%40cloudflare/workerd-linux-64@1.20260730.1",
+      "bom-ref": "pkg:npm/%40cloudflare/workerd-linux-64@1.20260730.1",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "👷 workerd for Linux 64-bit, Cloudflare's JavaScript/Wasm Runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20260730.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "a2ec8f39231b88a3de4b050952fc6d31cc46017b3627868f1384f90012185f90a5710c798f96db1d39a7a8e40463cb00b8b4cf8c7edd63e881e94239212970c0"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workerd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "wrangler",
+      "version": "4.160.0",
+      "purl": "pkg:npm/wrangler@4.160.0",
+      "bom-ref": "pkg:npm/wrangler@4.160.0",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Command-line interface for all things Cloudflare Workers",
+      "authors": [
+        {
+          "name": "wrangler@cloudflare.com"
+        }
+      ],
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/wrangler/-/wrangler-4.160.0.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "9f0ce6a6eec77790ac6b1d36b70a42351025a02fa476e5cac3dae37eafa812ea3c4678d645a6a1495faa93ea74c3cf0481a7cc7031345e765149f38cde52842a"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "miniflare",
+      "version": "5.20261110.0-beta",
+      "purl": "pkg:npm/miniflare@5.20261110.0-beta",
+      "bom-ref": "pkg:npm/miniflare@5.20261110.0-beta",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "Fun, full-featured, fully-local simulator for Cloudflare Workers",
+      "authors": [
+        {
+          "name": "MrBBot <me@mrbbot.dev>"
+        }
+      ],
+      "licenses": [
+        {
+          "license": {
+            "id": "MIT"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/miniflare/-/miniflare-5.20261110.0-beta.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "5222512fa0f8a4d907c606774170c26b3fcddbb145bae1d14603a60ff4ae704648c0339f5b05fbb3f9fc66b15e9859544517e742905f01d5b2f22c6c5b4c8958"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk/tree/main/packages/miniflare#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "workerd",
+      "version": "1.20261110.1",
+      "purl": "pkg:npm/workerd@1.20261110.1",
+      "bom-ref": "pkg:npm/workerd@1.20261110.1",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "👷 workerd, Cloudflare's JavaScript/Wasm Runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/workerd/-/workerd-1.20261110.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "18a76d922eedd7d7f5eaf7a0a25f08c390e1d269e31cbbb02f1f2b9614cfbf24411173343ac97d7987b15805bcb990fb38cc3858a36af72bc4360e643c3509f7"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workerd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "workerd-linux-64",
+      "version": "1.20261110.1",
+      "purl": "pkg:npm/%40cloudflare/workerd-linux-64@1.20261110.1",
+      "bom-ref": "pkg:npm/%40cloudflare/workerd-linux-64@1.20261110.1",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "👷 workerd for Linux 64-bit, Cloudflare's JavaScript/Wasm Runtime",
+      "licenses": [
+        {
+          "license": {
+            "id": "Apache-2.0"
+          }
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/workerd-linux-64/-/workerd-linux-64-1.20261110.1.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "8b8d3cd0fa7a4349f04bc38caadddc6e92685af6c2ac894529afb82276e7fb2da958a4d5b2ae85f5b81d8b497c08164f32ccddd3780395047ef9da8c6c4ae1d9"
+            }
+          ]
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workerd"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "unenv-preset",
+      "version": "2.16.2",
+      "purl": "pkg:npm/%40cloudflare/unenv-preset@2.16.2",
+      "bom-ref": "pkg:npm/%40cloudflare/unenv-preset@2.16.2",
+      "group": "@cloudflare",
+      "scope": "excluded",
+      "properties": [
+        {
+          "name": "cdx:npm:package:development",
+          "value": "true"
+        }
+      ],
+      "description": "cloudflare preset for unenv",
+      "licenses": [
+        {
+          "expression": "MIT OR Apache-2.0"
+        }
+      ],
+      "externalReferences": [
+        {
+          "type": "distribution",
+          "url": "https://registry.npmjs.org/@cloudflare/unenv-preset/-/unenv-preset-2.16.2.tgz",
+          "hashes": [
+            {
+              "alg": "SHA-512",
+              "content": "2413f5f99ed948d1bf7789913fecbc542e5d91aded65530b11946f4beaf34380c6575128c511507247094d39176c74908938f40ed348d356706ff5767d7d26bd"
+            }
+          ]
+        },
+        {
+          "type": "website",
+          "url": "https://github.com/cloudflare/workers-sdk#readme"
+        },
+        {
+          "type": "vcs",
+          "url": "https://github.com/cloudflare/workers-sdk.git"
+        },
+        {
+          "type": "issue-tracker",
+          "url": "https://github.com/cloudflare/workers-sdk/issues"
+        }
+      ]
+    }
+  ],
+  "dependencies": [
+    {
+      "ref": "pkg:npm/%40cloudflare/kv-asset-handler@0.5.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40cloudflare/unenv-preset@2.16.1",
+      "dependsOn": [
+        "pkg:npm/unenv@2.0.0-rc.24",
+        "pkg:npm/workerd@1.20260815.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40cloudflare/unenv-preset@2.16.2",
+      "dependsOn": [
+        "pkg:npm/unenv@2.0.0-rc.24",
+        "pkg:npm/workerd@1.20261110.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40cloudflare/vitest-pool-workers@0.23.0",
+      "dependsOn": [
+        "pkg:npm/%40vitest/runner@4.1.12",
+        "pkg:npm/%40vitest/snapshot@4.1.12",
+        "pkg:npm/cjs-module-lexer@1.2.3",
+        "pkg:npm/esbuild@0.28.1",
+        "pkg:npm/miniflare@5.20260815.0-alpha",
+        "pkg:npm/vitest@4.1.12",
+        "pkg:npm/wrangler@4.124.0",
+        "pkg:npm/zod@4.4.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40cloudflare/workerd-linux-64@1.20260730.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40cloudflare/workerd-linux-64@1.20260815.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40cloudflare/workerd-linux-64@1.20261110.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/trace-mapping@0.3.9"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40esbuild/linux-x64@0.28.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40esbuild/linux-x64@0.28.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40img/colour@1.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40img/sharp-libvips-linux-x64@1.3.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40img/sharp-linux-x64@0.35.5",
+      "dependsOn": [
+        "pkg:npm/%40img/sharp-libvips-linux-x64@1.3.4"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40jridgewell/gen-mapping@0.3.13",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0",
+        "pkg:npm/%40jridgewell/trace-mapping@0.3.31"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40jridgewell/remapping@2.3.5",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/gen-mapping@0.3.13",
+        "pkg:npm/%40jridgewell/trace-mapping@0.3.31"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40jridgewell/resolve-uri@3.1.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40jridgewell/trace-mapping@0.3.31",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/resolve-uri@3.1.2",
+        "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40jridgewell/trace-mapping@0.3.9",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/resolve-uri@3.1.2",
+        "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40noble/ciphers@2.4.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40noble/hashes@2.5.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40noble/secp256k1@3.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40ntag424/crypto@1.4.0",
+      "dependsOn": [
+        "pkg:npm/%40noble/ciphers@2.4.0",
+        "pkg:npm/%40scure/base@2.4.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40oxc-project/types@0.156.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40parcel/watcher-linux-x64-glibc@2.6.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40parcel/watcher@2.6.0",
+      "dependsOn": [
+        "pkg:npm/%40parcel/watcher-linux-x64-glibc@2.6.0",
+        "pkg:npm/detect-libc@2.1.2",
+        "pkg:npm/is-glob@4.0.3",
+        "pkg:npm/node-addon-api@7.1.1",
+        "pkg:npm/picomatch@4.0.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40playwright/test@1.65.0",
+      "dependsOn": [
+        "pkg:npm/playwright@1.65.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40poppinss/colors@4.1.6",
+      "dependsOn": [
+        "pkg:npm/kleur@4.1.5"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40poppinss/dumper@0.6.5",
+      "dependsOn": [
+        "pkg:npm/%40poppinss/colors@4.1.6",
+        "pkg:npm/%40sindresorhus/is@7.2.0",
+        "pkg:npm/supports-color@10.2.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40poppinss/exception@1.2.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.18",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40rolldown/pluginutils@1.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40scure/base@2.4.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40sindresorhus/is@7.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40speed-highlight/core@1.2.24",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40standard-schema/spec@1.1.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40tailwindcss/cli@4.3.5",
+      "dependsOn": [
+        "pkg:npm/%40parcel/watcher@2.6.0",
+        "pkg:npm/%40tailwindcss/node@4.3.5",
+        "pkg:npm/%40tailwindcss/oxide@4.3.5",
+        "pkg:npm/enhanced-resolve@5.26.1",
+        "pkg:npm/mri@1.2.0",
+        "pkg:npm/picocolors@1.1.1",
+        "pkg:npm/tailwindcss@4.3.5"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40tailwindcss/node@4.3.5",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/remapping@2.3.5",
+        "pkg:npm/enhanced-resolve@5.26.1",
+        "pkg:npm/jiti@2.7.0",
+        "pkg:npm/lightningcss@1.33.0",
+        "pkg:npm/magic-string@1.4.5",
+        "pkg:npm/source-map-js@1.2.2",
+        "pkg:npm/tailwindcss@4.3.5"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40tailwindcss/oxide@4.3.5",
+      "dependsOn": [
+        "pkg:npm/%40tailwindcss/oxide-linux-x64-gnu@4.3.5",
+        "pkg:npm/%40tailwindcss/oxide-wasm32-wasi@4.3.5"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40types/chai@5.2.3",
+      "dependsOn": [
+        "pkg:npm/%40types/deep-eql@4.0.2",
+        "pkg:npm/assertion-error@2.0.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40types/deep-eql@4.0.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40types/estree@1.0.10",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40typescript/typescript-linux-x64@7.0.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40vitest/expect@4.1.12",
+      "dependsOn": [
+        "pkg:npm/%40standard-schema/spec@1.1.0",
+        "pkg:npm/%40types/chai@5.2.3",
+        "pkg:npm/%40vitest/spy@4.1.12",
+        "pkg:npm/%40vitest/utils@4.1.12",
+        "pkg:npm/chai@6.3.0",
+        "pkg:npm/tinyrainbow@3.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40vitest/mocker@4.1.12",
+      "dependsOn": [
+        "pkg:npm/%40vitest/spy@4.1.12",
+        "pkg:npm/estree-walker@3.0.3",
+        "pkg:npm/magic-string@0.30.21",
+        "pkg:npm/vite@8.3.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40vitest/pretty-format@4.1.12",
+      "dependsOn": [
+        "pkg:npm/tinyrainbow@3.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40vitest/runner@4.1.12",
+      "dependsOn": [
+        "pkg:npm/%40vitest/utils@4.1.12",
+        "pkg:npm/pathe@2.0.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40vitest/snapshot@4.1.12",
+      "dependsOn": [
+        "pkg:npm/%40vitest/pretty-format@4.1.12",
+        "pkg:npm/%40vitest/utils@4.1.12",
+        "pkg:npm/magic-string@0.30.21",
+        "pkg:npm/pathe@2.0.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/%40vitest/spy@4.1.12",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/%40vitest/utils@4.1.12",
+      "dependsOn": [
+        "pkg:npm/%40vitest/pretty-format@4.1.12",
+        "pkg:npm/convert-source-map@2.0.0",
+        "pkg:npm/tinyrainbow@3.2.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/aes-js@3.1.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/assertion-error@2.0.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/better-sqlite3@13.0.3",
+      "dependsOn": [
+        "pkg:npm/node-addon-api@8.9.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/blake3-wasm@2.1.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/boltcard-poc@0.0.0",
+      "dependsOn": [
+        "pkg:npm/%40cloudflare/vitest-pool-workers@0.23.0",
+        "pkg:npm/%40noble/ciphers@2.4.0",
+        "pkg:npm/%40noble/hashes@2.5.0",
+        "pkg:npm/%40noble/secp256k1@3.2.0",
+        "pkg:npm/%40ntag424/crypto@1.4.0",
+        "pkg:npm/%40playwright/test@1.65.0",
+        "pkg:npm/%40scure/base@2.4.0",
+        "pkg:npm/%40tailwindcss/cli@4.3.5",
+        "pkg:npm/aes-js@3.1.2",
+        "pkg:npm/better-sqlite3@13.0.3",
+        "pkg:npm/fast-check@4.10.2",
+        "pkg:npm/husky@9.1.7",
+        "pkg:npm/itty-router@5.0.24",
+        "pkg:npm/miniflare@4.20260730.0",
+        "pkg:npm/tailwindcss@4.3.5",
+        "pkg:npm/typescript@7.0.2",
+        "pkg:npm/valibot@1.6.0",
+        "pkg:npm/vitest@4.1.12",
+        "pkg:npm/wrangler@4.160.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/chai@6.3.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/cjs-module-lexer@1.2.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/convert-source-map@2.0.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/cookie@1.1.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/detect-libc@2.1.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/enhanced-resolve@5.26.1",
+      "dependsOn": [
+        "pkg:npm/graceful-fs@4.2.11",
+        "pkg:npm/tapable@2.3.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/error-stack-parser-es@1.0.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/es-module-lexer@2.3.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/esbuild@0.28.1",
+      "dependsOn": [
+        "pkg:npm/%40esbuild/linux-x64@0.28.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/esbuild@0.28.2",
+      "dependsOn": [
+        "pkg:npm/%40esbuild/linux-x64@0.28.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/estree-walker@3.0.3",
+      "dependsOn": [
+        "pkg:npm/%40types/estree@1.0.10"
+      ]
+    },
+    {
+      "ref": "pkg:npm/expect-type@1.4.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/fast-check@4.10.2",
+      "dependsOn": [
+        "pkg:npm/pure-rand@8.4.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/fdir@6.5.0",
+      "dependsOn": [
+        "pkg:npm/picomatch@4.0.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/graceful-fs@4.2.11",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/husky@9.1.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/is-extglob@2.1.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/is-glob@4.0.3",
+      "dependsOn": [
+        "pkg:npm/is-extglob@2.1.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/itty-router@5.0.24",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/jiti@2.7.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/kleur@4.1.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/lightningcss-linux-x64-gnu@1.33.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/lightningcss@1.33.0",
+      "dependsOn": [
+        "pkg:npm/detect-libc@2.1.2",
+        "pkg:npm/lightningcss-linux-x64-gnu@1.33.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/magic-string@0.30.21",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/magic-string@1.4.5",
+      "dependsOn": [
+        "pkg:npm/%40jridgewell/sourcemap-codec@1.6.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/miniflare@4.20260730.0",
+      "dependsOn": [
+        "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+        "pkg:npm/sharp@0.35.5",
+        "pkg:npm/undici@8.12.4",
+        "pkg:npm/workerd@1.20260730.1",
+        "pkg:npm/ws@8.21.0",
+        "pkg:npm/youch@4.1.0-beta.10"
+      ]
+    },
+    {
+      "ref": "pkg:npm/miniflare@5.20260815.0-alpha",
+      "dependsOn": [
+        "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+        "pkg:npm/sharp@0.35.5",
+        "pkg:npm/undici@8.12.4",
+        "pkg:npm/workerd@1.20260815.1",
+        "pkg:npm/ws@8.21.0",
+        "pkg:npm/youch@4.1.0-beta.10"
+      ]
+    },
+    {
+      "ref": "pkg:npm/miniflare@5.20261110.0-beta",
+      "dependsOn": [
+        "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+        "pkg:npm/sharp@0.35.5",
+        "pkg:npm/undici@8.12.4",
+        "pkg:npm/workerd@1.20261110.1",
+        "pkg:npm/ws@8.21.0",
+        "pkg:npm/youch@4.1.0-beta.10"
+      ]
+    },
+    {
+      "ref": "pkg:npm/mri@1.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/nanoid@3.3.20",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/node-addon-api@7.1.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/node-addon-api@8.9.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/obug@2.2.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/path-to-regexp@6.3.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/pathe@2.0.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/picocolors@1.1.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/picomatch@4.0.7",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/playwright-core@1.65.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/playwright@1.65.0",
+      "dependsOn": [
+        "pkg:npm/playwright-core@1.65.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/postcss@8.5.32",
+      "dependsOn": [
+        "pkg:npm/nanoid@3.3.20",
+        "pkg:npm/picocolors@1.1.1",
+        "pkg:npm/source-map-js@1.2.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/pure-rand@8.4.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/rolldown@1.2.18",
+      "dependsOn": [
+        "pkg:npm/%40oxc-project/types@0.156.0",
+        "pkg:npm/%40rolldown/binding-linux-x64-gnu@1.2.18",
+        "pkg:npm/%40rolldown/pluginutils@1.1.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/semver@7.8.6",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/sharp@0.35.5",
+      "dependsOn": [
+        "pkg:npm/%40img/colour@1.1.0",
+        "pkg:npm/%40img/sharp-libvips-linux-x64@1.3.4",
+        "pkg:npm/%40img/sharp-linux-x64@0.35.5",
+        "pkg:npm/detect-libc@2.1.2",
+        "pkg:npm/semver@7.8.6"
+      ]
+    },
+    {
+      "ref": "pkg:npm/siginfo@2.0.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/source-map-js@1.2.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/stackback@0.0.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/std-env@4.3.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/supports-color@10.2.2",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/tailwindcss@4.3.5",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/tapable@2.3.3",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/tinybench@2.9.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/tinyexec@1.3.1",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/tinyglobby@0.2.17",
+      "dependsOn": [
+        "pkg:npm/fdir@6.5.0",
+        "pkg:npm/picomatch@4.0.7"
+      ]
+    },
+    {
+      "ref": "pkg:npm/tinyrainbow@3.2.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/typescript@7.0.2",
+      "dependsOn": [
+        "pkg:npm/%40typescript/typescript-linux-x64@7.0.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/undici@8.12.4",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/unenv@2.0.0-rc.24",
+      "dependsOn": [
+        "pkg:npm/pathe@2.0.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/valibot@1.6.0",
+      "dependsOn": [
+        "pkg:npm/typescript@7.0.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/vite@8.3.7",
+      "dependsOn": [
+        "pkg:npm/esbuild@0.28.2",
+        "pkg:npm/jiti@2.7.0",
+        "pkg:npm/lightningcss@1.33.0",
+        "pkg:npm/picomatch@4.0.7",
+        "pkg:npm/postcss@8.5.32",
+        "pkg:npm/rolldown@1.2.18",
+        "pkg:npm/tinyglobby@0.2.17"
+      ]
+    },
+    {
+      "ref": "pkg:npm/vitest@4.1.12",
+      "dependsOn": [
+        "pkg:npm/%40vitest/expect@4.1.12",
+        "pkg:npm/%40vitest/mocker@4.1.12",
+        "pkg:npm/%40vitest/pretty-format@4.1.12",
+        "pkg:npm/%40vitest/runner@4.1.12",
+        "pkg:npm/%40vitest/snapshot@4.1.12",
+        "pkg:npm/%40vitest/spy@4.1.12",
+        "pkg:npm/%40vitest/utils@4.1.12",
+        "pkg:npm/es-module-lexer@2.3.2",
+        "pkg:npm/expect-type@1.4.0",
+        "pkg:npm/magic-string@0.30.21",
+        "pkg:npm/obug@2.2.1",
+        "pkg:npm/pathe@2.0.3",
+        "pkg:npm/picomatch@4.0.7",
+        "pkg:npm/std-env@4.3.0",
+        "pkg:npm/tinybench@2.9.0",
+        "pkg:npm/tinyexec@1.3.1",
+        "pkg:npm/tinyglobby@0.2.17",
+        "pkg:npm/tinyrainbow@3.2.0",
+        "pkg:npm/vite@8.3.7",
+        "pkg:npm/why-is-node-running@2.3.0"
+      ]
+    },
+    {
+      "ref": "pkg:npm/why-is-node-running@2.3.0",
+      "dependsOn": [
+        "pkg:npm/siginfo@2.0.0",
+        "pkg:npm/stackback@0.0.2"
+      ]
+    },
+    {
+      "ref": "pkg:npm/workerd@1.20260730.1",
+      "dependsOn": [
+        "pkg:npm/%40cloudflare/workerd-linux-64@1.20260730.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/workerd@1.20260815.1",
+      "dependsOn": [
+        "pkg:npm/%40cloudflare/workerd-linux-64@1.20260815.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/workerd@1.20261110.1",
+      "dependsOn": [
+        "pkg:npm/%40cloudflare/workerd-linux-64@1.20261110.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/wrangler@4.124.0",
+      "dependsOn": [
+        "pkg:npm/%40cloudflare/kv-asset-handler@0.5.0",
+        "pkg:npm/%40cloudflare/unenv-preset@2.16.1",
+        "pkg:npm/blake3-wasm@2.1.5",
+        "pkg:npm/esbuild@0.28.1",
+        "pkg:npm/miniflare@5.20260815.0-alpha",
+        "pkg:npm/path-to-regexp@6.3.0",
+        "pkg:npm/unenv@2.0.0-rc.24",
+        "pkg:npm/workerd@1.20260815.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/wrangler@4.160.0",
+      "dependsOn": [
+        "pkg:npm/%40cloudflare/kv-asset-handler@0.5.0",
+        "pkg:npm/%40cloudflare/unenv-preset@2.16.2",
+        "pkg:npm/%40cspotcode/source-map-support@0.8.1",
+        "pkg:npm/blake3-wasm@2.1.5",
+        "pkg:npm/esbuild@0.28.2",
+        "pkg:npm/miniflare@5.20261110.0-beta",
+        "pkg:npm/path-to-regexp@6.3.0",
+        "pkg:npm/unenv@2.0.0-rc.24",
+        "pkg:npm/workerd@1.20261110.1"
+      ]
+    },
+    {
+      "ref": "pkg:npm/ws@8.21.0",
+      "dependsOn": []
+    },
+    {
+      "ref": "pkg:npm/youch-core@0.3.3",
+      "dependsOn": [
+        "pkg:npm/%40poppinss/exception@1.2.3",
+        "pkg:npm/error-stack-parser-es@1.0.5"
+      ]
+    },
+    {
+      "ref": "pkg:npm/youch@4.1.0-beta.10",
+      "dependsOn": [
+        "pkg:npm/%40poppinss/colors@4.1.6",
+        "pkg:npm/%40poppinss/dumper@0.6.5",
+        "pkg:npm/%40speed-highlight/core@1.2.24",
+        "pkg:npm/cookie@1.1.1",
+        "pkg:npm/youch-core@0.3.3"
+      ]
+    },
+    {
+      "ref": "pkg:npm/zod@4.4.3",
+      "dependsOn": []
+    }
+  ]
+}

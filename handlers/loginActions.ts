@@ -8,6 +8,7 @@ import { deriveKeysFromHex } from "../keygenerator.js";
 import { getCardState, getCardConfig, terminateCard, requestWipe, creditCard, resolveActiveVersion, resolveLatestVersion } from "../replayProtection.js";
 import { validateUid, getRequestOrigin } from "../utils/validation.js";
 import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, UID_VALIDATION_MSG } from "../utils/constants.js";
+import { handleOpFailure } from "../utils/cardHandler.js";
 
 function resolvePullPaymentId(env: Env, cardConfig: CardConfig | null): string {
   return cardConfig?.pull_payment_id || env.DEFAULT_PULL_PAYMENT_ID || DEFAULT_PULL_PAYMENT_ID;
@@ -128,9 +129,9 @@ export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env:
     if (result.ok) {
       return jsonResponse({ success: true, balance: result.balance, message: `Credited ${amount} units` });
     }
-    return errorResponse(result.reason || "Top-up failed", 500);
+    return handleOpFailure(result, "topup", uidHex, amount, "Login top-up", "Top-up failed")!;
   } catch (e: unknown) {
-    logger.error("Top-up failed", { uidHex, amountMsat: Math.round(amount / 1000) * 1000, error: getErrorMessage(e) });
+    logger.error("Top-up failed", { uidHex, amountMsat: amount, error: getErrorMessage(e) });
     return errorResponse("Top-up failed", 500);
   }
 }

@@ -5,8 +5,20 @@
 //
 // Truthy strings: "1", "true", "on", "enforce" (case-insensitive).
 
+import type { Env } from "../types/core.js";
+
 const TRUTHY = new Set(["1", "true", "on", "enforce"]);
 
 export function isFlagOn(value: string | undefined | null): boolean {
   return TRUTHY.has((value ?? "").trim().toLowerCase());
+}
+
+// CARD_INFO_REQUIRE_CMAC (unit E2b, default OFF). Unset keeps /card/info as
+// documented in THREAT-MODEL.md: a terminated card answers on possession of a
+// past `p` alone, and a CMAC that fails for the configured key is accepted
+// while some key version in the scan window validates it. Truthy makes
+// /card/info refuse with 403 unless the CMAC validates, like every other
+// card endpoint. The binding is declared in types/core.ts.
+export function cardInfoRequiresCmac(env: Env): boolean {
+  return isFlagOn(env.CARD_INFO_REQUIRE_CMAC);
 }

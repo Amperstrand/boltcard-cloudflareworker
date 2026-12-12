@@ -1,3 +1,5 @@
+import { MAX_BALANCE } from "../../utils/constants.js";
+
 export interface StepReq {
   method: "GET" | "POST";
   path: string;
@@ -42,6 +44,43 @@ function k1From(prior: unknown): string {
     if (typeof k1 === "string") return k1;
   }
   throw new Error("contract step ctx: expected an issued k1");
+}
+
+export const LIFECYCLE_PATHS = new Set(["/activate", "/terminate", "/request-wipe"]);
+const TAP_PATHS = new Set(["/check", "/record-tap", "/record-read"]);
+
+/**
+ * True when a case reads `/list-taps` after a lifecycle row was written behind a tap or
+ * behind another lifecycle row. `/list-taps` orders by whole seconds (created_at DESC, then
+ * counter DESC), so the order of those two rows depends on whether a second boundary fell
+ * between their writes: both orders are correct behaviour, and the two legs of the test can
+ * land on different sides of it on a slow runner. Such a case is compared with its rows in
+ * a canonical order; the order itself is pinned against fixed timestamps in
+ * cardReplayDO.real.test.ts and by the seeded cases below. Steps are request builders: one
+ * that needs an earlier answer is handed a placeholder, and a step that cannot be built at
+ * all marks the case sensitive.
+ */
+export function clockOrderSensitive(contractCase: ContractCase): boolean {
+  const prior = new Proxy({}, { get: (_target, key) => (key === "k1" ? "0".repeat(32) : 1) });
+  let rowsBefore = 0;
+  let lifecycleBehindRows = false;
+  for (const step of contractCase.steps) {
+    let req: StepReq;
+    try {
+      req = step([prior]);
+    } catch {
+      return true;
+    }
+    if (req.method === "POST" && LIFECYCLE_PATHS.has(req.path)) {
+      if (rowsBefore > 0) lifecycleBehindRows = true;
+      rowsBefore += 1;
+    } else if (req.method === "POST" && TAP_PATHS.has(req.path)) {
+      rowsBefore += 1;
+    } else if (req.method === "GET" && req.path === "/list-taps" && lifecycleBehindRows) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function normalizeVerdict(body: unknown): unknown {
@@ -193,6 +232,59 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
+  // /mark-transmitted (FAULT-FINDING-3, PAYMENT-INTENTS.md §2): written by the
+  // Worker before it hands a payment request to the backend.
+  {
+    name: "/mark-transmitted: marks the tap paying + transmitted in one write",
+    steps: [
+      () => post("/record-tap", { counterValue: 6, bolt11: "lnbc6", amountMsat: 6000 }),
+      () => post("/update-tap-status", { counter: 6, status: "paying" }),
+      () => post("/mark-transmitted", { counter: 6 }),
+      () => get("/export-state"),
+      () => post("/update-tap-status", { counter: 6, status: "unknown" }),
+      () => get("/export-state"),
+    ],
+  },
+  {
+    // A tap that was never recorded is not created by the marker, and fails closed (404).
+    name: "/mark-transmitted: unknown tap answers 404 updated:false, creates nothing",
+    steps: [() => post("/mark-transmitted", { counter: 6 }), () => get("/export-state")],
+  },
+  {
+    name: "/mark-transmitted: invalid counter rejected 400",
+    steps: [() => post("/mark-transmitted", { counter: 2.5 }), () => post("/mark-transmitted", {})],
+  },
+  {
+    name: "/update-tap-status: `unknown` is a valid non-terminal status; invalid one still 400",
+    steps: [
+      () => post("/record-tap", { counterValue: 6 }),
+      () => post("/update-tap-status", { counter: 6, status: "unknown" }),
+      () => post("/update-tap-status", { counter: 6, status: "settled-externally" }),
+    ],
+  },
+  // /find-settled-invoice (B3 duplicate debit): consulted by the Worker before
+  // it sends a CLN payment request. Only a `completed` tap settles an invoice.
+  {
+    name: "/find-settled-invoice: earliest completed tap with this exact invoice, case-insensitive; failed/unknown/unsent taps do not count; empty bolt11 400",
+    steps: [
+      () => post("/record-tap", { counterValue: 2, bolt11: "lnbc10n1unsettled", amountMsat: 1000 }),
+      () => post("/update-tap-status", { counter: 2, status: "failed" }),
+      () => post("/record-tap", { counterValue: 3, bolt11: "lnbc10n1unsettled", amountMsat: 1000 }),
+      () => post("/update-tap-status", { counter: 3, status: "unknown" }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1unsettled" }),
+      () => post("/record-tap", { counterValue: 4, bolt11: "lnbc10n1settled", amountMsat: 1000 }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1settled" }),
+      () => post("/update-tap-status", { counter: 4, status: "completed" }),
+      () => post("/record-tap", { counterValue: 5, bolt11: "LNBC10N1SETTLED", amountMsat: 1000 }),
+      () => post("/update-tap-status", { counter: 5, status: "completed" }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1settled" }),
+      () => post("/find-settled-invoice", { bolt11: "LNBC10N1Settled" }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1other" }),
+      () => post("/find-settled-invoice", { bolt11: "" }),
+      () => post("/find-settled-invoice", {}),
+    ],
+  },
+
   // /claim-tap
   {
     name: "/claim-tap: no-row claim with bolt11 inserts and claims",
@@ -249,12 +341,15 @@ export const CONTRACT_CASES: ContractCase[] = [
       () => post("/update-tap-status", { counter: 14, status: "failed" }),
       () => post("/record-tap", { counterValue: 15 }),
       () => post("/update-tap-status", { counter: 15, status: "expired" }),
+      () => post("/record-tap", { counterValue: 16 }),
+      () => post("/update-tap-status", { counter: 16, status: "unknown" }),
       () => post("/claim-tap", { counter: 10 }),
       () => post("/claim-tap", { counter: 11 }),
       () => post("/claim-tap", { counter: 12 }),
       () => post("/claim-tap", { counter: 13 }),
       () => post("/claim-tap", { counter: 14 }),
       () => post("/claim-tap", { counter: 15 }),
+      () => post("/claim-tap", { counter: 16 }),
     ],
   },
   {
@@ -385,29 +480,18 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
-  // /reset
+  // /reset was retired (C3e,
+  // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): no operation
+  // deletes a claim or a counter mark. The route is gone, and what it used to
+  // clear stands.
   {
-    name: "/reset: check 5 then reset then check 5 accepted",
+    name: "/reset: retired — the route is gone, and the counter and the claim stand",
     steps: [
       () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
       () => post("/reset"),
       () => post("/check", { counterValue: 5 }),
-    ],
-  },
-  {
-    name: "/reset: claim insert then reset then same claim claims again",
-    steps: [
-      () => post("/claim-tap", { counter: 5, bolt11: "lnbc1" }),
-      () => post("/reset"),
-      () => post("/claim-tap", { counter: 5, bolt11: "lnbc2" }),
-    ],
-  },
-  {
-    name: "/reset: outstanding k1 challenge cleared",
-    steps: [
-      () => post("/k1-issue", { counterValue: 3, maxAgeSec: 60 }),
-      () => post("/reset"),
-      (ctx) => post("/k1-verify", { k1: k1From(ctx[0]), counterValue: 3, ttlSeconds: 60 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
     ],
   },
 
@@ -494,6 +578,11 @@ export const CONTRACT_CASES: ContractCase[] = [
   // pseudo-row created BEFORE all taps always sorts after them (equal-second
   // falls through to the counter tie-break, which taps win). Multi-pseudo-row
   // orderings are seeded via /import-state with FIXED timestamps.
+  //
+  // The one dependence the comparator cannot remove: a pseudo-row created AFTER a tap
+  // (or after another pseudo-row) and then listed. `clockOrderSensitive` marks such a
+  // case; the test then compares its rows in a canonical order and leaves the order to
+  // the fixed-timestamp cases.
   // -------------------------------------------------------------------------
 
   // /list-taps
@@ -764,7 +853,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     // Exactly MAX_BALANCE fits; the next sat is the overflow boundary.
     name: "/credit: MAX_BALANCE accepted then +1 rejected 400",
     steps: [
-      () => post("/credit", { amount: 2147483647 }),
+      () => post("/credit", { amount: MAX_BALANCE }),
       () => post("/credit", { amount: 1 }),
     ],
   },
@@ -777,7 +866,155 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
+  // /credit + /debit: lifecycle gate (FAULT-FINDING-6a) — the allow-list is
+  // enforced where the balance is written, so a card terminated between the
+  // handler's /card-state check and the write is still refused.
+  {
+    name: "/debit: terminated card refused 403, balance and journal untouched",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/debit", { counter: 1, amount: 400, note: "pos-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: terminated card refused 403, balance and journal untouched",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/credit", { amount: 500 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/debit: wipe-requested card refused 403",
+    steps: [
+      () => post("/activate", { active_version: 1 }),
+      () => post("/credit", { amount: 1000 }),
+      () => post("/request-wipe"),
+      () => post("/debit", { counter: 1, amount: 400 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/credit: re-activated after terminate is served again",
+    steps: [
+      () => post("/credit", { amount: 1000 }),
+      () => post("/terminate"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/credit", { amount: 100 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // An allow-list: a state string planted through a state import is refused
+    // like the two documented blocked states, with a reason that does not echo it.
+    name: "/debit: planted unknown lifecycle state refused 403 (allow-list)",
+    steps: [
+      () => post("/import-state", { version: 1, card_state: { state: "archived", latest_issued_version: 1, active_version: 1, balance: 1000 } }),
+      () => post("/debit", { counter: 1, amount: 400 }),
+      () => get("/balance"),
+    ],
+  },
+
+  // /credit + /debit: idempotency key (FAULT-FINDING-2, PAYMENT-INTENTS.md
+  // §1) — one applied operation per key; a repeat of the key is answered with
+  // the original result; a refused operation records no key.
+  {
+    name: "/credit: same idempotency key twice returns the original transaction, one row",
+    steps: [
+      () => post("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-credit-1" }),
+      () => post("/credit", { amount: 1000, note: "topup", idempotencyKey: "key-credit-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: different idempotency keys are two operations",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-2" }),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-3" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/credit: key reused for a different amount refused 409, nothing applied",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-credit-4" }),
+      () => post("/credit", { amount: 500, idempotencyKey: "key-credit-4" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/debit: same idempotency key twice debits once and returns the original transaction",
+    steps: [
+      () => post("/credit", { amount: 2000 }),
+      () => post("/debit", { counter: 3, amount: 400, note: "pos-1", idempotencyKey: "key-debit-1" }),
+      () => post("/debit", { counter: 3, amount: 400, note: "pos-1", idempotencyKey: "key-debit-1" }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    // After the first debit the balance is 100: an unkeyed repeat would be
+    // "Insufficient balance"; the replay is still the original success.
+    name: "/debit: replay of an applied key is answered even when the balance has dropped",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 400, idempotencyKey: "key-debit-2" }),
+      () => post("/debit", { counter: 3, amount: 400, idempotencyKey: "key-debit-2" }),
+      () => post("/debit", { counter: 3, amount: 400 }),
+    ],
+  },
+  {
+    name: "/debit: a key shared with a credit names another operation (409)",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-shared" }),
+      () => post("/debit", { counter: 3, amount: 1000, idempotencyKey: "key-shared" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/debit: a refused operation records no key — the retry is re-evaluated",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { counter: 3, amount: 150, idempotencyKey: "key-retry" }),
+      () => post("/credit", { amount: 1000 }),
+      () => post("/debit", { counter: 3, amount: 150, idempotencyKey: "key-retry" }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    name: "/credit + /debit: malformed idempotency key refused 400, nothing applied",
+    steps: [
+      () => post("/credit", { amount: 100, idempotencyKey: "" }),
+      () => post("/credit", { amount: 100, idempotencyKey: 42 }),
+      () => post("/credit", { amount: 100, idempotencyKey: "x".repeat(129) }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // The replay reports an operation that is already done: it is answered
+    // even once the card is terminated. An unrecorded key meets the gate.
+    name: "/credit: replay is answered before the lifecycle gate; an unrecorded key meets it",
+    steps: [
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-before-gate" }),
+      () => post("/terminate"),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-before-gate" }),
+      () => post("/credit", { amount: 1000, idempotencyKey: "key-after-gate" }),
+      () => get("/balance"),
+    ],
+  },
+
   // /void
+  // Since C3h the Durable Object enforces the void rule itself (a POS charge
+  // only: negative amount and the `pos:` note prefix; the reversal keeps the
+  // balance at or below MAX_BALANCE). The mock mirrors it by hand, so these
+  // cases are what pins the two together.
   {
     name: "/void: unknown transaction id 404",
     steps: [() => post("/void", { transactionId: 999 })],
@@ -786,7 +1023,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     name: "/void: debit-then-void restores balance and writes void txn",
     steps: [
       () => post("/credit", { amount: 100, note: "topup" }),
-      () => post("/debit", { counter: 9, amount: 40, note: "pos-1" }),
+      () => post("/debit", { counter: 9, amount: 40, note: "pos:1" }),
       () => post("/void", { transactionId: 2 }),
       () => get("/transactions"),
     ],
@@ -795,7 +1032,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     name: "/void: double void rejected 400",
     steps: [
       () => post("/credit", { amount: 100 }),
-      () => post("/debit", { amount: 40 }),
+      () => post("/debit", { amount: 40, note: "pos:1" }),
       () => post("/void", { transactionId: 2 }),
       () => post("/void", { transactionId: 2 }),
     ],
@@ -805,6 +1042,49 @@ export const CONTRACT_CASES: ContractCase[] = [
     steps: [
       () => post("/credit", { amount: 100 }),
       () => post("/void", { transactionId: 1 }),
+    ],
+  },
+  {
+    // A settled LNURL withdrawal carries the note `Payment: <n> units`.
+    name: "/void: a settled withdrawal is refused 400 and nothing is written",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { counter: 3, amount: 40, note: "Payment: 40 units" }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/void: a debit without the pos: note prefix is refused 400",
+    steps: [
+      () => post("/credit", { amount: 100 }),
+      () => post("/debit", { amount: 40 }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
+    ],
+  },
+  {
+    // The C2b review's sequence, with operator routes only: charge 500 on a
+    // funded card, top up to the cap, void the charge.
+    name: "/void: a reversal above MAX_BALANCE is refused 400 and nothing is written",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 500, note: "pos:1" }),
+      () => post("/credit", { amount: MAX_BALANCE }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
+      () => get("/transactions"),
+    ],
+  },
+  {
+    name: "/void: a reversal that lands exactly on MAX_BALANCE is applied",
+    steps: [
+      () => post("/credit", { amount: 500 }),
+      () => post("/debit", { counter: 3, amount: 500, note: "pos:1" }),
+      () => post("/credit", { amount: 2147483147 }),
+      () => post("/void", { transactionId: 2 }),
+      () => get("/balance"),
     ],
   },
 
@@ -859,6 +1139,112 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
   {
+    // C3e (docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): an
+    // activation deletes no withdrawal claim and no counter mark — they are
+    // filed per key version. The one deletion that remains is the K1_FRESH
+    // challenges (single-use authorizations, not claims), and only when the
+    // tap proved the newest issued keys.
+    name: "/activate: proves_new_keys at the latest version above 1 keeps taps and marks, and clears k1 challenges",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/check", { counterValue: 5, keyVersion: 1 }),
+      () => post("/claim-tap", { counter: 6, keyVersion: 1, bolt11: "lnbc1" }),
+      () => post("/k1-issue", { counterValue: 7, maxAgeSec: 60 }),
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      // The previous keys' counter and claim stay refused, under their own version.
+      () => post("/check", { counterValue: 5, keyVersion: 1 }),
+      () => post("/claim-tap", { counter: 6, keyVersion: 1, bolt11: "lnbc2" }),
+      // The new version has a mark of its own: a re-programmed card may
+      // start again below the old mark ...
+      () => post("/check", { counterValue: 1, keyVersion: 2 }),
+      // That check raised version 2's own mark: the same counter is refused
+      // again under version 2, and the mock and the real object must agree.
+      () => post("/check", { counterValue: 1, keyVersion: 2 }),
+      // ... while the global mark — the highest counter under any version —
+      // did not move down.
+      () => post("/check-readonly", { counterValue: 4 }),
+      (ctx) => post("/k1-verify", { k1: k1From(ctx[4]), counterValue: 7, ttlSeconds: 60 }),
+    ],
+  },
+  {
+    // A card on its first key version has no previous keys: its claims were
+    // made with the keys it holds now and stay (issue #53: a callback
+    // refused for balance still consumes the tap, across the first
+    // activation). The k1 challenge stays too: there are no new keys to prove.
+    name: "/activate: proves_new_keys on a card's first key version keeps everything",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/k1-issue", { counterValue: 7, maxAgeSec: 60 }),
+      () => post("/activate", { active_version: 1, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+      (ctx) => post("/k1-verify", { k1: k1From(ctx[3]), counterValue: 7, ttlSeconds: 60 }),
+    ],
+  },
+  {
+    name: "/activate: proves_new_keys for a version below the latest keeps them",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/activate", { active_version: 1, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    // The batch activate action has no proof of the card's keys: it omits the flag.
+    name: "/activate: without proves_new_keys (batch activate) keeps them",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    // A late request that read the card before another activation finds it active.
+    name: "/activate: proves_new_keys on an already-active card keeps the claims made after its activation",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 1 }),
+      () => post("/deliver-keys"),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    name: "/activate: proves_new_keys after terminate keeps the claims",
+    steps: [
+      () => post("/deliver-keys"),
+      () => post("/deliver-keys"),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/terminate"),
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+    ],
+  },
+  {
+    name: "/activate: proves_new_keys on a card without a row activates and clears nothing that exists",
+    steps: [
+      () => post("/activate", { active_version: 2, proves_new_keys: true }),
+      () => post("/check", { counterValue: 5 }),
+    ],
+  },
+  {
     name: "/activate: re-activate after terminate clears terminated_at",
     steps: [
       () => post("/activate", { active_version: 2 }),
@@ -869,15 +1255,16 @@ export const CONTRACT_CASES: ContractCase[] = [
 
   // /terminate
   {
-    // Terminate wipes taps AND replay_state: the same counter is accepted
-    // again and /list-taps shows ONLY the terminated pseudo-row (fresh
-    // terminate leaves no other lifecycle timestamps set).
-    name: "/terminate: clears taps + replay_state, emits only terminated event",
+    // Terminate PRESERVES tap claims and replay_state (ledger FINDING-3): the
+    // already-used counter stays refused after terminate, the next counter is
+    // accepted, and /list-taps still shows the earlier rows.
+    name: "/terminate: preserves taps + replay_state, emits only terminated event",
     steps: [
       () => post("/check", { counterValue: 5 }),
       () => post("/record-read", { counterValue: 5 }),
       () => post("/terminate"),
       () => post("/check", { counterValue: 5 }),
+      () => post("/check", { counterValue: 6 }),
       () => get("/list-taps"),
     ],
   },

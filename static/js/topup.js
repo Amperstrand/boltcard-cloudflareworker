@@ -176,6 +176,47 @@
     }
   }
 
+  // Payment intents (FAULT-FINDING-2): one idempotency key per form submission,
+  // kept across failed attempts of the same submission. A retry of a request
+  // whose answer was lost is answered with the original result instead of
+  // crediting the card twice. Replaced after a success or a key conflict.
+  var idempotencyField = document.getElementById('idempotency-key');
+  var pendingIdempotencyKey = '';
+
+  function generateUuid() {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (c && typeof c.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      var hex = '';
+      for (var i = 0; i < 16; i++) {
+        hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+      }
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+    if (c && typeof c.randomUUID === 'function') {
+      return c.randomUUID();
+    }
+    return '';
+  }
+
+  function newIdempotencyKey() {
+    pendingIdempotencyKey = '';
+    if (idempotencyField) idempotencyField.value = '';
+    var key = generateUuid();
+    pendingIdempotencyKey = key;
+    if (idempotencyField) idempotencyField.value = key;
+    return key;
+  }
+
+  function currentIdempotencyKey() {
+    var existing = idempotencyField ? idempotencyField.value : pendingIdempotencyKey;
+    if (existing) return existing;
+    return newIdempotencyKey();
+  }
+
   async function submitTopup(p, c) {
     if (appState !== 'idle') return;
     var amount = parseInt(normalizeAmount(amountInput), 10);
@@ -186,18 +227,23 @@
     appState = 'processing';
     updateView();
     try {
+      var idempotencyKey = currentIdempotencyKey();
+      var payload = { p: p, c: c, amount: amount };
+      if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
       var resp = await fetch('/operator/topup/apply', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p: p, c: c, amount: amount }),
+        body: JSON.stringify(payload),
       });
       var data = await resp.json();
       if (resp.ok && data.success) {
-        showResult('success', 'Top-up successful', 'New balance: ' + (data.balance !== undefined ? data.balance : 'unknown'));
+        newIdempotencyKey();
+        showResult('success', 'Top-up successful', (data.idempotentReplay ? 'This request was already applied — showing its original result. ' : '') + 'New balance: ' + (data.balance !== undefined ? data.balance : 'unknown'));
         amountInput = '0';
         updateView();
       } else {
-        showResult('error', 'Top-up failed', data.error || data.reason || 'Unknown error');
+        if (resp.status === 409) newIdempotencyKey();
+        showResult('error', 'Top-up failed', resp.status === 409 ? 'An earlier attempt of this top-up was already applied for a different amount. Check the balance before topping up again.' : (data.error || data.reason || 'Unknown error'));
       }
      } catch(e) {
        if (typeof window.reportClientError === 'function') window.reportClientError(e, 'topup.js:network');

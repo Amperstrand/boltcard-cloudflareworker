@@ -1,9 +1,17 @@
+/**
+ * `keyVersion` (C3e): the key version that authenticated the tap. With it,
+ * the counter mark and the claim are those of that version alone. Without
+ * it, a request is answered against the global mark and is refused by a
+ * claim under any version; its claim is filed under the card's current one.
+ */
 export interface CheckCounterPayload {
   counterValue: number;
+  keyVersion?: number;
 }
 
 export interface RecordTapPayload {
   counterValue: number;
+  keyVersion?: number;
   bolt11: string;
   amountMsat: number;
   userAgent: string;
@@ -12,6 +20,7 @@ export interface RecordTapPayload {
 
 export interface RecordReadPayload {
   counterValue: number;
+  keyVersion?: number;
   userAgent: string;
   requestUrl: string;
 }
@@ -38,14 +47,16 @@ export interface ClaimTapPayload {
   amountMsat: number;
 }
 
-export interface ClaimTapNoBolt11Payload {
-  counter: number;
-  bolt11: string;
-  amountMsat: number;
+/** POST /find-settled-invoice (B3 duplicate debit): the invoice to look up. */
+export interface FindSettledInvoicePayload {
+  bolt11?: unknown;
 }
 
-export interface DeliverKeysPayload {
-  active_version: number;
+export interface ClaimTapNoBolt11Payload {
+  counter: number;
+  keyVersion?: number;
+  bolt11: string;
+  amountMsat: number;
 }
 
 export interface SetK2Payload {
@@ -55,12 +66,16 @@ export interface SetK2Payload {
 export interface CreditPayload {
   amount: number;
   note: string;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotencyKey?: string | null;
 }
 
 export interface DebitPayload {
   counter: number;
   amount: number;
   note: string;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotencyKey?: string | null;
 }
 
 export interface SetProvenancePayload {

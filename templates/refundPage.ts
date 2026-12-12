@@ -19,7 +19,8 @@ export function renderRefundPage({ host, currencyLabel }: { host: string; curren
     </div>
 
     <div class="flex-1 flex flex-col items-center justify-center px-6">
-      <p class="text-gray-500 text-sm mb-6">Tap card to check balance, then issue refund</p>
+      <p class="text-gray-500 text-sm mb-2">Tap card to check balance, then credit refund onto card</p>
+      <p id="refund-mode-notice" class="text-amber-400/90 text-xs text-center max-w-xs mb-6">Credits card balance (adds to card — does not cash out or reduce balance). Example: balance 1000 + refund 300 = 1300 on the card.</p>
 
       <div id="card-info" class="hidden w-full max-w-xs bg-gray-800 border border-gray-700 rounded-lg p-6 mb-6">
         <div class="text-center mb-4">
@@ -31,13 +32,13 @@ export function renderRefundPage({ host, currencyLabel }: { host: string; curren
 
       <div id="refund-options" class="hidden w-full max-w-xs space-y-3 mb-6">
         <button id="full-refund-btn" type="button" class="w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 rounded-xl transition-colors">
-          FULL REFUND
+          FULL REFUND (+CURRENT BALANCE)
         </button>
         <div class="flex items-center gap-2">
-          <input type="number" id="partial-amount" placeholder="Partial amount" min="1"
+          <input type="number" id="partial-amount" placeholder="Credit amount to add" min="1"
             class="flex-1 bg-gray-800 border border-gray-600 rounded px-3 py-2 text-gray-200 text-sm focus:border-emerald-500 focus:outline-none" />
           <button id="partial-refund-btn" type="button" class="bg-gray-700 hover:bg-gray-600 text-gray-200 font-bold py-2 px-4 rounded transition-colors text-sm">
-            REFUND
+            CREDIT REFUND
           </button>
         </div>
       </div>

@@ -216,6 +216,71 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(json.k4).toMatch(/^[0-9a-f]{32}$/);
   });
 
+  describe("UID-only login under the KEY_ENDPOINTS_AUTH gate", () => {
+    // Audit #20's gate covers /api/vc/keys and the pull-payment issuer. The
+    // UID-only login derives the same key set from the UID alone, so the gate
+    // must cover it too; the default (unset or "open") keeps the bench posture.
+    test("gate on, no operator session: 401 and no key material", async () => {
+      const gatedEnv = {
+        ...env,
+        CARD_REPLAY: makeReplayNamespace() as unknown as DurableObjectNamespace,
+        KEY_ENDPOINTS_AUTH: "operator",
+      } as Env;
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, gatedEnv);
+      expect(response.status).toBe(401);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.error).toMatch(/operator authentication required/i);
+      for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
+        expect(json[key]).toBeUndefined();
+      }
+    });
+
+    test("gate on, operator session present: the UID-only login still answers", async () => {
+      const gatedEnv = { ...makeEnv(), KEY_ENDPOINTS_AUTH: "operator" } as Env;
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, gatedEnv);
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
+      expect(json.cmacValid).toBe(false);
+    });
+
+    test("gate off (default): unchanged, the keys are returned", async () => {
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, makeEnv());
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
+    });
+
+    test("gate unset and no operator session (the real default): the UID-only login still answers", async () => {
+      // The test above runs with an operator session present. This one pins the default itself:
+      // neither the binding nor a session, as on a deployment that sets neither (E2b review, L1).
+      const defaultEnv = { ...env, CARD_REPLAY: makeReplayNamespace() } as Env;
+      const response = await makeRequest("/login", "POST", { uid: ACTION_UID }, defaultEnv);
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.k0).toMatch(/^[0-9a-f]{32}$/);
+      expect(json.cmacValid).toBe(false);
+    });
+
+    test("gate on, a decryptable p with a non-validating c and no session: keys are still returned (OWNER-12)", async () => {
+      // Characterization of the current behaviour, not a requirement. The gate covers the UID-only
+      // path only; this path is the key-recovery flow of docs/KEY-RECOVERY.md. Whether it must
+      // refuse under the gate is the owner's decision (SECURITY-FINDINGS.md, OWNER-12).
+      const gatedEnv = {
+        ...env,
+        CARD_REPLAY: makeReplayNamespace() as unknown as DurableObjectNamespace,
+        KEY_ENDPOINTS_AUTH: "operator",
+      } as Env;
+      const response = await makeRequest("/login", "POST", { p: VALID_P, c: "0".repeat(16) }, gatedEnv);
+      expect(response.status).toBe(200);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.cmacValid).toBe(false);
+      for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
+        expect(json[key]).toMatch(/^[0-9a-f]{32}$/);
+      }
+    });
+  });
+
   test("privileged actions reject without operator auth", async () => {
     const replay = makeReplayNamespace();
     replay.__activate(ACTION_UID, 2);
@@ -997,6 +1062,76 @@ describe("POST /login (handleLoginVerify)", () => {
         expect(json.error).toContain("Top-up failed");
         const errLog = errors.find(l => l.includes("Top-up failed"));
         expect(errLog).toBeDefined();
+      } finally {
+        console.error = origError;
+      }
+    });
+
+    test("top-up on terminated card returns 403 with lifecycle refusal reason (C3c L4)", async () => {
+      const replay = makeReplayNamespace();
+      replay.__activate(ACTION_UID, 1);
+      replay.__cardStates.get(ACTION_UID)!.state = "terminated";
+
+      const response = await makeRequest(
+        "/login",
+        "POST",
+        { uid: ACTION_UID, action: "top-up", amount: 100 },
+        makeEnv(replay)
+      );
+      expect(response.status).toBe(403);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.reason).toContain("Card has been terminated");
+    });
+
+    test("top-up on wipe_requested card returns 403 with lifecycle refusal reason (C3c L4)", async () => {
+      const replay = makeReplayNamespace();
+      replay.__activate(ACTION_UID, 1);
+      replay.__cardStates.get(ACTION_UID)!.state = "wipe_requested";
+
+      const response = await makeRequest(
+        "/login",
+        "POST",
+        { uid: ACTION_UID, action: "top-up", amount: 100 },
+        makeEnv(replay)
+      );
+      expect(response.status).toBe(403);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.reason).toContain("Card is pending wipe");
+    });
+
+    test("top-up catch log preserves exact amountMsat without rounding to satoshis (C3c L4)", async () => {
+      const replay = makeReplayNamespace();
+      replay.__activate(ACTION_UID, 1);
+      const origGet = replay.get.bind(replay);
+      replay.get = (id) => {
+        const obj = origGet(id);
+        return {
+          fetch: async (request: Request) => {
+            const url = new URL(request.url);
+            if (request.method === "POST" && url.pathname === "/credit") {
+              throw new Error("credit DO failed");
+            }
+            return obj.fetch(request);
+          },
+        } as unknown as DurableObjectStub<undefined>;
+      };
+
+      const errors: string[] = [];
+      const origError = console.error;
+      console.error = (...args) => errors.push(args.join(" "));
+
+      try {
+        const response = await makeRequest(
+          "/login",
+          "POST",
+          { uid: ACTION_UID, action: "top-up", amount: 10 },
+          makeEnv(replay)
+        );
+        expect(response.status).toBe(500);
+        const errLog = errors.find((l) => l.includes("Top-up failed"));
+        expect(errLog).toBeDefined();
+        const parsed = JSON.parse(errLog!) as { amountMsat?: number };
+        expect(parsed.amountMsat).toBe(10);
       } finally {
         console.error = origError;
       }

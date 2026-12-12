@@ -1,12 +1,39 @@
-import { handleActivateCardSubmit, handleActivateCardPage } from "../handlers/activateCardHandler.js";
+import {
+  handleActivateCardSubmit,
+  handleActivateCardPage,
+  ACTIVATE_FORM_NEWER_KEYS_MSG,
+  ACTIVATE_FORM_OTHER_KEYS_MSG,
+  ACTIVATE_FORM_OTHER_METHOD_MSG,
+} from "../handlers/activateCardHandler.js";
 import { handleActivatePage } from "../handlers/activatePageHandler.js";
-import { buildCardTestEnv } from "./testHelpers.js";
+import { buildCardTestEnv, type TestEnv } from "./testHelpers.js";
+import { getDeterministicKeys } from "../keygenerator.js";
+import type { Env } from "../types/core.js";
 
 const UID = "04a39493cc8680";
 const ISSUER_KEY = "00000000000000000000000000000001";
 
 function buildEnv() {
   return buildCardTestEnv({ uid: UID, issuerKey: ISSUER_KEY });
+}
+
+function versionKeys(version: number) {
+  return getDeterministicKeys(UID, { ISSUER_KEY } as Env, version);
+}
+
+/** The same Durable Object, with one route made to fail. */
+function withFailingRoute(env: TestEnv, failingPath: string): TestEnv {
+  const base = env.CARD_REPLAY;
+  const wrapped = {
+    idFromName: (name: string) => base.idFromName(name),
+    get: (id: DurableObjectId) => ({
+      fetch: (req: Request) =>
+        new URL(req.url).pathname === failingPath
+          ? Promise.resolve(new Response("Durable Object unavailable", { status: 500 }))
+          : base.get(id).fetch(req),
+    }),
+  };
+  return { ...env, CARD_REPLAY: wrapped as unknown as TestEnv["CARD_REPLAY"] };
 }
 
 function postRequest(body: Record<string, unknown>) {
@@ -118,6 +145,144 @@ describe("handleActivateCardSubmit", () => {
     expect(res.status).toBe(201);
     const body = await res.json() as Record<string, unknown>;
     expect(body.uid).toBe("04a39493cc8680");
+  });
+});
+
+describe("handleActivateCardSubmit: what the form may not change (C2R-4)", () => {
+  const keysV1 = versionKeys(1);
+
+  it("refuses a card that was issued version-2 keys, and leaves its config alone", async () => {
+    const env = buildEnv();
+    const state = env.CARD_REPLAY.__cardStates.get(UID)!;
+    state.latest_issued_version = 2;
+    state.active_version = 2;
+    const keysV2 = versionKeys(2);
+    env.CARD_REPLAY.__cardConfigs.set(UID, { K2: keysV2.k2, payment_method: "fakewallet" });
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ status: "ERROR", success: false, reason: ACTIVATE_FORM_NEWER_KEYS_MSG });
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)).toEqual({ K2: keysV2.k2, payment_method: "fakewallet" });
+  });
+
+  it("refuses a card issued version 2 that has no stored config (the fallback would use that version)", async () => {
+    const env = buildEnv();
+    const state = env.CARD_REPLAY.__cardStates.get(UID)!;
+    state.latest_issued_version = 2;
+    state.active_version = 2;
+    env.CARD_REPLAY.__cardConfigs.delete(UID);
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(409);
+    expect(env.CARD_REPLAY.__cardConfigs.has(UID)).toBe(false);
+  });
+
+  it("refuses a card whose stored keys are not the version-1 deterministic keys", async () => {
+    const env = buildEnv();
+    env.CARD_REPLAY.__cardConfigs.set(UID, { K2: "0123456789abcdef0123456789abcdef", payment_method: "fakewallet" });
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ status: "ERROR", success: false, reason: ACTIVATE_FORM_OTHER_KEYS_MSG });
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)?.K2).toBe("0123456789abcdef0123456789abcdef");
+  });
+
+  it("refuses a card with another payment method, and keeps its whole config", async () => {
+    const env = buildEnv();
+    const pos = {
+      K2: keysV1.k2,
+      payment_method: "lnurlpay" as const,
+      pull_payment_id: "pp-pos-1",
+      lnurlpay: { lightning_address: "merchant@example.com", min_sendable: 1000, max_sendable: 1000 },
+    };
+    env.CARD_REPLAY.__cardConfigs.set(UID, pos);
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ status: "ERROR", success: false, reason: ACTIVATE_FORM_OTHER_METHOD_MSG });
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)).toEqual(pos);
+  });
+
+  it.each(["clnrest", "proxy", "cashu", "twofactor"] as const)("refuses a %s card", async (payment_method) => {
+    const env = buildEnv();
+    env.CARD_REPLAY.__cardConfigs.set(UID, { K2: keysV1.k2, payment_method });
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(409);
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)?.payment_method).toBe(payment_method);
+  });
+
+  it("registers a version-1 card and keeps the rest of its config (merge, not replace)", async () => {
+    const env = buildEnv();
+    env.CARD_REPLAY.__cardConfigs.set(UID, {
+      K2: keysV1.k2,
+      payment_method: "fakewallet",
+      pull_payment_id: "pp-keep-1",
+      card_type: "fakewallet",
+    });
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(201);
+    // The response names what the form registers; the stored row keeps everything.
+    expect(await res.json()).toMatchObject({
+      status: "SUCCESS",
+      uid: UID,
+      config: { K2: keysV1.k2, payment_method: "fakewallet" },
+    });
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)).toMatchObject({
+      K2: keysV1.k2,
+      payment_method: "fakewallet",
+      pull_payment_id: "pp-keep-1",
+      card_type: "fakewallet",
+    });
+  });
+
+  it("keeps a stored key string that differs only by letter case", async () => {
+    const env = buildEnv();
+    const upperK2 = keysV1.k2.toUpperCase();
+    env.CARD_REPLAY.__cardConfigs.set(UID, { K2: upperK2, payment_method: "fakewallet" });
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(201);
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)?.K2).toBe(upperK2);
+  });
+
+  it("touches nothing when the card config cannot be read", async () => {
+    const env = buildEnv();
+    env.CARD_REPLAY.__cardConfigs.delete(UID);
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), withFailingRoute(env, "/get-config"));
+
+    expect(res.status).toBe(500);
+    expect(env.CARD_REPLAY.__cardConfigs.has(UID)).toBe(false);
+  });
+
+  it("touches nothing when the card state cannot be read", async () => {
+    const env = buildEnv();
+    const before = env.CARD_REPLAY.__cardConfigs.get(UID);
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), withFailingRoute(env, "/card-state"));
+
+    expect(res.status).toBe(500);
+    expect(env.CARD_REPLAY.__cardConfigs.get(UID)).toEqual(before);
+  });
+
+  it("does not touch the tap claims, the counter or the card state", async () => {
+    const env = buildEnv();
+    const stateBefore = { ...env.CARD_REPLAY.__cardStates.get(UID)! };
+
+    const res = await handleActivateCardSubmit(postRequest({ uid: UID }), env);
+
+    expect(res.status).toBe(201);
+    expect(env.CARD_REPLAY.__cardStates.get(UID)).toEqual(stateBefore);
+    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(false);
   });
 });
 

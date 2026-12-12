@@ -1,3 +1,4 @@
+import { bech32 } from "@scure/base";
 import { generateFakeBolt11, decodeBolt11, decodeBolt11Amount } from "../utils/bolt11.js";
 import { handleRequest } from "../index.js";
 import { makeReplayNamespace } from "./replayNamespace.js";
@@ -42,8 +43,8 @@ describe("decodeBolt11", () => {
     expect(result.tags.min_final_cltv_expiry).toBe(9);
     expect(result.tags.features).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ bit: 0, name: "var_onion_optin" }),
-        expect.objectContaining({ bit: 6, name: "payment_secret" }),
+        expect.objectContaining({ bit: 8, name: "var_onion_optin" }),
+        expect.objectContaining({ bit: 14, name: "payment_secret" }),
       ])
     );
     expect(result.isExpired).toBe(false);
@@ -153,7 +154,7 @@ describe("decodeBolt11", () => {
     expect(codes).toContain(13);
     expect(codes).toContain(6);
     expect(codes).toContain(16);
-    expect(codes).toContain(9);
+    expect(codes).toContain(5);
     expect(codes).toContain(24);
   });
 
@@ -162,10 +163,10 @@ describe("decodeBolt11", () => {
     const result = decodeBolt11(inv);
 
     if (!result.ok) return;
-    const featuresTag = result.rawTags.find((t: { code: number }) => t.code === 9);
+    const featuresTag = result.rawTags.find((t: { code: number }) => t.code === 5);
     expect(featuresTag).toBeDefined();
     if (!featuresTag) return;
-    expect(featuresTag.rawHex).toBe("41");
+    expect(featuresTag.rawHex).toBe("4100");
     expect(featuresTag.value).toEqual(
       expect.arrayContaining(["var_onion_optin", "payment_secret"])
     );
@@ -291,5 +292,20 @@ describe("GET /api/decode", () => {
     expect(data).toHaveProperty("payee");
     expect(data).toHaveProperty("tags");
     expect(data).toHaveProperty("rawTags");
+  });
+
+  test("returns 200 (not 500) for a crafted invoice with an oversized tag 9 fallback address", async () => {
+    const base = generateFakeBolt11(10000);
+    const decoded = bech32.decode(base, base.length);
+    const dataWords = decoded.words.slice(0, -104);
+    const sigWords = decoded.words.slice(-104);
+    const oversizedWords = [0, ...new Array<number>(89).fill(0)];
+    const fTag = [9, (oversizedWords.length >> 5) & 0x1f, oversizedWords.length & 0x1f, ...oversizedWords];
+    const crafted = bech32.encode(decoded.prefix, [...dataWords, ...fTag, ...sigWords], 2048);
+
+    const resp = await makeRequest("/api/decode?invoice=" + encodeURIComponent(crafted), makeEnv());
+    expect(resp.status).toBe(200);
+    const data = await resp.json() as Record<string, unknown>;
+    expect(data.ok).toBe(true);
   });
 });

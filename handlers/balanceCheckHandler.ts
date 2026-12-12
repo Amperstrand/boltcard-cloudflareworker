@@ -24,6 +24,11 @@ export async function handleBalanceCheck(request: Request, env: Env): Promise<Re
       upstream.searchParams.set("p", pHex || "");
       upstream.searchParams.set("c", cHex || "");
       const resp = await fetch(upstream.toString(), { method: "GET" });
+      // An error status is not an empty card: answer the failure instead of a balance of zero.
+      if (!resp.ok) {
+        logger.warn("Cashu backend refused the balance check", { uidHex: tap.uidHex, status: resp.status });
+        return errorResponse("Cashu backend error", 502);
+      }
       const data = await resp.json() as Record<string, unknown>;
       if (data.status === "ERROR") {
         return jsonResponse({ success: false, balance: 0, reason: data.reason || "Cashu backend error" });

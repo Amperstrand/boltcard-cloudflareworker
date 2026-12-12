@@ -144,4 +144,71 @@ describe("POST /api/balance-check", () => {
     const json = await res.json() as Record<string, unknown>;
     expect(json.balance).toBe(0);
   });
+
+
+  // A Cashu backend that refuses must not be shown as an empty card (unit B3, open risk 6).
+  it("a Cashu backend error status is not reported as a balance of zero", async () => {
+    // The card config lives in the Durable Object; the mock exposes it as a map.
+    replay.__cardConfigs.set(TEST_UID, {
+      K2: keys.k2,
+      payment_method: "cashu",
+      cashu: { backend_url: "https://cashu.example.com/balance" },
+    });
+    const card = new TestCard(TEST_UID, ISSUER_KEY);
+    const tap = card.tap(2);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ error: "unauthorized" }), {
+        status: 401,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+    try {
+      const res = await handleRequest(
+        new Request("https://test.local/api/balance-check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ p: tap.p, c: tap.c }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(502);
+      const json = (await res.json()) as Record<string, unknown>;
+      expect(json.balance).toBeUndefined();
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+
+  it("a Cashu backend JSON error keeps its reason and reports no balance", async () => {
+    // The card config lives in the Durable Object; the mock exposes it as a map.
+    replay.__cardConfigs.set(TEST_UID, {
+      K2: keys.k2,
+      payment_method: "cashu",
+      cashu: { backend_url: "https://cashu.example.com/balance" },
+    });
+    const card = new TestCard(TEST_UID, ISSUER_KEY);
+    const tap = card.tap(3);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      new Response(JSON.stringify({ status: "ERROR", reason: "key unknown" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+    try {
+      const res = await handleRequest(
+        new Request("https://test.local/api/balance-check", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ p: tap.p, c: tap.c }),
+        }),
+        env,
+      );
+      expect(res.status).toBe(200);
+      const json = (await res.json()) as Record<string, unknown>;
+      expect(json.success).toBe(false);
+      expect(json.reason).toBe("key unknown");
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
 });

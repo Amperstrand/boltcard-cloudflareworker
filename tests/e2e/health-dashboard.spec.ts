@@ -26,9 +26,9 @@ test.describe("/operator/health dashboard (#38)", () => {
       await expect(page.locator('input[name="pin"]')).toBeVisible();
     });
 
-    test("unauthenticated data endpoint is rejected", async ({ playwright }) => {
+    test("unauthenticated data endpoint is rejected", async ({ playwright, baseURL }) => {
       const ctx = await playwright.request.newContext({
-        baseURL: process.env.PLAYWRIGHT_BASE_URL || "https://boltcardpoc.psbt.me",
+        baseURL,
       });
       const resp = await ctx.get("/operator/health/data", { maxRedirects: 0 });
       expect([401, 302, 403]).toContain(resp.status());

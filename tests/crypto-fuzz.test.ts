@@ -166,7 +166,7 @@ describe("Bit-flip attacks on p parameter (HTTP level)", () => {
       new Request(`https://test.local/?p=${tamperedP}&c=${tap.c}`),
       env,
     );
-    expect([200, 403, 400]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("HTTP rejects p with bit 63 flipped via handleRequest", async () => {
@@ -179,7 +179,7 @@ describe("Bit-flip attacks on p parameter (HTTP level)", () => {
       new Request(`https://test.local/?p=${bytesToHex(pBytes)}&c=${tap.c}`),
       env,
     );
-    expect([200, 403, 400]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("HTTP rejects p with all bytes XORed via handleRequest", async () => {
@@ -192,7 +192,7 @@ describe("Bit-flip attacks on p parameter (HTTP level)", () => {
       new Request(`https://test.local/?p=${tamperedP}&c=${tap.c}`),
       env,
     );
-    expect([200, 403, 400]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 });
 
@@ -493,9 +493,8 @@ describe("Malformed input (function level)", () => {
   it("validateCmac rejects c with non-hex characters", () => {
     const uid = hexToBytes(UID);
     const ctr = hexToBytes("000001");
-    expect(() => {
-      validateCmac(uid, ctr, "GGGGGGGGGGGGGGGG", hexToBytes("00112233445566778899aabbccddeeff"));
-    }).toThrow();
+    const result = validateCmac(uid, ctr, "GGGGGGGGGGGGGGGG", hexToBytes("00112233445566778899aabbccddeeff"));
+    expect(result.cmac_validated).toBe(false);
   });
 
   it("validateCmac rejects c too short (less than 16 hex chars)", () => {
@@ -530,7 +529,7 @@ describe("Malformed input (HTTP level)", () => {
   it("rejects request with empty c parameter", async () => {
     const env = makeCryptoEnv();
     const resp = await handleRequest(new Request("https://test.local/?p=aabbccddaabbccddaabbccddaabbccdd&c="), env);
-    expect([400, 403]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("rejects request with missing p and c parameters", async () => {
@@ -545,7 +544,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request("https://test.local/?p=ZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZZ&c=aabbccddaabbccdd"),
       env,
     );
-    expect([400, 403]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("rejects request with non-hex c parameter", async () => {
@@ -556,7 +555,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request(`https://test.local/?p=${tap.p}&c=ZZZZZZZZZZZZZZZZ`),
       env,
     );
-    expect([403, 500]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("rejects request with p too short", async () => {
@@ -565,7 +564,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request("https://test.local/?p=aabb&c=aabbccddaabbccdd"),
       env,
     );
-    expect([400, 403]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("rejects request with p too long", async () => {
@@ -574,7 +573,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request("https://test.local/?p=aabbccddaabbccddaabbccddaabbccdd1111&c=aabbccddaabbccdd"),
       env,
     );
-    expect([400, 403]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("handles very long p parameter (1000+ chars) gracefully", async () => {
@@ -584,7 +583,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request(`https://test.local/?p=${longP}&c=aabbccddaabbccdd`),
       env,
     );
-    expect([400, 403]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 
   it("handles very long c parameter (1000+ chars) gracefully", async () => {
@@ -607,7 +606,7 @@ describe("Malformed input (HTTP level)", () => {
       new Request(`https://test.local/?p=${randomP}&c=${randomC}`),
       env,
     );
-    expect([200, 403, 400]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 });
 
@@ -849,7 +848,7 @@ describe("Cross-parameter tampering", () => {
       new Request(`https://test.local/?p=${tap.c}&c=${tap.p}`),
       env,
     );
-    expect([400, 403]).toContain(resp.status);
+    expect(resp.status).toBe(400);
   });
 });
 

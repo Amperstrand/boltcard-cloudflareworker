@@ -3,6 +3,11 @@
   "version": "0.0.0",
   "type": "module",
   "private": true,
+  "packageManager": "pnpm@11.29.0",
+  "engines": {
+    "node": ">=22 <23",
+    "pnpm": ">=11"
+  },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
     "@playwright/test": "^1.64.1",
@@ -32,6 +37,12 @@
     "test:do": "vitest run --config vitest.do.config.js",
     "test:integration": "vitest run --config vitest.integration.config.js",
     "test:all": "npm test && npm run test:do && npm run test:integration",
+    "dev": "node scripts/dev/worker.mjs start",
+    "dev:status": "node scripts/dev/worker.mjs status",
+    "dev:stop": "node scripts/dev/worker.mjs stop",
+    "dev:reset": "node scripts/dev/worker.mjs reset",
+    "dev:logs": "node scripts/dev/worker.mjs logs",
+    "test:e2e:local": "node scripts/dev/e2e-local.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests/e2e",
     "typecheck:src": "tsc --noEmit --project tsconfig.build.json",
     "lint:innerhtml": "node scripts/check-innerhtml.js",
@@ -42,10 +53,10 @@
     "live:smoke": "node scripts/live-smoke-test.mjs",
     "cf-typegen": "wrangler types",
     "build:css": "npx @tailwindcss/cli -i src/input.css -o public/static/css/tailwind.css --minify && node scripts/sync-tailwind-css.mjs",
-    "test:evidence": "npx playwright test && node scripts/render-test-dashboard.mjs",
+    "test:evidence": "PLAYWRIGHT_BASE_URL=https://boltcardpoc.psbt.me PLAYWRIGHT_ALLOW_REMOTE=1 npx playwright test && node scripts/render-test-dashboard.mjs",
     "test:evidence:local": "PLAYWRIGHT_BASE_URL=http://127.0.0.1:8787 npx playwright test && node scripts/render-test-dashboard.mjs",
     "test:publish": "python3 scripts/publish/publish_evidence.py --nsec-file ../hackathon-tooling/.orchestrator-nsec",
-    "deploy": "node scripts/sync-js-exports.mjs && npm run build:css && npm test && npm run test:do && npm run test:integration && npm run typecheck && npm run lint && node scripts/build_keys.js && wrangler deploy && npm run live:smoke",
+    "deploy": "node scripts/sync-js-exports.mjs && npm run build:css && npm test && npm run test:do && npm run test:integration && npm run typecheck && npm run lint && node scripts/build_keys.js && REV=$(git rev-parse --short HEAD) && wrangler deploy --define \"__BUILD_REVISION__:\\\"$REV\\\"\" && npm run live:smoke",
     "prepare": "husky",
     "vectors:check": "vitest run tests/ntag424Vectors.test.ts"
   }

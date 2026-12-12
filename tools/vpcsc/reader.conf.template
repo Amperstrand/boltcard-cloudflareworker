@@ -1,0 +1,4 @@
+FRIENDLYNAME "Virtual PICC bcw vpcd"
+DEVICENAME   /dev/null:__VPCD_PORT_HEX__
+LIBPATH      __VPCD_DRIVER__
+CHANNELID    __VPCD_PORT_HEX__

@@ -1,5 +1,6 @@
 import { CARD_STATE_COLS } from "./schema.js";
-import type { DeliverKeysPayload, DiscoverPayload, DoCardStateRow, SetProvenancePayload } from "./types.js";
+import type { DiscoverPayload, DoCardStateRow, SetProvenancePayload } from "./types.js";
+import type { DoRequestBody } from "./routes.js";
 import { nowSec } from "./types.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
 
@@ -59,7 +60,7 @@ export function handleDeliverKeys(sql: SqlStorage): Response {
 }
 
 export async function handleActivate(sql: SqlStorage, request: Request): Promise<Response> {
-  const body = await parseJsonBody<DeliverKeysPayload>(request);
+  const body = await parseJsonBody<DoRequestBody<"/activate">>(request);
   if (body === null) {
     return invalidJsonBodyResponse();
   }
@@ -67,6 +68,29 @@ export async function handleActivate(sql: SqlStorage, request: Request): Promise
   if (!Number.isInteger(active_version) || active_version < 1) {
     return Response.json({ error: "Invalid active_version" }, { status: 400 });
   }
+
+  // An activation deletes no withdrawal claim and no counter mark (C3e,
+  // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): claims are
+  // filed per key version, so the previous keys' claims cannot block a
+  // re-programmed card and stay refused for good. The one thing still
+  // cleared is the K1_FRESH challenges — single-use, short-lived
+  // authorizations, not claims — and only when
+  //   - the tap proved the NEWEST issued keys,
+  //   - the card is still waiting for its first tap with them, and
+  //   - the card had keys before: the newest version is above 1.
+  if (body.proves_new_keys === true) {
+    const current = sql.exec(
+      `SELECT state, latest_issued_version FROM card_state WHERE singleton = 1`
+    ).toArray()[0] as Record<string, unknown> | undefined;
+    if (
+      current?.state === "keys_delivered" &&
+      Number(current.latest_issued_version) === active_version &&
+      active_version > 1
+    ) {
+      sql.exec("DELETE FROM k1_challenges");
+    }
+  }
+
   const now = nowSec();
   const rows = sql.exec(
     `INSERT INTO card_state (
@@ -122,8 +146,6 @@ export function handleTerminate(sql: SqlStorage): Response {
       RETURNING ${CARD_STATE_COLS}`,
     now
   );
-  sql.exec("DELETE FROM taps");
-  sql.exec("DELETE FROM replay_state WHERE singleton = 1");
   return Response.json(rows.toArray()[0]);
 }
 

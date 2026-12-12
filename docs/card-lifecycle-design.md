@@ -427,9 +427,9 @@ If someone taps a card that hasn't been activated yet (e.g., old card with versi
 
 ### Q4: Should `terminated` state reset the DO counter and taps?
 
-**Current behavior**: `/wipe` calls `resetReplayProtection()` which clears taps and counter. This makes sense for wipe — the card is being decommissioned.
+**Current behavior**: nothing resets on termination. Terminate keeps the taps (the withdrawal claims: one row per processed callback) and the counter.
 
-**Recommendation**: Yes, keep this. On termination, reset counter and taps. Fresh start on re-activation.
+**Recommendation**: keep it that way. A settled tap stays claimed for good: a recorded callback is refused (`409`) instead of paying again. Nothing deletes a claim — not terminate, not an activation, not delivering keys — and Durable Object `/reset` is retired. A claim belongs to the key version that made it, and each key version has its own counter mark, so a card written with new keys is not blocked by the claims of its old ones. See `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`, section "C3e design".
 
 ---
 

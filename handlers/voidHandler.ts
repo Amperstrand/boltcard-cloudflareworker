@@ -4,17 +4,43 @@ import { getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
 import { getCurrencyLabel } from "../utils/currency.js";
 import { htmlResponse, jsonResponse, errorResponse } from "../utils/responses.js";
-import { voidTransaction, listTransactions } from "../replayProtection.js";
+import { voidTransaction, listTransactions, exportCardState } from "../replayProtection.js";
 import { validateCardTap, type ValidateCardTapResult } from "../utils/validateCardTap.js";
 import { logger } from "../utils/logger.js";
 import { getRequestOrigin, parsePositiveInt } from "../utils/validation.js";
 import { recordAuditEvent } from "../utils/auditLog.js";
 import { parseValidatedBody, voidBodySchema, type VoidBody } from "../utils/schemas.js";
 
+export function isPosChargeTransaction(t: Pick<Transaction, "amount" | "note">): boolean {
+  return t.amount < 0 && typeof t.note === "string" && t.note.startsWith("pos:");
+}
+
+export function isVoidablePosCharge(t: Pick<Transaction, "amount" | "note" | "voided_at">): boolean {
+  return isPosChargeTransaction(t) && !t.voided_at;
+}
+
 export function handleVoidPage(request: Request, env: Env): Response {
   const host = getRequestOrigin(request);
   const currencyLabel = getCurrencyLabel(env);
   return htmlResponse(renderVoidPage({ host, currencyLabel }));
+}
+
+async function findCardTransaction(env: Env, uidHex: string, txnId: number): Promise<Pick<Transaction, "id" | "amount" | "note" | "voided_at"> | null> {
+  const txData: ListTransactionsResult = await listTransactions(env, uidHex, 200);
+  const recent = txData.transactions || [];
+  const found = recent.find((t: Transaction) => t.id === txnId);
+  if (found) return found;
+  if (recent.length < 200) return null;
+
+  const exported = await exportCardState(env, uidHex);
+  const match = (exported.transactions || []).find((row) => Number(row.id) === txnId);
+  if (!match) return null;
+  return {
+    id: Number(match.id),
+    amount: Number(match.amount),
+    note: typeof match.note === "string" ? match.note : null,
+    voided_at: typeof match.voided_at === "number" ? match.voided_at : null,
+  };
 }
 
 export async function handleVoidApply(request: Request, env: Env, session: SessionPayload): Promise<Response> {
@@ -32,6 +58,17 @@ export async function handleVoidApply(request: Request, env: Env, session: Sessi
   const shiftId: string = session?.shiftId || "unknown";
 
   try {
+    const target = await findCardTransaction(env, tap.uidHex, txnId);
+    if (!target) {
+      return errorResponse("Transaction not found", 400);
+    }
+    if (target.voided_at) {
+      return errorResponse("Transaction already voided", 400);
+    }
+    if (!isPosChargeTransaction(target)) {
+      return errorResponse("Only POS charges can be voided", 400);
+    }
+
     const voidResult: VoidResult = await voidTransaction(env, tap.uidHex, txnId);
     if (!voidResult.ok) {
       return errorResponse(voidResult.reason || "Void failed", 400);
@@ -62,9 +99,7 @@ export async function handleVoidTransactions(request: Request, env: Env): Promis
 
   try {
     const txData: ListTransactionsResult = await listTransactions(env, tap.uidHex, 20);
-    const charges = (txData.transactions || []).filter(
-      (t: Transaction) => t.amount < 0 && !t.voided_at
-    );
+    const charges = (txData.transactions || []).filter(isVoidablePosCharge);
     return jsonResponse({ transactions: charges, uid: tap.uidHex });
   } catch (error: unknown) {
     logger.error("Void transactions lookup failed", { action: "void_lookup", error: getErrorMessage(error) });

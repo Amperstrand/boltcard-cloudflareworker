@@ -1,5 +1,8 @@
-import { rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
+import { TAILWIND_CSS_HASH } from "../static/tailwind-css.js";
+import { getStaticScriptCacheKey, rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
 import { getDeployRevision, getJsFingerprint } from "../utils/deployInfo.js";
+
+export { TAILWIND_CSS_HASH };
 
 interface RenderTailwindPageOptions {
   title: string;
@@ -24,7 +27,6 @@ export function renderTailwindPage({
 }: RenderTailwindPageOptions): string {
   const deployRevision = getDeployRevision();
   const jsFingerprint = getJsFingerprint();
-  const deployVersion = encodeURIComponent(deployRevision);
   return rawHtml`<!DOCTYPE html>
 <html lang="en" class="${htmlClass}">
   <head>
@@ -40,14 +42,14 @@ export function renderTailwindPage({
     <title>${title}</title>
     <meta name="deploy-revision" content="${deployRevision}" />
     <meta name="js-fingerprint" content="${jsFingerprint}" />
-    <link rel="stylesheet" href="/static/css/tailwind.css?v=${deployVersion}" />
-    <script src="/static/js/client-error.js?v=${deployVersion}"></script>
+    <link rel="stylesheet" href="/static/css/tailwind.css?v=${encodeURIComponent(TAILWIND_CSS_HASH)}" />
+    <script src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"></script>
     ${staticScript("vendor-aes-js.js")}
     ${staticScript("virtual-card-sim.js")}
     ${staticScript("nfc.js")}
     ${safe(headScripts)}
     ${styles ? safe(rawHtml`<style>${styles}</style>`) : ""}
-    ${csrf ? safe(rawHtml`<script src="/static/js/csrf.js?v=${deployVersion}"></script>`) : ""}
+    ${csrf ? safe(rawHtml`<script src="/static/js/csrf.js?v=${encodeURIComponent(getStaticScriptCacheKey("csrf.js"))}"></script>`) : ""}
   </head>
   <body class="${bodyClass}">
 ${safe(content)}

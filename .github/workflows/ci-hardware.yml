@@ -1,0 +1,109 @@
+name: "CI Tier 4: Hardware Lab (Manual Only)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      lab_place:
+        description: "Labgrid place or bench identifier (e.g. bench-0)"
+        required: true
+        default: "bench-0"
+        type: string
+      tier:
+        description: "Hardware test tier"
+        required: true
+        default: "H0-discovery"
+        type: choice
+        options:
+          - H0-discovery
+          - H1-readonly
+          - H2-write-ephemeral
+          - H3-write-burn
+      I_AUTHORIZE_CARD_WRITES:
+        description: "Type YES to authorize physical card writes (required ONLY for H2/H3 write tiers)"
+        required: false
+        default: "NO"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel a physical hardware run mid-APDU; serialize per lab place.
+  group: ci-hardware-${{ inputs.lab_place }}
+  cancel-in-progress: false
+
+jobs:
+  hardware:
+    name: "Tier 4: Hardware (${{ inputs.tier }} @ ${{ inputs.lab_place }})"
+    # References GitHub Environment 'hardware-lab'; approval rules live in repository settings
+    # and must be configured with a required reviewer before labeling any runner nfc-hardware-lab.
+    environment: hardware-lab
+    # Deliberately requires a dedicated self-hosted runner label that does not exist yet.
+    # Provisioning a runner with this label is an explicit owner decision.
+    runs-on: [self-hosted, linux, nfc-hardware-lab]
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validate hardware tier authorization guardrails
+        env:
+          HW_TIER: ${{ inputs.tier }}
+          HW_PLACE: ${{ inputs.lab_place }}
+          I_AUTHORIZE_CARD_WRITES: ${{ inputs.I_AUTHORIZE_CARD_WRITES }}
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/hw
+          echo "Hardware tier=$HW_TIER place=$HW_PLACE"
+          case "$HW_TIER" in
+            H0-discovery|H1-readonly)
+              if [ "$I_AUTHORIZE_CARD_WRITES" = "YES" ]; then
+                echo "Refusing to run read-only tier $HW_TIER with I_AUTHORIZE_CARD_WRITES=YES (principle of least privilege)." >&2
+                exit 1
+              fi
+              ;;
+            H2-write-ephemeral|H3-write-burn)
+              if [ "$I_AUTHORIZE_CARD_WRITES" != "YES" ]; then
+                echo "Refusing to run write tier $HW_TIER: input I_AUTHORIZE_CARD_WRITES must equal YES." >&2
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Unknown hardware tier: $HW_TIER" >&2
+              exit 1
+              ;;
+          esac
+      - name: H0 Read-Only Lab Discovery
+        if: inputs.tier == 'H0-discovery'
+        run: |
+          set -euo pipefail
+          bash tools/hw/discover.sh | tee test-results/hw/h0-discover.log
+      - name: H1 Read-Only Card Verification (placeholder)
+        if: inputs.tier == 'H1-readonly'
+        run: |
+          set -euo pipefail
+          echo "H1-readonly: read-only NFC tap verification against a local Worker is not yet wired (TODO(F))." | tee test-results/hw/h1-readonly.log
+          echo "Refusing to report green on an unimplemented hardware tier." >&2
+          exit 1
+      - name: H2/H3 Guarded Physical Write Tier (placeholder)
+        if: (inputs.tier == 'H2-write-ephemeral' || inputs.tier == 'H3-write-burn') && inputs.I_AUTHORIZE_CARD_WRITES == 'YES'
+        env:
+          HW_TIER: ${{ inputs.tier }}
+          I_AUTHORIZE_CARD_WRITES: ${{ inputs.I_AUTHORIZE_CARD_WRITES }}
+        run: |
+          set -euo pipefail
+          if [ "$I_AUTHORIZE_CARD_WRITES" != "YES" ]; then
+            echo "Refusing write tier without I_AUTHORIZE_CARD_WRITES=YES" >&2
+            exit 1
+          fi
+          echo "$HW_TIER: physical card write tier is guarded and awaiting dedicated test-card inventory and lab runner provisioning (TODO(F))." | tee test-results/hw/write-tier.log
+          echo "Refusing to report green on an unimplemented hardware write tier." >&2
+          exit 1
+      - name: Upload hardware run logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hardware-${{ inputs.tier }}-logs
+          path: test-results/hw/
+          retention-days: 7
+          if-no-files-found: warn

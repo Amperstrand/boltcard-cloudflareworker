@@ -11,16 +11,24 @@ const FALLBACK_RATES: Record<string, number> = {
   SEK: 650000,
 };
 
+const COINBASE_EXCHANGE_RATES_URL = "https://api.coinbase.com/v2/exchange-rates?currency=BTC";
+const RATE_FETCH_TIMEOUT_MS = 5000;
+
 let cachedRates: Record<string, string> | null = null;
 let cachedRatesExpiry = 0;
 const CACHE_TTL_MS = 5 * 60 * 1000;
+
+export function _resetRateCache(): void {
+  cachedRates = null;
+  cachedRatesExpiry = 0;
+}
 
 export async function fetchBtcRates(): Promise<Record<string, string> | null> {
   if (cachedRates && Date.now() < cachedRatesExpiry) return cachedRates;
 
   try {
-    const response = await fetch("https://api.coinbase.com/v2/exchange-rates?currency=BTC", {
-      signal: AbortSignal.timeout(5000),
+    const response = await fetch(COINBASE_EXCHANGE_RATES_URL, {
+      signal: AbortSignal.timeout(RATE_FETCH_TIMEOUT_MS),
     });
 
     if (response.ok) {
@@ -43,7 +51,7 @@ export async function getBtcPrice(currency: string): Promise<number> {
   const rates = await fetchBtcRates();
   if (rates && rates[currency]) {
     const price = parseFloat(rates[currency]);
-    if (price > 0) return price;
+    if (Number.isFinite(price) && price > 0) return price;
   }
 
   const fallback = FALLBACK_RATES[currency] ?? FALLBACK_RATES["EUR"]!;

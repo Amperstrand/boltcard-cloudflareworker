@@ -3,7 +3,7 @@ import { getErrorMessage } from "./utils/logger.js";
 import type { CardConfig, Env } from "./types/core.js";
 import { logger } from './utils/logger.js';
 import { getDeterministicKeys } from "./keygenerator.js";
-import { getCardConfig } from "./replayProtection.js";
+import { doStrictGet } from "./card/doFacade.js";
 import { PAYMENT_METHOD } from "./utils/constants.js";
 
 
@@ -62,8 +62,24 @@ export async function getUidConfig(uidHex: string, env: Env, version: number = 1
   const normalizedUid = uidHex.toLowerCase();
   logger.trace("Looking up UID config", { uidHex: normalizedUid });
 
-  try {
-    const doConfig = await getCardConfig(env, normalizedUid);
+  if (env?.CARD_REPLAY) {
+    let doConfig: CardConfig | null;
+    try {
+      doConfig = await doStrictGet(
+        env,
+        normalizedUid,
+        "/get-config",
+        null,
+        (status) => `Card config unavailable (HTTP ${status})`,
+      );
+    } catch (error: unknown) {
+      logger.error("Error retrieving UID config from DO", {
+        uidHex: normalizedUid,
+        error: getErrorMessage(error),
+      });
+      throw error;
+    }
+
     if (doConfig) {
       logger.trace("Found UID config in DO", {
         uidHex: normalizedUid,
@@ -73,11 +89,6 @@ export async function getUidConfig(uidHex: string, env: Env, version: number = 1
       return withDeterministicK2IfMissing(normalizedUid, doConfig, env, "do", version);
     }
     logger.trace("No UID config found in DO", { uidHex: normalizedUid });
-  } catch (error: unknown) {
-    logger.error("Error retrieving UID config from DO", {
-      uidHex: normalizedUid,
-      error: getErrorMessage(error),
-    });
   }
 
   try {

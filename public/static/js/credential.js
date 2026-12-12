@@ -29,10 +29,47 @@
   var lastP = null;
   var lastC = null;
 
+  var PROFILE_KEY = "vc_profile";
+
+  function loadProfile() {
+    try { return JSON.parse(localStorage.getItem(PROFILE_KEY) || "{}"); } catch (e) { return {}; }
+  }
+
+  function saveProfile() {
+    try {
+      var p = {
+        name: (document.getElementById("profile-name").value || "").trim(),
+        role: (document.getElementById("profile-role").value || "").trim(),
+        dept: (document.getElementById("profile-dept").value || "").trim(),
+        level: (document.getElementById("profile-level").value || "").trim(),
+      };
+      localStorage.setItem(PROFILE_KEY, JSON.stringify(p));
+    } catch (e) {}
+  }
+
+  function fillProfileInputs() {
+    var p = loadProfile();
+    document.getElementById("profile-name").value = p.name || "";
+    document.getElementById("profile-role").value = p.role || "";
+    document.getElementById("profile-dept").value = p.dept || "";
+    document.getElementById("profile-level").value = p.level || "";
+  }
+
+  function buildProfileQuery() {
+    var p = loadProfile();
+    var parts = [];
+    if (p.name) parts.push("name=" + encodeURIComponent(p.name));
+    if (p.role) parts.push("role=" + encodeURIComponent(p.role));
+    if (p.dept) parts.push("dept=" + encodeURIComponent(p.dept));
+    if (p.level) parts.push("level=" + encodeURIComponent(p.level));
+    return parts.length ? "&" + parts.join("&") : "";
+  }
+
   async function issueCredential(p, c, alg) {
     showState(elLoading);
     var url = "/api/credential?p=" + encodeURIComponent(p) + "&c=" + encodeURIComponent(c);
     if (alg) url += "&alg=" + encodeURIComponent(alg);
+    url += buildProfileQuery();
     try {
       var resp = await fetch(url);
       if (!resp.ok) {
@@ -170,6 +207,24 @@
   }
 
   document.addEventListener("DOMContentLoaded", function () {
+    fillProfileInputs();
+
+    var profileToggle = document.getElementById("profile-toggle");
+    var profileContent = document.getElementById("profile-content");
+    var profileChevron = document.getElementById("profile-chevron");
+    if (profileToggle) {
+      profileToggle.addEventListener("click", function () {
+        var isHidden = profileContent.classList.contains("hidden");
+        profileContent.classList.toggle("hidden", !isHidden);
+        if (profileChevron) profileChevron.style.transform = isHidden ? "rotate(180deg)" : "rotate(0deg)";
+      });
+    }
+
+    ["profile-name", "profile-role", "profile-dept", "profile-level"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.addEventListener("input", saveProfile);
+    });
+
     startNfcScan();
 
     window._vcTapCredential = function (p, c) {
@@ -189,18 +244,47 @@
     }
 
     var btnCopy = document.getElementById("btn-copy-jwt");
+    function copyToClipboard(text, btn, originalText) {
+      if (!text) return;
+      if (navigator.clipboard) {
+        navigator.clipboard.writeText(text).then(function () {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = originalText; }, 2000);
+        });
+      }
+    }
     if (btnCopy) {
       btnCopy.addEventListener("click", function () {
-        var jwt = window._vcJwt || "";
-        if (!jwt) return;
-        if (navigator.clipboard) {
-          navigator.clipboard.writeText(jwt).then(function () {
-            btnCopy.textContent = "Copied!";
-            setTimeout(function () { btnCopy.textContent = "Copy Credential"; }, 2000);
-          });
-        }
+        copyToClipboard(window._vcJwt || "", btnCopy, "Copy Credential");
       });
     }
+
+    var btnCopyJwtInline = document.getElementById("btn-copy-jwt-inline");
+    if (btnCopyJwtInline) {
+      btnCopyJwtInline.addEventListener("click", function () {
+        copyToClipboard(window._vcJwt || "", btnCopyJwtInline, "copy");
+      });
+    }
+
+    var btnCopyDid = document.getElementById("btn-copy-did");
+    if (btnCopyDid) {
+      btnCopyDid.addEventListener("click", function () {
+        var did = document.getElementById("issuer-did").textContent || "";
+        copyToClipboard(did, btnCopyDid, "copy");
+      });
+    }
+
+    function makeClickToSelect(el) {
+      if (!el) return;
+      el.addEventListener("click", function () {
+        var range = document.createRange();
+        range.selectNodeContents(el);
+        var sel = window.getSelection();
+        if (sel) { sel.removeAllRanges(); sel.addRange(range); }
+      });
+    }
+    makeClickToSelect(document.getElementById("issuer-did"));
+    makeClickToSelect(document.getElementById("vc-jwt-display"));
 
     var btnToggleAlg = document.getElementById("btn-toggle-alg");
     if (btnToggleAlg) {

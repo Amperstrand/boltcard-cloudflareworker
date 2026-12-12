@@ -1,11 +1,13 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import * as secp from "@noble/secp256k1";
-import { bech32 } from "@scure/base";
+import { bech32, bech32m, createBase58check } from "@scure/base";
 import { hexToBytes, bytesToHex } from "../cryptoutils.js";
 
 secp.hashes.sha256 = sha256;
 secp.hashes.hmacSha256 = (key: Uint8Array, data: Uint8Array) => hmac(sha256, key, data);
+
+const base58check = createBase58check(sha256);
 
 const DIVISORS: Record<string, number> = { m: 1e3, u: 1e6, n: 1e9, p: 1e12 };
 const DIVISOR_LABELS: Record<string, string> = { m: "milli", u: "micro", n: "nano", p: "pico" };
@@ -17,12 +19,13 @@ const NETWORK_MAP: Record<string, string> = { bc: "mainnet", tb: "testnet", bcrt
 
 const TAG_NAMES: Record<number, string> = {
   1: "payment_hash",
-  13: "description",
-  19: "payee",
-  23: "purpose_hash",
+  5: "features",
   6: "expiry",
+  9: "fallback_address",
+  13: "description",
   16: "payment_secret",
-  9: "features",
+  19: "payee",
+  23: "description_hash",
   24: "min_final_cltv_expiry",
 };
 
@@ -32,14 +35,19 @@ interface FeatureDef {
 }
 
 const FEATURES: FeatureDef[] = [
-  { bit: 0, name: "var_onion_optin" },
-  { bit: 6, name: "payment_secret" },
-  { bit: 7, name: "basic_mpp" },
-  { bit: 12, name: "payment_metadata" },
-  { bit: 14, name: "tlv_onion" },
-  { bit: 17, name: "payment_secret_experimental" },
-  { bit: 25, name: "channel_type" },
-  { bit: 45, name: "scid_alias_quiescence" },
+  { bit: 8, name: "var_onion_optin" },
+  { bit: 9, name: "var_onion_optin" },
+  { bit: 14, name: "payment_secret" },
+  { bit: 15, name: "payment_secret" },
+  { bit: 16, name: "basic_mpp" },
+  { bit: 17, name: "basic_mpp" },
+  { bit: 24, name: "option_route_blinding" },
+  { bit: 25, name: "option_route_blinding" },
+  { bit: 46, name: "scid_alias" },
+  { bit: 47, name: "scid_alias" },
+  { bit: 48, name: "payment_metadata" },
+  { bit: 49, name: "payment_metadata" },
+  { bit: 50, name: "zero_conf" },
   { bit: 51, name: "zero_conf" },
 ];
 
@@ -103,16 +111,33 @@ function fiveBitToBytes(words: number[]): number[] {
   return convertBits(words, 5, 8, false);
 }
 
+function fiveBitToBytesPadded(words: number[]): number[] {
+  return convertBits(words, 5, 8, true);
+}
+
 function encodeInt5Bit(value: number, totalBits: number): number[] {
-  const words: number[] = [];
-  for (let i = totalBits - 5; i >= 0; i -= 5) {
-    words.push((value >> i) & 0x1f);
+  const count = Math.floor(totalBits / 5);
+  const words = new Array<number>(count);
+  let v = value;
+  for (let i = count - 1; i >= 0; i--) {
+    words[i] = v & 0x1f;
+    v = Math.floor(v / 32);
   }
   return words;
 }
 
 function encodeTag(typeCode: number, data: Uint8Array): number[] {
   const words = bytesTo5Bit(data);
+  return [typeCode, (words.length >> 5) & 0x1f, words.length & 0x1f, ...words];
+}
+
+function encodeTagInt(typeCode: number, value: number): number[] {
+  const words: number[] = [];
+  let v = value;
+  do {
+    words.unshift(v & 0x1f);
+    v = Math.floor(v / 32);
+  } while (v > 0);
   return [typeCode, (words.length >> 5) & 0x1f, words.length & 0x1f, ...words];
 }
 
@@ -167,17 +192,14 @@ export function generateFakeBolt11(amountMsat: number, { description, paymentSec
   const descText = description || "fakewallet payment";
   const descriptionTag = encodeTag(13, new TextEncoder().encode(descText));
 
-  const expiryBuf = new Uint8Array(2);
-  expiryBuf[0] = (BOLT11_DEFAULT_EXPIRY >> 8) & 0xff;
-  expiryBuf[1] = BOLT11_DEFAULT_EXPIRY & 0xff;
-  const expiryTag = encodeTag(6, expiryBuf);
+  const expiryTag = encodeTagInt(6, BOLT11_DEFAULT_EXPIRY);
 
   const secretHex = paymentSecret || randomHex(32);
   const secretTag = encodeTag(16, hexToBytes(secretHex));
 
-  const featuresTag = encodeTag(9, new Uint8Array([0x41]));
+  const featuresTag = [5, 0, 3, 16, 8, 0];
 
-  const cltvTag = [24, 0, 1, BOLT11_DEFAULT_CLTV];
+  const cltvTag = encodeTagInt(24, BOLT11_DEFAULT_CLTV);
 
   const dataWithoutSig = [
     ...tsWords,
@@ -190,12 +212,12 @@ export function generateFakeBolt11(amountMsat: number, { description, paymentSec
   ];
 
   const hrpBytes = new TextEncoder().encode(hrp);
-  const dataBytes = fiveBitToBytes(dataWithoutSig);
+  const dataBytes = fiveBitToBytesPadded(dataWithoutSig);
   const msgBytes = new Uint8Array([...hrpBytes, ...dataBytes]);
   const msgHash = sha256(msgBytes);
 
   const privKey = hexToBytes(randomHex(32));
-  const sigRecovered = secp.sign(msgHash, privKey, { format: "recovered" });
+  const sigRecovered = secp.sign(msgHash, privKey, { format: "recovered", prehash: false });
   const recovery = sigRecovered[0]!;
   const r = sigRecovered.slice(1, 33);
   const s = sigRecovered.slice(33, 65);
@@ -211,21 +233,53 @@ export function generateFakeBolt11(amountMsat: number, { description, paymentSec
   return bech32.encode(hrp, dataWords, 1024);
 }
 
-function decodeFeaturesBytes(bytes: Uint8Array): FeatureDef[] {
+function decodeFeaturesWords(words: number[]): { bits: FeatureDef[]; rawHex: string } {
+  const totalBits = words.length * 5;
+  const byteLen = Math.ceil(totalBits / 8);
+  const bytes = new Uint8Array(byteLen);
   const bits: FeatureDef[] = [];
-  for (let byteIdx = 0; byteIdx < bytes.length; byteIdx++) {
-    for (let bitIdx = 0; bitIdx < 8; bitIdx++) {
-      if (bytes[byteIdx]! & (1 << bitIdx)) {
-        const globalBit = byteIdx * 8 + bitIdx;
-        const feature = FEATURES.find(f => f.bit === globalBit);
-        bits.push({
-          bit: globalBit,
-          name: feature ? feature.name : `unknown_bit_${globalBit}`,
-        });
-      }
+
+  for (let globalBit = 0; globalBit < totalBits; globalBit++) {
+    const wordFromRight = Math.floor(globalBit / 5);
+    const bitInWord = globalBit % 5;
+    const word = words[words.length - 1 - wordFromRight]!;
+    if ((word & (1 << bitInWord)) !== 0) {
+      const byteFromRight = Math.floor(globalBit / 8);
+      const bitInByte = globalBit % 8;
+      bytes[byteLen - 1 - byteFromRight]! |= 1 << bitInByte;
+      const feature = FEATURES.find(f => f.bit === globalBit);
+      bits.push({
+        bit: globalBit,
+        name: feature ? feature.name : `unknown_bit_${globalBit}`,
+      });
     }
   }
-  return bits;
+
+  return { bits, rawHex: bytesToHex(bytes) };
+}
+
+function decodeFallbackAddress(words: number[], networkPrefix: string): string {
+  if (words.length === 0) return "";
+  const version = words[0]!;
+  const bechLimit = Math.max(1024, networkPrefix.length + 1 + words.length + 6);
+  if (version === 0) {
+    return bech32.encode(networkPrefix, words, bechLimit);
+  }
+  if (version >= 1 && version <= 16) {
+    return bech32m.encode(networkPrefix, words, bechLimit);
+  }
+  if (version === 17 || version === 18) {
+    const hashBytes = new Uint8Array(fiveBitToBytes(words.slice(1)));
+    const prefixByte =
+      version === 17
+        ? (networkPrefix === "bc" ? 0x00 : 0x6f)
+        : (networkPrefix === "bc" ? 0x05 : 0xc4);
+    const payload = new Uint8Array(1 + hashBytes.length);
+    payload[0] = prefixByte;
+    payload.set(hashBytes, 1);
+    return base58check.encode(payload);
+  }
+  return bytesToHex(new Uint8Array(fiveBitToBytes(words)));
 }
 
 function decodeHrpAmount(amountPart: string): { amountMsat: number | null; amountDisplay: string } {
@@ -250,21 +304,12 @@ function decodeHrpAmount(amountPart: string): { amountMsat: number | null; amoun
 
 function readUint5BE(words: number[]): number {
   let value = 0;
-  for (const w of words) value = (value << 5) | w;
+  for (const w of words) value = value * 32 + w;
   return value;
 }
 
 function readTagInt(tagData: number[]): number {
-  if (tagData.length === 0) return 0;
-  const bytes = fiveBitToBytes(tagData);
-  if (bytes.length === 0) {
-    let value = 0;
-    for (const w of tagData) value = (value << 5) | w;
-    return value;
-  }
-  let value = 0;
-  for (const b of bytes) value = (value << 8) | b;
-  return value;
+  return readUint5BE(tagData);
 }
 
 interface RawTag {
@@ -341,7 +386,7 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
 
   const r = sigBytes.slice(0, 32);
   const s = sigBytes.slice(32, 64);
-  const recoveryFlag = sigBytes[64]! & 0x03;
+  const rawRecovery = sigBytes[64]!;
 
   let timestamp: number;
   if (dataWords.length < 7) {
@@ -362,32 +407,9 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
     tags.push({ code: tagCode, data: tagData });
   }
 
-  const hrpBytes = new TextEncoder().encode(hrp);
-  const dataBytesForSig = fiveBitToBytes(dataWords);
-  const msgBytes = new Uint8Array([...hrpBytes, ...dataBytesForSig]);
-  const msgHash = sha256(msgBytes);
-
-  let payee: string | null = null;
-  let signatureValid = false;
-  try {
-    const recoveredSig = new Uint8Array(65);
-    recoveredSig[0] = recoveryFlag;
-    recoveredSig.set(r, 1);
-    recoveredSig.set(s, 33);
-    const payeeBytes = secp.recoverPublicKey(recoveredSig, msgHash);
-    if (payeeBytes) {
-      const sig64 = new Uint8Array(64);
-      sig64.set(r, 0);
-      sig64.set(s, 32);
-      signatureValid = secp.verify(sig64, msgHash, payeeBytes);
-      payee = bytesToHex(payeeBytes);
-    }
-  } catch {
-    signatureValid = false;
-  }
-
   const parsedTags: Record<string, unknown> = {};
   const rawTags: RawTag[] = [];
+  const networkPrefix = networkMatch[0];
 
   for (const tag of tags) {
     const name = TAG_NAMES[tag.code] || `unknown_tag_${tag.code}`;
@@ -399,20 +421,10 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
         rawTags.push({ code: tag.code, name, value: bytesToHex(tagBytes) });
         break;
       }
-      case 13: {
-        const desc = new TextDecoder().decode(tagBytes);
-        parsedTags.description = desc;
-        rawTags.push({ code: tag.code, name, value: desc });
-        break;
-      }
-      case 19: {
-        parsedTags.payee = bytesToHex(tagBytes);
-        rawTags.push({ code: tag.code, name, value: bytesToHex(tagBytes) });
-        break;
-      }
-      case 23: {
-        parsedTags.purpose_hash = bytesToHex(tagBytes);
-        rawTags.push({ code: tag.code, name, value: bytesToHex(tagBytes) });
+      case 5: {
+        const { bits: featureBits, rawHex } = decodeFeaturesWords(tag.data);
+        parsedTags.features = featureBits;
+        rawTags.push({ code: tag.code, name, value: featureBits.map(f => f.name), rawHex });
         break;
       }
       case 6: {
@@ -421,15 +433,31 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
         rawTags.push({ code: tag.code, name, value: expiry });
         break;
       }
+      case 9: {
+        const fallbackAddress = decodeFallbackAddress(tag.data, networkPrefix);
+        parsedTags.fallback_address = fallbackAddress;
+        rawTags.push({ code: tag.code, name, value: fallbackAddress });
+        break;
+      }
+      case 13: {
+        const desc = new TextDecoder().decode(tagBytes);
+        parsedTags.description = desc;
+        rawTags.push({ code: tag.code, name, value: desc });
+        break;
+      }
       case 16: {
         parsedTags.payment_secret = bytesToHex(tagBytes);
         rawTags.push({ code: tag.code, name, value: bytesToHex(tagBytes) });
         break;
       }
-      case 9: {
-        const featureBits = decodeFeaturesBytes(tagBytes);
-        parsedTags.features = featureBits;
-        rawTags.push({ code: tag.code, name, value: featureBits.map(f => f.name), rawHex: bytesToHex(tagBytes) });
+      case 19: {
+        parsedTags.payee = bytesToHex(tagBytes);
+        rawTags.push({ code: tag.code, name, value: bytesToHex(tagBytes) });
+        break;
+      }
+      case 23: {
+        parsedTags.description_hash = bytesToHex(tagBytes);
+        rawTags.push({ code: tag.code, name, value: bytesToHex(tagBytes) });
         break;
       }
       case 24: {
@@ -443,6 +471,36 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
         break;
       }
     }
+  }
+
+  const hrpBytes = new TextEncoder().encode(hrp);
+  const dataBytesForSig = fiveBitToBytesPadded(dataWords);
+  const msgBytes = new Uint8Array([...hrpBytes, ...dataBytesForSig]);
+  const msgHash = sha256(msgBytes);
+
+  let payee: string | null = null;
+  let signatureValid = false;
+  try {
+    const sig64 = new Uint8Array(64);
+    sig64.set(r, 0);
+    sig64.set(s, 32);
+    if (typeof parsedTags.payee === "string") {
+      payee = parsedTags.payee;
+      const explicitPayeeBytes = hexToBytes(parsedTags.payee);
+      signatureValid = secp.verify(sig64, msgHash, explicitPayeeBytes, { prehash: false });
+    } else if (rawRecovery <= 3) {
+      const recoveredSig = new Uint8Array(65);
+      recoveredSig[0] = rawRecovery;
+      recoveredSig.set(r, 1);
+      recoveredSig.set(s, 33);
+      const payeeBytes = secp.recoverPublicKey(recoveredSig, msgHash, { prehash: false });
+      if (payeeBytes) {
+        signatureValid = secp.verify(sig64, msgHash, payeeBytes, { prehash: false });
+        payee = bytesToHex(payeeBytes);
+      }
+    }
+  } catch {
+    signatureValid = false;
   }
 
   const result: DecodedBolt11Success = {

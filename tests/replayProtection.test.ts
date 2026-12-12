@@ -1,4 +1,4 @@
-import { recordTap, updateTapStatus, listTaps, resetReplayProtection, getCardState, deliverKeys, activateCard, terminateCard, requestWipe, getCardConfig, setCardConfig, setCardK2, debitCard, creditCard, getBalance, listTransactions, recordTapRead, getAnalytics, checkAndAdvanceCounter, markPending, discoverCard } from "../replayProtection.js";
+import { recordTap, updateTapStatus, listTaps, getCardState, deliverKeys, activateCard, terminateCard, requestWipe, getCardConfig, setCardConfig, setCardK2, debitCard, creditCard, getBalance, listTransactions, recordTapRead, getAnalytics, checkAndAdvanceCounter, markPending, discoverCard } from "../replayProtection.js";
 import { makeReplayNamespace } from "./replayNamespace.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import type { Env } from "../types/core.js";
@@ -134,20 +134,6 @@ describe("replayProtection", () => {
     it("returns empty when CARD_REPLAY missing", async () => {
       const result = await listTaps({} as any, UID);
       expect(result.taps).toEqual([]);
-    });
-  });
-
-  describe("resetReplayProtection", () => {
-    it("resets counters and taps", async () => {
-      const env = makeEnv();
-      await checkAndAdvanceCounter(env, UID, 10);
-      await resetReplayProtection(env, UID);
-      const result = await checkAndAdvanceCounter(env, UID, 5);
-      expect(result.accepted).toBe(true);
-    });
-
-    it("throws when CARD_REPLAY missing", async () => {
-      await expect(resetReplayProtection({} as any, UID)).rejects.toThrow("not configured");
     });
   });
 
@@ -351,11 +337,6 @@ describe("replayProtection", () => {
       const env = makeErrorEnv(500, "list failed");
       const result = await listTaps(env, UID);
       expect(result.taps).toEqual([]);
-    });
-
-    it("resetReplayProtection throws on server error", async () => {
-      const env = makeErrorEnv(500, "reset fail");
-      await expect(resetReplayProtection(env, UID)).rejects.toThrow("reset fail");
     });
 
     it("getAnalytics returns zeros on server error", async () => {

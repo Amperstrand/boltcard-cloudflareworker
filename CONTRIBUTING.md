@@ -8,32 +8,39 @@ Thank you for your interest in contributing to the Boltcard Cloudflare Worker pr
 
 Before you start contributing, ensure you have:
 
-- **Node.js** 18+ (required for ES modules and Cloudflare Workers)
-- **npm** package manager
+- **Node.js** 22 and **pnpm** (the repository is locked with `pnpm-lock.yaml`; there is no `package-lock.json`)
 - **Git** for version control
 - **GitHub account** (for pull requests)
-- **Cloudflare account** with Workers access (for testing and deployment)
+- **Cloudflare account** with Workers access (only for deployment; the tests below run locally)
 
 ### Initial Setup
 
 1. **Fork the Repository**
-   ```bash
-   # Fork the repository on GitHub
-   # Clone your fork locally
-   git clone https://github.com/your-username/boltcard-cloudflareworker.git
-   cd boltcard-cloudflareworker
-   ```
+    ```bash
+    # Fork the repository on GitHub
+    # Clone your fork locally
+    git clone https://github.com/your-username/boltcard-cloudflareworker.git
+    cd boltcard-cloudflareworker
+    ```
 
 2. **Install Dependencies**
-   ```bash
-   npm install
-   ```
+    ```bash
+    pnpm install --frozen-lockfile
+    node scripts/build_keys.js   # only if utils/generatedKeyData.js is missing (also runs on prebuild)
+    ```
 
 3. **Run Tests**
-   ```bash
-   npm test
-   ```
-   All 1395 tests should pass before you start making changes.
+    ```bash
+    npm test
+    ```
+    All tests should pass before you start making changes. The expected counts per tier are kept in [docs/engineering-campaign/BASELINE.md](docs/engineering-campaign/BASELINE.md) instead of being embedded here, where they drift.
+
+4. **Start a Local Worker**
+    ```bash
+    npm run dev        # prints WORKER_URL=http://127.0.0.1:<port> and exits; the Worker keeps running
+    npm run dev:stop
+    ```
+    See [docs/LOCAL-DEVELOPMENT.md](docs/LOCAL-DEVELOPMENT.md) for environments, ports and running Playwright locally (`npm run test:e2e:local`). The Playwright suite has **no default target**: it refuses to run until `PLAYWRIGHT_BASE_URL` names a Worker.
 
 ## Development Workflow
 

@@ -1,7 +1,8 @@
 import { chromium, type FullConfig } from "@playwright/test";
 
 async function globalSetup(config: FullConfig) {
-  const baseURL = process.env.PLAYWRIGHT_BASE_URL || "https://boltcardpoc.psbt.me";
+  const baseURL = config.projects[0]?.use.baseURL;
+  if (!baseURL) throw new Error("Playwright config has no baseURL");
   const browser = await chromium.launch();
   const page = await browser.newPage();
 

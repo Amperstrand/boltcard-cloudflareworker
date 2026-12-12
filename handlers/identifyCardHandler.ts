@@ -1,4 +1,4 @@
-import { extractUIDAndCounter, validateCmac, type ExtractResult } from "../boltCardHelper.js";
+import { extractUIDAndCounter, validateCmac, isEvenHex, type ExtractResult } from "../boltCardHelper.js";
 import type { CardConfig, CardStateRow } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
@@ -26,6 +26,10 @@ export async function handleIdentifyCard(request: Request, env: Env): Promise<Re
     if (!pHex || !cHex) {
       return errorResponse(MISSING_PARAMS_MSG);
     }
+  }
+
+  if (!isEvenHex(cHex)) {
+    return errorResponse("Invalid card data", 400);
   }
 
   const decryption: ExtractResult = extractUIDAndCounter(pHex, env);

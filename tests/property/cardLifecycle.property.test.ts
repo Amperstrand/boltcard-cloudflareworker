@@ -124,7 +124,10 @@ class CreditCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
   constructor(private readonly amount: number) {}
 
   check(m: Readonly<CardModel>): boolean {
-    return !m.isTerminated && this.amount > 0;
+    // FAULT-FINDING-6: the Durable Object refuses a credit on a terminated OR
+    // wipe-requested card (lifecycle allow-list where the balance is written),
+    // so a top-up is only an applicable operation on a card that can be used.
+    return !m.isTerminated && m.state !== "wipe_requested" && this.amount > 0;
   }
 
   async run(m: CardModel, r: ReplayNamespace): Promise<void> {
@@ -230,7 +233,9 @@ class TerminateCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
     await doFetch(r, UID, "POST", "/terminate", {});
     m.state = "terminated";
     m.isTerminated = true;
-    m.lastCounter = null; // terminate clears counters in the mock
+    // Terminate KEEPS the counter high-water mark (ledger FINDING-3): a spent
+    // counter stays refused so a recorded tap cannot be replayed. Nothing
+    // clears it: /reset was retired by C3e.
 
     await assertInvariants(m, r, UID);
   }
@@ -253,6 +258,11 @@ class RequestWipeCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> 
     await doFetch(r, UID, "POST", "/request-wipe", {});
     m.state = "wipe_requested";
 
+    // FAULT-FINDING-6: once a wipe is requested the balance is frozen — the
+    // Durable Object refuses a credit where the balance is written.
+    const refused = await doFetch(r, UID, "POST", "/credit", { amount: 1, note: "must-be-refused" });
+    assert.strictEqual(refused.status, 403, `Credit on a wipe-requested card was not refused: ${refused.status}`);
+
     await assertInvariants(m, r, UID);
   }
 
@@ -262,7 +272,7 @@ class RequestWipeCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> 
 }
 
 // ---------------------------------------------------------------------------
-// Command: Reset (wipe + re-activate)
+// Command: Re-activate (wipe + re-activate)
 // ---------------------------------------------------------------------------
 
 class ResetCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
@@ -271,11 +281,11 @@ class ResetCommand implements fc.AsyncCommand<CardModel, ReplayNamespace> {
   }
 
   async run(m: CardModel, r: ReplayNamespace): Promise<void> {
-    await doFetch(r, UID, "POST", "/reset", {});
+    // Nothing resets the counter (/reset was retired by C3e): a re-activated
+    // card continues from its counter mark.
     await doFetch(r, UID, "POST", "/activate", { active_version: m.version });
     m.state = "active";
     m.isTerminated = false;
-    m.lastCounter = null;
 
     await assertInvariants(m, r, UID);
   }

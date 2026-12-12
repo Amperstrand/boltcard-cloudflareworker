@@ -129,6 +129,10 @@ test.describe("Operator UI", () => {
       // Page header
       await expect(page.locator("text=REFUND").first()).toBeVisible();
 
+      // Honest credit-mode notice (FINDING-1 interim wording)
+      await expect(page.locator("#refund-mode-notice")).toBeVisible();
+      await expect(page.locator("#refund-mode-notice")).toContainText("balance 1000 + refund 300 = 1300 on the card");
+
       // NFC scan button
       await expect(page.locator("#nfc-tap-btn")).toBeVisible();
 
@@ -158,11 +162,10 @@ test.describe("Operator UI", () => {
        await expect(page.locator("#btn-repair")).toBeVisible();
        await expect(page.locator("#btn-refresh")).toBeVisible();
 
-        // Either cards table, empty state, or loading indicator
-        const hasTable = await page.locator("#cards-table").isVisible().catch(() => false);
-        const hasEmpty = await page.locator("#no-cards").isVisible().catch(() => false);
-        const hasLoading = await page.locator("text=Loading card registry").isVisible().catch(() => false);
-        expect(hasTable || hasEmpty || hasLoading).toBeTruthy();
+        // Wait for async registry render: either the cards table or the empty state becomes visible
+        await expect
+          .poll(async () => (await page.locator("#cards-table").isVisible()) || (await page.locator("#no-cards").isVisible()))
+          .toBe(true);
 
        await page.screenshot({ path: "test-results/card-audit-page.png" });
      });

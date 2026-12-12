@@ -141,9 +141,16 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     // multiset of statuses + the tap row itself.
     const statuses = (loginJson.tapHistory as Array<Record<string, any>>).map((e) => e.status).sort();
     expect(statuses).toEqual(["activated", "completed", "payment", "provisioned", "topup"]);
-    const tapEntry = (loginJson.tapHistory as Array<Record<string, any>>).find((e) => e.counter === 1);
-    expect(tapEntry!.status).toBe("completed");
-    expect(tapEntry!.bolt11).toContain("lnbc10n1testinvoice");
+    // The tap row and the payment transaction share counter 1; which one sorts
+    // first depends on a second boundary. Select each row by its invoice.
+    const history = loginJson.tapHistory as Array<Record<string, any>>;
+    const tapEntries = history.filter((e) => e.counter === 1 && e.bolt11 !== null);
+    expect(tapEntries).toHaveLength(1);
+    expect(tapEntries[0]!.status).toBe("completed");
+    expect(tapEntries[0]!.bolt11).toContain("lnbc10n1testinvoice");
+    const paymentEntries = history.filter((e) => e.counter === 1 && e.bolt11 === null);
+    expect(paymentEntries).toHaveLength(1);
+    expect(paymentEntries[0]!.status).toBe("payment");
     for (const e of [ "provisioned", "activated" ] as const) {
       expect(loginJson.tapHistory).toContainEqual(expect.objectContaining({ status: e, counter: null }));
     }
@@ -217,7 +224,7 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     expect(second.status).toBe(200);
   });
 
-  test("wipe resets replay state, allows re-provisioning", async () => {
+  test("wipe keeps the replay state; the re-programmed card starts again at counter 1", async () => {
     const k1Hex = env.BOLT_CARD_K1!.split(",")[0]!;
 
     // Record counter=5 via callback
@@ -234,26 +241,44 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.state = "active";
     env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version = 1;
 
-    // Wipe — card becomes terminated, counter reset
+    // Wipe — the card becomes terminated. Ledger FINDING-3: the claims are kept
+    // until the card is reprovisioned, so a recorded tap cannot be replayed.
     const wipeResp = await makeRequest(`/wipe?uid=${UID}`, "GET", null, env);
     expect(wipeResp.status).toBe(200);
-    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(false);
+    expect(env.CARD_REPLAY.__counters.has(UID)).toBe(true);
 
     // Terminated card cannot be tapped
     const blockedTap = virtualTap(UID, 1, k1Hex, keys.k2);
     const blockedResp = await makeRequest(`/?p=${blockedTap.pHex}&c=${blockedTap.cHex}`, "GET", null, env);
     expect(blockedResp.status).toBe(403);
 
-    // Re-provision (terminated → keys_delivered, version 2)
+    // Re-provision (terminated → keys_delivered, version 2). Delivering keys
+    // is no proof that the card holds them, so the claims and the counter
+    // stay (lane C2d) until the card's first tap with the new keys.
     const reprov = await provisionCard(UID, env);
     expect(reprov.version).toBe(2);
+    expect(env.CARD_REPLAY.__counters.get(UID)).toBe(5);
 
-    env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.state = "active";
-    env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version = 2;
-
+    // That tap activates the card. It deletes nothing (C3e,
+    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): the counter
+    // mark is per key version, so the re-programmed card's counter may start
+    // again below the old mark, and the old claim stays refused.
     const tap1 = virtualTap(UID, 1, k1Hex, reprov.keys.k2);
     const after = await makeRequest(`/?p=${tap1.pHex}&c=${tap1.cHex}`, "GET", null, env);
     expect(after.status).toBe(200);
+    expect(env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version).toBe(2);
+    // The global mark — the highest counter under any version — never moves down.
+    expect(env.CARD_REPLAY.__counters.get(UID)).toBe(5);
+
+    // Data signed with the previous keys no longer authenticates at all.
+    const replay = virtualTap(UID, 5, k1Hex, keys.k2);
+    const replayResp = await makeRequest(
+      `/boltcards/api/v1/lnurl/cb/${replay.pHex}?k1=${replay.cHex}&pr=lnbc10n1tap5`,
+      "GET",
+      null,
+      env
+    );
+    expect(replayResp.status).toBe(403);
   });
 });
 

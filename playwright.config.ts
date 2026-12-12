@@ -1,7 +1,19 @@
 import { defineConfig } from "@playwright/test";
+import { buildWebServer, resolvePlaywrightTarget, resolveResultsDir } from "./scripts/dev/playwright-target.mjs";
 
-const baseURL = process.env.PLAYWRIGHT_BASE_URL || "https://boltcardpoc.psbt.me";
-const isLocal = baseURL.includes("127.0.0.1") || baseURL.includes("localhost");
+// FAIL CLOSED: this throws when PLAYWRIGHT_BASE_URL is unset, malformed, or names a
+// non-loopback host without PLAYWRIGHT_ALLOW_REMOTE=1 — before any test runs. The
+// suite performs financial operations, so it has no default target any more (it used
+// to fall back to the production deployment). Logic + unit tests: scripts/dev/, tests/dev/.
+const target = resolvePlaywrightTarget({
+  PLAYWRIGHT_BASE_URL: process.env.PLAYWRIGHT_BASE_URL,
+  PLAYWRIGHT_ALLOW_REMOTE: process.env.PLAYWRIGHT_ALLOW_REMOTE,
+  PLAYWRIGHT_PORT: process.env.PLAYWRIGHT_PORT,
+  PLAYWRIGHT_WEB_SERVER: process.env.PLAYWRIGHT_WEB_SERVER,
+});
+const results = resolveResultsDir({
+  PLAYWRIGHT_RESULTS_DIR: process.env.PLAYWRIGHT_RESULTS_DIR,
+});
 
 export default defineConfig({
   testDir: "./tests/e2e",
@@ -21,19 +33,20 @@ export default defineConfig({
     "dashboard.spec.ts",
     "nostr-pairing.spec.ts",
     "health-dashboard.spec.ts",
+    "idempotency.spec.ts",
   ],
   fullyParallel: false,
-  retries: isLocal ? 1 : 2,
+  retries: target.isLoopback ? 1 : 2,
   timeout: 60000,
   expect: { timeout: 10000 },
-  outputDir: "test-results/artifacts",
+  outputDir: results.outputDir,
   reporter: [
     ["list"],
-    ["json", { outputFile: "test-results/report.json" }],
-    ["html", { outputFolder: "test-results/html-report", open: "never" }],
+    ["json", { outputFile: results.jsonReport }],
+    ["html", { outputFolder: results.htmlReport, open: "never" }],
   ],
   use: {
-    baseURL,
+    baseURL: target.baseURL,
     headless: true,
     screenshot: "on",
     video: "on",
@@ -46,18 +59,12 @@ export default defineConfig({
       use: { browserName: "chromium" },
     },
   ],
-  ...(isLocal
-    ? {
-        // workerd deadlocks under parallel DO load against a single local dev
-        // server ("all goroutines are asleep - deadlock!" → wrangler exit 1).
-        // Serialize local runs; production runs stay parallel.
-        workers: 1,
-        webServer: {
-          command: "npx wrangler dev --ip 127.0.0.1 --port 8787 --show-interactive-dev-session false",
-          url: "http://127.0.0.1:8787/status",
-          reuseExistingServer: true,
-          timeout: 30000,
-        },
-      }
-    : {}),
+  // workerd deadlocks under parallel DO load against a single local dev server
+  // ("all goroutines are asleep - deadlock!" → wrangler exit 1 — issue #64).
+  // Serialize loopback runs; remote runs stay parallel.
+  ...(target.isLoopback ? { workers: 1 } : {}),
+  // The webServer follows the base URL's port (or PLAYWRIGHT_PORT) — never a
+  // hard-coded one. It is only configured for a loopback target, and never when the
+  // server is managed elsewhere (npm run dev, npm run test:e2e:local).
+  webServer: target.webServer ? buildWebServer(target.webServer.port) : undefined,
 });

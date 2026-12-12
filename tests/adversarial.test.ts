@@ -318,20 +318,21 @@ describe("Adversarial: Cross-Endpoint Counter", () => {
 // ── 5. Wipe/Reset Exploits ──────────────────────────────────────────────────
 
 describe("Adversarial: Wipe/Reset", () => {
-  it("allows old counter after resetReplayProtection", async () => {
+  it("/reset is gone (C3e): the old counter stays refused", async () => {
     const env = makeAdversarialEnv();
     await checkAndAdvanceCounter(env, UID, 100);
 
     const id = env.CARD_REPLAY.idFromName(UID);
     const stub = env.CARD_REPLAY.get(id);
-    await stub.fetch(new Request("https://card-replay.internal/reset", {
+    const gone = await stub.fetch(new Request("https://card-replay.internal/reset", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     }));
+    expect(gone.status).toBe(404);
 
     const r = await checkAndAdvanceCounter(env, UID, 1);
-    expect(r.accepted).toBe(true);
+    expect(r.accepted).toBe(false);
   });
 
   it("rejects counter replay after terminate (card terminated)", async () => {

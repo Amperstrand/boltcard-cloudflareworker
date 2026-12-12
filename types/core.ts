@@ -240,6 +240,11 @@ export interface Env {
   // convention).
   K1_FRESH?: string;
 
+  // CARD_INFO_REQUIRE_CMAC (unit E2b, default OFF): truthy makes /card/info
+  // refuse with 403 unless the tap's CMAC validates. Unset keeps the advisory
+  // check documented in THREAT-MODEL.md.
+  CARD_INFO_REQUIRE_CMAC?: string;
+
   // K1_FRESH challenge TTL in seconds (Go default 60, lnurlw_request_timeout_sec).
   K1_FRESH_TTL_SECONDS?: string;
 

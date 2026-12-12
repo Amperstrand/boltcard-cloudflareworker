@@ -55,7 +55,14 @@ export function validateAmount(amount: unknown, env?: Env): number | Response {
 
   if (env?.MAX_TOPUP_AMOUNT) {
     const max = parsePositiveInt(env.MAX_TOPUP_AMOUNT);
-    if (max !== null && parsed > max) {
+    if (max === null) {
+      // A limit that is bound but unreadable must not disappear (C2b review, finding 2).
+      logger.error("MAX_TOPUP_AMOUNT is set but is not a positive integer; refusing the operation", {
+        value: env.MAX_TOPUP_AMOUNT,
+      });
+      return errorResponse("Server is misconfigured: the top-up limit is unreadable", 500);
+    }
+    if (parsed > max) {
       return errorResponse(`Amount exceeds maximum of ${max}`, 400);
     }
   }
@@ -72,8 +79,16 @@ export function handleOpFailure(
 ): Response | null {
   if (result.ok) return null;
 
-  const isInsufficient = !!result.reason && result.reason.toLowerCase().includes("insufficient");
-  const status = isInsufficient ? 402 : 500;
+  const reason = (result.reason || "").toLowerCase();
+  const isInsufficient = reason.includes("insufficient");
+  // Lifecycle refusals are the Durable Object's (FAULT-FINDING-6a: the card was
+  // terminated between the handler's state check and the write); an idempotency
+  // conflict is the Durable Object refusing a key that already names a different
+  // operation (FAULT-FINDING-2). Neither is an internal error.
+  const isLifecycle = reason.startsWith("card has been terminated") || reason.startsWith("card is pending wipe") || reason.startsWith("card is not available");
+  const isInvalidIdempotencyKey = reason.startsWith("invalid idempotency key");
+  const isIdempotencyConflict = reason.startsWith("idempotency key");
+  const status = isInsufficient ? 402 : isLifecycle ? 403 : isIdempotencyConflict ? 409 : isInvalidIdempotencyKey ? 400 : 500;
   const extra = result.balance != null ? { currentBalance: result.balance } : {};
 
   logger.warn(`${context}: operation failed`, { action, uidHex, amount, reason: result.reason, currentBalance: result.balance });

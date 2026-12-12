@@ -1,7 +1,8 @@
 import type { CardConfig } from "../types/core.js";
 import { MAX_BALANCE } from "../utils/constants.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "../durableObjects/cardReplay/bodyParse.js";
-import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
+import { idempotentReplayResponse, lifecycleRefusal, storedIdempotencyKey } from "../durableObjects/cardReplay/balanceHandlers.js";
+import { reservedKeysInConfigJson, validateImportDuplicateRowids, validateImportNumericFields, validateImportRequiredFields, validateImportRowidBinds } from "../durableObjects/cardReplay/stateExportHandlers.js";
 import type { CardExportData } from "../durableObjects/cardReplay/routes.js";
 
 interface CardState {
@@ -29,6 +30,19 @@ interface TapRecord {
   request_url: string | null;
   created_at: number;
   updated_at: number;
+  /** 1 once a payment request was handed to the backend (FAULT-FINDING-3). */
+  transmitted?: number | null;
+  /** The key version that wrote the row (C3e); absent on a row restored by /import-state. */
+  key_version?: number | null;
+}
+
+/** Real DO `tap_claims` row: one withdrawal claim per (key_version, counter) (C3e). */
+interface TapClaim {
+  bolt11: string | null;
+  status: string;
+  amount_msat: number | null;
+  created_at: number;
+  updated_at: number;
 }
 
 interface Transaction {
@@ -39,6 +53,8 @@ interface Transaction {
   created_at: number;
   note: string | null;
   voided_at?: number | null;
+  /** Operator page's per-submission idempotency key (FAULT-FINDING-2). */
+  idempotency_key?: string | null;
 }
 
 interface K1Challenge {
@@ -143,6 +159,93 @@ export const makeReplayNamespace = (
       k1Challenges.set(uid, m);
     }
     return m;
+  };
+
+  // Real DO (tapHandlers.ts, C3e): withdrawal claims and counter marks carry
+  // their key version. `counters` stays the GLOBAL mark (replay_state).
+  const tapClaims = new Map<string, Map<string, TapClaim>>();
+  const counterMarks = new Map<string, Map<number, number>>();
+  const claimsFor = (uid: string): Map<string, TapClaim> => {
+    let m = tapClaims.get(uid);
+    if (!m) {
+      m = new Map<string, TapClaim>();
+      tapClaims.set(uid, m);
+    }
+    return m;
+  };
+  const marksFor = (uid: string): Map<number, number> => {
+    let m = counterMarks.get(uid);
+    if (!m) {
+      m = new Map<number, number>();
+      counterMarks.set(uid, m);
+    }
+    return m;
+  };
+  const isClaimed = (row: TapClaim | TapRecord): boolean => Boolean(row.bolt11) || row.status !== "read";
+  /** The claim filed for a counter: one version's, or (keyVersion null) any version's. */
+  const findClaim = (uid: string, keyVersion: number | null, counter: number): { bolt11: string | null } | null => {
+    const claims = claimsFor(uid);
+    let mine: TapClaim | undefined;
+    if (keyVersion === null) {
+      const all = [...claims.entries()]
+        .filter(([key, claim]) => Number(key.split(":")[1]) === counter && isClaimed(claim))
+        .sort(([keyA, a], [keyB, b]) => a.updated_at - b.updated_at || Number(keyA.split(":")[0]) - Number(keyB.split(":")[0]));
+      mine = all[0]?.[1];
+    } else {
+      const claim = claims.get(`${keyVersion}:${counter}`);
+      mine = claim && isClaimed(claim) ? claim : undefined;
+    }
+    if (mine) return { bolt11: mine.bolt11 };
+    // Real DO: a `taps` row counts too — for every version when it has none
+    // (restored by /import-state), else for the version written on it.
+    const legacy = taps.get(`${uid}:${counter}`);
+    if (legacy && isClaimed(legacy) && (keyVersion === null || legacy.key_version == null || legacy.key_version === keyVersion)) {
+      return { bolt11: legacy.bolt11 };
+    }
+    return null;
+  };
+  const currentKeyVersion = (uid: string): number => {
+    const state = cardStates.get(uid);
+    return state?.active_version || state?.latest_issued_version || 1;
+  };
+  const writeClaim = (uid: string, keyVersion: number, counter: number, status: string, bolt11: string | null, amountMsat: number | null): void => {
+    const now = Math.floor(Date.now() / 1000);
+    const existing = claimsFor(uid).get(`${keyVersion}:${counter}`);
+    claimsFor(uid).set(`${keyVersion}:${counter}`, {
+      bolt11,
+      status,
+      amount_msat: amountMsat ?? existing?.amount_msat ?? null,
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    });
+  };
+  const writeTapRow = (
+    uid: string,
+    counter: number,
+    status: string,
+    bolt11: string | null,
+    amountMsat: number | null,
+    userAgent: string | null,
+    requestUrl: string | null,
+    keyVersion: number
+  ): void => {
+    const now = Math.floor(Date.now() / 1000);
+    taps.set(`${uid}:${counter}`, {
+      counter,
+      bolt11,
+      status,
+      payment_hash: null,
+      amount_msat: amountMsat,
+      user_agent: userAgent,
+      request_url: requestUrl,
+      created_at: now,
+      updated_at: now,
+      key_version: keyVersion,
+    });
+  };
+  const raiseGlobalMark = (uid: string, counterValue: number): void => {
+    const current = counters.get(uid);
+    if (current === undefined || counterValue > current) counters.set(uid, counterValue);
   };
 
   const allUids = new Set<string>([
@@ -279,7 +382,8 @@ export const makeReplayNamespace = (
         const limit = Number.isFinite(requestedLimit)
           ? Math.max(1, Math.min(requestedLimit, 200))
           : 50;
-        // Real DO: SELECT * (7 columns incl. voided_at) ORDER BY id DESC.
+        // Real DO: SELECT * (8 columns incl. voided_at, idempotency_key)
+        // ORDER BY id DESC.
         const txs = (transactions.get(idStr) || [])
           .slice()
           .sort((a, b) => b.id - a.id)
@@ -292,6 +396,7 @@ export const makeReplayNamespace = (
             created_at: t.created_at,
             note: t.note,
             voided_at: t.voided_at ?? null,
+            idempotency_key: t.idempotency_key ?? null,
           }));
         return Response.json({ transactions: txs });
       }
@@ -301,17 +406,31 @@ export const makeReplayNamespace = (
           counter: number;
           amount: number;
           note: string;
+          idempotencyKey?: string | null;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counter, amount, note } = body;
+        const { counter, amount, note, idempotencyKey } = body;
         if (!Number.isInteger(amount) || amount <= 0) {
           return Response.json(
             { ok: false, reason: "Amount must be a positive integer" },
             { status: 400 }
           );
         }
+
+        // Real DO (balanceHandlers.handleDebit): payment-intent replay FIRST —
+        // the real handler's own answer builder (FAULT-FINDING-2) — then the
+        // lifecycle gate, where the balance is written (FAULT-FINDING-6a).
+        const debitReplay = idempotentReplayResponse(
+          (transactions.get(idStr) || []).find((t) => t.idempotency_key != null && t.idempotency_key === idempotencyKey),
+          idempotencyKey,
+          -amount
+        );
+        if (debitReplay) return debitReplay;
+
+        const debitRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
+        if (debitRefusal) return debitRefusal;
 
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
@@ -334,6 +453,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: note || null,
           voided_at: null,
+          idempotency_key: storedIdempotencyKey(idempotencyKey),
         };
         transactions.set(idStr, [...existing, transaction]);
 
@@ -355,17 +475,31 @@ export const makeReplayNamespace = (
         const body = await parseJsonBody<{
           amount: number;
           note: string;
+          idempotencyKey?: string | null;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { amount, note } = body;
+        const { amount, note, idempotencyKey } = body;
         if (!Number.isInteger(amount) || amount <= 0) {
           return Response.json(
             { ok: false, reason: "Amount must be a positive integer" },
             { status: 400 }
           );
         }
+
+        // Real DO (balanceHandlers.handleCredit): payment-intent replay first
+        // (FAULT-FINDING-2), then the same lifecycle gate as /debit
+        // (FAULT-FINDING-6a).
+        const creditReplay = idempotentReplayResponse(
+          (transactions.get(idStr) || []).find((t) => t.idempotency_key != null && t.idempotency_key === idempotencyKey),
+          idempotencyKey,
+          amount
+        );
+        if (creditReplay) return creditReplay;
+
+        const creditRefusal = lifecycleRefusal(cardStates.get(idStr)?.state);
+        if (creditRefusal) return creditRefusal;
 
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
@@ -388,6 +522,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: note || null,
           voided_at: null,
+          idempotency_key: storedIdempotencyKey(idempotencyKey),
         };
         transactions.set(idStr, [...existing, transaction]);
 
@@ -408,6 +543,12 @@ export const makeReplayNamespace = (
         // Real DO (balanceHandlers.handleVoid): unknown id → 404; already
         // voided → 400; non-debit → 400; else mark voided_at, credit the
         // amount back, insert the compensating txn (note `void:<id>`).
+        // Since C3h the Durable Object enforces the route's void rule itself:
+        // only a POS charge (negative amount, `pos:` note prefix), and only
+        // when the reversal keeps the balance at or below MAX_BALANCE. The
+        // predicate is hand-mirrored here — the Durable Object must not
+        // import a handler — and pinned to the real one by the /void cases
+        // of tests/do/mockConformanceCases.ts.
         const body = await parseJsonBody<{ transactionId: number }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
@@ -422,13 +563,16 @@ export const makeReplayNamespace = (
         if (txn.voided_at != null) {
           return Response.json({ ok: false, reason: "Transaction already voided" }, { status: 400 });
         }
-        if (txn.amount >= 0) {
-          return Response.json({ ok: false, reason: "Can only void charges (debits)" }, { status: 400 });
+        if (!(txn.amount < 0 && typeof txn.note === "string" && txn.note.startsWith("pos:"))) {
+          return Response.json({ ok: false, reason: "Only POS charges can be voided" }, { status: 400 });
         }
 
         const voidAmount = Math.abs(txn.amount);
         const current = cardStates.get(idStr) || getDefaultState();
         const currentBalance = current.balance ?? 0;
+        if (currentBalance + voidAmount > MAX_BALANCE) {
+          return Response.json({ ok: false, reason: "Balance would exceed maximum", balance: currentBalance }, { status: 400 });
+        }
         const newBalance = currentBalance + voidAmount;
         const now = Math.floor(Date.now() / 1000);
 
@@ -443,6 +587,7 @@ export const makeReplayNamespace = (
           created_at: now,
           note: `void:${transactionId}`,
           voided_at: null,
+          idempotency_key: null,
         };
         transactions.set(idStr, [...existing, newTransaction]);
 
@@ -487,16 +632,28 @@ export const makeReplayNamespace = (
       }
 
       if (request.method === "POST" && url.pathname === "/activate") {
-        const body = await parseJsonBody<{ active_version: number }>(request);
+        const body = await parseJsonBody<{ active_version: number; proves_new_keys?: boolean }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { active_version } = body;
+        const { active_version, proves_new_keys } = body;
         // Real DO (cardStateHandlers.handleActivate): integer >= 1 or 400.
         if (!Number.isInteger(active_version) || (active_version as number) < 1) {
           return Response.json({ error: "Invalid active_version" }, { status: 400 });
         }
         const current = cardStates.get(idStr) || getDefaultState();
+        // Real DO (cardStateHandlers.handleActivate, C3e): an activation
+        // deletes no withdrawal claim and no counter mark — they are filed
+        // per key version. Only the K1_FRESH challenges (single-use
+        // authorizations, not claims) are cleared, and only when the tap
+        // proved the newest issued keys, the card is still keys_delivered,
+        // and that version is above 1.
+        if (proves_new_keys === true && cardStates.has(idStr)
+          && current.state === "keys_delivered"
+          && current.latest_issued_version === active_version
+          && active_version > 1) {
+          k1Challenges.delete(idStr);
+        }
         const now = Math.floor(Date.now() / 1000);
         const newState: CardState = {
           ...current,
@@ -525,12 +682,9 @@ export const makeReplayNamespace = (
           balance: current.balance ?? 0,
         };
         cardStates.set(idStr, newState);
-        counters.delete(idStr);
-        for (const key of [...taps.keys()]) {
-          if (key.startsWith(`${idStr}:`)) {
-            taps.delete(key);
-          }
-        }
+        // Real DO (cardStateHandlers.handleTerminate): terminate PRESERVES the tap
+        // claims and the counter high-water mark (ledger FINDING-3), so a recorded
+        // callback cannot be settled twice. Only the wipe paths clear them.
         return Response.json(newState);
       }
 
@@ -601,25 +755,27 @@ export const makeReplayNamespace = (
         return Response.json({ valid: true });
       }
 
-      if (request.method === "POST" && url.pathname === "/reset") {
-        counters.delete(idStr);
-        k1Challenges.delete(idStr);
-        for (const key of [...taps.keys()]) {
-          if (key.startsWith(`${idStr}:`)) {
-            taps.delete(key);
-          }
-        }
-        return Response.json({ reset: true });
-      }
-
       if (request.method === "POST" && url.pathname === "/check") {
-        const body = await parseJsonBody<{ counterValue: number }>(request);
+        const body = await parseJsonBody<{ counterValue: number; keyVersion?: number }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counterValue } = body;
+        const { counterValue, keyVersion } = body;
         if (!Number.isInteger(counterValue) || counterValue < 0) {
           return Response.json({ accepted: false, reason: "Invalid counter value" }, { status: 400 });
+        }
+        if (keyVersion !== undefined) {
+          // Real DO (tapHandlers.checkVersionedCounter, C3e): the mark of ONE key version.
+          if (!Number.isInteger(keyVersion) || keyVersion < 1) {
+            return Response.json({ accepted: false, reason: "Invalid key version" }, { status: 400 });
+          }
+          const mark = marksFor(idStr).get(keyVersion) ?? null;
+          if (mark !== null && counterValue <= mark) {
+            return Response.json({ accepted: false, reason: "Counter replay detected — tap rejected", lastCounter: mark }, { status: 409 });
+          }
+          marksFor(idStr).set(keyVersion, counterValue);
+          raiseGlobalMark(idStr, counterValue);
+          return Response.json({ accepted: true, lastCounter: counterValue });
         }
         const lastCounter = counters.has(idStr) ? counters.get(idStr)! : null;
 
@@ -639,13 +795,24 @@ export const makeReplayNamespace = (
       }
 
       if (request.method === "POST" && url.pathname === "/check-readonly") {
-        const body = await parseJsonBody<{ counterValue: number }>(request);
+        const body = await parseJsonBody<{ counterValue: number; keyVersion?: number }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counterValue } = body;
+        const { counterValue, keyVersion } = body;
         if (!Number.isInteger(counterValue) || counterValue < 0) {
           return Response.json({ accepted: false, reason: "Invalid counter value" }, { status: 400 });
+        }
+        if (keyVersion !== undefined) {
+          // Real DO (tapHandlers.checkVersionedCounter, C3e): read-only — nothing advances.
+          if (!Number.isInteger(keyVersion) || keyVersion < 1) {
+            return Response.json({ accepted: false, reason: "Invalid key version" }, { status: 400 });
+          }
+          const mark = marksFor(idStr).get(keyVersion) ?? null;
+          if (mark !== null && counterValue <= mark) {
+            return Response.json({ accepted: false, reason: "Counter replay detected — tap rejected", lastCounter: mark }, { status: 409 });
+          }
+          return Response.json({ accepted: true, lastCounter: mark });
         }
         const lastCounter = counters.has(idStr) ? counters.get(idStr)! : null;
 
@@ -666,17 +833,22 @@ export const makeReplayNamespace = (
       if (request.method === "POST" && url.pathname === "/record-read") {
         const body = await parseJsonBody<{
           counterValue: number;
+          keyVersion?: number;
           userAgent?: string;
           requestUrl?: string;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counterValue, userAgent, requestUrl } = body;
+        const { counterValue, userAgent, requestUrl, keyVersion } = body;
+        if (keyVersion !== undefined && (!Number.isInteger(keyVersion) || keyVersion < 1)) {
+          return Response.json({ recorded: false, reason: "Invalid key version" }, { status: 400 });
+        }
         // Real DO (tapHandlers.handleRecordRead): invalid/absent counter
         // falls back to Date.now() so the read row is still recorded.
         const counter: number =
           Number.isInteger(counterValue) && counterValue >= 0 ? counterValue : Date.now();
+        const claimVersion = keyVersion ?? currentKeyVersion(idStr);
         const tapKey = `${idStr}:${counter}`;
         if (!taps.has(tapKey)) {
           const now = Math.floor(Date.now() / 1000);
@@ -690,7 +862,14 @@ export const makeReplayNamespace = (
             request_url: requestUrl || null,
             created_at: now,
             updated_at: now,
+            key_version: claimVersion,
           });
+        }
+        // Real DO (C3e): the withdraw request files an UNCLAIMED row under its
+        // key version; an existing row is never touched.
+        if (!claimsFor(idStr).has(`${claimVersion}:${counter}`)) {
+          const now = Math.floor(Date.now() / 1000);
+          claimsFor(idStr).set(`${claimVersion}:${counter}`, { bolt11: null, status: "read", amount_msat: null, created_at: now, updated_at: now });
         }
         return Response.json({ recorded: true });
       }
@@ -698,6 +877,7 @@ export const makeReplayNamespace = (
       if (request.method === "POST" && url.pathname === "/record-tap") {
         const body = await parseJsonBody<{
           counterValue: number;
+          keyVersion?: number;
           bolt11?: string;
           amountMsat?: number;
           userAgent?: string;
@@ -706,16 +886,38 @@ export const makeReplayNamespace = (
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counterValue, bolt11, amountMsat, userAgent, requestUrl } = body;
+        const { counterValue, bolt11, amountMsat, userAgent, requestUrl, keyVersion } = body;
         if (!Number.isInteger(counterValue) || counterValue < 0) {
           return Response.json({ accepted: false, reason: "Invalid counter value" }, { status: 400 });
         }
+        if (keyVersion !== undefined && (!Number.isInteger(keyVersion) || keyVersion < 1)) {
+          return Response.json({ accepted: false, reason: "Invalid key version" }, { status: 400 });
+        }
         const lastCounter = counters.has(idStr) ? counters.get(idStr)! : null;
 
-        // Real DO (tapHandlers.handleRecordTap): the tap is recorded only
-        // when the counter STRICTLY advances; a step-1-advanced counter
-        // (check at step 1 wrote last_counter == counterValue) is a 409
-        // here and the callback proceeds via /claim-tap's read-row path.
+        if (keyVersion !== undefined) {
+          // Real DO (tapHandlers.recordVersionedTap, C3e): the claim gate of
+          // THIS version comes first and is unconditional; then the mark of
+          // this version; nothing is written for a refused request.
+          const mark = marksFor(idStr).get(keyVersion) ?? null;
+          if (findClaim(idStr, keyVersion, counterValue)) {
+            return Response.json({ accepted: false, reason: "Tap already claimed", lastCounter: mark }, { status: 409 });
+          }
+          if (mark !== null && counterValue <= mark) {
+            return Response.json({ accepted: false, reason: "Counter replay detected — tap rejected", lastCounter: mark }, { status: 409 });
+          }
+          marksFor(idStr).set(keyVersion, counterValue);
+          raiseGlobalMark(idStr, counterValue);
+          writeClaim(idStr, keyVersion, counterValue, "pending", bolt11 || null, amountMsat || null);
+          writeTapRow(idStr, counterValue, "pending", bolt11 || null, amountMsat || null, userAgent || null, requestUrl || null, keyVersion);
+          return Response.json({ accepted: true, lastCounter: counterValue, tapRecorded: true });
+        }
+
+        // Without a key version (real DO, C3e): the GLOBAL mark, then the
+        // claim gate of ANY version — both read before anything is written.
+        // A step-1-advanced counter (check at step 1 wrote last_counter ==
+        // counterValue) is a 409 here and the callback proceeds via
+        // /claim-tap's read-row path.
         if (lastCounter !== null && counterValue <= lastCounter) {
           return Response.json(
             {
@@ -726,21 +928,14 @@ export const makeReplayNamespace = (
             { status: 409 }
           );
         }
+        if (findClaim(idStr, null, counterValue)) {
+          return Response.json({ accepted: false, reason: "Tap already claimed", lastCounter }, { status: 409 });
+        }
 
-        counters.set(idStr, counterValue);
-        const now = Math.floor(Date.now() / 1000);
-        // INSERT OR REPLACE: the row (and its created_at) is fresh.
-        taps.set(`${idStr}:${counterValue}`, {
-          counter: counterValue,
-          bolt11: bolt11 || null,
-          status: "pending",
-          payment_hash: null,
-          amount_msat: amountMsat || null,
-          user_agent: userAgent || null,
-          request_url: requestUrl || null,
-          created_at: now,
-          updated_at: now,
-        });
+        raiseGlobalMark(idStr, counterValue);
+        const claimVersion = currentKeyVersion(idStr);
+        writeClaim(idStr, claimVersion, counterValue, "pending", bolt11 || null, amountMsat || null);
+        writeTapRow(idStr, counterValue, "pending", bolt11 || null, amountMsat || null, userAgent || null, requestUrl || null, claimVersion);
 
         return Response.json({ accepted: true, lastCounter: counterValue, tapRecorded: true });
       }
@@ -748,21 +943,61 @@ export const makeReplayNamespace = (
       if (request.method === "POST" && url.pathname === "/claim-tap") {
         const body = await parseJsonBody<{
           counter: number;
+          keyVersion?: number;
           bolt11?: string;
           amountMsat?: number;
         }>(request);
         if (body === null) {
           return invalidJsonBodyResponse();
         }
-        const { counter, bolt11, amountMsat } = body;
+        const { counter, bolt11, amountMsat, keyVersion } = body;
         if (!Number.isInteger(counter) || counter < 0) {
           return Response.json({ claimed: false, reason: "Invalid counter" }, { status: 400 });
         }
+        if (keyVersion !== undefined && (!Number.isInteger(keyVersion) || keyVersion < 1)) {
+          return Response.json({ claimed: false, reason: "Invalid key version" }, { status: 400 });
+        }
         const tapKey = `${idStr}:${counter}`;
+        const now = Math.floor(Date.now() / 1000);
+
+        if (keyVersion !== undefined) {
+          // Real DO (tapHandlers.claimVersionedTap, C3e): the claim of THIS
+          // version decides; first callback wins.
+          const claim = findClaim(idStr, keyVersion, counter);
+          if (claim) {
+            return Response.json(
+              { claimed: false, reason: "Tap already claimed", ...(claim.bolt11 ? { bolt11: claim.bolt11 } : {}) },
+              { status: 409 }
+            );
+          }
+          const existing = claimsFor(idStr).get(`${keyVersion}:${counter}`);
+          const status = existing?.status === "read" && !existing.bolt11 ? "paying" : "pending";
+          writeClaim(idStr, keyVersion, counter, status, bolt11 || null, amountMsat ?? null);
+          // The settlement record is keyed by counter alone.
+          const row = taps.get(tapKey);
+          taps.set(tapKey, {
+            counter,
+            bolt11: bolt11 || null,
+            status,
+            payment_hash: row?.payment_hash ?? null,
+            amount_msat: amountMsat ?? row?.amount_msat ?? null,
+            user_agent: row?.user_agent ?? null,
+            request_url: row?.request_url ?? null,
+            created_at: row?.created_at ?? now,
+            updated_at: now,
+            key_version: keyVersion,
+          });
+          return Response.json({ claimed: true });
+        }
+
         const tap = taps.get(tapKey);
 
         if (!tap) {
-          const now = Math.floor(Date.now() / 1000);
+          // Real DO (C3e): a claim under another version refuses the counter just the same.
+          if (findClaim(idStr, null, counter)) {
+            return Response.json({ claimed: false, reason: "Tap already claimed" }, { status: 409 });
+          }
+          const claimVersion = currentKeyVersion(idStr);
           taps.set(tapKey, {
             counter,
             bolt11: bolt11 || null,
@@ -773,7 +1008,9 @@ export const makeReplayNamespace = (
             request_url: null,
             created_at: now,
             updated_at: now,
+            key_version: claimVersion,
           });
+          writeClaim(idStr, claimVersion, counter, "pending", bolt11 || null, amountMsat ?? null);
           return Response.json({ claimed: true });
         }
 
@@ -796,14 +1033,64 @@ export const makeReplayNamespace = (
           );
         }
 
-        const now = Math.floor(Date.now() / 1000);
+        // Real DO (C3e): a claim filed for this counter under another version refuses it too.
+        if (findClaim(idStr, null, counter)) {
+          return Response.json({ claimed: false, reason: "Tap already claimed" }, { status: 409 });
+        }
+
         tap.bolt11 = bolt11 || null;
         tap.amount_msat = amountMsat ?? tap.amount_msat;
         tap.status = "paying";
         tap.updated_at = now;
         taps.set(tapKey, tap);
+        writeClaim(idStr, currentKeyVersion(idStr), counter, "paying", bolt11 || null, amountMsat ?? null);
 
         return Response.json({ claimed: true });
+      }
+
+      // Real DO (tapHandlers.handleMarkTransmitted): written before the
+      // payment request is sent — parity by construction of the statement
+      // (status 'paying' + transmitted 1 in one write; FAULT-FINDING-3).
+      if (request.method === "POST" && url.pathname === "/mark-transmitted") {
+        const body = await parseJsonBody<{ counter: number }>(request);
+        if (body === null) {
+          return invalidJsonBodyResponse();
+        }
+        const { counter } = body;
+        if (counter == null || !Number.isInteger(counter)) {
+          return Response.json({ error: "Invalid counter" }, { status: 400 });
+        }
+        const tap = taps.get(`${idStr}:${counter}`);
+        if (!tap) {
+          return Response.json({ updated: false, error: "Tap not found" }, { status: 404 });
+        }
+        tap.transmitted = 1;
+        tap.status = "paying";
+        tap.updated_at = Math.floor(Date.now() / 1000);
+        return Response.json({ updated: true });
+      }
+
+      // Real DO (tapHandlers.handleFindSettledInvoice, B3 duplicate debit):
+      // the earliest `completed` tap of this card carrying exactly this
+      // invoice, compared case-insensitively — SQLite's COLLATE NOCASE folds
+      // ASCII letters only, so does this.
+      if (request.method === "POST" && url.pathname === "/find-settled-invoice") {
+        const body = await parseJsonBody<{ bolt11?: unknown }>(request);
+        if (body === null) {
+          return invalidJsonBodyResponse();
+        }
+        const foldAscii = (value: string): string => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+        const bolt11 = typeof body.bolt11 === "string" ? body.bolt11 : "";
+        if (bolt11.length === 0) {
+          return Response.json({ error: "Missing bolt11" }, { status: 400 });
+        }
+        let match: TapRecord | null = null;
+        for (const [key, tap] of taps.entries()) {
+          if (!key.startsWith(`${idStr}:`) || tap.status !== "completed" || tap.bolt11 == null) continue;
+          if (foldAscii(tap.bolt11) !== foldAscii(bolt11)) continue;
+          if (!match || tap.counter < match.counter) match = tap;
+        }
+        return Response.json(match ? { settled: true, counter: match.counter } : { settled: false, counter: null });
       }
 
       if (request.method === "POST" && url.pathname === "/update-tap-status") {
@@ -822,7 +1109,7 @@ export const makeReplayNamespace = (
           return Response.json({ error: "Missing counter or status" }, { status: 400 });
         }
 
-        const validStatuses = ["read", "pending", "paying", "completed", "failed", "expired"];
+        const validStatuses = ["read", "pending", "paying", "completed", "failed", "expired", "unknown"];
         if (!validStatuses.includes(status)) {
           return Response.json({ error: `Invalid status: ${status}` }, { status: 400 });
         }
@@ -899,9 +1186,21 @@ export const makeReplayNamespace = (
         if (!Number.isFinite(rawLimit)) rawLimit = 50;
         const limit = Math.max(1, Math.min(rawLimit, 200));
 
+        // Real DO: SELECT names its columns — `transmitted` is NOT among them
+        // (it is export-state only), so the projection must not carry it.
         const tapRows = Array.from(taps.entries())
           .filter(([key]) => key.startsWith(`${idStr}:`))
-          .map(([, t]) => t)
+          .map(([, t]) => ({
+            counter: t.counter,
+            bolt11: t.bolt11,
+            status: t.status,
+            payment_hash: t.payment_hash,
+            amount_msat: t.amount_msat,
+            user_agent: t.user_agent,
+            request_url: t.request_url,
+            created_at: t.created_at,
+            updated_at: t.updated_at,
+          }))
           .sort((a, b) => b.counter - a.counter)
           .slice(0, limit);
 
@@ -1036,6 +1335,11 @@ export const makeReplayNamespace = (
             request_url: t.request_url,
             created_at: t.created_at,
             updated_at: t.updated_at,
+            transmitted: t.transmitted ?? null,
+            // Real DO: the export selects the whole `taps` row, so the column
+            // C3e added is in it — and /import-state does not restore it
+            // (a restored row has no key version and counts for every version).
+            key_version: t.key_version ?? null,
           }))
           .sort((a, b) => a.counter - b.counter);
         const cardTxns = (transactions.get(idStr) || [])
@@ -1049,6 +1353,7 @@ export const makeReplayNamespace = (
             created_at: t.created_at,
             note: t.note,
             voided_at: t.voided_at ?? null,
+            idempotency_key: t.idempotency_key ?? null,
           }));
         // Route-written configs export the RAW card_config row — the real
         // DO round-trips the stored config_json string verbatim (reserved
@@ -1124,6 +1429,11 @@ export const makeReplayNamespace = (
         const requiredFieldError = validateImportRequiredFields(body as unknown as CardExportData);
         if (requiredFieldError !== null) {
           return requiredFieldError;
+        }
+
+        const numericFieldError = validateImportNumericFields(body as unknown as CardExportData);
+        if (numericFieldError !== null) {
+          return numericFieldError;
         }
 
         // ops#71 pre-validate parity, ops#67 dedupe pattern: duplicate
@@ -1235,6 +1545,10 @@ export const makeReplayNamespace = (
               request_url: (t.request_url as string) || null,
               created_at: Number(t.created_at) || 0,
               updated_at: Number(t.updated_at) || 0,
+              // Real DO (C3c L2): restore preserves taps.transmitted when present
+              // (absent/null defaults to null); transactions.idempotency_key is
+              // still intentionally not restored.
+              transmitted: t.transmitted != null ? Number(t.transmitted) : null,
             });
           }
         }
@@ -1256,6 +1570,9 @@ export const makeReplayNamespace = (
               created_at: Number(t.created_at) || 0,
               note: (t.note as string) || null,
               voided_at: t.voided_at != null ? Number(t.voided_at) : null,
+              // Real DO: the import INSERT names its columns and does not
+              // restore idempotency keys (PAYMENT-INTENTS.md §1).
+              idempotency_key: null,
             };
           });
           transactions.set(idStr, txns);

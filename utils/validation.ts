@@ -19,8 +19,21 @@ export function buildMaskedUid(uidHex: string): string {
     : upper;
 }
 
+const DECIMAL_DIGITS_REGEX = /^[0-9]+$/;
+
 export function parsePositiveInt(raw: unknown, max: number = Infinity): number | null {
-  const n = parseInt(String(raw), 10);
-  if (!Number.isInteger(n) || n <= 0 || n > max) return null;
+  let n: number;
+  if (typeof raw === "number") {
+    if (!Number.isSafeInteger(raw)) return null;
+    n = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!DECIMAL_DIGITS_REGEX.test(trimmed)) return null;
+    n = Number(trimmed);
+    if (!Number.isSafeInteger(n)) return null;
+  } else {
+    return null;
+  }
+  if (n <= 0 || n > max) return null;
   return n;
 }

@@ -1,0 +1,163 @@
+{
+  "schema": "bcw-published/1",
+  "notes": [
+    "Constants lifted from primary published sources. Nothing here was produced by running an implementation.",
+    "rfc4493: fetched 2026-12-10 from https://www.rfc-editor.org/rfc/rfc4493.txt, section 4 'Test Vectors'.",
+    "an12196: NXP AN12196 'NTAG 424 DNA and NTAG 424 DNA TagTamper features and hints', Rev. 1.8, 17 November 2020, COMPANY PUBLIC 507218; read from the pinned copy bolty-rs/spec/docs/AN12196.pdf (sha256 3af81fc25fd1310184030aac689439a2e6099ac8e6d6351942cdc064f60dfb38). Table numbers are those of Rev. 1.8; the vendored ntag424-vectors file cites the same material under the numbering of an older revision (3.3 Table 1 / 3.4.2.1 Table 2 / 3.4.4.2.1 Table 4).",
+    "deterministic_md: fetched 2026-12-10 from https://raw.githubusercontent.com/boltcard/boltcard/main/docs/DETERMINISTIC.md, section 'Test vectors'.",
+    "All hex is lower case; the NXP document prints upper case."
+  ],
+  "rfc4493": {
+    "key": "2b7e151628aed2a6abf7158809cf4f3c",
+    "aes_of_zero": "7df76b0c1ab899b33e42f047b91b546f",
+    "subkey_k1": "fbeed618357133667c85e08f7236a8de",
+    "subkey_k2": "f7ddac306ae266ccf90bc11ee46d513b",
+    "examples": [
+      {
+        "len": 0,
+        "message": "",
+        "cmac": "bb1d6929e95937287fa37d129b756746"
+      },
+      {
+        "len": 16,
+        "message": "6bc1bee22e409f96e93d7e117393172a",
+        "cmac": "070a16b46b4d4144f79bdd9dd04a287c"
+      },
+      {
+        "len": 40,
+        "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411",
+        "cmac": "dfa66747de9ae63030ca32611497c827"
+      },
+      {
+        "len": 64,
+        "message": "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710",
+        "cmac": "51f0bebf7e3b9d92fc49741779363cfe"
+      }
+    ]
+  },
+  "an12196": {
+    "table2_sdm_session_keys": {
+      "uid": "04c767f2066180",
+      "sdm_read_ctr": "010000",
+      "k_sdm_file_read": "5ace7e50ab65d5d51fd5bf5a16b8205b",
+      "sv1": "c33c0001008004c767f2066180010000",
+      "sv2": "3cc30001008004c767f2066180010000",
+      "kses_sdm_file_read_enc": "66da61797e23deca5d8eca13bbadf7a9",
+      "kses_sdm_file_read_mac": "3a3e8110e05311f7a3fcf0d969bf2b48"
+    },
+    "table3_picc_decrypt": {
+      "picc_enc_data": "ef963ff7828658a599f3041510671e88",
+      "sdm_meta_read_key": "00000000000000000000000000000000",
+      "picc_data": "c704de5f1eacc0403d0000da5cf60941",
+      "picc_data_tag": "c7",
+      "uid": "04de5f1eacc040",
+      "sdm_read_ctr": "3d0000",
+      "random_padding": "da5cf60941"
+    },
+    "table4_picc_decrypt": {
+      "sdm_enc_file_data": "94592fde69fa06e8e3b6ca686a22842b",
+      "sdm_file_read_key": "00000000000000000000000000000000",
+      "picc_enc_data": "fde4afa99b5c820a2c1bb0f1c792d0eb",
+      "picc_data": "c704958caa5c5e80010000851ecb67d4",
+      "picc_data_tag": "c7",
+      "uid": "04958caa5c5e80",
+      "sdm_read_ctr": "010000",
+      "random_padding": "851ecb67d4"
+    },
+    "table5_sun_mac": {
+      "k_sdm_file_read_mac": "00000000000000000000000000000000",
+      "sv2": "3cc30001008004de5f1eacc0403d0000",
+      "kses_sdm_file_read_mac": "3fb5f6e3a807a03d5e3570ace393776f",
+      "sdm_mac": "94eed9ee65337086",
+      "note": "NXP publishes only the truncated SDMMAC. The untruncated CMAC over KSesSDMFileReadMAC is not an AN12196 value and is never asserted as one."
+    },
+    "table6_windowed_mac": {
+      "sdm_mac_offset": "6a0000",
+      "sdm_mac_input_offset": "440000",
+      "uid": "04958caa5c5e80",
+      "sdm_read_ctr": "080000",
+      "picc_enc_data": "fd91ec264309878be6345cbe53badf40",
+      "picc_data": "c704958caa5c5e80080000a243c86dfc",
+      "sv2": "3cc30001008004958caa5c5e80080000",
+      "kses_sdm_file_read_mac": "3ed0920e5e6a0320d823d5987feafbb1",
+      "mac_window_ascii": "CEE9A53E3E463EF1F459635736738962&cmac=",
+      "mac_window_hex": "434545394135334533453436334546314634353936333537333637333839363226636d61633d",
+      "sdm_mac_full": "81ec45c175e72ff6fac61bc7ab3baef6",
+      "sdm_mac": "ecc1e7f6c6c73bf6"
+    }
+  },
+  "deterministic_md": {
+    "uid": "04a39493cc8680",
+    "issuer_key": "00000000000000000000000000000001",
+    "version": 1,
+    "k0": "a29119fcb48e737d1591d3489557e49b",
+    "k1": "55da174c9608993dc27bb3f30a4a7314",
+    "k2": "f4b404be700ab285e333e32348fa3d3b",
+    "k3": "73610ba4afe45b55319691cb9489142f",
+    "k4": "addd03e52964369be7f2967736b7bdb5",
+    "id": "e07ce1279d980ecb892a81924b67bf18",
+    "card_key": "ebff5a4e6da5ee14cbfe720ae06fbed9"
+  },
+  "bolt11": {
+    "notes": [
+      "BOLT 11 invoices made and published by implementations outside this repository. Lifted by script from the two sources named below and checked against them character by character; nothing here was produced by the Worker.",
+      "The tagged-field numbers of BOLT 11: p (1) payment_hash, 9 (5) features, x (6) expiry, f (9) fallback address, d (13) description, s (16) payment_secret, n (19) payee, h (23) description_hash, c (24) min_final_cltv_expiry_delta.",
+      "Every BOLT 11 example is signed by one key, which the spec prints next to its first example; a decoder that hashes the signed data as BOLT 11 prescribes recovers that key from each of them. The coffee example's 104 printed 'data for signing' bytes are the signed message: 9-byte prefix 'lnbc2500u' + 95-byte zero-padded data part, SHA-256 047e24bf270b25d42a56d57b2578faa3a10684641bab817c2851a871cb41dbc0."
+    ],
+    "bitcoinjs_readme": {
+      "source": "https://github.com/bitcoinjs/bolt11 README, section 'Examples > Decoding' (fetched 2026-12-10, raw file sha256 4b6ac103dab8a577b24614756f00b678e600331f2935f1fd09b155cb0aa76d19)",
+      "invoice": "lnbc20u1pvjluezhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqfppqw508d6qejxtdg4y5r3zarvary0c5xw7kxqrrsssp5m6kmam774klwlh4dhmhaatd7al02m0h0m6kmam774klwlh4dhmhs9qypqqqcqpf3cwux5979a8j28d4ydwahx00saa68wq3az7v9jdgzkghtxnkf3z5t7q5suyq2dl9tqwsap8j0wptc82cpyvey9gf6zyylzrm60qtcqsq7egtsq",
+      "millisatoshis": 2000000,
+      "satoshis": 2000,
+      "network_bech32": "bc",
+      "payee_node_key": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+      "timestamp": 1496314658,
+      "expire_time": 3600,
+      "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+      "payment_secret": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef",
+      "tag_23": "3925b6f67e2c340036ed12093dd44e0368df1b6ea26c53dbe4811f58fd5db8c1",
+      "fallback_address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4",
+      "min_final_cltv_expiry": 9,
+      "recovery_flag": 0,
+      "signature": "8e1dc350be2f4f251db5235ddb99ef877ba3b811e8bcc2c9a81591759a764c4545f81487080537e5581d0e84f27b82bc1d580919921509d0884f887bd3c0bc02"
+    },
+    "bolt11_spec": {
+      "source": "https://github.com/lightningnetwork/lightning-rfc/blob/master/11-payment-encoding.md, section 'Examples' (fetched 2026-12-10)",
+      "signing_public_key": "03e7156ae33b0a208d0744199163177e909e80176e55d97a2f221ede0f934dd9ad",
+      "coffee": {
+        "invoice": "lnbc2500u1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqdq5xysxxatsyp3k7enxv4jsxqzpu9qrsgquk0rl77nj30yxdy8j9vdx85fkpmdla2087ne0xh8nhedh8w27kyke0lp53ut353s06fv3qfegext0eh0ymjpf39tuven09sam30g4vgpfna3rh",
+        "millisatoshis": 250000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "payment_secret": "1111111111111111111111111111111111111111111111111111111111111111",
+        "description": "1 cup coffee",
+        "expiry": 60,
+        "features_binary": "b100000100000000",
+        "signed_data_length": 104,
+        "signed_data_sha256": "047e24bf270b25d42a56d57b2578faa3a10684641bab817c2851a871cb41dbc0"
+      },
+      "hashed_description": {
+        "invoice": "lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqhp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqs9qrsgq7ea976txfraylvgzuxs8kgcw23ezlrszfnh8r6qtfpr6cxga50aj6txm9rxrydzd06dfeawfk6swupvz4erwnyutnjq7x39ymw6j38gp7ynn44",
+        "millisatoshis": 2000000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "payment_secret": "1111111111111111111111111111111111111111111111111111111111111111",
+        "description_hash": "3925b6f67e2c340036ed12093dd44e0368df1b6ea26c53dbe4811f58fd5db8c1"
+      },
+      "p2wpkh_fallback": {
+        "invoice": "lnbc20m1pvjluezsp5zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zyg3zygshp58yjmdan79s6qqdhdzgynm4zwqd5d7xmw5fk98klysy043l2ahrqspp5qqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqqqsyqcyq5rqwzqfqypqfppqw508d6qejxtdg4y5r3zarvary0c5xw7k9qrsgqt29a0wturnys2hhxpner2e3plp6jyj8qx7548zr2z7ptgjjc7hljm98xhjym0dg52sdrvqamxdezkmqg4gdrvwwnf0kv2jdfnl4xatsqmrnsse",
+        "millisatoshis": 2000000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "fallback_address": "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4"
+      },
+      "upper_case": {
+        "invoice": "LNBC25M1PVJLUEZPP5QQQSYQCYQ5RQWZQFQQQSYQCYQ5RQWZQFQQQSYQCYQ5RQWZQFQYPQDQ5VDHKVEN9V5SXYETPDEESSP5ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYG3ZYGS9Q5SQQQQQQQQQQQQQQQQSGQ2A25DXL5HRNTDTN6ZVYDT7D66HYZSYHQS4WDYNAVYS42XGL6SGX9C4G7ME86A27T07MDTFRY458RTJR0V92CNMSWPSJSCGT2VCSE3SGPZ3UAPA",
+        "millisatoshis": 2500000000,
+        "timestamp": 1496314658,
+        "payment_hash": "0001020304050607080900010203040506070809000102030405060708090102",
+        "description": "coffee beans"
+      }
+    }
+  }
+}

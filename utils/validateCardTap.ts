@@ -4,7 +4,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { getCardState, activateCard, checkAndAdvanceCounter, recordTapRead, setCardK2 } from "../replayProtection.js";
+import { getCardState, checkAndAdvanceCounter, recordTapRead, authenticatingKeyVersion, activateCardProvingKeys } from "../replayProtection.js";
 import { logger } from "../utils/logger.js";
 import { isFlagOn } from "./envFlags.js";
 import { CARD_STATE } from "./constants.js";
@@ -74,29 +74,21 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
       buildMacWindowData(request.url, cHex),
     );
     if (cmac_validated) {
+      // Activation and K2 persistence in one step: the Durable Object forgets
+      // the previous keys' claims in the same write when this is the newest version.
       activeVersion = cardState.latest_issued_version;
-      await activateCard(env, uidHex, activeVersion);
-      // Persist K2 so future ACTIVE taps use the correct key without version scanning
-      try {
-        await setCardK2(env, uidHex, keys.k2);
-      } catch (e: unknown) {
-        logger.warn(`${context}: failed to persist K2 after activation`, { uidHex, version: activeVersion, error: getErrorMessage(e) });
-      }
+      await activateCardProvingKeys(env, uidHex, activeVersion, keys.k2);
     } else {
       // Fallback: scan versions for physical cards that can't change keys
       // after server-side reactivation (e.g., deliverKeys advanced the version
       // but the physical card is still at v1).
-      const detectedVersion = await detectCardVersion(uidHex, ctr, cHex, env, cardState.latest_issued_version);
+      const detectedVersion = /^[0-9a-fA-F]{16}$/.test(cHex)
+        ? await detectCardVersion(uidHex, ctr, cHex, env, cardState.latest_issued_version)
+        : null;
       if (detectedVersion !== null) {
         activeVersion = detectedVersion;
-        await activateCard(env, uidHex, activeVersion);
-        // Persist K2 so future taps skip version scanning
-        try {
-          const detectedKeys = getDeterministicKeys(uidHex, env, detectedVersion);
-          await setCardK2(env, uidHex, detectedKeys.k2);
-        } catch (e: unknown) {
-          logger.warn(`${context}: failed to persist K2 after version detection`, { uidHex, version: detectedVersion, error: getErrorMessage(e) });
-        }
+        const detectedKeys = getDeterministicKeys(uidHex, env, detectedVersion);
+        await activateCardProvingKeys(env, uidHex, activeVersion, detectedKeys.k2);
       } else {
         return { ok: false, status: 403, error: "Card version mismatch — try again or re-program card" };
       }
@@ -107,7 +99,13 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     activeVersion = 1;
   }
 
-  const config = (await getUidConfig(uidHex, env, activeVersion)) as CardConfig | null;
+  let config: CardConfig | null;
+  try {
+    config = (await getUidConfig(uidHex, env, activeVersion)) as CardConfig | null;
+  } catch (error: unknown) {
+    logger.error(`${context}: card config check failed`, { uidHex, error: getErrorMessage(error) });
+    return { ok: false, status: 503, error: "Card configuration unavailable" };
+  }
   if (!config) {
     logger.warn(`${context}: UID not found in config`, { uidHex });
     return { ok: false, status: 404, error: "Card not registered" };
@@ -128,9 +126,13 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     }
   }
 
+  // The counter mark and the read row belong to the key version that
+  // authenticated this tap (C3e): the K2 that just validated it.
+  const keyVersion: number = config.K2 ? authenticatingKeyVersion(uidHex, config.K2, env, cardState) : activeVersion;
+
   let replayResult: CounterCheckResult;
   try {
-    replayResult = await checkAndAdvanceCounter(env, uidHex, counterValue);
+    replayResult = await checkAndAdvanceCounter(env, uidHex, counterValue, { keyVersion });
   } catch (error: unknown) {
     logger.error(`${context}: replay protection check failed`, { uidHex, counterValue, error: getErrorMessage(error) });
     return { ok: false, status: 503, error: "Replay protection unavailable" };
@@ -160,6 +162,7 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
   recordTapRead(env, uidHex, counterValue, {
     userAgent: request.headers.get("user-agent"),
     requestUrl: request.url,
+    keyVersion,
   }).catch((e: unknown) => logger.warn(`Failed to record ${context} tap`, { uidHex, counterValue, error: getErrorMessage(e) }));
 
   return {

@@ -11,15 +11,22 @@ import { handleBalanceCheck } from "../handlers/balanceCheckHandler.js";
 import { handleIdentifyCard } from "../handlers/identifyCardHandler.js";
 import { handleTerminateAction, handleRequestWipeAction } from "../handlers/loginActions.js";
 import { getCardState, terminateCard, activateCard, requestWipe, deliverKeys, discoverCard, markPending } from "../replayProtection.js";
-import { CARD_STATE, isCardUsable, isCardTerminated, canAutoActivate, canTransact } from "../utils/constants.js";
+import { CARD_STATE, isCardUsable, isCardTerminated, canAutoActivate, canTransact, canWithdraw } from "../utils/constants.js";
 import type { Env, SessionPayload } from "../types/core.js";
 
 const UID = "04a39493cc8680";
 const INITIAL_BALANCE = 100000;
 const TEST_SESSION: SessionPayload = TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION;
+/** Not a CARD_STATE value: a state a state import can plant on a card. */
+const PLANTED_STATE = "archived";
 
 type MockCardState = { state: string; balance: number; active_version: number | null; latest_issued_version: number; key_provenance?: string };
-type MockCardReplay = { __cardStates: Map<string, MockCardState>; __cardConfigs: Map<string, Record<string, unknown>> };
+type MockCardReplay = {
+  __cardStates: Map<string, MockCardState>;
+  __cardConfigs: Map<string, Record<string, unknown>>;
+  __counters: Map<string, number>;
+  __taps: Map<string, unknown>;
+};
 function mockDO(env: Env): MockCardReplay { return env.CARD_REPLAY as unknown as MockCardReplay; }
 
 function tapParams(env: Env, counter: number): { pHex: string; cHex: string } {
@@ -48,8 +55,9 @@ function makeRequest(path: string, method: string = "GET", body: Record<string, 
 //   auto-activates keys_delivered on CMAC match; requires K2 config.
 // resolveCardIdentity: used by lock/reactivate/cardInfo; rejects no-config (404),
 //   optionally validates CMAC, requires requireState for state-dependent checks.
-// handleLnurlw: only rejects terminated (403); auto-discovers new/pending;
-//   keys_delivered auto-activates on CMAC match.
+// handleLnurlw / handleLnurlpPayment: allow-list (canWithdraw) — refuse
+//   terminated, wipe_requested and any unknown state (403); auto-discovers
+//   new/pending; keys_delivered auto-activates on CMAC match.
 // handleLnurlpPayment: callback — decrypts p, validates CMAC, checks replay.
 // handleTerminateAction: requires active or wipe_requested state.
 // handleRequestWipeAction: requires active state.
@@ -145,11 +153,11 @@ const T: Record<string, Record<string, Transition>> = {
   },
 
   // "wipe_requested" = card pending wipe/re-programming.
-  // handleLnurlw does NOT check wipe_requested (only checks terminated),
-  // but validateCardTap rejects wipe_requested.
+  // handleLnurlw rejects wipe_requested (ledger FINDING-2), and so does
+  // validateCardTap for every operator mutation.
   [CARD_STATE.WIPE_REQUESTED]: {
-    tap:          { status: 200, note: "handleLnurlw only rejects terminated; wipe_requested passes through to config + CMAC" },
-    callback:     { status: 200, note: "callback processes with valid tap params" },
+    tap:          { status: 403, note: "handleLnurlw rejects wipe_requested (ledger FINDING-2: a card pending wipe must not withdraw)" },
+    callback:     { status: 403, note: "handleLnurlpPayment rejects wipe_requested (ledger FINDING-2)" },
     topup:        { status: 403, note: "validateCardTap rejects wipe_requested" },
     posCharge:    { status: 403, note: "validateCardTap rejects wipe_requested" },
     refund:       { status: 403, note: "validateCardTap rejects wipe_requested" },
@@ -165,7 +173,7 @@ const T: Record<string, Record<string, Transition>> = {
   // "terminated" = card permanently disabled until re-activated.
   [CARD_STATE.TERMINATED]: {
     tap:          { status: 403, note: "handleLnurlw rejects terminated" },
-    callback:     { status: 200, note: "callback uses resolveCardIdentity (no state check); processes payment" },
+    callback:     { status: 403, note: "handleLnurlpPayment rejects terminated (ledger FINDING-2); the tap is never settled for a disabled card" },
     topup:        { status: 403, note: "validateCardTap rejects terminated" },
     posCharge:    { status: 403, note: "validateCardTap rejects terminated" },
     refund:       { status: 403, note: "validateCardTap rejects terminated" },
@@ -176,6 +184,15 @@ const T: Record<string, Record<string, Transition>> = {
     balanceCheck: { status: 403, note: "validateCardTap rejects terminated" },
     cardInfo:     { status: 200, note: "terminated cards return limited info via skipCmac path" },
     identifyCard: { status: 200, note: "identify works, reports terminated state" },
+  },
+
+  // A state string the Worker does not know (planted through
+  // POST /operator/cards/:uid/restore, which binds card_state.state
+  // verbatim). The withdrawal gates are an allow-list (canWithdraw): it can
+  // neither start nor settle a withdrawal (C2 review LOW-1).
+  [PLANTED_STATE]: {
+    tap:          { status: 403, note: "handleLnurlw refuses a state that is not on the withdrawal allow-list" },
+    callback:     { status: 403, note: "handleLnurlpPayment refuses a state that is not on the withdrawal allow-list" },
   },
 };
 
@@ -273,14 +290,19 @@ async function setupState(env: Env, state: string): Promise<void> {
   const id = env.CARD_REPLAY.idFromName(UID);
   const stub = env.CARD_REPLAY.get(id);
 
-  // Reset DO state completely: clear counters, taps, card state, config
-  await stub.fetch(new Request("https://card-replay.internal/reset", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  }));
-  mockDO(env).__cardStates.delete(UID.toLowerCase());
-  mockDO(env).__cardConfigs.delete(UID.toLowerCase());
+  // Reset DO state completely: clear counters, taps, card state, config.
+  // The Durable Object has no route for this any more (/reset was retired
+  // by C3e: nothing clears a claim or a mark in production), so the test
+  // clears the mock's own maps.
+  const uidKey = UID.toLowerCase();
+  mockDO(env).__counters.delete(uidKey);
+  for (const key of [...mockDO(env).__taps.keys()]) {
+    if (key.startsWith(`${uidKey}:`)) {
+      mockDO(env).__taps.delete(key);
+    }
+  }
+  mockDO(env).__cardStates.delete(uidKey);
+  mockDO(env).__cardConfigs.delete(uidKey);
 
   switch (state) {
     case CARD_STATE.NEW:
@@ -310,6 +332,10 @@ async function setupState(env: Env, state: string): Promise<void> {
       await activateCard(env, UID, 1);
       await terminateCard(env, UID);
       break;
+    case PLANTED_STATE:
+      await activateCard(env, UID, 1);
+      mockDO(env).__cardStates.get(UID.toLowerCase())!.state = PLANTED_STATE;
+      break;
   }
 }
 
@@ -327,6 +353,7 @@ const STATES = [
   CARD_STATE.ACTIVE,
   CARD_STATE.WIPE_REQUESTED,
   CARD_STATE.TERMINATED,
+  PLANTED_STATE,
 ];
 
 const ACTIONS = [
@@ -734,5 +761,111 @@ describe("Card State Machine: State Predicate Validation", () => {
     expect(canTransact(CARD_STATE.PENDING)).toBe(false);
     expect(canTransact(CARD_STATE.WIPE_REQUESTED)).toBe(false);
     expect(canTransact(CARD_STATE.TERMINATED)).toBe(false);
+  });
+
+  it("canWithdraw is an allow-list: every known state except wipe_requested and terminated, and nothing else", () => {
+    for (const state of Object.values(CARD_STATE)) {
+      expect(canWithdraw(state), state).toBe(state !== CARD_STATE.WIPE_REQUESTED && state !== CARD_STATE.TERMINATED);
+    }
+    expect(canWithdraw(PLANTED_STATE)).toBe(false);
+    expect(canWithdraw("")).toBe(false);
+    expect(canWithdraw("ACTIVE")).toBe(false);
+  });
+});
+
+// ── The clear of the previous keys' claims is one Durable Object write ───────
+//
+// A step-1 or operator-tap request that proves the newest keys compares the
+// proven version with the card state it read at the start of the request. If
+// another request activates the card and settles a withdrawal in between, that
+// comparison is stale: the late request erases a claim made AFTER the
+// activation, and the settled withdrawal can be paid a second time (C2c review
+// LOW). The comparison and the clear belong to the Durable Object.
+
+describe("Card State Machine: a late activation request does not erase claims made after the activation", () => {
+  function tapWith(env: Env, version: number, counter: number) {
+    const k1Hex = env.BOLT_CARD_K1!.split(",")[0]!;
+    const keys = getDeterministicKeys(UID, env, version);
+    return virtualTap(UID, counter, k1Hex, keys.k2);
+  }
+
+  function stepOne(env: Env, version: number, counter: number): Promise<Response> {
+    const { pHex, cHex } = tapWith(env, version, counter);
+    return handleLnurlw(makeRequest(`/?p=${pHex}&c=${cHex}`), env);
+  }
+
+  function topUp(env: Env, version: number, counter: number): Promise<Response> {
+    const { pHex, cHex } = tapWith(env, version, counter);
+    return handleTopupApply(makeRequest("/operator/topup/apply", "POST", { p: pHex, c: cHex, amount: 100 }), env, TEST_SESSION);
+  }
+
+  function withdrawal(env: Env, version: number, counter: number): Promise<Response> {
+    const { pHex, cHex } = tapWith(env, version, counter);
+    return handleLnurlpPayment(
+      makeRequest(`/boltcards/api/v1/lnurl/cb/${pHex}?k1=${cHex}&pr=lnbc10n1testinvoice&amount=10000`),
+      env,
+    );
+  }
+
+  /** The same Durable Object, with `/activate` stalled once so that `meanwhile` runs to completion first. */
+  function stallingFirstActivate(env: Env, meanwhile: () => Promise<void>): Env {
+    const base = env.CARD_REPLAY;
+    let stallNext = true;
+    const wrapped = {
+      idFromName: (name: string) => base.idFromName(name),
+      get: (id: DurableObjectId) => ({
+        fetch: async (req: Request) => {
+          if (stallNext && new URL(req.url).pathname === "/activate") {
+            stallNext = false;
+            await meanwhile();
+          }
+          return base.get(id).fetch(req);
+        },
+      }),
+    };
+    return { ...env, CARD_REPLAY: wrapped as unknown as Env["CARD_REPLAY"] };
+  }
+
+  /** Terminated and re-provisioned: version 2 issued and awaiting the card's first tap. */
+  async function reprovisionedCard(): Promise<Env> {
+    const env = freshEnv();
+    await setupState(env, CARD_STATE.TERMINATED);
+    await deliverKeys(env, UID);
+    mockDO(env).__cardStates.get(UID.toLowerCase())!.balance = INITIAL_BALANCE;
+    return env;
+  }
+
+  const balanceOf = (env: Env): number => mockDO(env).__cardStates.get(UID.toLowerCase())!.balance;
+
+  it("step 1: the withdrawal settled after the activation stays claimed", async () => {
+    const base = await reprovisionedCard();
+
+    const lateStatus = (await stepOne(stallingFirstActivate(base, async () => {
+      // The card's wallet asks again while the first request waits, and settles a withdrawal.
+      expect((await stepOne(base, 2, 1)).status).toBe(200);
+      expect((await withdrawal(base, 2, 2)).status).toBe(200);
+    }), 2, 1)).status;
+
+    const replay = await withdrawal(base, 2, 2);
+    expect(
+      { lateRequest: lateStatus, replay: replay.status, balance: balanceOf(base) },
+      "a claim made after the activation must survive a late activation request",
+    ).toEqual({ lateRequest: 200, replay: 409, balance: INITIAL_BALANCE - 10000 });
+  });
+
+  it("operator tap: the withdrawal settled after the activation stays claimed", async () => {
+    const base = await reprovisionedCard();
+
+    const lateStatus = (await topUp(stallingFirstActivate(base, async () => {
+      // Another terminal tops the card up while the first request waits; the wallet then settles a withdrawal.
+      expect((await topUp(base, 2, 1)).status).toBe(200);
+      expect((await withdrawal(base, 2, 2)).status).toBe(200);
+    }), 2, 1)).status;
+
+    const replay = await withdrawal(base, 2, 2);
+    expect(
+      { lateRequest: lateStatus, replay: replay.status, balance: balanceOf(base) },
+      "a claim made after the activation must survive a late activation request",
+    ).toEqual({ lateRequest: 200, replay: 409, balance: INITIAL_BALANCE + 200 - 10000 });
   });
 });

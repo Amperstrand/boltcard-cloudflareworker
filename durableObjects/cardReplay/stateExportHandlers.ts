@@ -1,5 +1,6 @@
 import type { CardExportData, ImportResult } from "./routes.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
+import { MAX_BALANCE } from "../../utils/constants.js";
 
 /**
  * Rowid-alias bind gate (ops#42 pre-validate decision).
@@ -121,6 +122,64 @@ export function validateImportRequiredFields(body: CardExportData): Response | n
       }
     }
   }
+  return null;
+}
+
+/**
+ * Financial numeric contract gate (FINDING-8).
+ *
+ * Ensures restored ledger rows hold safe integer minor units within
+ * documented bounds before the DELETE phase, so a corrupted or crafted
+ * export cannot plant floats, text, negative balances, or > MAX_BALANCE
+ * values into SQLite (and existing card state survives untouched on 400).
+ *
+ * `card_state.balance` accepts null/undefined (defaulted to 0 by the
+ * handler — pinned DO conformance contract).
+ */
+export function validateImportNumericFields(body: CardExportData): Response | null {
+  const isBoundedBalance = (v: unknown): v is number =>
+    typeof v === "number" && Number.isSafeInteger(v) && v >= 0 && v <= MAX_BALANCE;
+
+  if (body.card_state && body.card_state.balance != null) {
+    if (!isBoundedBalance(body.card_state.balance)) {
+      return Response.json(
+        { error: `Invalid import body: card_state.balance must be an integer between 0 and ${MAX_BALANCE}` },
+        { status: 400 }
+      );
+    }
+  }
+
+  if (Array.isArray(body.taps)) {
+    for (let i = 0; i < body.taps.length; i++) {
+      const msat = body.taps[i]?.amount_msat;
+      if (msat != null && (typeof msat !== "number" || !Number.isSafeInteger(msat) || msat < 0)) {
+        return Response.json(
+          { error: `Invalid import body: taps[${i}].amount_msat must be a non-negative safe integer or null` },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
+  if (Array.isArray(body.transactions)) {
+    for (let i = 0; i < body.transactions.length; i++) {
+      const amount = body.transactions[i]?.amount;
+      if (typeof amount !== "number" || !Number.isSafeInteger(amount)) {
+        return Response.json(
+          { error: `Invalid import body: transactions[${i}].amount must be a safe integer` },
+          { status: 400 }
+        );
+      }
+      const balanceAfter = body.transactions[i]?.balance_after;
+      if (!isBoundedBalance(balanceAfter)) {
+        return Response.json(
+          { error: `Invalid import body: transactions[${i}].balance_after must be an integer between 0 and ${MAX_BALANCE}` },
+          { status: 400 }
+        );
+      }
+    }
+  }
+
   return null;
 }
 
@@ -265,6 +324,11 @@ export async function handleImportState(sql: SqlStorage, request: Request): Prom
     return requiredFieldError;
   }
 
+  const numericFieldError = validateImportNumericFields(body);
+  if (numericFieldError !== null) {
+    return numericFieldError;
+  }
+
   const duplicateRowidError = validateImportDuplicateRowids(body);
   if (duplicateRowidError !== null) {
     return duplicateRowidError;
@@ -345,12 +409,12 @@ export async function handleImportState(sql: SqlStorage, request: Request): Prom
       sql.exec(
         `INSERT INTO taps (
           counter, bolt11, status, payment_hash, amount_msat,
-          user_agent, request_url, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          user_agent, request_url, created_at, updated_at, transmitted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         t.counter, t.bolt11 ?? null, t.status ?? "pending",
         t.payment_hash ?? null, t.amount_msat ?? null,
         t.user_agent ?? null, t.request_url ?? null,
-        t.created_at, t.updated_at
+        t.created_at, t.updated_at, t.transmitted ?? null
       );
       tapsCount++;
     }
