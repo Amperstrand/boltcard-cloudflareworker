@@ -9,14 +9,15 @@ import { MOCK_NDEF_READER_SCRIPT, buildNfcUrl } from "./support/mock-ndef-reader
  *
  * Every wait below is a state barrier, never a timed sleep:
  *  - `loginPosts()` reads the page's own fetch counter, so "the ignored tap
- *    started no request" is checked in page state right after the tap.
+ *    started no request" is checked in page state right after the tap; the
+ *    same probe counts client-error reports (`clientErrors()`).
  *  - `quiesced()` waits until every fetch the page started has answered and
  *    every JSON body it asked for has been parsed. The handlers that consume a
  *    parsed body are microtasks of the same checkpoint, so they have run before
  *    the poll can observe quiescence.
  */
 
-const STILL_VERIFYING = "Still verifying the previous card. Tap again in a moment.";
+const BUSY_NOTICE = "Still processing the previous card. Wait for it to finish, then tap again.";
 
 /** Moves both clocks the page reads: the scanner debounce (Date.now) and the flow bound (performance.now). */
 const CLOCK_OFFSET_SCRIPT = `
@@ -29,15 +30,25 @@ const CLOCK_OFFSET_SCRIPT = `
 })();
 `;
 
-/** Counts every fetch() the page starts, every JSON body it asks for, and the POSTs to /login. */
+/**
+ * Counts every fetch() the page starts, every JSON body it asks for, the POSTs
+ * to /login, and the client-error reports whose source is login.js (beacon or
+ * fetch fallback). A blank tap makes nfc.js report "NDEF URL extraction failed"
+ * on its own, so the source filter is what isolates the page under test.
+ */
 const FETCH_PROBE_SCRIPT = `
 (function() {
-  var probe = { started: 0, answered: 0, bodies: 0, settled: 0, loginPosts: 0 };
+  var probe = { started: 0, answered: 0, bodies: 0, settled: 0, loginPosts: 0, clientErrors: 0 };
   window.__fetchProbe = probe;
+  function countLoginError(url, data) {
+    if (String(url).indexOf('/api/client-error') === -1) return;
+    if (String(data == null ? '' : data).indexOf('login.js') !== -1) probe.clientErrors++;
+  }
   var origFetch = window.fetch;
   window.fetch = function(resource) {
     probe.started++;
     if (String(resource).endsWith('/login')) probe.loginPosts++;
+    countLoginError(resource, arguments[1] && arguments[1].body);
     return origFetch.apply(this, arguments).then(
       function(resp) { probe.answered++; return resp; },
       function(err) { probe.answered++; throw err; });
@@ -49,6 +60,13 @@ const FETCH_PROBE_SCRIPT = `
       function(value) { probe.settled++; return value; },
       function(err) { probe.settled++; throw err; });
   };
+  if (navigator.sendBeacon) {
+    var origBeacon = navigator.sendBeacon.bind(navigator);
+    navigator.sendBeacon = function(url, data) {
+      countLoginError(url, data);
+      return origBeacon.apply(null, arguments);
+    };
+  }
 })();
 `;
 
@@ -63,6 +81,7 @@ interface FetchProbe {
   bodies: number;
   settled: number;
   loginPosts: number;
+  clientErrors: number;
 }
 
 interface LoginCall {
@@ -118,7 +137,17 @@ function loginPosts(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe.loginPosts);
 }
 
-/** Every fetch answered and every JSON body parsed: the page has applied every answer it received. */
+function clientErrors(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe.clientErrors);
+}
+
+/**
+ * Every fetch answered and every JSON body parsed: the page has applied every
+ * answer it received. Holds for work the handlers do synchronously after a
+ * parsed body (a render, a follow-up fetch): that runs in the same microtask
+ * checkpoint, before a poll can observe quiescence. Work deferred with a timer
+ * is NOT covered.
+ */
 async function quiesced(page: Page): Promise<void> {
   await page.waitForFunction(() => {
     const probe = (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe;
@@ -283,7 +312,7 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
     await tapCard(page, 2);
 
     expect(await loginPosts(page), "second tap while first is in flight must not fire a second POST /login").toBe(1);
-    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
+    await expect(page.locator("#scan-status")).toHaveText(BUSY_NOTICE);
 
     first.resolve();
     await quiesced(page);
@@ -313,7 +342,7 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
     await tapBlank(page, 3);
 
     expect(await loginPosts(page), "second tap while the lookup is in flight must not fire a second POST /login").toBe(1);
-    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
+    await expect(page.locator("#scan-status")).toHaveText(BUSY_NOTICE);
 
     lookup.resolve();
     await quiesced(page);
@@ -344,7 +373,7 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
     await tapBlank(page, 5);
 
     expect(await loginPosts(page), "tap during the in-flight wipe confirmation must not start a lookup").toBe(2);
-    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
+    await expect(page.locator("#scan-status")).toHaveText(BUSY_NOTICE);
 
     confirm.resolve();
     await quiesced(page);
@@ -498,7 +527,7 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
     await tapCard(page, 3);
 
     expect(await loginPosts(page), "a stale flow settling must not release the newer flow").toBe(2);
-    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
+    await expect(page.locator("#scan-status")).toHaveText(BUSY_NOTICE);
 
     newer.resolve();
     await quiesced(page);
@@ -545,10 +574,6 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
       const hungCard = kind === "url" ? 1 : 4;
       const newerCard = 2;
       const hung = gate();
-      let clientErrors = 0;
-      page.on("request", (req) => {
-        if (req.url().includes("/api/client-error") && (req.postData() ?? "").includes("login.js")) clientErrors++;
-      });
       await mockLogin(page, async ({ payload, route }) => {
         const isHung =
           kind === "url"
@@ -596,7 +621,7 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
       hung.resolve();
       await quiesced(page);
 
-      expect(clientErrors, "a superseded flow's failure must not be reported as a client error").toBe(0);
+      expect(await clientErrors(page), "a superseded flow's failure must not be reported as a client error").toBe(0);
       await expect(page.locator(view)).toBeVisible();
       await expect(page.locator(uidLine)).toHaveText(uidText(newerCard));
       await expect(page.locator("#private-error-box")).toBeHidden();
@@ -605,25 +630,36 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
     });
   }
 
-  test("a failed validation releases the flow so the next tap succeeds", async ({ page }) => {
-    await installMockNdef(page);
-    await mockLogin(page, async ({ payload, route }) => {
-      if (payload.p === "1".repeat(32)) {
-        await json(route, { success: false, reason: "Card not found" }, 403);
-        return;
-      }
-      await json(route, privateCard(2, 999));
+  for (const kind of ["url", "uid"] as const) {
+    const label = kind === "url" ? "validation" : "UID lookup";
+
+    test(`a failed ${label} releases the flow so the next tap succeeds`, async ({ page }) => {
+      await installMockNdef(page);
+      await mockLogin(page, async ({ payload, route }) => {
+        if (isValidation(payload)) {
+          // first card (p = 1…) is refused, the second (p = 2…) succeeds
+          if (payload.p === "1".repeat(32)) await json(route, { success: false, reason: "Card not found" }, 403);
+          else await json(route, privateCard(2, 999));
+          return;
+        }
+        if (payload.uid === uid(4)) await json(route, { success: false, reason: "Card not found" }, 403);
+        else await json(route, uidCard(2, "terminated"));
+      });
+
+      await openLogin(page);
+      if (kind === "url") await tapCard(page, 1);
+      else await tapBlank(page, 4);
+      await loginPostsReached(page, 1);
+      await expect(page.locator("#error-box")).toContainText("Card not found");
+
+      await advanceClock(page, 4000);
+      if (kind === "url") await tapCard(page, 2);
+      else await tapBlank(page, 2);
+
+      const view = kind === "url" ? "#private-view" : "#terminated-view";
+      const uidLine = kind === "url" ? "#priv-uid-display" : "#term-uid-display";
+      await expect(page.locator(view)).toBeVisible();
+      await expect(page.locator(uidLine)).toHaveText(uidText(2));
     });
-
-    await openLogin(page);
-    await tapCard(page, 1);
-    await loginPostsReached(page, 1);
-    await expect(page.locator("#error-box")).toContainText("Card not found");
-
-    await advanceClock(page, 4000);
-    await tapCard(page, 2);
-
-    await expect(page.locator("#private-view")).toBeVisible();
-    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
-  });
+  }
 });
