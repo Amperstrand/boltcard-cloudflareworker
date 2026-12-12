@@ -32,9 +32,11 @@ repository (last table).
   `coverage-final.json` maps into `coverage/merged`, which is checked as a fourth scope.
 - `scripts/coverage/run.mjs` passes `--maxWorkers=2` to every tier unless the caller
   passes their own after `--` (`node scripts/coverage/run.mjs all -- --maxWorkers=4`).
-  Control flags (`--baseline`, `--tolerance`, `--update-baseline`) accept both space and
-  `=value` forms; unknown control flags before `--` are rejected, and `--update-baseline`
-  refuses extra vitest arguments after `--`.
+  `--baseline` and `--tolerance` accept both the space form and the `=value` form, and
+  `--update-baseline` takes no value. Any other argument before `--` is rejected with
+  `Unknown control argument` before vitest starts, and `--update-baseline` refuses
+  extra vitest arguments after `--`. Under npm a vitest flag therefore needs a second
+  separator: `npm run coverage:check -- -- --maxWorkers=4`.
 - `coverage:check` stands on its own; it is not part of `npm test` or `test:all`.
 - Every ratchet line names its scope:
   `[coverage-ratchet:unit] PASS — lines 79.77%, stmts 79.12%, funcs 81.39%, branches 70.49% (141 files, tolerance 0.1)`.
@@ -318,42 +320,67 @@ of pre-rebase `054bd2d` after a real install (`a3-14`, Run 3), and the rebased t
 |---|---|---|---|---|
 | unit | 79.77 / 79.12 / 81.39 / 70.49 | 79.77 / 79.14 / 81.39 / 70.52 | 79.77 / 79.12 / 81.39 / 70.49 | Run 3 had +1 stmt/+1 branch in `utils/shiftSummary.ts` L119; Run 1, 2, 4 identical |
 | do | 19.08 / 18.19 / 12.79 / 18.33 | 19.08 / 18.19 / 12.79 / 18.33 | 19.08 / 18.19 / 12.79 / 18.33 | 141 of 141 identical across all runs |
-| integration | 48.73 / 47.12 / 53.27 / 41.70 | 48.83 / 47.22 / 53.42 / 41.81 | 48.83 / 47.22 / 53.42 / 41.87 | 5 files moved (below) |
+| integration | 48.73 / 47.12 / 53.27 / 41.70 | 48.83 / 47.22 / 53.42 / 41.81 | 48.83 / 47.22 / 53.42 / 41.87 | 5 files moved between these three runs; a sixth moves in later runs (below) |
 | merged | 89.83 / 88.69 / 88.39 / 86.17 | 89.83 / 88.69 / 88.39 / 86.17 | 89.83 / 88.69 / 88.39 / 86.17 | 141 of 141 identical across all runs |
 
 - The unit difference in Run 3 is one comparison on operation timestamps
   (`if (op.ts > summary.lastActivity)` at `utils/shiftSummary.ts:119`), +0.02 statement
   and +0.03 branch points.
 - The integration scope moves **both downward and upward** across runs of unchanged code,
-  and area metrics move more than the scope totals because area denominators are smaller:
+  and area metrics move more than the scope totals because area denominators are smaller.
+  Seven logged runs are compared file by file: Run 1, Run 3, Run 4, three consecutive
+  runs at `ba179ae` and the tip run at `b51654f`
+  (`evidence/A3d/a3d-docs-integration-file-diff.log`).
   - Scope totals: lines 2306 (Run 1) → 2308–2311 (+0.04 to +0.10 pts), statements
     2434 → 2435–2439 (+0.02 to +0.10 pts), functions 358 → 359 (+0.15 pts), branches
-    1524 → 1525–1531 (+0.03 to +0.19 pts).
-  - Critical area `financial-handlers` (522 lines, 560 statements, 47 functions, 422
-    branches): in the independent review run at `131ffb9`, this area moved **downward**
-    below the committed baseline — lines 54.02 % → 53.83 % (−0.19), statements
-    53.03 % → 52.85 % (−0.18), branches 49.76 % → 49.52 % (−0.24) — failing the original
-    global 0.10 tolerance. Across that run and three consecutive `npm run coverage:check`
-    runs at `ba179ae` (`evidence/A3d/a3d-f1-coverage-check-run{1,2,3}.log`),
-    `financial-handlers` spanned −0.19 to +0.19 pts on lines, −0.18 to +0.54 pts on
-    statements, 0.00 to +2.12 pts on functions (1 of 47), and −0.24 to +1.18 pts on
-    branches against the committed baseline.
-  - Five files moved across runs: `handlers/posChargeHandler.ts`,
-    `handlers/cardBatchHandler.ts`, `handlers/cardDashboardHandler.ts` (86.36 % → 85.22 % →
-    87.50 % statements), `handlers/lnurlwHandler.ts` (68.78 % → 67.63 % statements, −2
-    statements / −2 branches), `handlers/refundHandler.ts` (76 % → 80 % statements), and
-    `durableObjects/cardReplay/stateExportHandlers.ts`. Every run builds its card
-    identifiers from a random nonce and the clock (`tests/integration/helpers.ts:23,28`),
-    which is the likely origin; fixing those identifiers belongs to another unit.
+    1524 → 1525–1531 (+0.03 to +0.19 pts). No logged run went below the baseline
+    totals. In the `unit` scope the same comparison in `utils/shiftSummary.ts` moved
+    upward (+1 statement, +1 branch) in two of the four A3d runs; the `do` scope is
+    identical in every run and the `merged` totals were identical in every run.
+  - Six files move, each between two or three discrete states. No other file in the
+    integration scope differed across the seven logged runs.
+    - In the critical area `financial-handlers` (522 lines, 560 statements, 47 functions,
+      422 branches): `handlers/lnurlwHandler.ts` (117 or 119 of 173 statements, 69 or 71
+      of 105 branches, 114 or 115 of 163 lines), `handlers/refundHandler.ts` (19 or 20 of
+      25 statements, 14 or 15 of 18 branches) and `handlers/posChargeHandler.ts` (19 or 21
+      of 22 statements, 12 or 16 of 22 branches, 2 or 3 of 3 functions). The other five
+      files of the area are constant.
+    - Outside the area: `handlers/cardBatchHandler.ts` (49, 51 or 53 of 61 statements),
+      `handlers/cardDashboardHandler.ts` (75 to 77 of 88 statements, 44 to 48 of 59
+      branches) and `durableObjects/cardReplay/stateExportHandlers.ts` (123 of 177
+      branches in Run 1, 124 in every later run).
+  - The independent review run at `131ffb9` moved the area **downward** below the
+    committed baseline: lines 54.02 % → 53.83 % (−0.19), statements 53.03 % → 52.85 %
+    (−0.18), branches 49.76 % → 49.52 % (−0.24). That failed the original global 0.10
+    tolerance. A reading of the report that run left in `coverage/`, before later runs
+    overwrote it, showed `lnurlwHandler.ts` at its low state, `refundHandler.ts` at its
+    high state and `posChargeHandler.ts` at its low state, against a baseline taken with
+    `lnurlwHandler.ts` high and the other two low. Those three states add up to exactly
+    those numbers, and setting them on the tip report reproduces them under
+    `--tolerance 0.1` (`evidence/A3d/a3d-docs-reachable-range-probe.log`).
+  - Every combination of the observed states puts the area at 295 to 300 of 560
+    statements (−0.36 to +0.54 pts against the committed baseline), 208 to 215 of 422
+    branches (−0.48 to +1.18 pts), 281 to 283 of 522 lines (−0.19 to +0.19 pts) and 25
+    to 26 of 47 functions (0.00 to +2.12 pts). Observed so far: statements −0.18 to
+    +0.54, branches −0.24 to +1.18. The lowest state on statements and on branches, all
+    three files low at once, has not been seen in a run yet.
+  - Likely origin: every run builds its card identifiers from a random nonce and the
+    clock (`tests/integration/helpers.ts:23,28`). Seeding them belongs to another unit.
 - Consequence for the ratchet: each scope now carries its own `tolerance` in
   `tests/coverage/baseline.json` (`unit` 0.1, `do` 0.1, `integration` 0.5, `merged` 0.1).
   All three consecutive `npm run coverage:check` runs at `ba179ae` passed on all four
   scopes, and a seeded drop exceeding the per-scope tolerance (−0.55 on `integration`,
-  −0.15 on `merged`) still fails (`a3d-f1-seeded-drop-RED.log`). Note that the committed
-  `integration` baseline sits near the low end of the observed wobble; re-baselining
-  `integration` on a high-end run (where `financial-handlers` functions is +2.12 pts
-  higher) could still wobble below −0.50 until `tests/integration/helpers.ts:23,28` is
-  seeded deterministically. The `merged` scope remained identical across every run.
+  −0.15 on `merged`) still fails (`a3d-f1-seeded-drop-RED.log`). Three limits on the
+  number 0.5:
+    - It clears the lowest reachable state by 0.02 pts only (branches −0.48). One more
+      timing-dependent branch in any of the three files turns the nightly red again: the
+      probe's `one-below-lowest` state (207 of 422 branches) fails with −0.71.
+    - It comes from eight runs on one host. Revisit it once the nightly has run for
+      several nights.
+    - The committed `integration` baseline sits at the low end of the wobble. A baseline
+      taken on a high-end run would put the low end 1.66 pts lower on branches and 0.90
+      pts lower on statements, and fail 0.5. Do not re-baseline `integration` on such a
+      run before `tests/integration/helpers.ts:23,28` is seeded deterministically.
 
 ## Clean checkout
 
@@ -400,9 +427,13 @@ skipped).
   `actions/upload-artifact` with `if: always()`.
 - The `integration` scope now carries a per-scope tolerance of `0.5` in
   `tests/coverage/baseline.json` (while `unit`, `do`, and `merged` remain at `0.1`), so
-  the observed downward area wobble no longer turns the nightly red. Seeding the random
-  identifiers in `tests/integration/helpers.ts:23,28` remains the follow-up to remove the
-  wobble altogether before considering a required PR check.
+  the downward area wobble seen so far no longer turns the nightly red. The number is
+  provisional (see "Run-to-run stability"): it clears every state observed so far by
+  0.02 pts on branches, so a nightly that goes red without a code change means a
+  timing-dependent state nobody has seen yet, and the spread should be re-measured before
+  the number is widened. Seeding the random identifiers in
+  `tests/integration/helpers.ts:23,28` remains the follow-up to remove the wobble
+  altogether before considering a required PR check.
 - The ratchet must run in the checkout that produced the reports, which the invocation
   above guarantees (it produces them). Never run `coverage:check` on reports uploaded
   from another machine or path.
@@ -431,7 +462,9 @@ catalogued in `POOL-MIGRATION.md`.
 | `a3-14-clean-checkout-coverage-check.log` | `054bd2d` | clean checkout `npm run coverage:check` alone, PASS on all 4 scopes |
 | `a3-T1`, `a3-T2` (`.log` + `.tsv`) | `ec301c1`, `ab4dca0`, `e0179c9`, `054bd2d` | 3-round no-coverage timing comparison (unit, do, integration; tip unit with/without coverage tests) |
 | `a3-28-coverage-check-rebased-tip.log` | `7415e5e` (rebased onto `3467813`) | `npm run coverage:check` on rebased tip: PASS on all 4 scopes, 2:32.42 wall, 794,096 KB peak RSS |
-| `A3d/a3d-f1..f8-*.log` | `025c4b0`…`ba179ae` | Review-remediation red/green proofs for findings 1–8, including 3 consecutive green `npm run coverage:check` runs and seeded red drop at `ba179ae`, denominator shrink probe at `b694686`, and `git check-ignore` before/after at `025c4b0` |
+| `A3d/a3d-f1..f8-*.log` (`evidence/A3d/`) | `025c4b0`…`ba179ae` | Review-remediation red/green proofs for findings 1–8, including 3 consecutive green `npm run coverage:check` runs and seeded red drop at `ba179ae`, denominator shrink probe at `b694686`, and `git check-ignore` before/after at `025c4b0` |
+| `A3d/a3d-tip-coverage-check.log`, `a3d-docs-integration-file-diff.log`, `a3d-docs-reachable-range-probe.log` | `b51654f` | `npm run coverage:check` at the tip, PASS on all 4 scopes; per-file diff of the integration tables across the 7 logged runs (six moving files); static probe of the `financial-handlers` states on the tip report: the review run's state fails under `--tolerance 0.1` with the review's three numbers, the lowest reachable state passes under 0.5, one branch lower fails with −0.71 |
+| `A3d/a3d-docs-run-flags.log` | `b51654f` (tree dirty in `COVERAGE.md` only) | an unknown control flag exits 1 before vitest starts; `npm run test:coverage -- -- --maxWorkers=4` reaches vitest (unit 3138 passed, ratchet PASS on `unit`) |
 
 ## Notes and limits
 
