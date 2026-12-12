@@ -49,6 +49,9 @@ import {
   SW_OK,
   SW_PARAMETER_ERROR,
   SW_PERMISSION_DENIED,
+  ZERO_IV,
+  aesCbcDecrypt,
+  aesCbcEncrypt,
   authenticateEv2First,
   authenticateEv2NonFirst,
   buildChangeFileSettingsPayload,
@@ -71,6 +74,7 @@ import {
   hexToBytes,
   readData,
   readSig,
+  rotLeft1,
   setConfiguration,
   splitResponse,
   tapNdefUrl,
@@ -87,6 +91,13 @@ const KEY_C = H("0102030405060708090a0b0c0d0e0f10");
 function selectApp(card: Ntag424Card): void {
   const resp = splitResponse(card.transceive(buildIsoSelectByAid(DF_NAME_APP, 0x0c)));
   expect(resp.sw).toBe(SW_ISO_OK);
+}
+
+function flipTrailingMacByte(apdu: Uint8Array): Uint8Array {
+  const mutated = apdu.slice();
+  const idx = mutated.length - 2;
+  mutated[idx] = (mutated[idx] ?? 0) ^ 0x01;
+  return mutated;
 }
 
 describe("NTAG 424 model: APDU framing and ISO 7816-4 commands", () => {
@@ -588,5 +599,235 @@ describe("NTAG 424 model: file settings, comm modes, ReadData/WriteData, counter
     expect(tapNdefUrl(restored)).toContain("?p=");
     restored.resetField();
     expect(() => tapNdefUrl(restored)).toThrow(/6982/);
+  });
+});
+
+describe("NTAG 424 model: raw-APDU authentication and secure-messaging MAC negatives", () => {
+  it("raw AuthenticateEV2First and NonFirst Part 2 with wrong RndB' return 91AE directly", () => {
+    const card = Ntag424Card.factory();
+    selectApp(card);
+
+    const p1First = splitResponse(card.transceive(buildNativeApdu(INS_AUTH_EV2_FIRST, H("0000"))));
+    expect(p1First.sw).toBe(SW_ADDITIONAL_FRAME);
+    expect(p1First.data.length).toBe(16);
+
+    const rndBFirst = aesCbcDecrypt(ZEROS, ZERO_IV, p1First.data);
+    const badRndBPrimeFirst = rotLeft1(rndBFirst);
+    badRndBPrimeFirst[0] = (badRndBPrimeFirst[0] ?? 0) ^ 0x01;
+    const rndA = H("0102030405060708090a0b0c0d0e0f10");
+    const encPart2First = aesCbcEncrypt(ZEROS, ZERO_IV, concatBytes(rndA, badRndBPrimeFirst));
+    const p2First = splitResponse(card.transceive(buildNativeApdu(INS_ADDITIONAL_FRAME, encPart2First)));
+    expect(p2First.sw).toBe(SW_AUTHENTICATION_ERROR);
+    expect(p2First.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+    expect(card.toJSON().config.seqFailCtr[0]).toBe(1);
+
+    authenticateEv2First(card, 0, ZEROS);
+    const p1NonFirst = splitResponse(card.transceive(buildNativeApdu(INS_AUTH_EV2_NON_FIRST, H("01"))));
+    expect(p1NonFirst.sw).toBe(SW_ADDITIONAL_FRAME);
+    expect(p1NonFirst.data.length).toBe(16);
+
+    const rndBNonFirst = aesCbcDecrypt(ZEROS, ZERO_IV, p1NonFirst.data);
+    const badRndBPrimeNonFirst = rotLeft1(rndBNonFirst);
+    badRndBPrimeNonFirst[15] = (badRndBPrimeNonFirst[15] ?? 0) ^ 0x80;
+    const encPart2NonFirst = aesCbcEncrypt(ZEROS, ZERO_IV, concatBytes(rndA, badRndBPrimeNonFirst));
+    const p2NonFirst = splitResponse(card.transceive(buildNativeApdu(INS_ADDITIONAL_FRAME, encPart2NonFirst)));
+    expect(p2NonFirst.sw).toBe(SW_AUTHENTICATION_ERROR);
+    expect(p2NonFirst.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+    expect(card.toJSON().config.seqFailCtr[1]).toBe(1);
+  });
+
+  it("WriteData (CommMode.Full and CommMode.MAC) rejects forged trailing MACt with 911E and leaves file bytes unchanged", () => {
+    const card = Ntag424Card.factory();
+    selectApp(card);
+
+    const s3 = authenticateEv2First(card, 3, ZEROS).session;
+    writeData(card, 3, 0, H("AABBCCDD"), "full", s3);
+    const file3Before = card.getFileSnapshot(3)!.data.slice();
+
+    const fullWriteApdu = s3.wrapFullCommand(
+      INS_WRITE_DATA,
+      concatBytes(H("03"), writeU24Le(0), writeU24Le(4)),
+      H("11223344"),
+    );
+    const fullResp = splitResponse(card.transceive(flipTrailingMacByte(fullWriteApdu)));
+    expect(fullResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(fullResp.data.length).toBe(0);
+    expect(card.getFileSnapshot(3)!.data).toEqual(file3Before);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+
+    const s0 = authenticateEv2First(card, 0, ZEROS).session;
+    changeFileSettings(
+      card,
+      s0,
+      2,
+      buildChangeFileSettingsPayload({
+        commMode: "mac",
+        accessRights: { read: ACCESS_FREE, write: 0, readWrite: 0, change: 0 },
+        sdm: createDisabledSdm(),
+      }),
+    );
+    writeData(card, 2, 0, H("CAFEBABE"), "mac", s0);
+    const file2Before = card.getFileSnapshot(2)!.data.slice();
+
+    const macWriteApdu = s0.wrapMacCommand(
+      INS_WRITE_DATA,
+      concatBytes(H("02"), writeU24Le(0), writeU24Le(4)),
+      H("DEADBEEF"),
+    );
+    const macResp = splitResponse(card.transceive(flipTrailingMacByte(macWriteApdu)));
+    expect(macResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(macResp.data.length).toBe(0);
+    expect(card.getFileSnapshot(2)!.data).toEqual(file2Before);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+  });
+
+  it("ChangeFileSettings rejects forged trailing MACt with 911E and leaves file settings unchanged", () => {
+    const card = Ntag424Card.factory();
+    selectApp(card);
+
+    const s0 = authenticateEv2First(card, 0, ZEROS).session;
+    const settingsBefore = getFileSettings(card, 2, s0).slice();
+    const file2JsonBefore = card.toJSON().files[1];
+
+    const changeApdu = s0.wrapFullCommand(
+      INS_CHANGE_FILE_SETTINGS,
+      H("02"),
+      buildChangeFileSettingsPayload({
+        commMode: "full",
+        accessRights: { read: ACCESS_NEVER, write: ACCESS_NEVER, readWrite: ACCESS_NEVER, change: ACCESS_NEVER },
+        sdm: createDisabledSdm(),
+      }),
+    );
+    const resp = splitResponse(card.transceive(flipTrailingMacByte(changeApdu)));
+    expect(resp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(resp.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+    expect(getFileSettings(card, 2)).toEqual(settingsBefore);
+    expect(card.toJSON().files[1]).toEqual(file2JsonBefore);
+  });
+
+  it("ReadData (CommMode.Full and CommMode.MAC) rejects forged trailing MACt with 911E and returns no file data", () => {
+    const card = Ntag424Card.factory();
+    selectApp(card);
+
+    const s3 = authenticateEv2First(card, 3, ZEROS).session;
+    writeData(card, 3, 0, H("01020304"), "full", s3);
+    const fullReadApdu = s3.wrapMacCommand(
+      INS_READ_DATA,
+      concatBytes(H("03"), writeU24Le(0), writeU24Le(4)),
+    );
+    const fullResp = splitResponse(card.transceive(flipTrailingMacByte(fullReadApdu)));
+    expect(fullResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(fullResp.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+
+    const s0 = authenticateEv2First(card, 0, ZEROS).session;
+    changeFileSettings(
+      card,
+      s0,
+      2,
+      buildChangeFileSettingsPayload({
+        commMode: "mac",
+        accessRights: { read: 0, write: 0, readWrite: 0, change: 0 },
+        sdm: createDisabledSdm(),
+      }),
+    );
+    writeData(card, 2, 0, H("09080706"), "mac", s0);
+    const macReadApdu = s0.wrapMacCommand(
+      INS_READ_DATA,
+      concatBytes(H("02"), writeU24Le(0), writeU24Le(4)),
+    );
+    const macResp = splitResponse(card.transceive(flipTrailingMacByte(macReadApdu)));
+    expect(macResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(macResp.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+  });
+
+  it("SetConfiguration rejects forged trailing MACt with 911E and leaves card configuration unchanged", () => {
+    const card = Ntag424Card.factory();
+    selectApp(card);
+
+    const s0 = authenticateEv2First(card, 0, ZEROS).session;
+    const configBefore = card.toJSON().config;
+    const setCfgApdu = s0.wrapFullCommand(INS_SET_CONFIGURATION, H("00"), H("02"));
+    const resp = splitResponse(card.transceive(flipTrailingMacByte(setCfgApdu)));
+    expect(resp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(resp.data.length).toBe(0);
+    expect(card.toJSON().config).toEqual(configBefore);
+    expect(card.getAnticollisionUid().length).toBe(7);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+  });
+
+  it("GetFileCounters rejects forged trailing MACt with 911E and drops the session", () => {
+    const card = Ntag424Card.boltcard({
+      uid: "04aabbccddeeff",
+      issuerKey: "00000000000000000000000000000001",
+      urlBase: "https://example.test",
+    });
+    selectApp(card);
+    const k0 = hexToBytes(card.toJSON().keysHex[0]);
+    const s0 = authenticateEv2First(card, 0, k0).session;
+    const curSdm = card.toJSON().files[1].sdm;
+    changeFileSettings(
+      card,
+      s0,
+      2,
+      buildChangeFileSettingsPayload({
+        commMode: "plain",
+        accessRights: { read: ACCESS_FREE, write: 0, readWrite: 0, change: 0 },
+        sdm: { ...curSdm, accessRights: { ...curSdm.accessRights, ctrRet: 0 } },
+      }),
+    );
+
+    card.resetField();
+    expect(tapNdefUrl(card)).toContain("?p=");
+    expect(card.getSdmReadCounter()).toBe(1);
+
+    const s0b = authenticateEv2First(card, 0, k0).session;
+    const ctrApdu = s0b.wrapMacCommand(INS_GET_FILE_COUNTERS, H("02"));
+    const resp = splitResponse(card.transceive(flipTrailingMacByte(ctrApdu)));
+    expect(resp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(resp.data.length).toBe(0);
+    expect(card.getSdmReadCounter()).toBe(1);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+  });
+
+  it("ChangeKey, GetFileSettings, GetVersion and Read_Sig reject forged trailing MACt with 911E", () => {
+    const card = Ntag424Card.factory();
+    selectApp(card);
+
+    const sKey = authenticateEv2First(card, 0, ZEROS).session;
+    const keyBefore = card.toJSON().keysHex[0];
+    const verBefore = card.toJSON().keyVersions[0];
+    const badChangeKey = sKey.wrapFullCommand(INS_CHANGE_KEY, H("00"), concatBytes(KEY_A, H("07")));
+    const ckResp = splitResponse(card.transceive(flipTrailingMacByte(badChangeKey)));
+    expect(ckResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(ckResp.data.length).toBe(0);
+    expect(card.toJSON().keysHex[0]).toBe(keyBefore);
+    expect(card.toJSON().keyVersions[0]).toBe(verBefore);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+
+    const sFs = authenticateEv2First(card, 0, ZEROS).session;
+    const badGfs = sFs.wrapMacCommand(INS_GET_FILE_SETTINGS, H("02"));
+    const gfsResp = splitResponse(card.transceive(flipTrailingMacByte(badGfs)));
+    expect(gfsResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(gfsResp.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+
+    const sVer = authenticateEv2First(card, 0, ZEROS).session;
+    const badGv = sVer.wrapMacCommand(INS_GET_VERSION, new Uint8Array(0));
+    const gvResp = splitResponse(card.transceive(flipTrailingMacByte(badGv)));
+    expect(gvResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(gvResp.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
+
+    const sSig = authenticateEv2First(card, 0, ZEROS).session;
+    const badSig = sSig.wrapMacCommand(INS_READ_SIG, H("00"));
+    const sigResp = splitResponse(card.transceive(flipTrailingMacByte(badSig)));
+    expect(sigResp.sw).toBe(SW_INTEGRITY_ERROR);
+    expect(sigResp.data.length).toBe(0);
+    expect(splitResponse(card.transceive(buildNativeApdu(INS_GET_CARD_UID))).sw).toBe(SW_AUTHENTICATION_ERROR);
   });
 });
