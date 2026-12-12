@@ -27,6 +27,29 @@ never taken by the campaign.
 | D-013 | Cloudflare's own local runtime (wrangler dev / Miniflare / vitest-pool-workers) is retained; no homegrown Cloudflare mock replaces it. | Accuracy of the runtime is the point of the simulator. | active |
 | D-014 | The `c` gate contract: an odd-length or non-hex `c` answers 400; an even-length `c` that is not 16 hex characters is refused with 403 by the normal validation path on every route. | Both answers are refusals and no 500 remains (units B2 and B2b). A strict 16-hex 400 gate would change three deliberately pinned tests (operator routes keep their 403 contract) with no security benefit. Decided by the orchestrator when unit B2b asked. | active |
 
+## Process additions (second half of the campaign)
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-015 | Known-good advances only on a gate PASS with zero failed and zero flaky browser tests, recorded from the measured reports; a run with a flaky test is repeated on the same code before it counts. | One passing run carried a host network change on its first attempt; a flaky pass is not a clean pass. | active |
+| D-016 | The fault suite is a permanent gate step; a fix that concerns a failure mode registers its scenario, and `FAULT_STRICT=1` asserts the documented outcome. | The suite sat red for 86 minutes without the gate noticing. | active |
+| D-017 | A gate runs on an untouched tree: nothing edits the trunk worktree while a gate runs, and a run that overlapped an edit is not used as evidence. | It happened once; the gate was repeated on a clean tree. | active |
+| D-018 | Every payment, authentication and deploy-adjacent change gets an independent review before it is called reviewed; a review's follow-ups become a named unit or a recorded open item. | Reviews found a medium or high item in most units they covered. | active |
+
+## Settlement, claims and accounting
+
+| ID | Decision | Why | Status |
+|---|---|---|---|
+| D-019 | Withdrawal claims are never deleted. A claim is filed under the key version that authenticated the tap (`tap_claims`), each key version has its own counter mark (`counter_marks`), and Durable Object `/reset` is retired. | Deleting claims on a proving activation opened a double-settlement window (C2d review M1) and erased a legitimate new-key claim (residual 8). Unit C3e, merged at f1df923. | active |
+| D-020 | Operator top-up and POS charge are idempotent when the request carries a key; the operator pages generate one per submission and keep it across failed attempts; a request without a key keeps the old behaviour. | No protocol change for API clients, and the double application of a retried request (FAULT-FINDING-2) is closed where operators work. Units C3c and C3g. | active |
+| D-021 | A lost or still-pending external outcome is recorded `unknown` (non-terminal), never `failed`; the transmitted marker is written before the node is called and a failed marker means no payment. | A payment that settled at the node was recorded like one never sent (FAULT-FINDING-3). Unit C3c. | active |
+| D-022 | The lifecycle allow-list is enforced inside the Durable Object where the balance is written, not only in the handlers. | A card terminated between a handler's state check and its write could still be debited (FAULT-FINDING-6). Units C2c and C3c. | active |
+| D-023 | Shift totals are appended records derived on read; a listing that stops at its page bound is logged and reported (`truncated: true`), never silent. | Concurrent top-ups lost an update (ledger F7), and the first fix could under-report without a signal. Unit C2b and the orchestrator (403fd0a). | active |
+| D-024 | A bound limit that cannot be read fails closed: `MAX_TOPUP_AMOUNT` that is not a positive integer answers 500. | The strict parser had made a mistyped limit disappear (C2b review, finding 2). Orchestrator, 403fd0a. | active |
+| D-025 | External payment adapters are pinned by contract tests against in-process fakes; a real node is used only through the opt-in local regtest lane (Docker, regtest). | Reproducible without credentials, and measured node behaviour where it matters. Unit B3. | active |
+| D-026 | The CLN REST pay call has a 10 s timeout and records a timeout as `unknown`; whether to send `retry_for` just under it is open (unit C3f). | A hung call left a tap `paying` for ever, and an `AbortError` is not a `TypeError`. Unit B3. | active |
+| D-027 | OWNER: removing the read-only production smoke from pull requests, serialised pushes to `main`, and the extra checks on the job that gates deploys are posture changes that need the owner's approval before the merge to `main`. | The campaign may edit CI but does not change the owner's posture unnoticed. Unit E4; review finding I1. | owner decision |
+
 ## Lane decisions
 
 Lane-level adopt/reject decisions (dependencies, libraries, patterns) are recorded in the pull
