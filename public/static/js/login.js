@@ -10,11 +10,45 @@
   // State
   var loginTime = null;
   var timerInterval = null;
+
+  // One card flow at a time (issue #140). A flow is a server validation and any
+  // request it triggers (the wipe confirmation's terminate). A tap that arrives
+  // while a flow is running is ignored, so two answers can never race over the
+  // shared card state. A flow that has run longer than FLOW_MAX_MS is treated as
+  // hung: a new tap supersedes it and its late answer is dropped.
+  var FLOW_MAX_MS = 30000;
+  var flowSeq = 0;
+  var flowBusy = false;
+  var flowStartedAt = 0;
+
+  function flowBusyNow() {
+    return flowBusy && Date.now() - flowStartedAt < FLOW_MAX_MS;
+  }
+
+  function beginFlow() {
+    flowSeq++;
+    flowBusy = true;
+    flowStartedAt = Date.now();
+    return flowSeq;
+  }
+
+  function flowIsStale(flow) {
+    return flow !== flowSeq;
+  }
+
+  function settleFlow(flow, promise) {
+    function done() {
+      if (flow === flowSeq) flowBusy = false;
+    }
+    promise.then(done, done);
+  }
+
   var scanner = createNfcScanner({
     continuous: true,
     debounceMs: 3000,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
     onTap: function(tap) {
+      if (flowBusyNow()) return;
       clearErrors();
       var statusEl = document.getElementById('scan-status');
       if (tap.url) {
@@ -25,7 +59,9 @@
           var p = urlObj.searchParams.get('p');
           var c = urlObj.searchParams.get('c');
           if (p && c) {
-            validateWithServer(p, c).then(function(result) {
+            var flow = beginFlow();
+            settleFlow(flow, validateWithServer(p, c).then(function(result) {
+              if (flowIsStale(flow)) return;
               if (result.success) {
                 if (!result.deployed && !result.public) {
                   showUndeployedCard(result);
@@ -40,10 +76,11 @@
                 statusEl.textContent = 'Failed. Tap card to retry.';
               }
             }).catch(function(e) {
+              if (flowIsStale(flow)) return;
               if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:validate-server');
               showPersistentError('Validation error: ' + e.message);
               statusEl.textContent = 'Error. Tap to retry.';
-            });
+            }));
           } else {
             showPersistentError('Card URL missing p/c parameters. Raw: ' + tap.url);
             statusEl.textContent = 'Invalid card. Tap to retry.';
@@ -59,13 +96,16 @@
         if (/^[0-9a-f]{14}$/.test(uid)) {
           showNdef('No NDEF record found. UID: ' + uid.toUpperCase());
           statusEl.textContent = 'Card detected! Reading UID...';
-          validateUid(uid).then(function(result) {
+          var uidFlow = beginFlow();
+          settleFlow(uidFlow, validateUid(uid).then(function(result) {
+            if (flowIsStale(uidFlow)) return;
+            var followUp = null;
             if (result.success) {
               if (result.deployed) {
                 if (result.cardState === 'terminated') {
                   showTerminatedCard(result);
                 } else if (result.cardState === 'wipe_requested') {
-                  autoConfirmWipe(result);
+                  followUp = autoConfirmWipe(result, uidFlow);
                 } else if (result.cardState === 'active') {
                   showWipedCard(result);
                 } else {
@@ -79,11 +119,13 @@
               showPersistentError(result.error || result.reason || 'UID lookup failed');
               statusEl.textContent = 'Failed. Tap card to retry.';
             }
+            return followUp;
           }).catch(function(e) {
+            if (flowIsStale(uidFlow)) return;
             if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:uid-lookup');
             showPersistentError('UID lookup error: ' + e.message);
             statusEl.textContent = 'Error. Tap to retry.';
-          });
+          }));
         }
       }
     },
@@ -626,16 +668,20 @@
     });
   }
 
-  function autoConfirmWipe(result) {
+  // Returns the confirmation's promise so the caller's flow stays busy until the
+  // terminate request has settled. A flow that was superseded renders nothing.
+  function autoConfirmWipe(result, flow) {
+    if (flowIsStale(flow)) return Promise.resolve();
     clearErrors();
     hideAllViews();
     showNdef('No NDEF record found. UID: ' + result.uidHex.toUpperCase());
-    fetch(API_HOST + '/login', {
+    return fetch(API_HOST + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: result.uidHex, action: 'terminate' }),
     }).then(function(resp) { return resp.json(); })
     .then(function(data) {
+      if (flowIsStale(flow)) return;
       if (data.success) {
         showTerminatedCard({
           uidHex: result.uidHex,
@@ -647,6 +693,7 @@
         showPersistentError('Failed to confirm wipe: ' + (data.error || 'unknown'));
       }
     }).catch(function(e) {
+      if (flowIsStale(flow)) return;
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:confirm-wipe');
       showPersistentError('Wipe confirmation error: ' + e.message);
     });
