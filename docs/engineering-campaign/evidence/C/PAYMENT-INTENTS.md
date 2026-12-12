@@ -371,10 +371,13 @@ window, or send no `retry_for`. The bound never goes below one second
 (`clnRetryForSeconds`, review of C3f, L6).
 
 **One failure the Worker can prove (review of C3f, L4).** A CLN REST host that
-is not an http(s) URL without credentials is refused `400` and recorded `failed`
-before anything is looked up or marked. `host:port` counts as refused: it parses
-as a URL whose scheme is the host, and asking only whether it parses was the
-first, insufficient fix (the review of that fix, its M1). This is the only
-pre-send failure beyond missing configuration, a failed settled-invoice lookup
-and a failed marker. The log line that names the node endpoint carries its
-origin only.
+is not a usable http(s) node address is refused `400` and recorded `failed`
+before anything is looked up or marked: it must parse, carry no credentials, no
+query and no fragment, and the exact request string (the address with the pay
+path appended) must parse too. Two earlier fixes were insufficient, each found
+by the review of the one before: asking only whether the address parses let
+`host:port` through (it parses with the host as its scheme), and parsing the
+address alone let a trailing space through. This is the only pre-send failure
+beyond missing configuration, a failed settled-invoice lookup and a failed
+marker. The log line that names the node carries its origin only, and a runtime
+message that quotes the request URL is redacted.
