@@ -64,7 +64,7 @@ raw data in the campaign evidence directory). Single runs on a shared host: diff
 
 Whole gate: 2 min 48 s wall clock. One flaky test was observed under host load (FLAKY-1 in `TASKS.md`).
 
-## Integration gate timings over the campaign (40 passing runs, computed from the gate evidence)
+## Integration gate timings over the campaign (41 passing runs, computed from the gate evidence)
 
 Computed by `bin/gate-timings.py` from every `steps.tsv` on disk (raw result in the campaign evidence directory,
 `gate-timings.json`). Shared host, other lanes running at the same time: differences under ~10 % are noise.
@@ -73,18 +73,18 @@ edit of the tree and was not used as evidence.
 
 | Step | Runs | Median | Min – max | Peak RSS (largest single process, median / max) |
 |---|---|---|---|---|
-| typecheck | 40 | 1 s | 0–1 s | 340 MB / 374 MB |
-| lint | 40 | 1 s | 0–1 s | 61 MB / 62 MB |
-| unit tier | 40 | 25 s | 9–31 s | 296 MB / 375 MB |
-| Durable Object tier | 40 | 22 s | 18–38 s | 576 MB / 637 MB |
-| integration tier | 40 | 70 s | 12–84 s | 602 MB / 657 MB |
-| vectors check | 40 | 1 s | 0–1 s | 153 MB / 158 MB |
-| fault suite (added as a gate step mid-campaign) | 27 | 26 s | 24–30 s | 631 MB / 659 MB |
-| browser suite, local Worker | 40 | 141 s | 124–174 s | 252 MB / 335 MB |
-| Sum of the steps | 40 | 285 s (4 min 45 s) | 167–332 s | |
+| typecheck | 41 | 1 s | 0–1 s | 341 MB / 374 MB |
+| lint | 41 | 1 s | 0–1 s | 61 MB / 62 MB |
+| unit tier | 41 | 25 s | 9–31 s | 295 MB / 375 MB |
+| Durable Object tier | 41 | 23 s | 18–38 s | 579 MB / 637 MB |
+| integration tier | 41 | 70 s | 12–84 s | 603 MB / 657 MB |
+| vectors check | 41 | 1 s | 0–1 s | 153 MB / 158 MB |
+| fault suite (added as a gate step mid-campaign) | 28 | 26 s | 24–30 s | 633 MB / 659 MB |
+| browser suite, local Worker | 41 | 141 s | 124–174 s | 252 MB / 335 MB |
+| Sum of the steps | 41 | 286 s (4 min 46 s) | 167–332 s | |
 
 How to read the ranges: the early runs had fewer tests and the unit tier used four workers (9 s); the gate now runs
-every Worker-runtime tier with two workers, which fits the shared host's memory, at 25 s for the unit tier (3041 tests). The
+every Worker-runtime tier with two workers, which fits the shared host's memory, at 25 s for the unit tier (3042 tests). The
 integration tier went from 91 tests (12 s) to 166 (about 70 s); where that time goes was not profiled. These are local
 feedback times, not deployed latency.
 

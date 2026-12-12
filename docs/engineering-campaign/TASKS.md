@@ -99,5 +99,5 @@ The machine-readable mirror is `tasks.json`. Units are small enough to finish in
 |---|---|---|---|
 | O1 | Campaign docs, baseline, research, H0 inventory | integrated (rolling) | This directory complete and truthful. `ARCHITECTURE.md` and `TEST-MATRIX.md` are produced by a lane unit (the subagent attempt was rate-limited) |
 | O2 | Integration gate and draft rollup PR (do-not-merge) | integrated — the report documents and the AGENTS.md update (f293742) are on the branch; FINAL-REPORT is on the branch | Integration branch green on every tier (first gate PASS on 6fd6ba1) |
-| O3 | Independent reviews of security-critical and safety-relevant changes | integrated — nineteen independent reviews, each read and adjudicated; every follow-up fixed, closed by a unit or recorded as an open row | Review recorded per change |
+| O3 | Independent reviews of security-critical and safety-relevant changes | integrated — twenty independent reviews, each read and adjudicated; every follow-up fixed, closed by a unit or recorded as an open row | Review recorded per change |
 | O4 | Final report, `AGENTS.md` proposal, cleanup | integrated (docs at 871aaec) — final report, readiness assessments, the AGENTS.md update (f293742) and the cleanup of the campaign host | `AGENTS.md` itself is approval-gated: proposed text is in `evidence/AGENTS-PROPOSED-CHANGES.md` for the owner |

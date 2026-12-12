@@ -4,9 +4,9 @@
   "start_commit": "f6c4cbefb62a56f194cacdb9d4f78d6ebe8f9e9d",
   "known_good": {
     "branch": "campaign/integration",
-    "commit": "e712644",
-    "gate": "PASS (typecheck, lint, unit 3041 pass + 1 explicit skip / 140 files, DO 308, integration 166 pass + 1 explicit skip / 20 files, vectors, fault suite 63, browser 134 pass / 0 fail / 15 skip / 0 flaky in 150 s) \u2014 The pay call is built from the parsed node address: the node's origin, its path without trailing slashes, and the pay path; an address that carries a question mark or a hash is refused before anything is looked up or marked; the accepted shapes assert the exact URL the node receives; a rejection message is redacted of the request strings. This closes the findings of the short review ORCH-REQ; the commit itself has a last short review in flight. Open: C3FR-4 to C3FR-8, C3FR-11, C3FR-12, C3HR-3 to C3HR-5 (low, each with a suggested change) and the owner rows. Do not deploy this branch.",
-    "evidence": "evidence/integ-e712644"
+    "commit": "1e98f76",
+    "gate": "PASS (typecheck, lint, unit 3042 pass + 1 explicit skip / 140 files, DO 308, integration 166 pass + 1 explicit skip / 20 files, vectors, fault suite 63, browser 134 pass / 0 fail / 15 skip / 0 flaky in 141 s) \u2014 A rejection message is redacted of the node alone as well, pinned by a test. Twenty independent reviews are recorded; every payment, authentication and deploy-adjacent change on this branch has a verdict, and every finding is fixed or recorded as an open row. Open: C3FR-4 to C3FR-8, C3FR-11, C3FR-12, C3HR-3 to C3HR-5 (low, each with a suggested change) and the owner rows. Do not deploy this branch.",
+    "evidence": "evidence/integ-1e98f76"
   },
   "window_utc": {
     "start": "2026-12-10T17:57:00Z",
@@ -308,14 +308,14 @@
       "lane": "O",
       "title": "Independent reviews",
       "status": "integrated",
-      "commit": "seventeen independent reviews, each read and adjudicated"
+      "commit": "twenty independent reviews, each read and adjudicated"
     },
     {
       "id": "O4",
       "lane": "O",
       "title": "Final report, AGENTS.md proposal, cleanup",
       "status": "integrated",
-      "commit": "FINAL-REPORT.md, the re-measured TEST-MATRIX, ISSUE-STATUS, PERFORMANCE and STATUS at e712644"
+      "commit": "FINAL-REPORT.md, the re-measured TEST-MATRIX, ISSUE-STATUS, PERFORMANCE and STATUS at 1e98f76"
     },
     {
       "id": "B2b",

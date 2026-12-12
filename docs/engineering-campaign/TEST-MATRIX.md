@@ -1,11 +1,11 @@
 # TEST-MATRIX — every test layer, what it proves and what it cannot prove
 
-Measured at `campaign/integration@e712644` by the orchestrator (gate evidence `integ-e712644`; the unit-tier subdirectories
+Measured at `campaign/integration@1e98f76` by the orchestrator (gate evidence `integ-1e98f76`; the unit-tier subdirectories
 are counted from the same run's report). Numbers are counts of tests, not of files, unless a file count is given.
 
 | # | Layer | Tool and location | Measured size | What it proves | What it cannot prove |
 |---|---|---|---|---|---|
-| 1 | Unit | Vitest, Node environment, in-memory Durable Object mock — `tests/*.test.ts` and the directories below | 140 files, 3041 pass + 1 explicit skip | Handler logic, input validation, templates, the pages' scripts, the operator pages' key handling, the integration-gate tooling itself | Real SQL, routing under a real runtime |
+| 1 | Unit | Vitest, Node environment, in-memory Durable Object mock — `tests/*.test.ts` and the directories below | 140 files, 3042 pass + 1 explicit skip | Handler logic, input validation, templates, the pages' scripts, the operator pages' key handling, the integration-gate tooling itself | Real SQL, routing under a real runtime |
 | 1a | Security | `tests/security` (inside layer 1) | 9 files, 102 pass | Authentication-bypass shapes, security headers and CSP, the key-endpoint gate, environment guards, host pinning, CDN origin, the `/card/info` flag, fiat-rail fallback, the unserved mirror's parity | Anything a scanner would also miss; see `SECURITY-FINDINGS.md` |
 | 1b | Cryptographic conformance | `tests/conformance`, `npm run vectors:check` | 9 files, 328 pass + 1 skip; vectors 49 | NTAG 424 SDM/SUN against NXP vectors, the deterministic key derivation specification, AES-CMAC known answers, BOLT 11 against published invoices and three outside decoders (Core Lightning's `bolt11-cli`, python-bolt11, LDK) | That the published vectors cover every input; a wrong oracle |
 | 1c | Property-based | fast-check — `tests/property`, `tests/property-based.test.ts` | 3 files, 102 pass | Lifecycle, validation and parsing rules over generated inputs | A rule that is itself wrong |
@@ -14,6 +14,8 @@ are counted from the same run's report). Numbers are counts of tests, not of fil
 | 2 | Durable Object | `vitest-pool-workers`, real SQLite — `tests/do` | 4 files, 308 pass | Every Durable Object route against the real storage engine, upgrade in place, mock-versus-real parity, concurrent same-key requests | Routing, middleware, external services |
 | 3 | Integration | `vitest-pool-workers`, real router and real Durable Object — `tests/integration` | 20 files, 166 pass + 1 explicit skip | The full pipeline: lifecycle, withdrawal and claims, activation form, Cashu routing, strict amounts, void rule, shift-summary concurrency, restore contract, load, CSRF, user stories | Real Lightning, real Cashu mints |
 | 4 | Ledger model | `tests/ledger` (runs under the integration config) — `bash tests/ledger/run-ledger-model.sh` | 28 pass + 1 skip per run; green on the default seed, on 1559256746 and on 1528104734 at this commit (the
+latter two recorded by the orchestrator); 424242, 987654321 and 20261211 were green under the review of C3h at
+46b1213; the strict run fails only for FINDING-1
 latter two recorded by the orchestrator); 424242, 987654321 and 20261211 were green under the review of C3h at
 46b1213; the strict run fails only for FINDING-1
 latter two recorded by the orchestrator); 424242, 987654321 and 20261211 were green under the review of C3h at

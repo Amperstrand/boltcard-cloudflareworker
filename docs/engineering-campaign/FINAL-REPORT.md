@@ -2,11 +2,11 @@
 
 ## Executive summary
 
-The repository was taken from `main@f6c4cbe` to `campaign/integration@e712644`: a branch that passed the full
+The repository was taken from `main@f6c4cbe` to `campaign/integration@1e98f76`: a branch that passed the full
 integration gate at every known-good commit on its way, and that was never deployed. Nothing on `main` was touched
 by the campaign, because a push there auto-deploys; every change waits on the owner.
 
-The test suite grew from 2637 Vitest tests and 129 browser tests to 3515
+The test suite grew from 2637 Vitest tests and 129 browser tests to 3516
 Vitest tests and 134 browser tests, and six test layers were added: a fault suite that injects Durable
 Object, KV, payment-service and restart failures; a model-based ledger suite checked against an independent
 reference; cryptographic conformance against NXP vectors and three outside BOLT 11 decoders; adapter contract tests
@@ -30,7 +30,7 @@ before this branch is merged to `main`.
 | | Commit | Note |
 |---|---|---|
 | Start | `f6c4cbe` (`main` at the campaign start) | baseline measured in `BASELINE.md` |
-| Final known-good | `campaign/integration@e712644` | pushed; passed typecheck, lint, unit, Durable Object, integration, vectors, fault and browser tiers |
+| Final known-good | `campaign/integration@1e98f76` | pushed; passed typecheck, lint, unit, Durable Object, integration, vectors, fault and browser tiers |
 | `main` | `79e372b` | moved three commits, none by the campaign: two Dependabot merges (#114, #115) and one documentation pull request by the owner (#116). `campaign/integration` contains all three, so they do not conflict on the way back |
 
 `campaign/integration` carries only gated commits and documentation commits on top of a gated commit. Three
@@ -39,10 +39,10 @@ in `tasks.json` and in the campaign ledger.
 
 ## 2. Elapsed campaign duration
 
-The baseline run started 2026-12-10T18:02Z. The campaign closed at 2026-12-12T05:00Z: 35.0 hours of wall time in two
+The baseline run started 2026-12-10T18:02Z. The campaign closed at 2026-12-12T05:15Z: 35.2 hours of wall time in two
 stretches. Two session-lease failures stopped the orchestrator, one for 4 h 21 m and one for 13 h 30 m; the lanes
 kept running or were relaunched and the state survived each time in the handoff directory. That leaves about
-17.1 hours of active orchestration.
+17.4 hours of active orchestration.
 
 ## 3. Workstreams completed
 
@@ -81,7 +81,7 @@ branch, `campaign/A3-coverage`, and is not on the integration branch.
 | ORCH-C3F | the orchestrator's settlement follow-ups and the E4b merge | APPROVE WITH FOLLOW-UPS | M1 (the first host check accepted any scheme), L1 and L3 fixed by the orchestrator in 3b7954a and e69ad67; L2 answered by stamped logs and D-030; L4 named for the owner in CI-TIERS.md section 6 |
 | ORCH-URL | the node address fix and the index pin | APPROVE WITH FOLLOW-UPS | its M1, L2, L3 and M2 were fixed by the orchestrator in 3133700; L1 stays open as C3FR-11 |
 | ORCH-REQ | the request-URL fix | APPROVE WITH FOLLOW-UPS | its M1, L1, L2 and L3 were fixed by the orchestrator in 495937b, with a red log, a green log and two injections |
-| ORCH-PAY | the pay-path fix | running at the close | running at the close: the commit passed the full gate (e712644) before its verdict arrived |
+| ORCH-PAY | the pay-path fix | APPROVE WITH FOLLOW-UPS | no critical, high or medium finding and no fourth gap over 128 address shapes; its two low follow-ups (a wording, a missing test) were closed by the orchestrator in 1e98f76 and in the records |
 
 B1 and B2b were not separately reviewed: their output is pinned by the conformance tier against outside oracles, and
 mutants were killed in the reviews of B2 and E2b. F1 was merged without an independent review (developer tooling
@@ -159,9 +159,9 @@ a product decision (#16); one is superseded (#69).
 
 ## 8. Test results before and after
 
-| Layer | Before (`f6c4cbe`) | After (`e712644`) |
+| Layer | Before (`f6c4cbe`) | After (`1e98f76`) |
 |---|---|---|
-| Unit | 2296 pass, 101 files | 3041 pass + 1 explicit skip, 140 files |
+| Unit | 2296 pass, 101 files | 3042 pass + 1 explicit skip, 140 files |
 | Durable Object (real SQLite) | 250 pass, 2 files | 308 pass, 4 files |
 | Integration (real router and Durable Object) | 91 pass, 9 files | 166 pass + 1 explicit skip, 20 files |
 | Fault injection | did not exist | 63 scenarios, 15 files |
@@ -171,15 +171,15 @@ a product decision (#16); one is superseded (#69).
 | Real node (opt-in, not in the gate) | did not exist | 9 scenarios |
 | Browser (local Worker only) | 129 pass / 15 skip | 134 pass / 0 fail / 15 skip / 0 flaky |
 | Lint | failed on the build stamp | passes |
-| Whole gate | about 2 min 48 s | median 285 s over 40 passing runs |
+| Whole gate | about 2 min 48 s | median 286 s over 41 passing runs |
 
 ## 9. Performance before and after
 
 From `PERFORMANCE.md`. The developer loop got faster where it was hand-assembled: a cold start to a healthy Worker
 went from 2.19 s to 1.82 s, and the steps a developer must get right from five to two. The gate got slower because
 it does more and runs with two workers on a memory-constrained host: the unit tier from 5.5 s for 2296 tests to
-about 25.0 s for 3041, the integration tier from 12.7 s for 91 tests to about
-70.0 s for 166; the browser suite stayed at about
+about 25 s for 3042, the integration tier from 12.7 s for 91 tests to about
+70 s for 166; the browser suite stayed at about
 124 to 174 s. No runtime path of the deployed Worker was profiled: that is unmeasured.
 
 ## 10. Dependency changes
@@ -218,7 +218,7 @@ simulation. Detail in `HARDWARE-READINESS.md`.
 
 ## 14. Hardware acceptance instructions
 
-`HARDWARE-READINESS.md` holds the procedure. In short: check out `e712644` and run the gate; run the virtual reader round
+`HARDWARE-READINESS.md` holds the procedure. In short: check out `1e98f76` and run the gate; run the virtual reader round
 trip first; enumerate the hardware with `tools/hw/discover.sh`; acquire the reader through labgrid by identity; run H1
 on a card the owner named with `TEST_PROVIDER=usb`; record commit, provider, reader identity, scenario and results;
 never report a simulated result as a physical one. The owner must first name and authorize the cards, and an
@@ -262,7 +262,7 @@ administrator must create the `hardware-lab` environment with a required reviewe
 
 ## 17. Commands to reproduce all important results
 
-From a clean checkout of `e712644`:
+From a clean checkout of `1e98f76`:
 
 ```bash
 pnpm install --frozen-lockfile
@@ -296,7 +296,7 @@ In the repository, under `docs/engineering-campaign/`: this report, `BASELINE.md
 contracts, the CI tiers, the clean-checkout proof).
 
 Outside the repository, on the campaign host only: `/root/handoffs/boltcard-campaign-2026-12/` holds the raw gate
-evidence (`evidence/integ-<sha>/` for every gate run), the lane logs, the 19 review verdicts
+evidence (`evidence/integ-<sha>/` for every gate run), the lane logs, the 20 review verdicts
 (`reviews/`), the briefs and the orchestration scripts (`bin/`), and the append-only `LEDGER.md` and `STATUS.md`.
 
 ## Readiness assessments

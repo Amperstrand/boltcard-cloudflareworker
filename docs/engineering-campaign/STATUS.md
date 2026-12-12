@@ -80,3 +80,4 @@
 2026-12-12T04:40:35Z known-good ee5c571 · gate running on 871aaec (request-URL fix) · live: review ORCH-REQ · remaining: push, re-measured documents, FINAL-REPORT, cleanup.
 2026-12-12T04:43:54Z known-good 871aaec · closeout documents on the trunk, to be committed and pushed · review ORCH-REQ in flight · remaining: STATUS mirror, final ledger, watchdog removal, worktree cleanup.
 2026-12-12T05:03:52Z known-good e712644 · final report on the trunk · review ORCH-PAY in flight · remaining: push the documents, final ledger, stop the transient units, remove the watchdog.
+2026-12-12T05:15:58Z CLOSED · known-good campaign/integration@1e98f76 (pushed; documents on top) · final report docs/engineering-campaign/FINAL-REPORT.md · handoff /root/handoffs/boltcard-campaign-2026-12 · owner decisions in SECURITY-FINDINGS.md and section 15 of the report.

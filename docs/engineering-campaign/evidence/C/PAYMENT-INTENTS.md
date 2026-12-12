@@ -381,6 +381,10 @@ address parses let `host:port` through (it parses with the host as its scheme);
 parsing the address alone let a trailing space through; and appending the pay
 path to the raw string let a bare `?` or `#` through. This is the only pre-send
 failure beyond missing configuration, a failed settled-invoice lookup and a
-failed marker. The log line that names the node carries its origin only, and a
-runtime message is redacted of the request's own strings and of any URL written
-with its scheme.
+failed marker, and apart from the deliberate refusal of an invoice this card
+already settled. The log line that names the node carries its origin only, and a
+runtime message is redacted of the request's own strings when they are quoted
+verbatim (with or without their scheme) and of any URL written with its scheme.
+An address that ends in a space or in another control character the parser
+strips is accepted: the request is built from the parsed address and is well
+formed.
