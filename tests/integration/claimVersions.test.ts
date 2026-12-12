@@ -211,4 +211,49 @@ describe("claims and counter marks carry their key version (C3e)", () => {
     // Nothing was advanced by a read-only check.
     expect(await balance(uid)).toBe(1010);
   });
+
+  it("(g) a restored card has its claims and none of its per-version marks: the claim alone refuses the replay", async () => {
+    await operatorLogin();
+    const uid = makeUid();
+    const v1 = deriveKeys(uid, 1);
+    await fundedVersion1Card(uid);
+
+    const recorded = virtualTap(uid, 3, v1.k1, v1.k2);
+    expect((await callback(recorded.pHex, recorded.cHex, 100)).status).toBe(200);
+
+    // The card's state is restored into a card that has never tapped. The
+    // export carries the claims (the `taps` rows); the per-version marks are
+    // not part of it.
+    const stubOf = (id: string) => testEnv.CARD_REPLAY.get(testEnv.CARD_REPLAY.idFromName(id.toLowerCase()));
+    const exported = (await (await stubOf(uid).fetch(new Request("https://card-replay.internal/export-state"))).json()) as Record<string, unknown>;
+    const restored = makeUid();
+    const imported = await stubOf(restored).fetch(
+      new Request("https://card-replay.internal/import-state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(exported),
+      }),
+    );
+    expect(imported.status).toBe(200);
+    expect(await balance(restored)).toBe(900);
+
+    // Under its version the counter has no mark, so it looks fresh ...
+    const mark = await doJson(restored, "/check-readonly", { counterValue: 3, keyVersion: 1 });
+    expect(mark.json.accepted).toBe(true);
+
+    // ... but the withdrawal was settled once already. The callback's own
+    // order: the counter is accepted, or else the claim is taken; then the debit.
+    const replay = { bolt11: "lnbc1claimversions-restore", amountMsat: 100 };
+    const record = await doJson(restored, "/record-tap", { counterValue: 3, keyVersion: 1, ...replay });
+    if (record.json.accepted === true) {
+      await debitCard(testEnv, restored, 3, 100, "Payment: 100 units");
+    }
+    const claim = await doJson(restored, "/claim-tap", { counter: 3, keyVersion: 1, ...replay });
+    if (claim.json.claimed === true) {
+      await debitCard(testEnv, restored, 3, 100, "Payment: 100 units");
+    }
+
+    expect({ record: record.status, claim: claim.status }).toEqual({ record: 409, claim: 409 });
+    expect(await balance(restored)).toBe(900);
+  });
 });
