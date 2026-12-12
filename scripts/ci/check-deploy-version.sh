@@ -20,8 +20,8 @@ while [[ "$BASE_URL" == */ ]]; do
   BASE_URL="${BASE_URL%/}"
 done
 
-if [[ ! "$BASE_URL" =~ ^https?://[^[:space:][:cntrl:]/\?#]+(/[^[:space:][:cntrl:]\?#]*)?$ ]]; then
-  printf '%s\n' "$LABEL health check failed: invalid target URL '$TARGET_URL'"
+if [[ ! "$BASE_URL" =~ ^https://[^[:space:][:cntrl:]/\?#]+(/[^[:space:][:cntrl:]\?#]*)?$ ]]; then
+  printf '%s\n' "$LABEL health check failed: invalid target URL '$TARGET_URL' (must be https://)"
   exit 1
 fi
 

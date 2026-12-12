@@ -548,6 +548,12 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
       options: { responses: [] },
     },
     {
+      name: "plain http URL (non-https)",
+      cliArgs: ["http://example.com", "8411be9", "Production"],
+      expectedCurlCalls: 0,
+      options: { responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "8411be9" }) }] },
+    },
+    {
       name: "empty host URL",
       cliArgs: ["https://", "8411be9", "Production"],
       expectedCurlCalls: 0,
