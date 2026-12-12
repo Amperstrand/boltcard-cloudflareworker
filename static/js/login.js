@@ -31,10 +31,9 @@
   // hung flow's late answer can never render over what the tap shows.
   function acceptTap() {
     if (flowBusyNow()) return false;
-    if (flowBusy) {
-      flowSeq++;
-      flowBusy = false;
-    }
+    // A flow past its bound stays past it (monotonic clock): bumping the
+    // sequence is enough to retire it.
+    if (flowBusy) flowSeq++;
     return true;
   }
 
@@ -63,7 +62,7 @@
     onTap: function(tap) {
       if (!acceptTap()) {
         // The tap was seen; say so instead of dropping it in silence.
-        document.getElementById('scan-status').textContent = 'Still verifying the previous card. Tap again in a moment.';
+        document.getElementById('scan-status').textContent = 'Still processing the previous card. Wait for it to finish, then tap again.';
         return;
       }
       clearErrors();
