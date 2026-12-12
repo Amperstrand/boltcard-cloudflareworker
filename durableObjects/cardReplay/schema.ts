@@ -80,6 +80,14 @@ export function initCardReplaySchema(sql: SqlStorage): void {
       ON transactions (idempotency_key)
       WHERE idempotency_key IS NOT NULL
   `);
+  // The settled-invoice lookup of the CLN REST path reads one completed
+  // bolt11; without this index it reads every tap of the card (review of C3f,
+  // L2). Taps are never pruned, so the scan would grow with the card's age.
+  sql.exec(`
+    CREATE INDEX IF NOT EXISTS taps_settled_bolt11
+      ON taps (bolt11 COLLATE NOCASE)
+      WHERE status = 'completed'
+  `);
   // K1_FRESH (audit #13): server-stored withdraw challenges — 16 random
   // bytes hex per issue, single-use (deleted on verify), TTL-checked by the
   // caller (Go default 60s). Keyed by k1 so wallet re-queries of step 1

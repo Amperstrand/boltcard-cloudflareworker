@@ -85,6 +85,14 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     expect(FETCH_TIMEOUT_MS - body.retry_for * 1000).toBeGreaterThanOrEqual(2_000);
   });
 
+  it("the bound is never below one second, whatever the Worker timeout is set to", async () => {
+    const { clnRetryForSeconds } = await import("../../handlers/lnurlHandler.js");
+    expect(clnRetryForSeconds(10_000)).toBe(8);
+    expect(clnRetryForSeconds(2_999)).toBe(1);
+    expect(clnRetryForSeconds(0)).toBe(1);
+    expect(clnRetryForSeconds(3_000)).toBe(1);
+  });
+
   it("distinguishes fakewallet internal DO accounting (no outbound fetch) from CLN REST Lightning settlement", async () => {
     const fake = makeFakeClnRest({ behaviour: "success" });
     globalThis.fetch = fake.fetch;

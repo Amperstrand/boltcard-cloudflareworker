@@ -230,7 +230,22 @@ async function findSettledInvoice(env: Env, uidHex: string, bolt11: string): Pro
 // node's final answer has time to come back. This bounds the retry loop
 // only: an attempt already in flight is not cut off (measured on regtest,
 // PAYMENT-INTENTS.md §5), and such a tap stays `unknown`, as it should.
-const CLN_RETRY_FOR_SECONDS = Math.floor(FETCH_TIMEOUT_MS / 1000) - 2;
+export function clnRetryForSeconds(timeoutMs: number): number {
+  // Never below one second: with a shorter timeout the plain difference would
+  // be zero or negative and the node would refuse every payment (review of
+  // C3f, L6).
+  return Math.max(1, Math.floor(timeoutMs / 1000) - 2);
+}
+const CLN_RETRY_FOR_SECONDS = clnRetryForSeconds(FETCH_TIMEOUT_MS);
+
+function isAbsoluteUrl(value: string): boolean {
+  try {
+    new URL(value);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<WithdrawalResult> {
   if (!rawUid) {
@@ -272,6 +287,17 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
 
+    const clnrest = config.clnrest;
+    const clnrest_endpoint = `${clnrest.host ?? ""}`;
+    // One pre-send failure the Worker can prove: a host that is not an
+    // absolute URL never leaves, so it is refused before anything is looked
+    // up or marked, and it is recorded `failed` (review of C3f, L4). Every
+    // rejection of the outbound call itself is `unknown` (C3c L5).
+    if (!isAbsoluteUrl(clnrest_endpoint)) {
+      logger.error("CLN REST host is not an absolute URL", { uid: normalizedUid });
+      return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
+    }
+
     // A fresh-counter tap carrying an invoice this card already settled is
     // refused like a replay: nothing is marked transmitted and the node is
     // not called (CLN would answer `201 complete` again without paying — see
@@ -290,8 +316,6 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       }
     }
 
-    const clnrest = config.clnrest;
-    const clnrest_endpoint = `${clnrest.host}`;
     const headers = new Headers();
     headers.set("Content-Type", "application/json");
     headers.set("Rune", clnrest.rune);

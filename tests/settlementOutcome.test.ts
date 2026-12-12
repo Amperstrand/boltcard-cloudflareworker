@@ -384,3 +384,24 @@ describe("settlement record — fakewallet", () => {
     expect(tapRow(env, 2)!.transmitted).toBeFalsy();
   });
 });
+
+// Review of C3f, L4: one pre-send failure the Worker can prove. A host that is
+// not an absolute URL never leaves, so it is refused before anything is looked
+// up or marked, and it is recorded `failed`, not `unknown`.
+describe("settlement record — a CLN REST host that is not an absolute URL", () => {
+  it("is refused 400 as failed before the marker is written; nothing is sent", async () => {
+    const env = buildEnv();
+    (env.CARD_REPLAY as unknown as ReplayNamespace).__cardConfigs.set(UID, {
+      K2: getDeterministicKeys(UID, env, 1).k2,
+      payment_method: "clnrest",
+      clnrest: { host: "not a url", rune: "test-rune" },
+    });
+
+    const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
+    expect(res.status).toBe(400);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Invalid CLN REST configuration" });
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(tapRow(env, 2)).toMatchObject({ status: "failed" });
+    expect(tapRow(env, 2)!.transmitted).toBeFalsy();
+  });
+});
