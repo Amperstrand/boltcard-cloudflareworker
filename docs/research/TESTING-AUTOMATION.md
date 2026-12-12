@@ -18,7 +18,7 @@ Raw survey captures are preserved in the campaign evidence directory under `/roo
 
 | Repository | Local checkout HEAD (branch) | GitHub default-branch HEAD (2026-12-12) |
 |---|---|---|
-| `Amperstrand/boltcard-cloudflareworker` | `ec301c1` (`w2/E1-research`, campaign baseline measured at `1e98f76`) | `campaign/integration` PR #117 open against `main` |
+| `Amperstrand/boltcard-cloudflareworker` | `ec301c1` (`w2/E1-research`, campaign baseline measured at `1e98f76`) | `8411be9` (`main`; PR #117 merged 2026-12-12T08:11Z) |
 | `pr-triage` (`/root/.hermes/cache/scratch/pr-triage`) | `2c98fc0` (2026-12-11) | Local scratch checkout only |
 | `Amperstrand/cashu-cf` | `8f4ad9b2` (`sentinel-legion-vm`) | `364e17c3` (`main`) |
 | `Amperstrand/conwrt` | `47ac916a` (`master`) | `441f0499` (`master`) |
@@ -43,7 +43,7 @@ Raw survey captures are preserved in the campaign evidence directory under `/roo
 1. Several local sibling checkouts sit on feature or release branches behind GitHub default heads (table above). File paths cited from local checkouts are verified at the local HEAD; paths cited from `specte-rs`, `cashu-nfc-matrix`, and `clboss` are verified against GitHub default heads via `gh api`.
 2. Sibling test suites were not executed. Claims about sibling scripts and workflows are verified by reading those files, not by running them.
 3. External tool capabilities (Vitest 5.x, `@cloudflare/vitest-plugin`, StrykerJS 10.x, Playwright 1.66, `@valibot/to-json-schema`) were verified from primary vendor documentation and npm registry metadata on 2026-12-12, not by installing or executing them in this worktree.
-4. GitHub Actions execution times for this repository's new `campaign/integration` tiered workflows (`ci-fast.yml`, `ci.yml`, `ci-extended.yml`, `ci-soak.yml`, `ci-hardware.yml`) remain unmeasured on GitHub runners because PR #117 has not yet merged to `main` (`docs/engineering-campaign/evidence/E/CI-TIERS.md:11-15`).
+4. GitHub Actions execution times for this repository's new `campaign/integration` tiered workflows (`ci-fast.yml`, `ci.yml`, `ci-extended.yml`, `ci-soak.yml`, `ci-hardware.yml`) were measured on GitHub runners on 2026-12-12 once PR #117 ran its checks (fast tier 19 to 37 s, pull-request verify tier 1 min 23 s, local browser suite 2 min 17 s at head `ec301c1`; the merge run on `main` at `8411be9` then deployed staging and production, both success). Those figures were read from the Actions run records; the figures in section 3.1 stay the local gate measurements. The scheduled and manual tiers (`ci-extended.yml`, `ci-soak.yml`, `ci-hardware.yml`) have not run on GitHub runners yet (`docs/engineering-campaign/evidence/E/CI-TIERS.md`).
 5. No live Worker, staging host, production host, or physical NFC hardware was contacted.
 
 ---
@@ -74,7 +74,7 @@ Raw survey captures are preserved in the campaign evidence directory under `/roo
 
 ## 3. What This Project Already Has
 
-`Amperstrand/boltcard-cloudflareworker` completed a major testing and engineering campaign (`campaign/integration`, PR #117, known-good stamp `1e98f76` in `docs/engineering-campaign/tasks.json:5-10`). Any Wave 2 proposal must build on this baseline rather than duplicate it.
+`Amperstrand/boltcard-cloudflareworker` completed a major testing and engineering campaign (merged by PR #117 on 2026-12-12 as `main` at `8411be9`; known-good stamp `1e98f76` in `docs/engineering-campaign/tasks.json`). Any Wave 2 proposal must build on this baseline rather than duplicate it.
 
 ### 3.1 Measured test layers (at `campaign/integration@1e98f76`)
 
@@ -227,7 +227,7 @@ Maximum 8 items, ordered highest value-per-effort first. Items matching existing
    - *Why not*: `@stryker-mutator/vitest-runner` only supports `threads: true` and does not support Browser Mode; running mutants against Miniflare/workerd or Chromium would fail or take hours. Scope Stryker strictly to pure Node unit tests (`vitest.config.js`).
 5. **Opt-in `ci-run` PR label gate**
    - *Seen in*: `ccid-firmware-rs` (`.github/workflows/ci.yml:9-30`).
-   - *Why not*: Designed for heavy cross-compiled embedded firmware matrices with many WIP PRs. `boltcard-cloudflareworker` has 2 open PRs and a ~5-minute hosted gate; an opt-in label adds friction and requires extra blind-merge machinery (`pr-family-touched`). Positive-only `paths-filter` for docs-only PRs (`W2-E4`) achieves the savings cleanly.
+   - *Why not*: Designed for heavy cross-compiled embedded firmware matrices with many WIP PRs. `boltcard-cloudflareworker` had two open pull requests on 2026-12-12 and a hosted gate whose longest job took 2 min 17 s on PR #117; an opt-in label adds friction and requires extra blind-merge machinery (`pr-family-touched`). Positive-only `paths-filter` for docs-only PRs (`W2-E4`) achieves the savings cleanly.
 6. **Automated bot commits back to `main` from nightly workflows**
    - *Seen in*: `cashu-audit` (`.github/workflows/nightly-corpus.yml:597-607`).
    - *Why not*: Creates push-race conflicts when `main` moves during the nightly run (recorded in `cashu-audit` issue #49) and weakens least-privilege `permissions: contents: read` enforced across all workflows here (`CI-TIERS.md:100`). Publish nightly state via Actions artifacts or the existing external evidence pipeline instead.
@@ -260,7 +260,7 @@ Source: `/root/.hermes/cache/scratch/pr-triage` at commit `2c98fc0` (2026-12-11)
 
 ### 7.3 What does not apply right now
 
-- **Automated mass-triage of open PRs**: As of 2026-12-12, `Amperstrand/boltcard-cloudflareworker` has only **2 open PRs** (`#117` campaign rollup and `#113` Dependabot `dev-minor`, per `evidence/E1/sibling-survey.txt:5-7`). Installing scheduled PR-triage automation here would be unnecessary overhead; invoke `pr-triage` on demand only if an active multi-lane wave accumulates a backlog of overlapping PRs.
+- **Automated mass-triage of open PRs**: On 2026-12-12, at the time of the survey, `Amperstrand/boltcard-cloudflareworker` had **2 open PRs** (`#117` campaign rollup and `#113` Dependabot `dev-minor`, per `evidence/E1/sibling-survey.txt:5-7`); the roll-up merged the same morning and the Dependabot one was replaced by its successor. Installing scheduled PR-triage automation here would be unnecessary overhead; invoke `pr-triage` on demand only if an active multi-lane wave accumulates a backlog of overlapping PRs.
 
 ---
 
@@ -268,11 +268,12 @@ Source: `/root/.hermes/cache/scratch/pr-triage` at commit `2c98fc0` (2026-12-11)
 
 | Section / Claim group | Verification level | Evidence / Citation |
 |---|---|---|
-| Section 1: This repo HEAD (`ec301c1`), open PRs (#117, #113), 14 open issues, sibling local HEADs and GitHub default heads | **verified by run** | `git rev-parse`, `gh api`, `gh pr list`, `gh issue list` captured in `/root/handoffs/boltcard-campaign-2026-12/evidence/E1/sibling-survey.txt` and `gh-default-heads.txt` (2026-12-12). |
+| Section 1: This repo HEAD (`ec301c1`), the open PRs at survey time (#117, #113), 14 open issues, sibling local HEADs and GitHub default heads | **verified by run** | `git rev-parse`, `gh api`, `gh pr list`, `gh issue list` captured in `/root/handoffs/boltcard-campaign-2026-12/evidence/E1/sibling-survey.txt` and `gh-default-heads.txt` (2026-12-12). |
 | Section 2: Sibling repo workflows, scripts, Makefiles, `pytest.ini`, `vitest.config.ts`, `guard_test.go`, `tools/gate.sh`, `tools/status.py` | **verified by reading** | Read-only inspection of 15 local checkouts under `/root/src/` and 3 GitHub API fetches (`specte-rs`, `cashu-nfc-matrix`, `clboss`) recorded in `evidence/E1/*.txt` (2026-12-12). |
 | Section 2: Runtime behavior of sibling scripts/workflows | **not verified** | Sibling repositories are read-only and their test suites were not executed. |
 | Section 3: Existing test counts, local durations, route gaps, CI tier design, and `tasks.json` backlog | **verified by reading** (previously measured by campaign gate at `1e98f76`) | `docs/engineering-campaign/TEST-MATRIX.md`, `docs/engineering-campaign/evidence/E/CI-TIERS.md`, `docs/engineering-campaign/tasks.json`, `package.json`, `playwright.config.ts`, `.github/workflows/ci*.yml`, `scripts/ci/check-test-results.mjs`. |
-| Section 3: Live GitHub Actions execution of new tiered workflows (`ci-fast.yml`, `ci.yml`, `ci-extended.yml`, `ci-soak.yml`, `ci-hardware.yml`) | **not verified** | Workflows have not yet run on GitHub runners (PR #117 unmerged as of 2026-12-12). |
+| Section 3: Live GitHub Actions execution of the pull request and deploy tiers (`ci-fast.yml`, `ci.yml`) | **verified by reading the run records** | PR #117 at head `ec301c1` and the merge run on `main` at `8411be9`: fast tier, verify tier, local browser suite, secret scan, `deploy-staging` and `deploy-production` all success, 2026-12-12. |
+| Section 3: Live GitHub Actions execution of the scheduled and manual tiers (`ci-extended.yml`, `ci-soak.yml`, `ci-hardware.yml`) | **not verified** | None of them has run on a GitHub runner yet. |
 | Section 4: Latest npm package versions, publish dates, peer dependencies, and deprecation notice on `@cloudflare/vitest-pool-workers` | **verified by run** | `npm view` queries captured in `/root/handoffs/boltcard-campaign-2026-12/evidence/E1/npm-versions-2026-12-12.txt` (2026-12-12). |
 | Section 4: Cloudflare Workers Istanbul requirement, Vitest coverage config options, StrykerJS Vitest `threads: true` limitation, Playwright CLI/retry/snapshot options, `@valibot/to-json-schema`, fast-check MBT | **verified by reading** | Fetched primary docs on 2026-12-12: `developers.cloudflare.com/workers/testing/vitest-integration/known-issues/`, `vitest.dev/config/coverage`, `stryker-mutator.io/docs/stryker-js/vitest-runner`, `playwright.dev/docs/test-retries`, `playwright.dev/docs/test-snapshots`, `playwright.dev/docs/test-cli`, `valibot.dev/blog/json-schema-package-upgrade`, `fast-check.dev/docs/advanced/model-based-testing`. |
 | Section 4–5: Compatibility of installing `@cloudflare/vitest-plugin`, `@vitest/coverage-istanbul`, StrykerJS, or `@valibot/to-json-schema` in this repository | **not verified** | No dependencies were installed and no prototype was run in this research-only unit. |
