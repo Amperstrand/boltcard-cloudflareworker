@@ -459,7 +459,10 @@ describe("CardReplayDO real SQLite", () => {
 
     it("a void writes no key (its compensating row is unkeyed)", async () => {
       await doPost(stub, "/credit", { amount: 1000 });
-      const debit = await json(await doPost(stub, "/debit", { counter: 3, amount: 400, idempotencyKey: "key-voided" }));
+      // Only a POS charge can be voided since unit C3h: the row carries the pos: note.
+      const debit = await json(
+        await doPost(stub, "/debit", { counter: 3, amount: 400, note: "pos:test-shift:test-terminal", idempotencyKey: "key-voided" })
+      );
       const res = await doPost(stub, "/void", { transactionId: debit.transaction.id });
       expect(res.status).toBe(200);
       const keys = (await journal()).map((t) => t.idempotency_key);

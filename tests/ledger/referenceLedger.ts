@@ -5,8 +5,8 @@
  * handlers — in integer minor units, with plain data structures:
  *
  *   per card { lifecycle state, balance, journal of entries (id -> amount,
- *              voided?), withdrawn value, per-counter withdrawal claims,
- *              audited operator totals }
+ *              voided?), withdrawn value, withdrawal claims and counter
+ *              marks per key version, audited operator totals }
  *
  * Sources of the rules (rule → source):
  *   - a top-up adds to the balance; the balance is capped at MAX_BALANCE
@@ -16,12 +16,23 @@
  *       docs/OPERATOR-GUIDE.md "Handling Errors"
  *   - a rejected operation changes nothing
  *       campaign invariant list (C1 brief)
- *   - an LNURL withdrawal callback settles at most once per tap; the first
- *     callback wins even when it fails
- *       AGENTS.md "Witnessed semantics (2026-08-25)"
+ *   - an LNURL withdrawal callback settles at most once per tap, and its
+ *     claim is filed under the key version that authenticated the tap; the
+ *     first callback wins even when it fails
+ *       AGENTS.md "Witnessed semantics (2026-08-25)",
+ *       docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md ("What is
+ *       stored")
+ *   - nothing deletes a withdrawal claim or a counter mark. Every key
+ *     version has its own claims and its own counter mark, so no
+ *     activation, no other lifecycle transition and no state restore
+ *     forgets one: the same counter under new keys is another claim, and a
+ *     replay with the same keys stays refused for good
+ *       docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md ("C3e
+ *       design" — it supersedes the clear-on-activation decision above it)
  *   - a void credits back the debit amount and applies at most once, only
- *     to charges
- *       AGENTS.md (`voidTransaction`)
+ *     to POS charges, and only while the balance stays within MAX_BALANCE
+ *       AGENTS.md (`voidTransaction`); the cap is enforced where the
+ *       balance is written (balanceHandlers.ts handleVoid, unit C3h)
  *   - a refund is a CASH-OUT: it debits the card, a full refund leaves
  *     balance zero, and no refund may exceed the card balance
  *       README.md "Refund Desk — Cash out remaining balance",
@@ -46,12 +57,6 @@
  *     keys is no proof that the card holds them
  *       AGENTS.md "Witnessed semantics (2026-08-25)" (a settled tap stays
  *       claimed), docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md
- *   - a tap that activates a key-delivered card with the NEWEST issued
- *     keys forgets the claims of the previous key version; a tap with an
- *     older version keeps them. The same rule for step 1 and for the
- *     operator taps, evaluated inside the Durable Object's activation write
- *       docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md (MEDIUM-2
- *       and LOW of the C2 review), POST /activate { proves_new_keys }
  *   - the operator activation form refuses (409) a card that was issued
  *     keys of a version above 1; otherwise it leaves ledger, lifecycle and
  *     claims untouched
@@ -213,8 +218,30 @@ export interface LedgerSnapshot {
   k2Version: number;
   entries: LedgerEntry[];
   withdrawn: number;
+  /**
+   * Tap counters with a claim at export time, whatever key version made it.
+   * `/import-state` writes the `taps` rows back WITHOUT a version, so each
+   * of them claims under every key version afterwards.
+   */
   claimed: number[];
+  /** `replay_state.last_counter` at export time: the global high-water mark. */
+  globalMark: number | null;
   nextId: number;
+}
+
+/** Answer of the Durable Object's /record-tap. */
+export type TapVerdict = { ok: true } | { ok: false; reason: "tap already claimed" | "counter replay detected" };
+
+/** The claim and mark stores, for a comparison with the real Durable Object. */
+export interface ClaimStores {
+  /** `${keyVersion}:${counter}` — the rows of `tap_claims`. */
+  filed: string[];
+  /** Counters of the `taps` rows a restore wrote: claimed under every version. */
+  restored: number[];
+  /** `counter_marks`, as [keyVersion, mark] pairs, ascending by version. */
+  marks: [number, number][];
+  /** `replay_state.last_counter`. */
+  globalMark: number | null;
 }
 
 export class ReferenceCardLedger {
@@ -227,8 +254,18 @@ export class ReferenceCardLedger {
   entries: LedgerEntry[] = [];
   /** Minor units settled through LNURL-withdraw callbacks. */
   withdrawn = 0;
-  /** Tap counters for which a withdrawal callback has already been processed. */
-  claimed = new Set<number>();
+  /**
+   * Withdrawal claims filed through the tap routes (`tap_claims`), one per
+   * key version and counter. Nothing deletes them: no activation, no other
+   * lifecycle transition, no state restore (CLAIMS-LIFECYCLE.md, "C3e design").
+   */
+  private filedClaims = new Set<string>();
+  /** Counters claimed by the `taps` rows the last restore wrote (no key version: they claim under every version). */
+  private restoredClaims = new Set<number>();
+  /** High-water mark of ONE key version (`counter_marks`). A version without an entry never tapped. */
+  private marks = new Map<number, number>();
+  /** `replay_state.last_counter`: the highest counter accepted under any key version. */
+  private globalMark: number | null = null;
   /** Operator-audited totals (what the reconciliation dashboard sums). */
   audit: Audit = emptyAudit();
   private nextId = 1;
@@ -253,12 +290,18 @@ export class ReferenceCardLedger {
       k2Version: this.k2Version,
       entries: this.entries.map((e) => ({ ...e })),
       withdrawn: this.withdrawn,
-      claimed: [...this.claimed],
+      claimed: [...this.claimedCounters()].sort((a, b) => a - b),
+      globalMark: this.globalMark,
       nextId: this.nextId,
     };
   }
 
-  /** POST /operator/cards/:uid/restore — the Durable Object tables are replaced. */
+  /**
+   * POST /operator/cards/:uid/restore — the Durable Object tables are
+   * replaced, except the two a restore does not know: `tap_claims` and
+   * `counter_marks` are neither exported nor imported, so nothing filed is
+   * forgotten. The `taps` rows come back without a version.
+   */
   restore(s: LedgerSnapshot): void {
     this.balance = s.balance;
     this.lifecycle = s.lifecycle;
@@ -266,10 +309,101 @@ export class ReferenceCardLedger {
     this.k2Version = s.k2Version;
     this.entries = s.entries.map((e) => ({ ...e }));
     this.withdrawn = s.withdrawn;
-    this.claimed = new Set(s.claimed);
+    this.restoredClaims = new Set(s.claimed);
+    this.globalMark = s.globalMark;
     // AUTOINCREMENT keeps its high-water mark across DELETE.
     const maxRestored = s.entries.reduce((m, e) => Math.max(m, e.id), 0);
     this.nextId = Math.max(this.nextId, maxRestored + 1);
+  }
+
+  // -------------------------------------------------------------------------
+  // Withdrawal claims and counter marks — the Durable Object's own rules
+  // (durableObjects/cardReplay/tapHandlers.ts), at the level of its routes.
+  // -------------------------------------------------------------------------
+
+  /** Whether a callback for `counter` is refused: under one key version, or under any (no version given). */
+  isClaimed(counter: number, keyVersion?: number): boolean {
+    if (keyVersion === undefined) return this.restoredClaims.has(counter) || this.anyFiled(counter);
+    return this.restoredClaims.has(counter) || this.filedClaims.has(`${keyVersion}:${counter}`);
+  }
+
+  /** The four stores, for a comparison with the real Durable Object. */
+  claimStores(): ClaimStores {
+    return {
+      filed: [...this.filedClaims].sort(),
+      restored: [...this.restoredClaims].sort((a, b) => a - b),
+      marks: [...this.marks.entries()].sort((a, b) => a[0] - b[0]),
+      globalMark: this.globalMark,
+    };
+  }
+
+  /**
+   * POST /check, and /check-readonly with `readOnly`: accepted unless the
+   * key version's mark is at or above the counter. Without a key version the
+   * counter is compared with the global mark. An accepted /check raises the
+   * mark; nothing here looks at claims (/check never did).
+   */
+  checkCounter(counter: number, keyVersion?: number, readOnly = false): { accepted: boolean } {
+    const mark = keyVersion === undefined ? this.globalMark : (this.marks.get(keyVersion) ?? null);
+    if (mark !== null && counter <= mark) return { accepted: false };
+    if (!readOnly) {
+      if (keyVersion === undefined) this.globalMark = counter;
+      else this.raiseMark(keyVersion, counter);
+    }
+    return { accepted: true };
+  }
+
+  /**
+   * POST /record-tap — the claim gate comes FIRST and is unconditional.
+   * With a key version: a counter claimed under that version is refused even
+   * when it would advance the mark; then the version's mark. Without one:
+   * the global mark, then a claim under any version. An accepted request
+   * raises the mark and files the claim.
+   */
+  recordTap(counter: number, keyVersion?: number): TapVerdict {
+    if (keyVersion === undefined) {
+      if (this.globalMark !== null && counter <= this.globalMark) return { ok: false, reason: "counter replay detected" };
+      if (this.isClaimed(counter)) return { ok: false, reason: "tap already claimed" };
+      this.globalMark = counter;
+      this.filedClaims.add(`${this.k2Version}:${counter}`);
+      return { ok: true };
+    }
+    if (this.isClaimed(counter, keyVersion)) return { ok: false, reason: "tap already claimed" };
+    const mark = this.marks.get(keyVersion) ?? null;
+    if (mark !== null && counter <= mark) return { ok: false, reason: "counter replay detected" };
+    this.raiseMark(keyVersion, counter);
+    this.filedClaims.add(`${keyVersion}:${counter}`);
+    return { ok: true };
+  }
+
+  /**
+   * POST /claim-tap — first callback wins: a counter already claimed is
+   * refused, any other one is claimed here. With a key version the claim is
+   * filed under it, otherwise under the card's current version. No mark moves.
+   */
+  claimTap(counter: number, keyVersion?: number): { ok: boolean } {
+    if (this.isClaimed(counter, keyVersion)) return { ok: false };
+    this.filedClaims.add(`${keyVersion ?? this.k2Version}:${counter}`);
+    return { ok: true };
+  }
+
+  private anyFiled(counter: number): boolean {
+    for (const key of this.filedClaims) {
+      if (key.endsWith(`:${counter}`)) return true;
+    }
+    return false;
+  }
+
+  private claimedCounters(): Set<number> {
+    const counters = new Set(this.restoredClaims);
+    for (const key of this.filedClaims) counters.add(Number(key.slice(key.indexOf(":") + 1)));
+    return counters;
+  }
+
+  /** `/check` and `/record-tap` on an accepted counter: the version's mark, and the global mark (it only moves up). */
+  private raiseMark(keyVersion: number, counter: number): void {
+    this.marks.set(keyVersion, counter);
+    this.globalMark = Math.max(this.globalMark ?? 0, counter);
   }
 
   /** Id the next journal entry will get (AUTOINCREMENT high-water mark). */
@@ -405,16 +539,19 @@ export class ReferenceCardLedger {
    * The card tap: lifecycle first, then possession (CMAC). Returns null when
    * the request is authenticated (activating a key-delivered card as a side
    * effect of the proven tap).
+   *
+   * `counter` is the tap counter of the request. When the caller states it,
+   * the tap raises the counter mark of the key version that authenticated
+   * it (the Durable Object's `/check`; replay enforcement against the mark
+   * is off by default, so the answer does not depend on it). No activation
+   * touches the claims: nothing is forgotten (CLAIMS-LIFECYCLE.md).
    */
-  private cardGate(auth: CardAuth, cardVersion: number): Expect | null {
+  private cardGate(auth: CardAuth, cardVersion: number, counter?: number): Expect | null {
     if (this.lifecycle === "terminated") return reject(403, "card has been terminated");
     if (this.lifecycle === "wipe_requested") return reject(403, "card is pending wipe");
     if (!this.tapProvesCard(cardVersion, auth)) return reject(403, "card authentication failed");
-    const activating = this.lifecycle === "keys_delivered";
     this.authenticateTap(cardVersion);
-    // Same rule as step 1 (withdrawTap): the tap proved the newest issued
-    // keys, so the claims of the previous key version are forgotten.
-    if (activating && cardVersion === this.version && this.forgetsPreviousClaims()) this.claimed.clear();
+    if (counter !== undefined) this.checkCounter(counter, cardVersion);
     return null;
   }
 
@@ -430,13 +567,16 @@ export class ReferenceCardLedger {
     return ACCEPT;
   }
 
-  /** POST /operator/topup/apply */
-  topup(rawAmount: unknown, auth: CardAuth, cardVersion: number): Expect {
+  /**
+   * POST /operator/topup/apply. `counter` is the tap counter of the request
+   * (optional: it moves the counter marks only, never the answer).
+   */
+  topup(rawAmount: unknown, auth: CardAuth, cardVersion: number, counter?: number): Expect {
     const session = this.sessionGate(auth);
     if (session) return session;
     const shape = this.shapeGate(rawAmount);
     if (shape) return shape;
-    const gate = this.cardGate(auth, cardVersion);
+    const gate = this.cardGate(auth, cardVersion, counter);
     if (gate) return gate;
     const amount = this.parseAmount(rawAmount);
     if (amount === null) return reject(400, "amount must be a positive integer");
@@ -451,12 +591,12 @@ export class ReferenceCardLedger {
   }
 
   /** POST /operator/pos/charge (free amount or menu based — the amount is the charged value) */
-  charge(rawAmount: unknown, auth: CardAuth, cardVersion: number): Expect {
+  charge(rawAmount: unknown, auth: CardAuth, cardVersion: number, counter?: number): Expect {
     const session = this.sessionGate(auth);
     if (session) return session;
     const shape = this.shapeGate(rawAmount);
     if (shape) return shape;
-    const gate = this.cardGate(auth, cardVersion);
+    const gate = this.cardGate(auth, cardVersion, counter);
     if (gate) return gate;
     const amount = this.parseAmount(rawAmount);
     if (amount === null) return reject(400, "amount must be a positive integer");
@@ -468,8 +608,13 @@ export class ReferenceCardLedger {
     return ACCEPT;
   }
 
-  /** GET /?p=..&c=.. — LNURL-withdraw request (step 1). No financial effect. */
-  withdrawTap(cardVersion: number, auth: Pick<CardAuth, "cmac">): Expect {
+  /**
+   * GET /?p=..&c=.. — LNURL-withdraw request (step 1). No financial effect
+   * and no claim: the Durable Object files an unclaimed `read` row. The
+   * activation that proves new keys forgets nothing (CLAIMS-LIFECYCLE.md).
+   * `counter`, when stated, raises the mark of the authenticating version.
+   */
+  withdrawTap(cardVersion: number, auth: Pick<CardAuth, "cmac">, counter?: number): Expect {
     if (this.lifecycle === "terminated") return reject(403, "card has been terminated");
     if (this.lifecycle === "wipe_requested") {
       return reject(403, "card is pending wipe");
@@ -477,14 +622,8 @@ export class ReferenceCardLedger {
     if (!this.tapProvesCard(cardVersion, { session: true, csrf: true, cmac: auth.cmac })) {
       return reject(403, "card authentication failed");
     }
-    const activating = this.lifecycle === "keys_delivered";
     this.authenticateTap(cardVersion);
-    // The tap proved the newest issued keys: the card was re-programmed, so
-    // the claims of its previous key version are forgotten. An older
-    // version keeps them (they stop a replay with the old keys), and so does
-    // the card's first key version (no previous keys: its claims were made
-    // with the keys it holds now).
-    if (activating && cardVersion === this.version && this.forgetsPreviousClaims()) this.claimed.clear();
+    if (counter !== undefined) this.checkCounter(counter, cardVersion);
     return ACCEPT;
   }
 
@@ -509,8 +648,14 @@ export class ReferenceCardLedger {
     if (!auth.cmac || cardVersion !== this.k2Version) return reject(403, "card authentication failed");
     const amount = this.parseAmount(rawAmount);
     if (amount === null) return reject(400, "invalid amount");
-    if (this.claimed.has(counter)) return reject(409, "tap already claimed");
-    this.claimed.add(counter);
+    // The claim gate, always and before any debit, under the key version
+    // that authenticated the tap: /record-tap refuses a claimed counter
+    // whether or not it would advance the mark, and only a counter that did
+    // not advance falls through to /claim-tap, which refuses it just the
+    // same (CLAIMS-LIFECYCLE.md, "What the callback checks, in order").
+    if (!this.recordTap(counter, cardVersion).ok && !this.claimTap(counter, cardVersion).ok) {
+      return reject(409, "tap already claimed");
+    }
     if (this.balance < amount) return reject(402, "insufficient balance");
     this.balance -= amount;
     this.withdrawn += amount;
@@ -519,14 +664,14 @@ export class ReferenceCardLedger {
   }
 
   /** POST /operator/refund/apply — a cash-out: see the refund note in the file header. */
-  refund(rawAmount: unknown | "full", auth: CardAuth, cardVersion: number): Expect {
+  refund(rawAmount: unknown | "full", auth: CardAuth, cardVersion: number, counter?: number): Expect {
     const session = this.sessionGate(auth);
     if (session) return session;
     if (rawAmount !== "full") {
       const shape = this.shapeGate(rawAmount);
       if (shape) return shape;
     }
-    const gate = this.cardGate(auth, cardVersion);
+    const gate = this.cardGate(auth, cardVersion, counter);
     if (gate) return gate;
     let value: number;
     if (rawAmount === "full") {
@@ -553,22 +698,24 @@ export class ReferenceCardLedger {
   }
 
   /** POST /operator/void/apply */
-  void(rawTxnId: unknown, auth: CardAuth, cardVersion: number): Expect {
+  void(rawTxnId: unknown, auth: CardAuth, cardVersion: number, counter?: number): Expect {
     const session = this.sessionGate(auth);
     if (session) return session;
     // "Transaction ID must be a positive integer" — validated before the card.
     const txnId = parseAmountDocumented(rawTxnId);
     if (txnId === null) return reject(400, "transaction id must be a positive integer");
-    const gate = this.cardGate(auth, cardVersion);
+    const gate = this.cardGate(auth, cardVersion, counter);
     if (gate) return gate;
     const entry = this.entries.find((e) => e.id === txnId);
     if (!entry) return reject(400, "transaction not found");
     if (entry.voided) return reject(400, "transaction already voided");
     if (entry.amount >= 0) return reject(400, "only charges can be voided");
     if (!this.isVoidable(entry)) return reject(400, "only charges can be voided");
+    // The reversal is a credit, so it meets the credit's cap: refused before
+    // anything is written (unit C3h; C2b review follow-up 1). Until then a
+    // void could lift the balance above MAX_BALANCE (NUMERIC-AUDIT.md O3).
+    if (this.balance + -entry.amount > MAX_BALANCE_DOCS) return reject(400, "balance would exceed maximum");
     entry.voided = true;
-    // NOTE: no MAX_BALANCE cap — a void that lifts the balance above
-    // MAX_BALANCE is possible (see NUMERIC-AUDIT.md, observation O3).
     this.balance += -entry.amount;
     this.push("void", -entry.amount, entry.id);
     this.audit.void.count += 1;
@@ -623,16 +770,6 @@ export class ReferenceCardLedger {
     if (this.lifecycle !== "terminated") return { accept: true, skipped: true };
     this.deliverKeys();
     return ACCEPT;
-  }
-
-  /**
-   * The Durable Object's condition for forgetting the claims at a proof
-   * activation: the card is on a key version above 1, so it had keys before.
-   * A card on version 1 keeps its claims across its first activation (a
-   * callback refused before that activation stays consumed — issue #53).
-   */
-  private forgetsPreviousClaims(): boolean {
-    return this.version > 1;
   }
 
   private terminate(): void {
