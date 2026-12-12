@@ -231,7 +231,11 @@ FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
 2. **A non-201 with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
    `failed`: an error status is the node's refusal. Caveat: a proxy that answers 5xx
    after the node processed the request would be recorded as a refusal. Direct
-   connections to CLN REST signal acceptance with 201 only.
+   connections to CLN REST are treated as accepting with 201 only.
+   **Unverified against a real node** (independent review of C3c, finding M1): if the node
+   answers "pending" with another 2xx, the tap is recorded `failed` while the payment may be
+   in flight. Classifying every non-201 2xx as `unknown` is prepared by unit C3f; the node's
+   real behaviour needs a regtest run (owner decision 4).
 
 `F-EXT-04`, `F-EXT-05` and `F-RST-02`/`F-RST-03` were pinned on `pending` for an
 in-flight or unsettled tap; they now assert `paying` + `transmitted = 1`, which is
