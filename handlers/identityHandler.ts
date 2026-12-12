@@ -9,6 +9,7 @@ import { buildMaskedUid } from "../utils/validation.js";
 import { getCardState } from "../replayProtection.js";
 import { KEY_PROVENANCE } from "../utils/constants.js";
 import { resolveCardIdentity, type ResolveResult } from "../utils/cardAuth.js";
+import { identityDemoFallbackEnabled } from "../utils/envFlags.js";
 
 const IDENTITY_EMOJI_OPTIONS: string[] = ["👤", "😀", "😎", "🤖", "🧠", "🚀", "🦊", "🦄", "🐸", "🦉", "⚡", "🔥"];
 
@@ -96,7 +97,7 @@ async function resolveIdentityContext({ p, c }: { p: string | null; c: string | 
   if (!auth.ok) {
     const resp = (auth.status === 404 || auth.status === 403)
       ? jsonResponse({ verified: false, reason: auth.status === 404 ? "Card not recognized" : "Card authentication failed" })
-      : errorResponse(auth.error, auth.status);
+      : errorResponse(auth.error, auth.status, { verified: false });
     return { response: resp };
   }
 
@@ -107,7 +108,7 @@ async function resolveIdentityContext({ p, c }: { p: string | null; c: string | 
     kvRaw = await env.UID_CONFIG.get(uidHex);
   } catch (error: unknown) {
     logger.error("KV lookup failed during identity verification", { uidHex, error: getErrorMessage(error) });
-    return { response: errorResponse("Identity lookup failed", 500) };
+    return { response: errorResponse("Identity lookup failed", 500, { verified: false }) };
   }
   const enrollment = parseIdentityRecord(kvRaw);
   if (!enrollment.enrolled) {
@@ -135,6 +136,9 @@ export async function handleIdentityVerify(request: Request, env: Env): Promise<
   }, env, request.url);
 
   if (context.response) {
+    if (!identityDemoFallbackEnabled(env)) {
+      return context.response;
+    }
     let fallbackReason = "Identity verification fallback";
     try {
       const payload = await context.response.clone().json() as Record<string, unknown>;
