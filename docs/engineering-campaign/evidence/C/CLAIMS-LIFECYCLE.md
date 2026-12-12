@@ -89,57 +89,65 @@ Open:
 
 ---
 
-## C3e design — versioned claims and per-version high-water marks
+## C3e design — claims and counter marks carry their key version
 
-**Decision (supersedes C2c/C2d delete-on-activation).** Adopt option (a): stop deleting withdrawal claims and counter high-water marks on activation. Store each withdrawal claim keyed by `(key_version, counter)` and keep a separate counter high-water mark per `key_version`. The primitive that wiped claims without proof (`resetReplayProtection()` / Durable Object `POST /reset`) is retired.
+This section is the rule C3e implements. It supersedes "Decision" and "C2d update" above: **no operation deletes a withdrawal claim or a counter mark any more.** A claim is stored under the key version that made it, and every key version has its own counter mark.
 
-Why the C2c rejection of (a) no longer holds: C2c rejected (a) because `schema.ts`, `tapHandlers.ts`, and `tests/replayNamespace.ts` were owned by other units; C3e owns all three and makes the change additively without altering `taps.counter`'s `INTEGER PRIMARY KEY` contract or breaking `stateExportHandlers.ts` (owned by C2b).
+### Why deleting had to go
 
-### What is stored (additive schema, in-place upgrade)
+Two defects had the same root: the clear removed evidence.
 
-| Table / column | Key & shape | Purpose | Writers |
+- **C2d review M1 (from reading; reproduced here at the Durable Object level).** A callback authenticates with the previous K2, the proving activation erases `claims` and the mark, and the callback then passes its counter check. The callback asked `claimTap` only when the counter was rejected, so the withdrawal was debited a second time.
+- **Residual 8.** A claim made with the newest keys before the first activation was erased by that activation, with the same effect.
+
+### What is stored (additive; an existing database upgrades in place)
+
+| Store | Shape | Meaning | Written by |
 |---|---|---|---|
-| `tap_claims` (new table) | `PRIMARY KEY (key_version, counter)`; `bolt11`, `status`, `amount_msat`, `created_at`, `updated_at` | Authoritative withdrawal claim store. A row with `bolt11 IS NOT NULL` or `status != 'read'` is claimed forever under its `key_version`. Never deleted by `/activate`, `/deliver-keys`, `/terminate`, or `/request-wipe`. | `handleRecordRead` (`'read'`, `INSERT OR IGNORE`); `handleRecordTap` (`'pending'`, refuses if already claimed); `handleClaimTap` (`'pending'` on insert or `'read' -> 'paying'` on update, refuses `409` if already claimed); `handleUpdateTapStatus` (status/bolt11/amount update for the matching `(key_version, counter)`). Backfilled on schema init from pre-change `taps` rows. |
-| `replay_state.version_counters` (additive `TEXT` column on `replay_state`) | JSON map `{"<key_version>": <last_counter>}` alongside existing `last_counter` | Per-version counter high-water mark. Each key version starts with no high-water mark (`null`) and advances monotonically on its own. Legacy `last_counter` is kept updated for existing readers (`export-state`, fault harness). When `version_counters IS NULL` (in-place upgrade or legacy `/import-state`), `last_counter` is attributed to the card's legacy version. | `handleCheck` (write mode) and `handleRecordTap` (on strict advance for that `key_version`). Never deleted by `/activate`. |
-| `taps.key_version` (additive `INTEGER` column on `taps`) | Nullable `INTEGER` on existing `counter INTEGER PRIMARY KEY` table | Records which key version wrote the latest display/settlement row in `taps` so `/list-taps`, `/analytics`, `/mark-transmitted` (C3c), `/export-state`, and `/import-state` (C2b) keep their existing contracts. When a newer version reuses a counter, `taps` updates in place via `ON CONFLICT(counter) DO UPDATE` (never `INSERT OR REPLACE`); `tap_claims` preserves every version's claim separately. | `handleRecordRead` (inserts or updates only when `excluded.key_version > COALESCE(taps.key_version, 1)`); `handleRecordTap` and `handleClaimTap` (upsert with `key_version`). |
-| `k1_challenges` (existing table, unchanged schema) | `k1 TEXT PRIMARY KEY`, `counter`, `created_at` | Single-use `K1_FRESH` challenges (default OFF). Cleared only by `handleActivate` when `proves_new_keys === true`, `state === 'keys_delivered'`, `active_version === latest_issued_version`, and `active_version > 1`, so an unused challenge issued under an old version cannot survive a proven re-key. | `handleK1Issue`, `handleK1Verify` (deletes on use), `handleActivate` (proves-new-keys gate above). |
+| `tap_claims` (new table) | `PRIMARY KEY (key_version, counter)`; `bolt11`, `status`, `amount_msat`, `created_at`, `updated_at` | The withdrawal claims, one namespace per key version. A row is **claimed** when its status is not `read` or it has a `bolt11`; it then stays claimed forever. | `/record-read` (`read`, insert if absent), `/record-tap` (`pending`), `/claim-tap` (`pending` on insert, `read → paying` on update) |
+| `counter_marks` (new table) | `key_version INTEGER PRIMARY KEY`, `last_counter` | The counter high-water mark **of one key version**. A version that has never tapped has no row, so its first tap is always accepted. | `/check` and `/record-tap` when they accept a counter |
+| `replay_state.last_counter` (existing) | one integer | The **global** high-water mark: the highest counter accepted under any version. It only moves up, so every existing reader (export, fault harness, `/check-readonly`) keeps its meaning. | the same two routes |
+| `taps` (existing table, unchanged key) | one row per `counter` | The settlement and display record: status, amounts, the transmission marker (C3c). When a newer version reuses a counter, its row replaces the older version's row **here only**; the older claim stays in `tap_claims`. | `/record-read`, `/record-tap`, `/claim-tap`, `/update-tap-status`, `/mark-transmitted` (the last two are not changed by C3e) |
+| `taps.key_version` (new column, nullable) | integer | The version that wrote the `taps` row. **A `taps` row with no version counts as a claim for every version** (conservative). | the three claim routes; left empty by `/import-state`, which C3e does not own |
 
-**In-place upgrade and `/import-state` sync:**
-- `initCardReplaySchema(sql)` runs `CREATE TABLE IF NOT EXISTS tap_claims`, `ALTER TABLE taps ADD COLUMN key_version INTEGER`, and `ALTER TABLE replay_state ADD COLUMN version_counters TEXT`. Any pre-existing `taps` rows with `key_version IS NULL` are backfilled into `tap_claims` under the card's legacy version (`active_version`, or `latest_issued_version - 1` if `keys_delivered` with `latest_issued_version > 1`, else `max(1, latest_issued_version)`), and `taps.key_version` is populated.
-- Because `stateExportHandlers.ts` (owned by C2b) is the only remaining code that runs `DELETE FROM taps`, two SQLite triggers keep `tap_claims` consistent with `/import-state`: `AFTER DELETE ON taps` clears `tap_claims`, and `AFTER INSERT ON taps WHEN NEW.key_version IS NULL` mirrors restored rows into `tap_claims` under the restored card's legacy version. `replay_state.version_counters` is a column on `replay_state`, so `DELETE FROM replay_state WHERE singleton = 1` clears it automatically. Full multi-version export/import preservation is logged in `DOC-PROPOSALS.md` for C2b.
+**Upgrade in place.** `initCardReplaySchema` creates the two tables, adds the column, and — once, recorded in a marker row — sets `key_version` on rows that existed before the change to the card's current version. A card with a history therefore keeps exactly the claims it had.
 
-### Authenticating key version in the callback and tap paths
+### What a request without a key version means
 
-- **Step 1 (`handlers/lnurlwHandler.ts`) and operator taps (`utils/validateCardTap.ts`)**: resolve `activeVersion` (via `detectCardVersion` on `keys_delivered`, or `resolveActiveVersion(cardState)` / discovery) and pass `keyVersion: activeVersion` to `/check` and `/record-read`.
-- **Callback (`handlers/lnurlHandler.ts`), legacy CMAC mode (`K1_FRESH` off, default)**: `resolveCardIdentity` loads `cardState` and `config.K2` and validates the CMAC against `config.K2`. The authenticating version `authVersion` is `auth.activeVersion ?? 1` when `card_state` is active/discovered/etc.; if `card_state` is `keys_delivered` with `latest_issued_version > 1` and `config.K2` does not match `latest_issued_version`'s deterministic key, the callback identifies which deterministic version matches `config.K2` (falling back to `auth.activeVersion ?? 1` for per-card/non-deterministic keys).
-- **Callback (`handlers/lnurlHandler.ts`), `K1_FRESH` mode (default OFF)**: `resolveCardIdentity` runs with `skipCmac: true`; authorization is possession of the single-use `k1` challenge verified by `/k1-verify`. Because CMAC is skipped, the callback cannot identify the version from the card tap and assumes `auth.activeVersion ?? 1` (`resolveActiveVersion(cardState)`). An already-settled `k1` can never replay (it is deleted on first verify); an *unused* `k1` from an older version is cleared by a proven re-key (`proves_new_keys: true`) and expires by its TTL (default 60 s) otherwise. `k1ChallengeHandlers.ts` does not store `key_version` on challenges (outside C3e ownership; documented as residual).
-- **Direct DO callers omitting `keyVersion`**: default to the card's current version in `card_state` (`active_version`, or `latest_issued_version` when `> 0`, else `1`), preserving backwards compatibility for direct callers and single-version tests.
+Every claim route takes an optional `keyVersion`. Without it the Durable Object answers as it did before this unit: the counter is checked against the **global** mark, and a claim under **any** version refuses the counter. The claim is written under the card's current version. So an unversioned caller can never obtain a fresh view of a card.
 
-### What the callback checks and in which order
+### Which version a request is attributed to
 
-1. Parse `p`, `k1`/`c`, `pr`/`amount` (`400` on missing/invalid).
-2. `resolveCardIdentity` (decrypt `p`, read `card_state` and `card_config`, validate CMAC unless `K1_FRESH`).
-3. `withdrawLifecycleRefusal(auth.cardState?.state)` (`403` unless on `canWithdraw` allow-list).
-4. If `K1_FRESH`: `verifyK1Challenge` (single-use + TTL, `400` on failure).
-5. Resolve `amountMsat` (`400` on invalid).
-6. **Versioned counter + unconditional claim gate under `authVersion`**:
-   - Call `recordTap(env, uidHex, counterValue, { keyVersion: authVersion, bolt11, amountMsat, userAgent, requestUrl })`.
-   - Inside `handleRecordTap`:
-     1. **Unconditional claim check first**: look up `(keyVersion, counterValue)` in `tap_claims`. If a row exists with `bolt11 IS NOT NULL` or `status != 'read'`, **refuse immediately with `409` `"Tap already claimed"`** — even if `counterValue` would strictly advance `keyVersion`'s high-water mark (e.g. a missing or lower high-water mark). Never overwrite an existing claim.
-     2. Check `keyVersion`'s high-water mark in `replay_state.version_counters`. If `counterValue <= lastCounterForVersion`, return `409` `"Counter replay detected — tap rejected"`.
-     3. Otherwise advance `keyVersion`'s high-water mark, write the `'pending'` claim to `tap_claims(keyVersion, counterValue)` (updating a `'read'` row if present), and upsert `taps` with `key_version = keyVersion`. Return `200 { accepted: true }`.
-   - In `handlers/lnurlHandler.ts`: if `tapResult.accepted` is false, call `claimTap(env, uidHex, counterValue, { keyVersion: authVersion, bolt11, amountMsat })`.
-   - Inside `handleClaimTap`: look up `(keyVersion, counterValue)` in `tap_claims`. If absent, insert `'pending'` and return `200 { claimed: true }`. If `bolt11` is set or `status != 'read'`, return `409 { claimed: false, reason: "Tap already claimed" }`. If `status == 'read'`, atomically update to `'paying'` with `bolt11` and return `200 { claimed: true }`.
-   - If `!claim.claimed`, refuse the callback with `409` before any debit or outbound payment.
-7. Settle payment (`processWithdrawalPayment`) and record settlement outcome (`updateTapStatus`, untouched from C3c).
+- **Callback, CMAC mode (default, `K1_FRESH` off).** The version whose deterministic K2 equals the K2 that validated the tap. This is read from the key that actually authenticated, not from the card state, so it does not depend on when the request ran: a callback that read the previous K2 is attributed to the previous version even if the card has been re-keyed since. If the validating K2 is not a deterministic key of any version in range (a per-card key), the version is `active_version`, falling back to 1 — today's meaning, and a residual.
+- **Callback, `K1_FRESH` mode (default off).** The CMAC is skipped, so the version cannot be derived from the tap. The callback **assumes** the card's active version (fallback 1). What that means for the window: the challenge is single-use and is deleted when it is verified, so a settled callback cannot be presented again whatever version is assumed; the M1 window can therefore not pay twice in this mode. The claim may be filed under the version that was active when the callback ran rather than the one that issued the challenge.
+- **Step 1 and operator taps.** The same K2 rule when the configuration carries a K2; relay modes (no K2) pass the resolved version. The version goes into `/check` and `/record-read`.
 
-### Behaviour on the six required sequences
+### What the callback checks, in order
 
-| Sequence | What happens |
+1. `p`, `k1`/`c`, and `pr` or `amount` present (`400`).
+2. Identity: decrypt, read card state and configuration, validate the CMAC unless `K1_FRESH`.
+3. Lifecycle allow-list (`403`).
+4. `K1_FRESH` only: the challenge is valid and is consumed (`400`).
+5. Amount well-formed (`400`).
+6. **Claim gate, under the authenticating version, always:**
+   - `/record-tap` with `keyVersion`. Inside, the Durable Object first refuses a counter that is already claimed under that version (`409`, "Tap already claimed") — whether or not the counter would have advanced the mark — and only then compares the counter with that version's mark.
+   - If the counter did not advance (the usual case: step 1 already advanced it), `/claim-tap` with the same `keyVersion`; it refuses a claimed counter with `409`.
+   - A refusal ends the callback before any debit or outbound payment.
+7. Settlement, and the outcome record (unchanged, C3c).
+
+### The six sequences
+
+| Sequence | Result |
 |---|---|
-| **(a) M1 interleaving** (callback authenticates with old v1 K2 before `/set-k2`, proving activation to v2 runs, callback then hits counter/claim check) | Callback holds `authVersion = 1`. Proving activation to v2 deletes nothing: `tap_claims(1, c)` and `version_counters["1"]` remain intact. Callback calls `/record-tap` (and `/claim-tap`) with `keyVersion: 1`. Both see `(1, c)` already claimed and refuse with `409` "Tap already claimed". Zero second debit. |
-| **(b) Residual 8** (re-provisioned card on v2 settles a callback with v2 keys *before* first activation, then activates v2 via step 1 or operator tap, then the v2 callback is replayed) | The pre-activation callback authenticates under `authVersion = 2` and writes `tap_claims(2, c)` and `version_counters["2"] = c`. The subsequent proving activation to v2 deletes nothing. Replaying the v2 callback checks `tap_claims(2, c)` → refused `409` "Tap already claimed". |
-| **(c) Re-programmed card whose counter restarts at 1** (v1 settled counter 2 and tapped counter 3; terminated, re-provisioned to v2; card holds v2 keys and taps counter 1, then settles counter 2) | Step 1 with v2 at counter 1 activates v2 (`active_version = 2`), checks `version_counters["2"]` (`null` → accepted, becomes `1`), writes `tap_claims(2, 1) = 'read'`. Callback with v2 at counter 2 checks `tap_claims(2, 2)` (absent) and `version_counters["2"]` (`2 > 1` → accepted), writes `tap_claims(2, 2)`, and settles `200`. Meanwhile `tap_claims(1, 2)` remains claimed forever. *(Counter restart on physical hardware remains unverified.)* |
-| **(d) Replay with the same keys** (at any time, including after terminate, re-provision without re-write, activation back to old keys, or re-key to a newer version and back) | Every settled or attempted callback under `(v, c)` stays in `tap_claims(v, c)` forever. No lifecycle transition deletes it. Any replay under `v` gets `409` "Tap already claimed". |
-| **(e) `REPLAY_ENFORCE` on vs off** | **Off (default):** step 1 (`/`) and operator taps (`validateCardTap`) log counter replays for the active version and continue; callbacks still enforce first-callback-wins via `tap_claims(v, c)` (`409`). **On:** step 1 and operator taps reject `counter <= version_counters[v]` with `409`, scoped to the authenticating version `v` (so a re-programmed v2 card restarting at counter 1 is NOT rejected by v1's high-water mark, while a same-version v1 replay IS rejected with `409`). |
-| **(f) Card on its first key version (issue #53)** (provisioned v1 card with zero balance gets callback refused `402` for insufficient balance, then operator tops up with same tap — first activation — then callback is replayed) | The `402` callback wrote `tap_claims(1, c)` (`'failed'`). First activation deletes nothing. Replaying the callback checks `tap_claims(1, c)` → refused `409` "Tap already claimed", balance untouched. |
+| (a) **M1**: callback authenticated with the v1 K2; proving activation to v2 runs; the callback reaches its counter check | Attributed to v1. The activation deleted nothing, so `tap_claims(1, c)` is still claimed: `/record-tap` refuses `409`, no debit. The same request on the trunk is accepted and debits a second time (`tests/integration/claimVersions.test.ts`). |
+| (b) **Residual 8**: claim made with the newest keys before the first activation; the proving activation runs; the recorded callback is replayed | The claim is filed under the newest version and survives the activation. Replay: `409`. |
+| (c) **Re-programmed card, counter restarts at 1** | Version 2 has no mark. Step 1 at counter 1 is accepted and activates the card; the callback settles. The v1 claims stay claimed and do not block it. |
+| (d) **Replay with the same keys** | Refused forever: nothing deletes `tap_claims(v, c)`, across terminate, re-provisioning without a re-write, and activation with the original keys. |
+| (e) **`REPLAY_ENFORCE`** | Off (default): step 1 and operator taps log a counter at or below the authenticating version's mark and continue; the callback's claim gate is unchanged. On: those taps answer `409` against **that version's** mark, so (c) still spends and a same-version replay is refused. |
+| (f) **Card on its first key version** (issue #53) | Nothing is deleted at the first activation; a callback refused for balance stays consumed, and its replay is `409`. |
+
+### What this does not cover
+
+- `/import-state` and `/export-state` are owned by C2b and do not know `tap_claims` or `counter_marks`. A restore keeps the claims of the `taps` rows it imports (no version: counted for every version), but per-version claims that are not in `taps` and the per-version marks are neither exported nor restored. Proposed in `DOC-PROPOSALS.md`.
+- Whether a physical card's counter restarts after re-personalization has still not been observed on hardware.
+- `k1_challenges` carries no key version (file not owned by C3e).
