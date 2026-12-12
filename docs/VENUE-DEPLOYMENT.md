@@ -92,6 +92,8 @@ npm run deploy
 
 The deploy script runs tests, rebuilds key data, and deploys via Wrangler.
 
+In CI (`.github/workflows/ci.yml`), a deploy happens only when every verification job of the `main` push run (`test` and `e2e-local`) passed; when one fails, `main` is ahead of staging and production until the fix lands, and the operator's step is to fix forward, never to deploy by hand.
+
 ## Step 5: Program Cards
 
 ### Option A: Deterministic Keys (recommended for bulk)

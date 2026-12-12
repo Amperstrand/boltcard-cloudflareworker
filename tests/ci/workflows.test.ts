@@ -11,6 +11,35 @@ const ORG_REUSABLE_WORKFLOWS = new Set(["conflict-sentinel.yml", "gitleaks.yml"]
 const MAIN_PUSH_ALLOWED_WORKFLOWS = new Set(["ci.yml", "publish-evidence.yml"]);
 const PRE_EXISTING_WORKFLOWS = new Set(["ci.yml", "publish-evidence.yml", "posture-watch.yml"]);
 
+function normalizeJobNeeds(needs: unknown): string[] {
+  if (typeof needs === "string") {
+    return [needs];
+  }
+  if (Array.isArray(needs)) {
+    return needs.map((entry) => {
+      if (typeof entry !== "string" || entry.length === 0) {
+        throw new Error(`Invalid job needs entry: ${JSON.stringify(entry)}`);
+      }
+      return entry;
+    });
+  }
+  if (needs === undefined) {
+    return [];
+  }
+  throw new Error(`Invalid job needs value: ${JSON.stringify(needs)}`);
+}
+
+function getDeployGateSets(
+  doc: WorkflowDoc,
+  gateJobId: string,
+  deployJobIds: ReadonlySet<string>
+): { expected: Set<string>; actual: Set<string>; rawNeeds: string[] } {
+  const expected = new Set(Object.keys(doc.jobs).filter((jobId) => !deployJobIds.has(jobId)));
+  const rawNeeds = normalizeJobNeeds(doc.jobs[gateJobId]?.needs);
+  const actual = new Set(rawNeeds);
+  return { expected, actual, rawNeeds };
+}
+
 function validatePushTrigger(file: string, onObj: Record<string, unknown>): string[] {
   if (!Object.prototype.hasOwnProperty.call(onObj, "push")) {
     return [];
@@ -244,12 +273,48 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     const staging = ci.jobs["deploy-staging"];
     const prod = ci.jobs["deploy-production"];
     expect(staging?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(staging?.needs).toBe("test");
+    expect(new Set(normalizeJobNeeds(staging?.needs))).toEqual(new Set(["test", "e2e-local"]));
     expect(staging?.["timeout-minutes"]).toBeUndefined();
     expect(prod?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(prod?.needs).toBe("deploy-staging");
     expect(prod?.environment).toBe("production");
     expect(prod?.["timeout-minutes"]).toBeUndefined();
+  });
+
+  it("gates deploy-staging on the full set of non-deploy verification jobs in ci.yml", () => {
+    const ci = parseWorkflowYaml("ci.yml");
+    const deployJobs = new Set(["deploy-staging", "deploy-production"]);
+
+    expect(ci.jobs["deploy-staging"], "ci.yml missing deploy-staging job").toBeDefined();
+    expect(ci.jobs["deploy-production"], "ci.yml missing deploy-production job").toBeDefined();
+
+    const { expected, actual, rawNeeds } = getDeployGateSets(ci, "deploy-staging", deployJobs);
+    expect(expected.size, "ci.yml must define verification jobs").toBeGreaterThan(0);
+    expect(actual.size, "deploy-staging.needs must not contain duplicate job IDs").toBe(rawNeeds.length);
+    expect(actual, "deploy-staging.needs must equal every non-deploy job defined in ci.yml").toEqual(expected);
+
+    const withAddedTier: WorkflowDoc = {
+      ...ci,
+      jobs: {
+        ...ci.jobs,
+        "extra-verification-tier": { "runs-on": "ubuntu-latest" },
+      },
+    };
+    const addedTierCheck = getDeployGateSets(withAddedTier, "deploy-staging", deployJobs);
+    expect(addedTierCheck.expected.has("extra-verification-tier")).toBe(true);
+    expect(addedTierCheck.actual).not.toEqual(addedTierCheck.expected);
+
+    const stagingIf = ci.jobs["deploy-staging"]?.if ?? "";
+    const prodIf = ci.jobs["deploy-production"]?.if ?? "";
+    expect(stagingIf, "deploy-staging.if must not override GitHub Actions success() gate").not.toMatch(
+      /\b(?:always|failure|cancelled)\s*\(/
+    );
+    expect(prodIf, "deploy-production.if must not override GitHub Actions success() gate").not.toMatch(
+      /\b(?:always|failure|cancelled)\s*\(/
+    );
+    expect(new Set(normalizeJobNeeds(ci.jobs["deploy-production"]?.needs))).toEqual(
+      new Set(["deploy-staging"])
+    );
   });
 
   it("rejects unrestricted or main push triggers across repo-owned workflows and forbids secrets/production/deploy in tier workflows", () => {

@@ -95,7 +95,7 @@ jobs:
           if-no-files-found: warn
 
   deploy-staging:
-    needs: test
+    needs: [test, e2e-local]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     # Audited: deploy authenticates via CLOUDFLARE_API_TOKEN secret only; GITHUB_TOKEN needs only contents: read.
