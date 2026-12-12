@@ -142,6 +142,14 @@ function makeRepoReport(overrides: Record<string, FileEntry> = {}, omit: readonl
   return report;
 }
 
+// Every case in the three groups that start a child process (the network guard, the end-to-end CLI and the
+// orchestration of scripts/coverage/run.mjs) starts node, which starts another node; one case does so four
+// times in a row. Measured on an idle host: at most about half a second per case. The default of five seconds
+// ran out on a loaded GitHub runner on 2026-12-12 (run 49014089620, job 150759990118, where importing the
+// test files alone took 26 seconds). A budget of one minute cannot be used up by a slow runner, while a real
+// hang is still reported within that minute.
+const SPAWNED_PROCESS_TIMEOUT = { timeout: 60_000 };
+
 function runRatchetCli(args: string[]): Promise<GuardedRun> {
   return runGuardedNodeAsync([RATCHET_CLI, ...args], { cwd: REPO_ROOT });
 }
@@ -670,7 +678,7 @@ async function listenOnUdpLoopback(): Promise<{ port: number; received: string[]
   };
 }
 
-describe.concurrent("network guard used by every spawned process in these tests", () => {
+describe.concurrent("network guard used by every spawned process in these tests", SPAWNED_PROCESS_TIMEOUT, () => {
   it("makes a real network call impossible, and the guard is the reason it fails", async () => {
     const endpoint = await listenOnLoopback();
     try {
@@ -756,7 +764,7 @@ describe.concurrent("network guard used by every spawned process in these tests"
   });
 });
 
-describe.concurrent("coverage ratchet CLI end-to-end", () => {
+describe.concurrent("coverage ratchet CLI end-to-end", SPAWNED_PROCESS_TIMEOUT, () => {
   it("supports --update-baseline, a passing check, a below-baseline failure, and a missing-file failure", async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-cli-"));
     try {
@@ -926,7 +934,7 @@ describe.concurrent("coverage ratchet CLI end-to-end", () => {
   });
 });
 
-describe.concurrent("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarded)", () => {
+describe.concurrent("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarded)", SPAWNED_PROCESS_TIMEOUT, () => {
   it("passes --coverage and --maxWorkers=2 by default, lets the caller override workers, and maps the exit code", async () => {
     const repo = createTempCoverageRepo();
     try {
