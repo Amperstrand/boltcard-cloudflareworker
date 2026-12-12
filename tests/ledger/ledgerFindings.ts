@@ -437,92 +437,209 @@ describe("ledger model: numeric audit pins (NUMERIC-AUDIT.md)", () => {
   });
 });
 
+
 // ---------------------------------------------------------------------------
 // The reference model mirrors the Durable Object's claim rule (unit C3h;
 // CLAIMS-LIFECYCLE.md, "C3e design"). Scripted like the reproductions
-// above: every step is predicted with the model, the same request goes to
-// the real Worker, and the two must agree.
+// above: every request is predicted with the model BEFORE it is sent, and
+// the Worker must answer what the model said.
 //
-// These are the sequences where the model's former rule — "a proving
-// activation forgets the claims" — disagrees with the Durable Object:
-//   (A) a claim is filed under the key version that made it, so the same
-//       counter under new keys is another claim;
+// The model's former rule disagreed with the Durable Object on three
+// sequences, each red before the model was changed:
+//   (A) the claim is filed under the key version that made it, so the same
+//       counter under new keys is another claim (the model keyed by counter);
 //   (B) nothing is forgotten: a claim made with the newest keys before the
-//       first activation survives it (residual 8), and its replay is refused.
+//       first activation survives it (residual 8) — the model cleared it;
+//   (C) a state restore forgets no claim — the model replaced them.
+// (D) compares the model's claim and mark stores with the Durable Object's
+// own routes.
 // ---------------------------------------------------------------------------
 
 describe("ledger model: claims and counter marks carry their key version (C3h)", () => {
   const ACCEPTED: Expect = { accept: true };
   const ALREADY_CLAIMED: Expect = { accept: false, status: 409, why: "tap already claimed" };
+  const cardReplay = (env as unknown as Env).CARD_REPLAY;
+
+  /** The HTTP status a prediction asks of the Worker. */
+  const statusOf = (predicted: Expect): number => (predicted.accept ? 200 : Number(predicted.status));
+
+  /** Sends the request and requires the Worker to answer `expected` — and the model to have predicted it. */
+  async function agree(message: string, expected: Expect, predicted: Expect, send: () => Promise<WResponse>): Promise<WResponse> {
+    const resp = await send();
+    expect({ worker: resp.status, model: predicted }, message).toEqual({ worker: statusOf(expected), model: expected });
+    return resp;
+  }
 
   async function balanceOf(uid: string): Promise<number> {
     return financialSnapshot(await w.exportState(uid)).balance;
   }
 
-  /** A funded, active version-1 card, terminated and issued version-2 keys that its holder has. */
-  async function reprogrammed(m: ReferenceCardLedger): Promise<VirtualCard> {
-    const card = await funded(1000);
-    m.topup(1000, AUTH_OK, 1);
-    await w.batch(card.uid, "terminate");
-    await w.batch(card.uid, "reprovision");
-    m.operatorTerminate();
-    m.reprovision();
-    return { ...card, ...w.keysFor(card.uid, 2), version: 2 };
+  /** A JSON POST straight to the card's Durable Object. */
+  async function doJson(uid: string, path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const stub = cardReplay.get(cardReplay.idFromName(uid.toLowerCase()));
+    const res = await stub.fetch(
+      new Request(`https://card-replay.internal${path}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+    return (await res.json()) as Record<string, unknown>;
   }
 
-  it("(A) a claim is filed under the key version that made it: the same counter under new keys settles", LONG, async () => {
+  /** A funded, active version-1 card. The funding top-up is its first tap, at counter 1. */
+  async function activeVersion1Card(m: ReferenceCardLedger): Promise<VirtualCard> {
     const card = await funded(1000);
+    m.topup(1000, AUTH_OK, 1, 1);
+    return card;
+  }
+
+  /** The card is terminated and issued version-2 keys, which its holder has. */
+  async function reprogram(uid: string, m: ReferenceCardLedger): Promise<VirtualCard> {
+    await agree("terminate", ACCEPTED, m.operatorTerminate(), () => w.batch(uid, "terminate"));
+    await agree("reprovision", ACCEPTED, m.reprovision(), () => w.batch(uid, "reprovision"));
+    return { ...w.keysFor(uid, 2), version: 2 };
+  }
+
+  /** A withdrawal of 100 on a tap counter, as a wallet sends the callback. */
+  const withdraw = (card: VirtualCard, counter: number) => (): Promise<WResponse> => w.withdrawCallback(card, counter, "100", null);
+
+  it("(A) a claim is filed under the key version that made it: the same counter under new keys settles", LONG, async () => {
     const m = new ReferenceCardLedger({ version: 1 });
-    m.topup(1000, AUTH_OK, 1);
+    const card = await activeVersion1Card(m);
 
     // A withdrawal of 100 settles under the version-1 keys at counter 5.
-    const underV1 = await w.withdrawCallback(card, 5, "100", null);
-    expect({ worker: underV1.status, model: m.withdrawCallback(1, 5, "100", AUTH_OK) }, "the withdrawal under the version-1 keys").toEqual({
-      worker: 200,
-      model: ACCEPTED,
-    });
+    await agree("the withdrawal under the version-1 keys", ACCEPTED, m.withdrawCallback(1, 5, "100", AUTH_OK), withdraw(card, 5));
     expect(await balanceOf(card.uid)).toBe(900);
 
-    await w.batch(card.uid, "terminate");
-    await w.batch(card.uid, "reprovision");
-    m.operatorTerminate();
-    m.reprovision();
-    const v2 = { ...card, ...w.keysFor(card.uid, 2), version: 2 };
+    const v2 = await reprogram(card.uid, m);
 
     // The same counter, signed with the version-2 keys: another claim.
-    const underV2 = await w.withdrawCallback(v2, 5, "100", null);
-    expect(
-      { worker: underV2.status, model: m.withdrawCallback(2, 5, "100", AUTH_OK) },
+    await agree(
       "a claim is filed under the key version that made it — the version-1 claim at counter 5 does not refuse the version-2 tap",
-    ).toEqual({ worker: 200, model: ACCEPTED });
+      ACCEPTED,
+      m.withdrawCallback(2, 5, "100", AUTH_OK),
+      withdraw(v2, 5),
+    );
     expect(await balanceOf(card.uid)).toBe(800);
   });
 
   it("(B) nothing is forgotten: a claim made with the newest keys before the first activation survives it, and its replay is refused", LONG, async () => {
     const m = new ReferenceCardLedger({ version: 1 });
-    const v2 = await reprogrammed(m);
+    const card = await activeVersion1Card(m);
+    const v2 = await reprogram(card.uid, m);
 
     // A withdrawal of 100 settles with the version-2 keys, before any activation.
-    const first = await w.withdrawCallback(v2, 5, "100", null);
-    expect({ worker: first.status, model: m.withdrawCallback(2, 5, "100", AUTH_OK) }, "the withdrawal before the activation").toEqual({
-      worker: 200,
-      model: ACCEPTED,
-    });
+    await agree("the withdrawal before the activation", ACCEPTED, m.withdrawCallback(2, 5, "100", AUTH_OK), withdraw(v2, 5));
     expect(await balanceOf(v2.uid)).toBe(900);
 
     // Step 1 with the version-2 keys: the activation that proves them.
-    const step1 = await w.withdrawTap(v2, 6);
-    expect({ worker: step1.status, model: m.withdrawTap(2, AUTH_OK) }, "step 1, the proving activation").toEqual({
-      worker: 200,
-      model: ACCEPTED,
-    });
+    await agree("step 1, the proving activation", ACCEPTED, m.withdrawTap(2, AUTH_OK, 6), () => w.withdrawTap(v2, 6));
 
     // The recorded callback is delivered again.
-    const replay = await w.withdrawCallback(v2, 5, "100", null);
-    expect(
-      { worker: replay.status, model: m.withdrawCallback(2, 5, "100", AUTH_OK) },
+    await agree(
       "no activation forgets a claim — the model must refuse the replay as the Durable Object does",
-    ).toEqual({ worker: 409, model: ALREADY_CLAIMED });
+      ALREADY_CLAIMED,
+      m.withdrawCallback(2, 5, "100", AUTH_OK),
+      withdraw(v2, 5),
+    );
     expect(await balanceOf(v2.uid)).toBe(900);
+  });
+
+  it("(C) a state restore forgets no claim: the replay of a tap that settled after the export stays refused", LONG, async () => {
+    const m = new ReferenceCardLedger({ version: 1 });
+    const card = await activeVersion1Card(m);
+
+    const exported = JSON.parse(JSON.stringify(await w.exportState(card.uid))) as ExportData;
+    const modelExport = m.snapshot();
+
+    // A withdrawal of 100 settles at counter 5 — after that export.
+    await agree("the withdrawal after the export", ACCEPTED, m.withdrawCallback(1, 5, "100", AUTH_OK), withdraw(card, 5));
+
+    // The card is restored from the older export: the journal goes back, the claims do not.
+    m.restore(modelExport);
+    const restored = await w.restore(card.uid, exported);
+    expect(restored.status, "restore answers 200").toBe(200);
+    expect(await balanceOf(card.uid)).toBe(1000);
+
+    await agree("a restore forgets no claim", ALREADY_CLAIMED, m.withdrawCallback(1, 5, "100", AUTH_OK), withdraw(card, 5));
+    expect(await balanceOf(card.uid)).toBe(1000);
+  });
+
+  it("(D) the model's claim and mark stores equal the Durable Object's", LONG, async () => {
+    const m = new ReferenceCardLedger({ version: 1 });
+    const card = await activeVersion1Card(m);
+    const uid = card.uid;
+
+    // Version-1 keys: a withdrawal at counter 5, step 1 at 7, a withdrawal on that tap.
+    await agree("withdrawal at 5", ACCEPTED, m.withdrawCallback(1, 5, "100", AUTH_OK), withdraw(card, 5));
+    await agree("step 1 at 7", ACCEPTED, m.withdrawTap(1, AUTH_OK, 7), () => w.withdrawTap(card, 7));
+    await agree("withdrawal at 7", ACCEPTED, m.withdrawCallback(1, 7, "100", AUTH_OK), withdraw(card, 7));
+
+    // Version-2 keys: a counter mark of their own, starting at 3. Counter 5
+    // is free under this version.
+    const v2 = await reprogram(uid, m);
+    await agree("step 1 with the version-2 keys at 3", ACCEPTED, m.withdrawTap(2, AUTH_OK, 3), () => w.withdrawTap(v2, 3));
+    await agree("withdrawal at 3 under the version-2 keys", ACCEPTED, m.withdrawCallback(2, 3, "100", AUTH_OK), withdraw(v2, 3));
+    await agree("withdrawal at 5 under the version-2 keys", ACCEPTED, m.withdrawCallback(2, 5, "100", AUTH_OK), withdraw(v2, 5));
+    await agree("the replay under the version-2 keys", ALREADY_CLAIMED, m.withdrawCallback(2, 5, "100", AUTH_OK), withdraw(v2, 5));
+
+    // What the model holds after these requests.
+    const stores = m.claimStores();
+    expect(stores).toEqual({ filed: ["1:5", "1:7", "2:3", "2:5"], restored: [], marks: [[1, 7], [2, 5]], globalMark: 7 });
+
+    // Counter marks: /check-readonly for one key version, and without a
+    // version for the global mark. It writes nothing, so the model is asked read-only.
+    for (const keyVersion of [1, 2, undefined]) {
+      for (let counter = 0; counter <= 8; counter++) {
+        const accepted = m.checkCounter(counter, keyVersion, true).accepted;
+        const probed = await doJson(uid, "/check-readonly", keyVersion === undefined ? { counterValue: counter } : { counterValue: counter, keyVersion });
+        expect(probed.accepted, `counter mark: version ${String(keyVersion)}, counter ${counter}`).toBe(accepted);
+      }
+    }
+
+    // A restore writes the `taps` rows back WITHOUT a version. Counter 3 is
+    // claimed under version 2 only; afterwards it is claimed under version 1 too.
+    expect(m.isClaimed(3, 1), "counter 3 is not claimed under version 1 before the restore").toBe(false);
+    const exported = JSON.parse(JSON.stringify(await w.exportState(uid))) as ExportData;
+    m.restore(m.snapshot());
+    expect((await w.restore(uid, exported)).status, "restore answers 200").toBe(200);
+    expect(m.claimStores().restored, "the restored rows claim their counters").toEqual([3, 5, 7]);
+    const widened = await doJson(uid, "/claim-tap", { counter: 3, keyVersion: 1 });
+    expect([m.claimTap(3, 1).ok, widened.claimed], "a restored `taps` row claims under every key version").toEqual([false, false]);
+
+    // Claims: /claim-tap on every (version, counter) pair, each mirrored in
+    // the model first. A claimed counter is refused and writes nothing; any
+    // other one is claimed — on both sides.
+    for (const keyVersion of [1, 2]) {
+      for (let counter = 0; counter <= 8; counter++) {
+        const claimed = m.claimTap(counter, keyVersion).ok;
+        const probed = await doJson(uid, "/claim-tap", { counter, keyVersion });
+        expect(probed.claimed, `claim: version ${keyVersion}, counter ${counter}`).toBe(claimed);
+      }
+    }
+
+    // The claim gate comes first: /record-tap refuses a counter that is
+    // claimed under the version even when it would advance that version's
+    // mark (8 > 5) — the C2d review's M1.
+    const gated = await doJson(uid, "/record-tap", { counterValue: 8, keyVersion: 2 });
+    expect([m.recordTap(8, 2), gated], "the claim gate comes before the counter mark").toEqual([
+      { ok: false, reason: "tap already claimed" },
+      { accepted: false, reason: "Tap already claimed", lastCounter: 5 },
+    ]);
+
+    // Without a key version a request gets no fresh view: the global mark,
+    // then a claim under any version; the claim is filed under the card's
+    // current version (2).
+    const unversioned = await doJson(uid, "/record-tap", { counterValue: 20 });
+    expect([m.recordTap(20), unversioned.accepted], "an unversioned /record-tap above the global mark").toEqual([{ ok: true }, true]);
+    const underCurrent = await doJson(uid, "/claim-tap", { counter: 20, keyVersion: 2 });
+    const underOther = await doJson(uid, "/claim-tap", { counter: 20, keyVersion: 1 });
+    expect([m.claimTap(20, 2).ok, underCurrent.claimed, m.claimTap(20, 1).ok, underOther.claimed], "an unversioned claim is filed under the card's current version").toEqual([
+      false,
+      false,
+      true,
+      true,
+    ]);
   });
 });
