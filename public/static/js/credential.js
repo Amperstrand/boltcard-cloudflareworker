@@ -162,48 +162,39 @@
   }
 
   function startNfcScan() {
-    if (!("NDEFReader" in window)) {
+    if (typeof browserSupportsNfc !== "function" || !browserSupportsNfc()) {
       elNoNfc.classList.remove("hidden");
       return;
     }
 
-    try {
-      var ndef = new NDEFReader();
-      ndef.onreading = function (event) {
-        var url = "";
-        for (var i = 0; i < event.message.records.length; i++) {
-          var record = event.message.records[i];
-          if (record.recordType === "url" || record.recordType === "text") {
-            url = new TextDecoder().decode(record.data);
-            break;
-          }
+    var scanner = createNfcScanner({
+      continuous: true,
+      onStatus: function (status) {
+        if (status === "scanning") {
+          elScanHint.classList.remove("hidden");
+          elNfcStatus.classList.add("bg-purple-500/20", "border-purple-500/40");
+          elNfcStatus.classList.remove("bg-gray-900", "border-gray-800");
         }
-        if (!url) return;
-
+      },
+      onError: function (_err, phase) {
+        if (phase === "scan") {
+          elScanHint.textContent = "Read error — try again";
+        } else {
+          elScanHint.textContent = "NFC scan failed to start";
+        }
+      },
+      onTap: function (tap) {
+        if (!tap.url) return;
         var parsedUrl;
-        try { parsedUrl = new URL(url); } catch (e) { return; }
-
+        try { parsedUrl = new URL(tap.url); } catch (e) { return; }
         var p = parsedUrl.searchParams.get("p");
         var c = parsedUrl.searchParams.get("c");
         if (p && c) {
           issueCredential(p, c);
         }
-      };
-
-      ndef.onreadingerror = function () {
-        elScanHint.textContent = "Read error — try again";
-      };
-
-      ndef.scan().then(function () {
-        elScanHint.classList.remove("hidden");
-        elNfcStatus.classList.add("bg-purple-500/20", "border-purple-500/40");
-        elNfcStatus.classList.remove("bg-gray-900", "border-gray-800");
-      }).catch(function () {
-        elScanHint.textContent = "NFC scan failed to start";
-      });
-    } catch (e) {
-      elNoNfc.classList.remove("hidden");
-    }
+      },
+    });
+    scanner.scan();
   }
 
   document.addEventListener("DOMContentLoaded", function () {

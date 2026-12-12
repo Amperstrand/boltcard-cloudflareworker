@@ -49,42 +49,34 @@
 
   // ─── NFC scanning ──────────────────────────────────────────────
   function startNfcScan() {
-    if (!("NDEFReader" in window)) {
+    if (typeof browserSupportsNfc !== "function" || !browserSupportsNfc()) {
       $("no-nfc-msg").classList.remove("hidden");
       $("btn-use-virtual").classList.remove("hidden");
       return;
     }
 
-    try {
-      var ndef = new NDEFReader();
-      ndef.onreading = function (event) {
-        var url = "";
-        for (var i = 0; i < event.message.records.length; i++) {
-          var record = event.message.records[i];
-          if (record.recordType === "url" || record.recordType === "text") {
-            url = new TextDecoder().decode(record.data);
-            break;
-          }
+    var scanner = createNfcScanner({
+      continuous: true,
+      onStatus: function (status) {
+        if (status === "scanning") {
+          $("scan-hint").classList.remove("hidden");
         }
-        if (!url) return;
+      },
+      onError: function () {
+        $("scan-hint").textContent = "NFC scan failed — use virtual card";
+        $("btn-use-virtual").classList.remove("hidden");
+      },
+      onTap: function (tap) {
+        if (!tap.url) return;
         try {
-          var parsed = new URL(url);
+          var parsed = new URL(tap.url);
           var p = parsed.searchParams.get("p");
           var c = parsed.searchParams.get("c");
           if (p && c && nostrNpub) doPair(p, c);
         } catch (e) { return; }
-      };
-
-      ndef.scan().then(function () {
-        $("scan-hint").classList.remove("hidden");
-      }).catch(function () {
-        $("scan-hint").textContent = "NFC scan failed — use virtual card";
-        $("btn-use-virtual").classList.remove("hidden");
-      });
-    } catch (e) {
-      $("no-nfc-msg").classList.remove("hidden");
-      $("btn-use-virtual").classList.remove("hidden");
-    }
+      },
+    });
+    scanner.scan();
   }
 
   // ─── Virtual card hook ─────────────────────────────────────────

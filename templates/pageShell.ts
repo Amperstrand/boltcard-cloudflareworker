@@ -53,6 +53,7 @@ export function renderTailwindPage({
   </head>
   <body class="${bodyClass}">
 ${safe(content)}
+    <div id="nfc-hold-bar" data-nfc-hold-state="released" style="position:fixed;bottom:0.5rem;right:0.5rem;z-index:40;" class="hidden items-center gap-2 rounded-full border border-gray-700 bg-gray-900/90 px-3 py-1 text-xs text-gray-300 shadow-lg"><span id="nfc-hold-status" class="cursor-pointer">NFC: released</span><button id="nfc-hold-toggle" type="button" class="underline hover:text-white">Hold off</button></div>
     ${staticScript("nfc-gate.js")}
   </body>
 </html>`;
