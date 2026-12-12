@@ -298,6 +298,13 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(extended.on.workflow_dispatch).toBeDefined();
     expect(extended.on.push).toBeUndefined();
 
+    const vpcscSteps = extended.jobs["vpcsc-roundtrip"]?.steps ?? [];
+    const vpcscRun = vpcscSteps.find((s) => s.name === "Check virtual PC/SC capabilities and run roundtrip")?.run ?? "";
+    const vpcscCheck = vpcscSteps.find((s) => s.name === "Check virtual PC/SC test results")?.run ?? "";
+    expect(vpcscRun).toContain("VPCSC_TRANSCRIPT=test-results/vpcsc/transcript.json");
+    expect(vpcscCheck).toContain("--report vpcsc=test-results/vpcsc/vpcsc.json");
+    expect(vpcscCheck).toContain("--report vpcsc-transcript=test-results/vpcsc/transcript.json");
+
     const soak = parseWorkflowYaml("ci-soak.yml");
     expect(soak.on.schedule).toBeDefined();
     expect(soak.on.workflow_dispatch).toBeDefined();

@@ -470,4 +470,58 @@ describe("scripts/ci/check-test-results.mjs", () => {
       expect(parseCliArgs(["--report", "unit=a.json"]).reports).toEqual([{ tier: "unit", path: "a.json" }]);
     });
   });
+
+  it("validates vpcsc-transcript reports against the 15-phase floor and rejects failed or missing phases", () => {
+    withTempWorkspace((dir) => {
+      const realAllowlist = JSON.parse(readFileSync(REAL_ALLOWLIST_PATH, "utf8"));
+      const phases = Array.from({ length: 15 }, (_, i) => ({
+        phase: `phase-${i + 1}`,
+        ok: true,
+        detail: "ok",
+      }));
+
+      const okTranscript = path.join(dir, "transcript-ok.json");
+      writeFileSync(okTranscript, JSON.stringify({ result: "PASS", phases }));
+      const okRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: okTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(okRes.ok, okRes.errors.join("\n")).toBe(true);
+      expect(okRes.summaries[0]?.passed).toBe(15);
+
+      const shortTranscript = path.join(dir, "transcript-short.json");
+      writeFileSync(shortTranscript, JSON.stringify({ result: "PASS", phases: phases.slice(0, 6) }));
+      const shortRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: shortTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(shortRes.ok).toBe(false);
+      expect(shortRes.errors.some((e: string) => e.includes("dropped below committed floor 15"))).toBe(true);
+
+      const failedTranscript = path.join(dir, "transcript-fail.json");
+      const withFailure = phases.map((p, i) => (i === 3 ? { ...p, ok: false } : p));
+      writeFileSync(failedTranscript, JSON.stringify({ result: "FAIL", phases: withFailure }));
+      const failRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: failedTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(failRes.ok).toBe(false);
+      expect(failRes.errors.some((e: string) => e.includes("failed phase: phase-4"))).toBe(true);
+      expect(failRes.errors.some((e: string) => e.includes("transcript result was 'FAIL'"))).toBe(true);
+
+      const dupTranscript = path.join(dir, "transcript-dup.json");
+      const withDup = [...phases.slice(0, 14), { phase: "phase-1", ok: true, detail: "dup" }];
+      writeFileSync(dupTranscript, JSON.stringify({ result: "PASS", phases: withDup }));
+      const dupRes = evaluateReports({
+        reports: [{ tier: "vpcsc-transcript", path: dupTranscript }],
+        allowlist: realAllowlist,
+        repoRoot: dir,
+      });
+      expect(dupRes.ok).toBe(false);
+      expect(dupRes.errors.some((e: string) => e.includes("duplicate phase name"))).toBe(true);
+    });
+  });
 });

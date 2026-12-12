@@ -26,8 +26,10 @@ export function validateAllowlist(raw) {
     if (!cfg || typeof cfg !== "object") {
       throw new Error(`Allow-list tier '${tierName}' must be an object`);
     }
-    if (cfg.format !== "vitest" && cfg.format !== "playwright") {
-      throw new Error(`Allow-list tier '${tierName}' has invalid format '${cfg.format}' (expected 'vitest' or 'playwright')`);
+    if (cfg.format !== "vitest" && cfg.format !== "playwright" && cfg.format !== "vpcsc-transcript") {
+      throw new Error(
+        `Allow-list tier '${tierName}' has invalid format '${cfg.format}' (expected 'vitest', 'playwright', or 'vpcsc-transcript')`
+      );
     }
     if (typeof cfg.minPassed !== "number" || !Number.isInteger(cfg.minPassed) || cfg.minPassed < 1) {
       throw new Error(`Allow-list tier '${tierName}' must define integer minPassed >= 1`);
@@ -362,6 +364,66 @@ function checkPlaywrightReport(tierName, data, tierConfig, options) {
   };
 }
 
+function checkVpcscTranscriptReport(tierName, data, tierConfig) {
+  const errors = [];
+  if (!data || typeof data !== "object" || !Array.isArray(data.phases) || typeof data.result !== "string") {
+    return {
+      tier: tierName,
+      format: "vpcsc-transcript",
+      total: 0,
+      passed: 0,
+      failed: 0,
+      skipped: 0,
+      flaky: 0,
+      errors: [`[${tierName}] invalid vpcsc transcript report: missing 'phases' array or 'result' string`],
+    };
+  }
+
+  let passed = 0;
+  let failed = 0;
+  const seenPhases = new Set();
+  for (let i = 0; i < data.phases.length; i++) {
+    const entry = data.phases[i];
+    if (!entry || typeof entry !== "object" || typeof entry.phase !== "string" || entry.phase.length === 0 || typeof entry.ok !== "boolean") {
+      failed++;
+      errors.push(`[${tierName}] invalid phase entry at index ${i}`);
+      continue;
+    }
+    if (seenPhases.has(entry.phase)) {
+      errors.push(`[${tierName}] duplicate phase name in transcript: ${entry.phase}`);
+    }
+    seenPhases.add(entry.phase);
+    if (entry.ok) {
+      passed++;
+    } else {
+      failed++;
+      errors.push(`[${tierName}] failed phase: ${entry.phase}`);
+    }
+  }
+
+  const total = data.phases.length;
+  if (total === 0 || passed === 0) {
+    errors.push(`[${tierName}] zero phases executed or passed (total=${total}, passed=${passed})`);
+  }
+  if (data.result !== "PASS") {
+    errors.push(`[${tierName}] transcript result was '${data.result}' (expected 'PASS')`);
+  }
+  if (passed < tierConfig.minPassed) {
+    errors.push(`[${tierName}] passed phase count ${passed} dropped below committed floor ${tierConfig.minPassed}`);
+  }
+
+  return {
+    tier: tierName,
+    format: "vpcsc-transcript",
+    total,
+    passed,
+    failed,
+    skipped: 0,
+    flaky: 0,
+    errors,
+  };
+}
+
 export function evaluateReports({
   reports,
   allowlist,
@@ -397,13 +459,17 @@ export function evaluateReports({
       continue;
     }
 
-    const res =
-      tierConfig.format === "vitest"
-        ? checkVitestReport(tier, parsed, tierConfig)
-        : checkPlaywrightReport(tier, parsed, tierConfig, {
-            repoRoot,
-            checkPlaywrightTestMatch: checkTm,
-          });
+    let res;
+    if (tierConfig.format === "vitest") {
+      res = checkVitestReport(tier, parsed, tierConfig);
+    } else if (tierConfig.format === "vpcsc-transcript") {
+      res = checkVpcscTranscriptReport(tier, parsed, tierConfig);
+    } else {
+      res = checkPlaywrightReport(tier, parsed, tierConfig, {
+        repoRoot,
+        checkPlaywrightTestMatch: checkTm,
+      });
+    }
     summaries.push(res);
     errors.push(...res.errors);
   }

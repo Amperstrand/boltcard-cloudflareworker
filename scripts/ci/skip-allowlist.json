@@ -53,6 +53,16 @@
       "minPassed": 10,
       "allowedSkips": []
     },
+    "vpcsc": {
+      "format": "vitest",
+      "minPassed": 1,
+      "allowedSkips": []
+    },
+    "vpcsc-transcript": {
+      "format": "vpcsc-transcript",
+      "minPassed": 15,
+      "allowedSkips": []
+    },
     "e2e-local": {
       "format": "playwright",
       "minPassed": 125,

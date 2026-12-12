@@ -173,8 +173,19 @@ jobs:
             exit 0
           fi
           bash tools/vpcsc/setup-venv.sh
-          npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js \
+          VPCSC_TRANSCRIPT=test-results/vpcsc/transcript.json \
+            npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js \
             --reporter=default --reporter=json --outputFile=test-results/vpcsc/vpcsc.json
+      - name: Check virtual PC/SC test results
+        run: |
+          if [ -f test-results/vpcsc/vpcsc.json ]; then
+            node scripts/ci/check-test-results.mjs \
+              --report vpcsc=test-results/vpcsc/vpcsc.json \
+              --report vpcsc-transcript=test-results/vpcsc/transcript.json
+          elif [ ! -f test-results/vpcsc/capability.json ]; then
+            echo "Expected either test-results/vpcsc/vpcsc.json or test-results/vpcsc/capability.json" >&2
+            exit 1
+          fi
       - name: Upload virtual PC/SC reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
