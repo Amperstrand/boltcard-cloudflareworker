@@ -87,6 +87,17 @@ describe("isFlagOn", () => {
       expect(isFlagOn(off)).toBe(false);
     }
   });
+
+  it("handles unquoted boolean values without throwing", () => {
+    expect(isFlagOn(true)).toBe(true);
+    expect(isFlagOn(false)).toBe(false);
+  });
+
+  it("handles unquoted numeric values without throwing", () => {
+    expect(isFlagOn(1)).toBe(true);
+    expect(isFlagOn(0)).toBe(false);
+    expect(isFlagOn(2)).toBe(false);
+  });
 });
 
 describe("REPLAY_ENFORCE — LNURL step 1 (lnurlwHandler)", () => {

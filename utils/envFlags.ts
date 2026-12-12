@@ -9,8 +9,8 @@ import type { Env } from "../types/core.js";
 
 const TRUTHY = new Set(["1", "true", "on", "enforce"]);
 
-export function isFlagOn(value: string | undefined | null): boolean {
-  return TRUTHY.has((value ?? "").trim().toLowerCase());
+export function isFlagOn(value: string | boolean | number | undefined | null): boolean {
+  return TRUTHY.has(String(value ?? "").trim().toLowerCase());
 }
 
 // CARD_INFO_REQUIRE_CMAC (unit E2b, default OFF). Unset keeps /card/info as
