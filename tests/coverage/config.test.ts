@@ -1,5 +1,5 @@
 import { beforeAll, describe, it, expect } from "vitest";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -281,5 +281,25 @@ describe(".github/workflows/coverage.yml", () => {
     const preceding = raw.slice(0, uploadIdx);
     expect(preceding.trimEnd().endsWith("if: always()")).toBe(true);
     expect(raw).toContain("path: coverage/");
+  });
+});
+
+describe("the coverage tests on a continuous-integration runner", () => {
+  // The GitHub-hosted runner has no unprivileged network namespaces. A test that
+  // skips without them is skipped in CI, and CI fails on every skipped test that
+  // is not on scripts/ci/skip-allowlist.json. A test asserts what holds on the
+  // host it runs on instead.
+  it("contain nothing that skips, on any host", () => {
+    const files = readdirSync(import.meta.dirname)
+      .filter((f) => /\.test\.(?:ts|js|mjs)$/.test(f))
+      .sort();
+    expect(files).toContain("config.test.ts");
+    expect(files).toContain("ratchet.test.ts");
+    for (const file of files) {
+      const source = stripComments(readFileSync(path.join(import.meta.dirname, file), "utf8"));
+      expect(source, `${file} contains a skip, a todo or a runIf; assert the behaviour of the host instead`).not.toMatch(
+        /\.(?:skip|todo|runIf)(?:\.[a-z]+)*\s*\(|\.skipIf\s*\(/
+      );
+    }
   });
 });

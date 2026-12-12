@@ -470,31 +470,36 @@ describe.concurrent("network guard used by every spawned process in these tests"
   // The preload guard is inherited through NODE_OPTIONS, so a child that
   // clears it for its own child escapes the preload. Where the host has
   // unprivileged network namespaces the namespace still closes the network.
-  it.skipIf(!HAS_UNSHARE_NET)(
-    "keeps the network closed for a grandchild that strips the preload (namespace layer)",
-    async () => {
-      const endpoint = await listenOnLoopback();
-      try {
-        const bypass = [
-          'const { spawnSync } = require("node:child_process");',
-          'const env = { ...process.env, NODE_OPTIONS: "" };',
-          'const r = spawnSync(process.execPath, ["-e", CONNECT_SOURCE, "--", PORT_SOURCE], { env, encoding: "utf8" });',
-          "process.stdout.write(r.stdout);",
-          "process.stderr.write(r.stderr);",
-          "process.exit(r.status);",
-        ]
-          .join("\n")
-          .replace("CONNECT_SOURCE", JSON.stringify(CONNECT_SCRIPT))
-          .replace("PORT_SOURCE", JSON.stringify(String(endpoint.port)));
-        const res = await runGuardedNodeAsync(["-e", bypass, "--", String(endpoint.port)]);
-        expect(res.stderr, "the preload was not actually bypassed").not.toContain(GUARD_MARKER);
+  // Where it has none (the GitHub-hosted runner) the preload is the only
+  // layer, and the test asserts that limit instead of skipping: CI fails on
+  // every skipped test outside scripts/ci/skip-allowlist.json.
+  it("closes the network for a grandchild that strips the preload where the host has network namespaces, and shows the limit where it has none", async () => {
+    const endpoint = await listenOnLoopback();
+    try {
+      const bypass = [
+        'const { spawnSync } = require("node:child_process");',
+        'const env = { ...process.env, NODE_OPTIONS: "" };',
+        'const r = spawnSync(process.execPath, ["-e", CONNECT_SOURCE, "--", PORT_SOURCE], { env, encoding: "utf8" });',
+        "process.stdout.write(r.stdout);",
+        "process.stderr.write(r.stderr);",
+        "process.exit(r.status);",
+      ]
+        .join("\n")
+        .replace("CONNECT_SOURCE", JSON.stringify(CONNECT_SCRIPT))
+        .replace("PORT_SOURCE", JSON.stringify(String(endpoint.port)));
+      const res = await runGuardedNodeAsync(["-e", bypass, "--", String(endpoint.port)]);
+      expect(res.stderr, "the preload was not actually bypassed").not.toContain(GUARD_MARKER);
+      if (HAS_UNSHARE_NET) {
         expect(res.exitCode, `grandchild reached the endpoint: ${res.stdout}`).not.toBe(0);
         expect(res.stdout).not.toContain(PAYLOAD);
-      } finally {
-        await endpoint.close();
+      } else {
+        expect(res.exitCode, `with the preload stripped and no namespace, the endpoint should be reached: ${res.stderr}`).toBe(0);
+        expect(res.stdout).toBe(PAYLOAD);
       }
+    } finally {
+      await endpoint.close();
     }
-  );
+  });
 });
 
 describe.concurrent("coverage ratchet CLI end-to-end", () => {
