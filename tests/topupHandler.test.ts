@@ -3,6 +3,7 @@ import { handleTopupPage, handleTopupApply } from "../handlers/topupHandler.js";
 import { buildCardTestEnv, virtualTap, TEST_OPERATOR_AUTH, type TestEnv } from "./testHelpers.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { MAX_BALANCE } from "../utils/constants.js";
+import { TOPUP_JS } from "../static/js/exports.js";
 
 const UID = "04a39493cc8680";
 const BASE_URL = "https://boltcardpoc.psbt.me";
@@ -244,5 +245,229 @@ describe("handleTopupApply", () => {
     const json = (await resp.json()) as Record<string, unknown>;
     expect(json.success).toBe(true);
     expect(json.balance).toBe(MAX_BALANCE);
+  });
+});
+
+interface TopupFakeElement {
+  value: string;
+  textContent: string;
+  className: string;
+  disabled: boolean;
+  dataset: Record<string, string>;
+  classList: {
+    contains: (cls: string) => boolean;
+    add: (cls: string) => void;
+    remove: (cls: string) => void;
+    toggle: (cls: string) => void;
+  };
+  focus: () => void;
+  addEventListener: (type: string, handler: (event: Record<string, unknown>) => void) => void;
+}
+
+const UUID_V4_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+function loadTopupScript(options: {
+  cryptoObj: unknown;
+  fetchImpl: (url: string, init: RequestInit) => Promise<Response>;
+}) {
+  const listeners = new Map<string, Map<string, (event: Record<string, unknown>) => void>>();
+  const makeEl = (id: string, initialClasses: string[] = []): TopupFakeElement => {
+    const classes = new Set<string>(initialClasses);
+    return {
+      value: "",
+      textContent: "",
+      className: initialClasses.join(" "),
+      disabled: false,
+      dataset: {},
+      classList: {
+        contains: (cls: string) => classes.has(cls),
+        add: (cls: string) => { classes.add(cls); },
+        remove: (cls: string) => { classes.delete(cls); },
+        toggle: (cls: string) => { if (classes.has(cls)) classes.delete(cls); else classes.add(cls); },
+      },
+      focus: () => {},
+      addEventListener: (type, handler) => {
+        if (!listeners.has(id)) listeners.set(id, new Map());
+        listeners.get(id)!.set(type, handler);
+      },
+    };
+  };
+
+  const elements = new Map<string, TopupFakeElement>([
+    ["result-box", makeEl("result-box", ["hidden"])],
+    ["result-icon", makeEl("result-icon")],
+    ["result-title", makeEl("result-title")],
+    ["result-message", makeEl("result-message")],
+    ["amount-display", makeEl("amount-display")],
+    ["keypad", makeEl("keypad")],
+    ["nfc-tap-btn", makeEl("nfc-tap-btn")],
+    ["wedge-area", makeEl("wedge-area", ["hidden"])],
+    ["wedge-input", makeEl("wedge-input")],
+    ["nfc-btn-area", makeEl("nfc-btn-area")],
+    ["toggle-wedge", makeEl("toggle-wedge")],
+    ["logout-btn", makeEl("logout-btn")],
+    ["idempotency-key", makeEl("idempotency-key")],
+  ]);
+
+  const doc = {
+    getElementById: (id: string) => elements.get(id) ?? null,
+  };
+  const win = {
+    location: { href: "" },
+    addEventListener: () => {},
+    reportClientError: () => {},
+  };
+  const createNfcScanner = () => ({ scan: () => Promise.resolve(), stop: () => {} });
+  const browserSupportsNfc = () => false;
+  const canAutoStartNfc = () => Promise.resolve(false);
+
+  const run = new Function(
+    "document",
+    "window",
+    "createNfcScanner",
+    "browserSupportsNfc",
+    "canAutoStartNfc",
+    "crypto",
+    "fetch",
+    TOPUP_JS,
+  );
+  run(doc, win, createNfcScanner, browserSupportsNfc, canAutoStartNfc, options.cryptoObj, options.fetchImpl);
+
+  const pressKey = (key: string) => {
+    const handler = listeners.get("keypad")?.get("click");
+    handler?.({
+      target: {
+        closest: () => ({ dataset: { key } }),
+      },
+    });
+  };
+
+  const enterAmount = (digits: string) => {
+    pressKey("clear");
+    for (const ch of digits) pressKey(ch);
+  };
+
+  const submitViaWedge = async (url = "http://example.com/?p=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&c=bbbbbbbbbbbbbbbb") => {
+    elements.get("wedge-input")!.value = url;
+    const handler = listeners.get("wedge-input")?.get("keydown");
+    handler?.({ key: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  };
+
+  return {
+    elements,
+    enterAmount,
+    submitViaWedge,
+  };
+}
+
+describe("static/js/topup.js — idempotency key and insecure-origin behaviour (L3)", () => {
+  it("derives an idempotency key with crypto.getRandomValues when crypto.randomUUID is undefined", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const insecureCrypto = {
+      getRandomValues: (arr: Uint8Array) => crypto.getRandomValues(arr),
+      randomUUID: undefined,
+    };
+    const page = loadTopupScript({
+      cryptoObj: insecureCrypto,
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ success: true, amount: 500, balance: 500 }), { status: 200 });
+      },
+    });
+
+    page.enterAmount("500");
+    await page.submitViaWedge();
+
+    expect(bodies).toHaveLength(1);
+    expect(typeof bodies[0]!.idempotencyKey).toBe("string");
+    expect(bodies[0]!.idempotencyKey).toMatch(UUID_V4_RE);
+    expect(page.elements.get("result-title")!.textContent).toBe("Top-up successful");
+
+    page.enterAmount("250");
+    await page.submitViaWedge();
+    expect(bodies).toHaveLength(2);
+    expect(bodies[1]!.idempotencyKey).toMatch(UUID_V4_RE);
+    expect(bodies[1]!.idempotencyKey).not.toBe(bodies[0]!.idempotencyKey);
+  });
+
+  it("omits idempotencyKey rather than throwing when neither getRandomValues nor randomUUID exists", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const page = loadTopupScript({
+      cryptoObj: {},
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ success: true, amount: 300, balance: 300 }), { status: 200 });
+      },
+    });
+
+    page.enterAmount("300");
+    await page.submitViaWedge();
+
+    expect(bodies).toHaveLength(1);
+    expect("idempotencyKey" in bodies[0]!).toBe(false);
+    expect(page.elements.get("result-title")!.textContent).toBe("Top-up successful");
+  });
+
+  it("does not wedge in processing state if key generation throws", async () => {
+    let failKey = true;
+    const bodies: Record<string, unknown>[] = [];
+    const flakyCrypto = {
+      getRandomValues: (arr: Uint8Array) => {
+        if (failKey) throw new Error("entropy unavailable");
+        return crypto.getRandomValues(arr);
+      },
+      randomUUID: undefined,
+    };
+    const page = loadTopupScript({
+      cryptoObj: flakyCrypto,
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return new Response(JSON.stringify({ success: true, amount: 400, balance: 400 }), { status: 200 });
+      },
+    });
+
+    page.enterAmount("400");
+    await page.submitViaWedge();
+    expect(bodies).toHaveLength(0);
+    expect(page.elements.get("result-title")!.textContent).toBe("Network error");
+
+    failKey = false;
+    await page.submitViaWedge();
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]!.idempotencyKey).toMatch(UUID_V4_RE);
+    expect(page.elements.get("result-title")!.textContent).toBe("Top-up successful");
+  });
+
+  it("keeps the same key across a failed attempt and rotates it after success or 409", async () => {
+    const bodies: Record<string, unknown>[] = [];
+    const responses: Array<() => Promise<Response>> = [
+      () => Promise.reject(new TypeError("Failed to fetch")),
+      () => Promise.resolve(new Response(JSON.stringify({ success: true, amount: 500, balance: 500, idempotentReplay: true }), { status: 200 })),
+      () => Promise.resolve(new Response(JSON.stringify({ success: false, error: "Idempotency key already used for a different operation" }), { status: 409 })),
+      () => Promise.resolve(new Response(JSON.stringify({ success: true, amount: 700, balance: 1200 }), { status: 200 })),
+    ];
+    const page = loadTopupScript({
+      cryptoObj: { getRandomValues: (arr: Uint8Array) => crypto.getRandomValues(arr), randomUUID: undefined },
+      fetchImpl: async (_url, init) => {
+        bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        return responses.shift()!();
+      },
+    });
+
+    page.enterAmount("500");
+    await page.submitViaWedge();
+    await page.submitViaWedge();
+    expect(bodies[1]!.idempotencyKey).toBe(bodies[0]!.idempotencyKey);
+    expect(page.elements.get("result-message")!.textContent).toContain("already applied");
+
+    page.enterAmount("700");
+    await page.submitViaWedge();
+    expect(bodies[2]!.idempotencyKey).not.toBe(bodies[1]!.idempotencyKey);
+    expect(page.elements.get("result-title")!.textContent).toBe("Top-up failed");
+
+    await page.submitViaWedge();
+    expect(bodies[3]!.idempotencyKey).not.toBe(bodies[2]!.idempotencyKey);
+    expect(page.elements.get("result-title")!.textContent).toBe("Top-up successful");
   });
 });
