@@ -66,7 +66,7 @@ Assessment: no change proposed by this unit (the output format is not mine to ch
 
 ## 7. Changes needed outside C2d's ownership
 
-a) **Type the proof flag where the route is declared.** `durableObjects/cardReplay/routes.ts` (`ActivateReq`) and `durableObjects/cardReplay/types.ts` do not know `proves_new_keys`. `utils/validateCardTap.ts` types the body as `DoRequestBody<"/activate"> & { proves_new_keys?: boolean }`, and `handleActivate` parses `ActivateBody extends DeliverKeysPayload`. Proposed: add `proves_new_keys?: boolean` to `ActivateReq` (one line) so the intersection and the local interface can go.
+a) **Type the proof flag where the route is declared.** Resolved by unit C3e: `proves_new_keys?: boolean` is declared on `ActivateReq` in `durableObjects/cardReplay/routes.ts`, and `handleActivate` and `activateCardProvingKeys()` both type the body as `DoRequestBody<"/activate">`. The intersection and the local interface are gone.
 
 b) **Give the shared activation its own home.** `activateCardProvingKeys()` lives in `utils/validateCardTap.ts` because both callers are files C2d owns and `card/lifecycle.ts` is not. It repeats the two option lines of `activateCard` (`legacyFallback`, `indexMetadata`). Proposed: move it next to `activateCard` in `card/lifecycle.ts`, or give `activateCard` an optional fourth argument. Until then the two must be changed together.
 

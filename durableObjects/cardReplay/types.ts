@@ -54,10 +54,6 @@ export interface ClaimTapNoBolt11Payload {
   amountMsat: number;
 }
 
-export interface DeliverKeysPayload {
-  active_version: number;
-}
-
 export interface SetK2Payload {
   K2: string;
 }

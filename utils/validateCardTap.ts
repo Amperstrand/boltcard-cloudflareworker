@@ -53,7 +53,7 @@ export async function activateCardProvingKeys(env: Env, uidHex: string, activeVe
   } catch (error: unknown) {
     logger.warn("Failed to store the proven K2 before activation", { uidHex, version: activeVersion, error: getErrorMessage(error) });
   }
-  const body: DoRequestBody<"/activate"> & { proves_new_keys?: boolean } = { active_version: activeVersion };
+  const body: DoRequestBody<"/activate"> = { active_version: activeVersion };
   if (k2Stored) body.proves_new_keys = true;
   await doStateTransition(env, uidHex, "/activate", body, "Card activation failed", {
     legacyFallback: { ...legacyCardState, state: CARD_STATE.ACTIVE, active_version: activeVersion },

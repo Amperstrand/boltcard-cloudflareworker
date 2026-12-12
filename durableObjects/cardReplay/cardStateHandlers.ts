@@ -1,5 +1,6 @@
 import { CARD_STATE_COLS } from "./schema.js";
-import type { DeliverKeysPayload, DiscoverPayload, DoCardStateRow, SetProvenancePayload } from "./types.js";
+import type { DiscoverPayload, DoCardStateRow, SetProvenancePayload } from "./types.js";
+import type { DoRequestBody } from "./routes.js";
 import { nowSec } from "./types.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
 
@@ -58,17 +59,8 @@ export function handleDeliverKeys(sql: SqlStorage): Response {
   return Response.json({ ...cardState, version: cardState.latest_issued_version });
 }
 
-/**
- * Body of POST /activate. `proves_new_keys` is sent by the activation paths
- * that saw the card authenticate with the newest issued keys (a step-1 tap or
- * an operator tap); the batch activate action, which has no such proof, omits it.
- */
-interface ActivateBody extends DeliverKeysPayload {
-  proves_new_keys?: boolean;
-}
-
 export async function handleActivate(sql: SqlStorage, request: Request): Promise<Response> {
-  const body = await parseJsonBody<ActivateBody>(request);
+  const body = await parseJsonBody<DoRequestBody<"/activate">>(request);
   if (body === null) {
     return invalidJsonBodyResponse();
   }

@@ -90,9 +90,14 @@ export interface ClaimTapReq {
   amountMsat: number | null;
 }
 
-/** POST /activate */
+/**
+ * POST /activate. `proves_new_keys` is sent by the activation paths that
+ * saw the card authenticate with the newest issued keys (a step-1 tap or an
+ * operator tap); the batch activate action, which has no such proof, omits it.
+ */
 export interface ActivateReq {
   active_version: number;
+  proves_new_keys?: boolean;
 }
 
 /** POST /mark-pending */
