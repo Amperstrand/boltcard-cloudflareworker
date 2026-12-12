@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { handleLnurlpPayment } from "../../handlers/lnurlHandler.js";
 import { getDeterministicKeys } from "../../keygenerator.js";
+import { FETCH_TIMEOUT_MS } from "../../utils/constants.js";
 import { buildCardTestEnv, virtualTap } from "../testHelpers.js";
 import type { ReplayNamespace } from "../replayNamespace.js";
 import type { CardConfig, Env } from "../../types/core.js";
@@ -48,7 +49,7 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     globalThis.fetch = originalFetch;
   });
 
-  it("pins exact outbound request shape: POST {host}/v1/pay with Rune header and JSON {bolt11}, ignoring unused protocol/port config fields", async () => {
+  it("pins exact outbound request shape: POST {host}/v1/pay with Rune header and JSON {bolt11, retry_for}, ignoring unused protocol/port config fields", async () => {
     const fake = makeFakeClnRest({ behaviour: "success", expectedRune: CLN_RUNE });
     globalThis.fetch = fake.fetch;
     const { env, keys } = setupClnCard();
@@ -63,7 +64,25 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     expect(req.url).toBe(`${CLN_HOST}/v1/pay`);
     expect(req.headers["content-type"]).toBe("application/json");
     expect(req.headers["rune"]).toBe(CLN_RUNE);
-    expect(JSON.parse(req.body!)).toEqual({ bolt11: SYNTHETIC_BOLT11 });
+    expect(JSON.parse(req.body!)).toEqual({ bolt11: SYNTHETIC_BOLT11, retry_for: 8 });
+  });
+
+  it("sends retry_for just under FETCH_TIMEOUT_MS, so the node stops retrying before the Worker stops waiting (doc/pay.7.md:29; the node's default is 60)", async () => {
+    const fake = makeFakeClnRest({ behaviour: "success" });
+    globalThis.fetch = fake.fetch;
+    const { env, keys } = setupClnCard();
+    const { pHex, cHex } = virtualTap(UID, 2, keys.k1, keys.k2);
+
+    await handleLnurlpPayment(callbackReq(pHex, cHex), env);
+
+    const body = JSON.parse(fake.requests[0]!.body!) as { bolt11: string; retry_for: number };
+    expect(body.bolt11).toBe(SYNTHETIC_BOLT11);
+    // A u16 of whole seconds, inside the Worker's window, with time to spare
+    // for the node's final answer to come back.
+    expect(Number.isInteger(body.retry_for)).toBe(true);
+    expect(body.retry_for).toBeGreaterThan(0);
+    expect(body.retry_for).toBeLessThanOrEqual(65_535);
+    expect(FETCH_TIMEOUT_MS - body.retry_for * 1000).toBeGreaterThanOrEqual(2_000);
   });
 
   it("distinguishes fakewallet internal DO accounting (no outbound fetch) from CLN REST Lightning settlement", async () => {
@@ -222,10 +241,10 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     expect(replay.__taps.get(`${UID}:2`)?.status).toBe("unknown");
   });
 
-  it("duplicate_request: same tap counter is rejected 409 before egress; new tap with already-paid bolt11 follows CLN pay contract (doc/pay.7.md:18,81)", async () => {
+  it("duplicate_request: same tap counter is rejected 409 before egress; new tap with already-settled bolt11 is refused 409 before egress; upstream conflict 500 maps to failed (doc/pay.7.md:18,81)", async () => {
     const fake = makeFakeClnRest({ behaviour: "success" });
     globalThis.fetch = fake.fetch;
-    const { env, keys } = setupClnCard();
+    const { env, keys, replay } = setupClnCard();
 
     const tap2 = virtualTap(UID, 2, keys.k1, keys.k2);
     const first = await handleLnurlpPayment(callbackReq(tap2.pHex, tap2.cHex, SYNTHETIC_BOLT11), env);
@@ -236,15 +255,27 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     expect(replaySameTap.status).toBe(409);
     expect(fake.requests).toHaveLength(1);
 
+    // Even though CLN `pay` would answer `201 complete` again (pay.7.md:18),
+    // the Worker refuses an already-settled invoice on a fresh tap before egress.
     fake.setBehaviour({ kind: "duplicate_request", duplicateMode: "idempotent_success" });
     const tap3 = virtualTap(UID, 3, keys.k1, keys.k2);
     const sameInvoiceAgain = await handleLnurlpPayment(callbackReq(tap3.pHex, tap3.cHex, SYNTHETIC_BOLT11), env);
-    expect(sameInvoiceAgain.status).toBe(200);
-    expect(fake.requests).toHaveLength(2);
+    expect(sameInvoiceAgain.status).toBe(409);
+    expect(await sameInvoiceAgain.json()).toEqual({
+      status: "ERROR",
+      reason: "Invoice already settled",
+    });
+    expect(fake.requests).toHaveLength(1);
+    expect(replay.__taps.get(`${UID}:3`)?.status).toBe("failed");
 
+    // Upstream conflict_error (code 201 — e.g. hash paid elsewhere on the node)
+    // still maps through as 500 failed when the card has no local settled tap.
     fake.setBehaviour({ kind: "duplicate_request", duplicateMode: "conflict_error" });
     const tap4 = virtualTap(UID, 4, keys.k1, keys.k2);
-    const conflictingDuplicate = await handleLnurlpPayment(callbackReq(tap4.pHex, tap4.cHex, SYNTHETIC_BOLT11), env);
+    const conflictingDuplicate = await handleLnurlpPayment(
+      callbackReq(tap4.pHex, tap4.cHex, "lnbc10n1conflictinghash0001"),
+      env,
+    );
     expect(conflictingDuplicate.status).toBe(500);
     expect(await conflictingDuplicate.json()).toEqual({
       status: "ERROR",

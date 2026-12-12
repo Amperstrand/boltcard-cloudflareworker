@@ -409,12 +409,12 @@ export async function handleImportState(sql: SqlStorage, request: Request): Prom
       sql.exec(
         `INSERT INTO taps (
           counter, bolt11, status, payment_hash, amount_msat,
-          user_agent, request_url, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          user_agent, request_url, created_at, updated_at, transmitted
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         t.counter, t.bolt11 ?? null, t.status ?? "pending",
         t.payment_hash ?? null, t.amount_msat ?? null,
         t.user_agent ?? null, t.request_url ?? null,
-        t.created_at, t.updated_at
+        t.created_at, t.updated_at, t.transmitted ?? null
       );
       tapsCount++;
     }

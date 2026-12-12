@@ -104,9 +104,9 @@ and would write a second audit entry for every absorbed retry.
 
 | # | Outcome | What the Worker can know | What it records (tap row) | Wallet reply | What cardholder and operator see | What reconciles it |
 |---|---|---|---|---|---|---|
-| 1 | Request not transmitted | The failure happened before the outbound call was invoked (missing or invalid backend configuration, unsupported method), the transmission marker could not be written, or `fetch` rejected with something other than a `TypeError` (not a network failure — the request never reached the network layer) | `status = failed`, `transmitted` empty | the refusal it gets today (400 / 500) | `failed` — nothing could have been paid | nothing to reconcile |
-| 2 | Transmitted, rejected by the node | The node answered with an error status (non-201), whatever the body looks like | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
-| 3 | Accepted, outcome unknown | The call was invoked and no usable answer came back: the connection failed, or the node answered 201 "pending" or with a body that could not be read | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed" or 202 "Payment not completed", as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
+| 1 | Request not transmitted | The failure happened before the outbound call was invoked (missing or invalid backend configuration, unsupported method, or the transmission marker could not be written) | `status = failed`, `transmitted` empty | the refusal it gets today (400 / 500) | `failed` — nothing could have been paid | nothing to reconcile |
+| 2 | Transmitted, rejected by the node | The node answered with a non-2xx error status, or a non-201 2xx whose body positively reports `status: "failed"` | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
+| 3 | Accepted, outcome unknown | `fetch()` was invoked and rejected for any reason (network failure, timeout/abort, or runtime transport error — C3c L5), or the node answered 201 "pending", an unreadable 201, or another 2xx that did not positively report `status: "failed"` | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed", 202 "Payment not completed", or the node's status, as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
 | 4 | Accepted and settled | The node answered 201 with `status: "complete"` | `status = completed`, `transmitted = 1` | 200 OK | `completed` | nothing to reconcile |
 | 5 | Settled but local persistence failed | The node answered 201 complete, then the final tap write failed | the row stays `paying` with `transmitted = 1` | 200 OK (the wallet is paid) | `paying` — non-terminal, in flight | MANUAL: the node shows it paid; the record needs correcting |
 
@@ -127,6 +127,13 @@ and would write a second audit entry for every absorbed retry.
   difference. Both are recorded as outcome 3, never as "not paid".
 - Claim behaviour is unchanged. An `unknown` tap is not claimable again: a retry of
   the same callback is refused 409 like every other attempted callback.
+- **State export and restore (C3c L2).** `POST /operator/cards/:uid/restore`
+  (`/import-state`) restores `taps.transmitted` when present (additive; older
+  exports omitting the column default to `NULL`), so an in-flight `paying` or
+  `unknown` tap keeps its transmission marker across a restore.
+  `transactions.idempotency_key` is intentionally **not** restored — after a
+  restore, a retry of a pre-restore keyed operator top-up or POS charge is
+  treated as a new operation (section 1, "What remains manual").
 - Analytics: an `unknown` tap counts in the totals and in no status bucket, exactly
   like `read`, `paying` and `expired` rows do today.
 
@@ -155,16 +162,18 @@ Specified, not implemented:
   decision.
 - **Cashu**: the melt-quote status of the mint, via lnforward; out of this Worker's
   hands entirely.
-- **Backend idempotency**: whether a real CLN node refuses or duplicates a repeated
-  `pay` for the same invoice is UNTESTED. No automatic retry of an `unknown` tap may
-  be built before that is measured on regtest.
+- **Backend idempotency**: measured on regtest by unit B3 — a repeated `pay` for an
+  already-settled invoice is not refused: it answers `201 complete` again and settles
+  once. Unit C3f refuses a fresh-counter tap carrying an invoice the card already
+  settled (section 5). That is not a retry of an `unknown` tap: none is built.
 
 Owner decision points:
 
 1. May the Worker query the node on its own initiative (read-only rune capability)?
 2. How long does an `unknown` tap stay open before an operator must resolve it?
 3. Is an operator action needed to mark an `unknown` tap paid or unpaid, with a note?
-4. Measure on regtest whether `pay` on an already-paid invoice is refused.
+4. Measure on regtest whether `pay` on an already-paid invoice is refused. (Done by
+   unit B3: not refused — `201 complete`, settled once.)
 
 Until then every outcome-3 tap is resolved by hand: take the `bolt11` from the tap
 record, look it up at the node, correct the record.
@@ -205,8 +214,10 @@ Listed in the unit report; summarised here.
   `idempotentReplay` in the answer; 409 on conflict; 400 on a malformed key; 403 for
   a terminated or wipe-requested card.
 - Tap records: new status `unknown`, new column `transmitted` in the state export.
-- Manual top-up from the login page on a terminated or wipe-requested card is now
-  refused (it reached `/credit` without a card tap).
+- Manual top-up from the login page (`POST /login`, `action: "top-up"`) on a
+  terminated, wipe-requested, or unavailable card is now refused with `403` and
+  the Durable Object's lifecycle refusal reason (it reached `/credit` without a
+  card tap; C3c L4).
 
 ---
 
@@ -247,14 +258,15 @@ FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
    record FINDING-3 is about, for the other case. Both are `unknown` with
    `transmitted = 1`; the ground truth is still asserted by the harness
    (`settledExternally` 0). Same change, deliberately, for `F-EXT-02`.
-2. **A non-201 with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
+2. **A non-2xx with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
    `failed`: an error status is the node's refusal. Caveat: a proxy that answers 5xx
-   after the node processed the request would be recorded as a refusal. Direct
-   connections to CLN REST are treated as accepting with 201 only.
-   **Unverified against a real node** (independent review of C3c, finding M1): if the node
-   answers "pending" with another 2xx, the tap is recorded `failed` while the payment may be
-   in flight. Classifying every non-201 2xx as `unknown` is prepared by unit C3f; the node's
-   real behaviour needs a regtest run (owner decision 4).
+   after the node processed the request would be recorded as a refusal. Whether direct
+   connections to CLN REST accept with 201 only is **unverified against a real node**
+   (independent review of C3c, finding M1; B3 observed 201 for complete and 500/401/403
+   for errors on CLN v26.06, and did not observe a 202 pending). Unit C3f classifies
+   every non-201 2xx (including 202 `{"status":"pending"}` and unreadable 2xx bodies) as
+   `unknown` unless the body positively reports `status: "failed"`, keeping the wallet
+   reply unchanged.
 
 `F-EXT-04`, `F-EXT-05` and `F-RST-02`/`F-RST-03` were pinned on `pending` for an
 in-flight or unsettled tap; they now assert `paying` + `transmitted = 1`, which is
@@ -263,8 +275,72 @@ never started.
 
 ### Follow-ups (not in this unit)
 
-- `handlers/loginActions.ts:133` carries the same `amountMsat` rounding bug in the
-  manual top-up path (file not owned by this unit).
-- Reconciliation of `unknown` taps and the regtest measurement of a repeated `pay`
-  (section 2) wait on the owner decisions listed there.
-- A state restore drops idempotency keys (section 1, "What remains manual").
+- `handlers/loginActions.ts:133` `amountMsat` rounding bug in the manual top-up
+  path: fixed in unit C3f (C3c L4).
+- Reconciliation of `unknown` taps waits on the owner decisions listed in section 2.
+  The repeated-`pay` measurement was taken by unit B3 (section 5).
+- A state restore drops idempotency keys (section 1, "What remains manual"). Still
+  true after unit C3f, which restores only `taps.transmitted` (C3c L2).
+
+### Review follow-ups fixed in unit C3f (`campaign/C3f-settlement-fixups`)
+
+- **C3c L1** — `POST /mark-transmitted` answers `404 {updated:false}` when no tap row
+  matches, and the Worker treats anything but `200 {updated:true}` as a marker that was
+  not written: nothing is sent, the tap is `failed`, `transmitted` stays empty.
+- **C3c L5** — every `fetch()` rejection after the marker is written is `unknown`
+  (table row 3), whatever the rejection's type.
+- **C3c L4** — a lifecycle refusal of the manual top-up (`POST /login`) answers `403`
+  with the Durable Object's reason instead of `500` (section 4).
+
+### An invoice this card already settled (B3 duplicate debit)
+
+Measured on regtest by unit B3: a repeated `pay` for an already-settled bolt11 answers
+`201 complete` again and does not pay a second time (`doc/pay.7.md:18`; the runner
+counts the node's completed payments for the invoice). The Worker cannot tell that
+answer from a payment, so a fresh-counter tap carrying the same invoice became a second
+debit for one real payment.
+
+- Before it sends a CLN REST payment request, the Worker asks the Durable Object
+  (`POST /find-settled-invoice {bolt11}`) whether an earlier tap on the card
+  `completed` with exactly that invoice. Bech32 is case-insensitive; so is the compare.
+- If so, the callback answers like a replay — `409 {"status":"ERROR","reason":"Invoice
+  already settled"}` — nothing is marked transmitted, the node is not called, and the
+  tap is recorded `failed`, never `completed`.
+- Taps that failed, or whose outcome is `unknown`, do not count: a retry of those is a
+  payment attempt, not a duplicate. **Residual**: when an earlier attempt for the same
+  invoice ended `unknown`, or is still in flight, and did settle, a fresh-counter retry
+  is still sent and the node's `201 complete` debits the card again. Closing that
+  takes the reconciliation of section 2, or a decision to refuse retries while an
+  earlier attempt for the invoice is unresolved.
+- If the lookup itself fails, nothing is sent: 500 "Replay protection unavailable",
+  `failed`, nothing transmitted.
+- Fakewallet cards are unchanged. There is no external settlement there, so the same
+  invoice on a fresh tap is a new internal debit, as before.
+
+### The node's search is bounded by `retry_for` (B3 trade-off, D6)
+
+The CLN REST payment request carries `retry_for: 8` — `FETCH_TIMEOUT_MS` (10 s) less
+two seconds. CLN keeps finding routes and retrying until that many seconds have
+passed, 60 by default (`doc/pay.7.md:29`). At the default, a payment the node was
+still retrying at 10 s was cut off by the Worker's own timeout and recorded
+`unknown`, while the node's search went on and could still settle it. Inside the
+Worker's window, a route that is found and keeps failing is meant to end with the
+node's own refusal before the Worker stops waiting — a `failed` tap, not an
+`unknown` one. This does not change what an `unknown` tap means (table row 3), and
+the outbound timeout itself is untouched (`ADAPTER-CONTRACTS.md` §3).
+
+Measured on regtest (CLN v26.06, 2026-12-12, ad-hoc probe on the two-node stack
+of `tests/regtest/docker-compose.bcw.yml`; script, test and log in the evidence
+directory, `c3f-07-retryfor-probe*`):
+
+- **An attempt already in flight is not cut off.** Payee frozen after the channel
+  was up: `/v1/pay` with `retry_for: 8` was still open at the Worker's 10 s
+  timeout; the Worker recorded `unknown` (nothing transmitted again), `listpays`
+  said `pending`, and the payment was `complete` once the payee resumed. The
+  control without `retry_for` behaved the same. So `retry_for` does not turn this
+  case into a `failed` tap — which is right, because the payment did settle.
+- **No usable path is refused at once.** Payee stopped: code 205, "All 1 channels
+  to the source are disabled", in 20 ms, with or without `retry_for`.
+- **Not reproduced:** the retry loop itself — a route that is found and keeps
+  failing quickly. It needs a third node. The benefit of `retry_for` rests on
+  the node's documentation, not on a measurement.

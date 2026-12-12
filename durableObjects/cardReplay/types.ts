@@ -47,6 +47,11 @@ export interface ClaimTapPayload {
   amountMsat: number;
 }
 
+/** POST /find-settled-invoice (B3 duplicate debit): the invoice to look up. */
+export interface FindSettledInvoicePayload {
+  bolt11?: unknown;
+}
+
 export interface ClaimTapNoBolt11Payload {
   counter: number;
   keyVersion?: number;

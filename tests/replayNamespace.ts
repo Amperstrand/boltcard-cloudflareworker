@@ -1053,12 +1053,35 @@ export const makeReplayNamespace = (
         }
         const tap = taps.get(`${idStr}:${counter}`);
         if (!tap) {
-          return Response.json({ updated: false });
+          return Response.json({ updated: false, error: "Tap not found" }, { status: 404 });
         }
         tap.transmitted = 1;
         tap.status = "paying";
         tap.updated_at = Math.floor(Date.now() / 1000);
         return Response.json({ updated: true });
+      }
+
+      // Real DO (tapHandlers.handleFindSettledInvoice, B3 duplicate debit):
+      // the earliest `completed` tap of this card carrying exactly this
+      // invoice, compared case-insensitively — SQLite's COLLATE NOCASE folds
+      // ASCII letters only, so does this.
+      if (request.method === "POST" && url.pathname === "/find-settled-invoice") {
+        const body = await parseJsonBody<{ bolt11?: unknown }>(request);
+        if (body === null) {
+          return invalidJsonBodyResponse();
+        }
+        const foldAscii = (value: string): string => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+        const bolt11 = typeof body.bolt11 === "string" ? body.bolt11 : "";
+        if (bolt11.length === 0) {
+          return Response.json({ error: "Missing bolt11" }, { status: 400 });
+        }
+        let match: TapRecord | null = null;
+        for (const [key, tap] of taps.entries()) {
+          if (!key.startsWith(`${idStr}:`) || tap.status !== "completed" || tap.bolt11 == null) continue;
+          if (foldAscii(tap.bolt11) !== foldAscii(bolt11)) continue;
+          if (!match || tap.counter < match.counter) match = tap;
+        }
+        return Response.json(match ? { settled: true, counter: match.counter } : { settled: false, counter: null });
       }
 
       if (request.method === "POST" && url.pathname === "/update-tap-status") {
@@ -1513,9 +1536,10 @@ export const makeReplayNamespace = (
               request_url: (t.request_url as string) || null,
               created_at: Number(t.created_at) || 0,
               updated_at: Number(t.updated_at) || 0,
-              // Real DO: the import INSERT names its columns; a restored tap
-              // carries no transmission marker.
-              transmitted: null,
+              // Real DO (C3c L2): restore preserves taps.transmitted when present
+              // (absent/null defaults to null); transactions.idempotency_key is
+              // still intentionally not restored.
+              transmitted: t.transmitted != null ? Number(t.transmitted) : null,
             });
           }
         }

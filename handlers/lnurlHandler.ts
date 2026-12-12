@@ -6,7 +6,7 @@ import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { CARD_STATE, CLN_REST_PAY_PATH, FETCH_TIMEOUT_MS, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
 import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds, authenticatingKeyVersion } from "../replayProtection.js";
 import { decodeBolt11Amount } from "../utils/bolt11.js";
-import { doRequiredPost } from "../card/doFacade.js";
+import { doPost, getCardStub, requireDo } from "../card/doFacade.js";
 import { resolveCardIdentity } from "../utils/cardAuth.js";
 import { parsePositiveInt } from "../utils/validation.js";
 import { isFlagOn } from "../utils/envFlags.js";
@@ -205,6 +205,33 @@ interface WithdrawalResult {
 
 const settled = (response: Response, outcome: SettlementOutcome): WithdrawalResult => ({ response, outcome });
 
+/**
+ * B3 duplicate debit. CLN answers a repeated `pay` for an already-settled
+ * bolt11 with `201 complete` immediately (doc/pay.7.md:18): the node does not
+ * pay a second time, so a second debit would take money off the card for
+ * nothing. The Worker therefore asks, before it sends anything, whether an
+ * earlier tap on this card already `completed` with this very invoice. Throws
+ * when the lookup itself fails — the caller then sends nothing.
+ */
+async function findSettledInvoice(env: Env, uidHex: string, bolt11: string): Promise<{ settled: boolean; counter: number | null }> {
+  requireDo(env);
+  const res = await doPost(getCardStub(env, uidHex), "/find-settled-invoice", { bolt11 });
+  if (!res.ok) {
+    throw new Error(`Settled-invoice lookup failed (${res.status})`);
+  }
+  return (await res.json()) as { settled: boolean; counter: number | null };
+}
+
+// CLN keeps finding routes and retrying the payment until `retry_for` seconds
+// have passed — 60 by default (doc/pay.7.md:29). The Worker stops waiting at
+// FETCH_TIMEOUT_MS, so at the default the node's retry loop can outlast that
+// wait and settle a payment the Worker has already recorded `unknown`. Keep
+// the search inside the Worker's window, two seconds short of it, so the
+// node's final answer has time to come back. This bounds the retry loop
+// only: an attempt already in flight is not cut off (measured on regtest,
+// PAYMENT-INTENTS.md §5), and such a tap stays `unknown`, as it should.
+const CLN_RETRY_FOR_SECONDS = Math.floor(FETCH_TIMEOUT_MS / 1000) - 2;
+
 async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<WithdrawalResult> {
   if (!rawUid) {
     logger.error("Received undefined UID in processWithdrawalPayment");
@@ -245,12 +272,44 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
 
+    // A fresh-counter tap carrying an invoice this card already settled is
+    // refused like a replay: nothing is marked transmitted and the node is
+    // not called (CLN would answer `201 complete` again without paying — see
+    // findSettledInvoice above).
+    if (pr) {
+      let prior: { settled: boolean; counter: number | null };
+      try {
+        prior = await findSettledInvoice(env, normalizedUid, pr);
+      } catch (error: unknown) {
+        logger.error("Failed to look up earlier settlements of this invoice — payment not sent", { uid: normalizedUid, counterValue, error: getErrorMessage(error) });
+        return settled(errorResponse("Replay protection unavailable", 500), "failed");
+      }
+      if (prior.settled) {
+        logger.warn("Duplicate invoice settlement rejected — invoice already settled", { uid: normalizedUid, counterValue, priorCounter: prior.counter });
+        return settled(jsonResponse({ status: "ERROR", reason: "Invoice already settled" }, 409), "failed");
+      }
+    }
+
+    const clnrest = config.clnrest;
+    const clnrest_endpoint = `${clnrest.host}`;
+    const headers = new Headers();
+    headers.set("Content-Type", "application/json");
+    headers.set("Rune", clnrest.rune);
+    const requestBody = JSON.stringify({ bolt11: pr, retry_for: CLN_RETRY_FOR_SECONDS });
+
     // Record "this request is being sent" BEFORE the outbound call
     // (FAULT-FINDING-3). A request whose marker cannot be written is not sent:
     // without the marker a crash mid-payment would be indistinguishable from a
     // payment that never started.
     try {
-      await doRequiredPost(env, normalizedUid, "/mark-transmitted", { counter: counterValue }, "Replay protection unavailable");
+      requireDo(env);
+      const markRes = await doPost(getCardStub(env, normalizedUid), "/mark-transmitted", { counter: counterValue });
+      const markBody = markRes.ok
+        ? ((await markRes.json().catch(() => null)) as { updated?: boolean } | null)
+        : null;
+      if (!markRes.ok || markBody?.updated !== true) {
+        throw new Error("Transmission marker not recorded");
+      }
     } catch (error: unknown) {
       logger.error("Failed to record the transmission marker — payment not sent", { uid: normalizedUid, counterValue, error: getErrorMessage(error) });
       return settled(errorResponse("Replay protection unavailable", 500), "failed");
@@ -260,14 +319,6 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
-      const clnrest = config.clnrest;
-      const clnrest_endpoint = `${clnrest.host}`;
-
-      const headers = new Headers();
-      headers.set("Content-Type", "application/json");
-      headers.set("Rune", clnrest.rune);
-
-      const requestBody = JSON.stringify({ bolt11: pr });
       logger.info("Calling CLN REST pay endpoint", {
         uid: normalizedUid,
         endpoint: `${clnrest_endpoint}/v1/pay`,
@@ -281,16 +332,12 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       });
     } catch (error: unknown) {
       logger.error("CLN REST pay request failed", { uid: normalizedUid, error: getErrorMessage(error) });
-      // fetch() rejects with a TypeError when the network fails, or with an
-      // AbortError when the outbound timeout fires. From here "the connection
-      // failed before the request left" and "the connection dropped or timed
-      // out after the node paid" are the same event, so both are recorded
-      // unknown — the Worker does not claim to know which happened. Any other
-      // rejection is not a network or timeout failure: the request never left.
-      return settled(
-        jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500),
-        error instanceof TypeError || controller.signal.aborted ? "unknown" : "failed",
-      );
+      // Once the transmission marker is written and fetch() has been invoked,
+      // any rejection (TypeError, AbortError/TimeoutError from our signal or
+      // the runtime, or workerd's Error("Network connection lost")) leaves the
+      // Worker unable to prove the node did not settle the payment. Default
+      // every fetch rejection to unknown (C3c L5).
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
     } finally {
       clearTimeout(timeoutId);
     }
@@ -316,13 +363,18 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Payment not completed" }, 202), "unknown");
     }
 
+    const isOther2xx = response.status >= 200 && response.status < 300;
+    const outcome: SettlementOutcome = isOther2xx && responseBody?.status !== "failed" ? "unknown" : "failed";
+
     logger.error("CLN REST error", { uid: normalizedUid, status: response.status });
     if (responseBody === null) {
       // The reply an unreadable body has always produced.
-      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "failed");
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), outcome);
     }
-    // The node answered with an error status: it refused the payment.
-    return settled(jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status), "failed");
+    // The node answered with an error status (or a non-201 2xx): keep the
+    // wallet reply unchanged; any non-201 2xx is unknown unless the body
+    // positively reports failure.
+    return settled(jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status), outcome);
   }
 
   logger.error("Unsupported payment method", { uid: normalizedUid, paymentMethod: config.payment_method });

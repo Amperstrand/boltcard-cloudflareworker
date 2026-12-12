@@ -1066,6 +1066,76 @@ describe("POST /login (handleLoginVerify)", () => {
         console.error = origError;
       }
     });
+
+    test("top-up on terminated card returns 403 with lifecycle refusal reason (C3c L4)", async () => {
+      const replay = makeReplayNamespace();
+      replay.__activate(ACTION_UID, 1);
+      replay.__cardStates.get(ACTION_UID)!.state = "terminated";
+
+      const response = await makeRequest(
+        "/login",
+        "POST",
+        { uid: ACTION_UID, action: "top-up", amount: 100 },
+        makeEnv(replay)
+      );
+      expect(response.status).toBe(403);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.reason).toContain("Card has been terminated");
+    });
+
+    test("top-up on wipe_requested card returns 403 with lifecycle refusal reason (C3c L4)", async () => {
+      const replay = makeReplayNamespace();
+      replay.__activate(ACTION_UID, 1);
+      replay.__cardStates.get(ACTION_UID)!.state = "wipe_requested";
+
+      const response = await makeRequest(
+        "/login",
+        "POST",
+        { uid: ACTION_UID, action: "top-up", amount: 100 },
+        makeEnv(replay)
+      );
+      expect(response.status).toBe(403);
+      const json = (await response.json()) as Record<string, any>;
+      expect(json.reason).toContain("Card is pending wipe");
+    });
+
+    test("top-up catch log preserves exact amountMsat without rounding to satoshis (C3c L4)", async () => {
+      const replay = makeReplayNamespace();
+      replay.__activate(ACTION_UID, 1);
+      const origGet = replay.get.bind(replay);
+      replay.get = (id) => {
+        const obj = origGet(id);
+        return {
+          fetch: async (request: Request) => {
+            const url = new URL(request.url);
+            if (request.method === "POST" && url.pathname === "/credit") {
+              throw new Error("credit DO failed");
+            }
+            return obj.fetch(request);
+          },
+        } as unknown as DurableObjectStub<undefined>;
+      };
+
+      const errors: string[] = [];
+      const origError = console.error;
+      console.error = (...args) => errors.push(args.join(" "));
+
+      try {
+        const response = await makeRequest(
+          "/login",
+          "POST",
+          { uid: ACTION_UID, action: "top-up", amount: 10 },
+          makeEnv(replay)
+        );
+        expect(response.status).toBe(500);
+        const errLog = errors.find((l) => l.includes("Top-up failed"));
+        expect(errLog).toBeDefined();
+        const parsed = JSON.parse(errLog!) as { amountMsat?: number };
+        expect(parsed.amountMsat).toBe(10);
+      } finally {
+        console.error = origError;
+      }
+    });
   });
 });
 

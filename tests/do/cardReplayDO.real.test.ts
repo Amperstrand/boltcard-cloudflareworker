@@ -1075,4 +1075,94 @@ describe("CardReplayDO real SQLite", () => {
       expect(list.taps.map((t: { counter: number }) => t.counter).sort((a: number, b: number) => b - a)).toEqual([9, -4, -5]);
     });
   });
+
+  describe("/mark-transmitted fail-closed (C3c L1)", () => {
+    it("answers 404 {updated:false} when no tap row matches and creates nothing", async () => {
+      const res = await doPost(stub, "/mark-transmitted", { counter: 42 });
+      expect(res.status).toBe(404);
+      const data = await json(res);
+      expect(data).toMatchObject({ updated: false });
+      const exported = await json(await doGet(stub, "/export-state"));
+      expect(exported.taps).toEqual([]);
+    });
+  });
+
+  describe("import-state restores taps.transmitted (C3c L2)", () => {
+    it("preserves transmitted=1 when present and defaults absent transmitted to null", async () => {
+      const res = await doPost(stub, "/import-state", {
+        version: 1,
+        taps: [
+          {
+            counter: 10,
+            bolt11: "lnbc10n1inflight",
+            status: "paying",
+            payment_hash: null,
+            amount_msat: 1000,
+            user_agent: null,
+            request_url: null,
+            created_at: 100,
+            updated_at: 101,
+            transmitted: 1,
+          },
+          {
+            counter: 11,
+            bolt11: "lnbc10n1legacy",
+            status: "pending",
+            payment_hash: null,
+            amount_msat: 1000,
+            user_agent: null,
+            request_url: null,
+            created_at: 102,
+            updated_at: 102,
+          },
+        ],
+      });
+      expect(res.status).toBe(200);
+      const exported = await json(await doGet(stub, "/export-state"));
+      const tap10 = exported.taps.find((t: { counter: number }) => t.counter === 10);
+      const tap11 = exported.taps.find((t: { counter: number }) => t.counter === 11);
+      expect(tap10).toMatchObject({ counter: 10, status: "paying", transmitted: 1 });
+      expect(tap11).toMatchObject({ counter: 11, status: "pending", transmitted: null });
+    });
+  });
+
+  describe("/find-settled-invoice (B3 duplicate debit)", () => {
+    it("answers with the earliest completed tap carrying exactly this invoice; failed, unknown and unsent taps do not count", async () => {
+      await doPost(stub, "/record-tap", { counterValue: 2, bolt11: "lnbc10n1unsettled", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 2, status: "failed" });
+      await doPost(stub, "/record-tap", { counterValue: 3, bolt11: "lnbc10n1unsettled", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 3, status: "unknown" });
+      await doPost(stub, "/record-tap", { counterValue: 4, bolt11: "lnbc10n1settled", amountMsat: 1000 });
+
+      // A failed, an unknown and a merely recorded tap: none of them settled the invoice.
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1unsettled" }))).toEqual({ settled: false, counter: null });
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1settled" }))).toEqual({ settled: false, counter: null });
+
+      await doPost(stub, "/update-tap-status", { counter: 4, status: "completed" });
+      await doPost(stub, "/record-tap", { counterValue: 5, bolt11: "LNBC10N1SETTLED", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 5, status: "completed" });
+
+      // bech32 is case-insensitive; the earliest completed tap is the one reported.
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1settled" }))).toEqual({ settled: true, counter: 4 });
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "LNBC10N1Settled" }))).toEqual({ settled: true, counter: 4 });
+      expect(await json(await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1settledx" }))).toEqual({ settled: false, counter: null });
+
+      for (const body of [{ bolt11: "" }, {}, { bolt11: 123 }]) {
+        expect((await doPost(stub, "/find-settled-invoice", body)).status).toBe(400);
+      }
+    });
+
+    it("leaves every tap row untouched — the lookup only reads", async () => {
+      await doPost(stub, "/record-tap", { counterValue: 6, bolt11: "lnbc10n1readonly", amountMsat: 1000 });
+      await doPost(stub, "/update-tap-status", { counter: 6, status: "completed" });
+      const { exported_at: _exportedBefore, ...before } = await json(await doGet(stub, "/export-state"));
+
+      await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1readonly" });
+      await doPost(stub, "/find-settled-invoice", { bolt11: "lnbc10n1absent" });
+      await doPost(stub, "/find-settled-invoice", {});
+
+      const { exported_at: _exportedAfter, ...after } = await json(await doGet(stub, "/export-state"));
+      expect(after).toEqual(before);
+    });
+  });
 });
