@@ -7,22 +7,35 @@ import path from "node:path";
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const WORKFLOWS_DIR = path.join(REPO_ROOT, ".github", "workflows");
 
-const REPO_OWNED_WORKFLOWS = [
-  "ci.yml",
-  "ci-fast.yml",
-  "ci-extended.yml",
-  "ci-soak.yml",
-  "ci-hardware.yml",
-  "publish-evidence.yml",
-  "posture-watch.yml",
-];
+const ORG_REUSABLE_WORKFLOWS = new Set(["conflict-sentinel.yml", "gitleaks.yml"]);
+const MAIN_PUSH_ALLOWED_WORKFLOWS = new Set(["ci.yml", "publish-evidence.yml"]);
+const PRE_EXISTING_WORKFLOWS = new Set(["ci.yml", "publish-evidence.yml", "posture-watch.yml"]);
 
-const NEW_NON_DEPLOY_WORKFLOWS = [
-  "ci-fast.yml",
-  "ci-extended.yml",
-  "ci-soak.yml",
-  "ci-hardware.yml",
-];
+function validatePushTrigger(file: string, onObj: Record<string, unknown>): string[] {
+  if (!Object.prototype.hasOwnProperty.call(onObj, "push")) {
+    return [];
+  }
+  const errors: string[] = [];
+  const push = onObj.push;
+  if (!push || typeof push !== "object" || Array.isArray(push)) {
+    errors.push(`${file} has an unrestricted push trigger (expected push.branches allow-list)`);
+    return errors;
+  }
+  const branches = (push as { branches?: unknown }).branches;
+  if (!Array.isArray(branches) || branches.length === 0) {
+    errors.push(`${file} has an unrestricted push trigger (missing non-empty push.branches)`);
+    return errors;
+  }
+  if (!MAIN_PUSH_ALLOWED_WORKFLOWS.has(file)) {
+    for (const branch of branches) {
+      const b = String(branch);
+      if (b === "main" || b.includes("*")) {
+        errors.push(`${file} must not trigger on push to main or wildcard branch (${b})`);
+      }
+    }
+  }
+  return errors;
+}
 
 const CLOSED_LOOPBACK_PROXY = "http://127.0.0.1:1";
 const HAS_UNSHARE_NET = (() => {
@@ -134,25 +147,34 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
   const allWorkflowFiles = readdirSync(WORKFLOWS_DIR)
     .filter((f) => f.endsWith(".yml") || f.endsWith(".yaml"))
     .sort();
+  const repoOwnedWorkflows = allWorkflowFiles.filter((f) => !ORG_REUSABLE_WORKFLOWS.has(f));
+  const tierWorkflows = repoOwnedWorkflows.filter((f) => !PRE_EXISTING_WORKFLOWS.has(f));
 
   it("parses every workflow file as valid YAML with name, on, and jobs", () => {
-    expect(allWorkflowFiles.length).toBeGreaterThanOrEqual(REPO_OWNED_WORKFLOWS.length);
+    expect(repoOwnedWorkflows.length).toBeGreaterThanOrEqual(7);
     for (const file of allWorkflowFiles) {
       const doc = parseWorkflowYaml(file);
       expect(typeof doc.name, `${file} missing name`).toBe("string");
       expect(doc.on && typeof doc.on === "object", `${file} missing on`).toBe(true);
       expect(doc.jobs && typeof doc.jobs === "object", `${file} missing jobs`).toBe(true);
       expect(Object.keys(doc.jobs).length, `${file} has zero jobs`).toBeGreaterThan(0);
+      if (ORG_REUSABLE_WORKFLOWS.has(file)) {
+        for (const [jobId, job] of Object.entries(doc.jobs)) {
+          expect(job.uses, `${file}:${jobId} exempted file must call an Amperstrand org reusable workflow`).toMatch(
+            /^Amperstrand\/\.github\//
+          );
+        }
+      }
     }
   });
 
-  it("pins every third-party action in repo-owned workflows by 40-hex commit SHA and omits pnpm version input", () => {
+  it("pins every third-party action in every repo-owned workflow by 40-hex commit SHA and omits pnpm version input", () => {
     const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
       packageManager?: string;
     };
     expect(pkg.packageManager).toMatch(/^pnpm@11\.\d+\.\d+$/);
 
-    for (const file of REPO_OWNED_WORKFLOWS) {
+    for (const file of repoOwnedWorkflows) {
       const doc = parseWorkflowYaml(file);
       expect(doc.permissions, `${file} missing workflow permissions`).toEqual({ contents: "read" });
       expect(doc.concurrency, `${file} missing concurrency`).toBeTruthy();
@@ -222,8 +244,24 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(prod?.["timeout-minutes"]).toBeUndefined();
   });
 
-  it("ensures new tier workflows never trigger on push to main and never reference deploy/live hosts or secrets", () => {
+  it("rejects unrestricted or main push triggers across repo-owned workflows and forbids secrets/production/deploy in tier workflows", () => {
+    expect(validatePushTrigger("ci-other.yml", { push: null })).not.toEqual([]);
+    expect(validatePushTrigger("ci-other.yml", { push: {} })).not.toEqual([]);
+    expect(validatePushTrigger("ci-other.yml", { push: { branches: [] } })).not.toEqual([]);
+    expect(validatePushTrigger("ci-other.yml", { push: { branches: ["main"] } })).not.toEqual([]);
+    expect(validatePushTrigger("ci-other.yml", { push: { branches: ["*"] } })).not.toEqual([]);
+    expect(validatePushTrigger("ci-other.yml", { push: { branches: ["campaign/integration"] } })).toEqual([]);
+    expect(validatePushTrigger("ci.yml", { push: { branches: ["main"] } })).toEqual([]);
+    expect(validatePushTrigger("ci.yml", { push: {} })).not.toEqual([]);
+
+    for (const file of repoOwnedWorkflows) {
+      const doc = parseWorkflowYaml(file);
+      expect(validatePushTrigger(file, doc.on), `${file} push trigger policy violation`).toEqual([]);
+    }
+
     const forbiddenPatterns = [
+      /\bsecrets\./,
+      /environment\s*:\s*["']?production\b/,
       /CLOUDFLARE_API_TOKEN/,
       /PUBLISH_NSEC/,
       /wrangler\s+deploy/,
@@ -233,12 +271,18 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
       /boltcard-staging\.psbt\.me/,
     ];
 
-    for (const file of NEW_NON_DEPLOY_WORKFLOWS) {
+    expect(tierWorkflows).toEqual(
+      expect.arrayContaining(["ci-extended.yml", "ci-fast.yml", "ci-hardware.yml", "ci-soak.yml"])
+    );
+    for (const file of tierWorkflows) {
       const raw = readFileSync(path.join(WORKFLOWS_DIR, file), "utf8");
       const doc = parseWorkflowYaml(file);
-      const pushTrigger = doc.on.push as { branches?: string[] } | undefined;
-      if (pushTrigger) {
-        expect(pushTrigger.branches ?? [], `${file} must never trigger on push to main`).not.toContain("main");
+      for (const [jobId, job] of Object.entries(doc.jobs)) {
+        const envName =
+          typeof job.environment === "string"
+            ? job.environment
+            : (job.environment as { name?: string } | undefined)?.name;
+        expect(envName, `${file}:${jobId} must not target production environment`).not.toBe("production");
       }
       for (const re of forbiddenPatterns) {
         expect(raw, `${file} matched forbidden pattern ${re}`).not.toMatch(re);
