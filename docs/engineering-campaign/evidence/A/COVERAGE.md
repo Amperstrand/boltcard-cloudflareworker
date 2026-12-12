@@ -31,7 +31,10 @@ repository (last table).
   Workers pool, Workers pool). `scripts/coverage/merge.mjs` merges the three
   `coverage-final.json` maps into `coverage/merged`, which is checked as a fourth scope.
 - `scripts/coverage/run.mjs` passes `--maxWorkers=2` to every tier unless the caller
-  passes their own after `--` (`npm run coverage:check -- --maxWorkers=4`).
+  passes their own after `--` (`node scripts/coverage/run.mjs all -- --maxWorkers=4`).
+  Control flags (`--baseline`, `--tolerance`, `--update-baseline`) accept both space and
+  `=value` forms; unknown control flags before `--` are rejected, and `--update-baseline`
+  refuses extra vitest arguments after `--`.
 - `coverage:check` stands on its own; it is not part of `npm test` or `test:all`.
 - Every ratchet line names its scope:
   `[coverage-ratchet:unit] PASS — lines 79.77%, stmts 79.12%, funcs 81.39%, branches 70.49% (141 files, tolerance 0.1)`.
@@ -54,8 +57,10 @@ repository (last table).
   option of earlier versions no longer exists, so there is nothing to switch on.
 - Left out on purpose, each by name:
   - `**/*.d.ts` — types, no runtime;
-  - `durableObjects/cardReplay/routes.ts` — a type-level route contract map with no
-    runtime code;
+  - `durableObjects/cardReplay/routes.ts` (`COVERAGE_TYPE_ONLY_EXCLUDES`) — a type-level
+    route contract map with no runtime code; a unit test transpiles every entry in
+    `COVERAGE_TYPE_ONLY_EXCLUDES` with `esbuild` and fails if any emits runtime
+    JavaScript;
   - the generated data modules `static/js/exports.ts`, `static/tailwind-css.ts` and
     `utils/generatedKeyData.js` (`COVERAGE_GENERATED_MODULES`): string or data constants
     written by `scripts/sync-js-exports.mjs`, `scripts/sync-tailwind-css.mjs` and
@@ -77,36 +82,49 @@ repository (last table).
 `scripts/coverage/ratchet.mjs` reads `coverage/<scope>/coverage-summary.json` and
 `tests/coverage/baseline.json`, and exits 1 when any of the following holds:
 
-1. A scope total — lines, statements, functions or branches — is more than `--tolerance`
-   (default 0.1 points) below the baseline. A drop of exactly 0.10 passes, 0.11 fails.
-2. In a critical area, any of the four totals drops by more than the tolerance. The
-   areas are `durableObjects/cardReplay` (9 files), `durableObjects/CardReplayStore`
+1. A scope total — lines, statements, functions or branches — is more than that scope's
+   tolerance below the baseline (or `--tolerance` when overridden on the CLI). Per-scope
+   tolerances live in `tests/coverage/baseline.json`: `unit` 0.1, `do` 0.1, `integration`
+   0.5 (from measured run-to-run spread; see below), `merged` 0.1. At tolerance 0.1, a
+   drop of 0.10 passes and 0.11 fails.
+2. In a critical area, any of the four totals drops by more than that scope's tolerance.
+   The areas are `durableObjects/cardReplay` (9 files), `durableObjects/CardReplayStore`
    (`durableObjects/CardReplayStore.ts`), `crypto` (`boltCardHelper.ts`,
    `utils/cmacScan.ts`; `cryptoutils.ts` is matched on disk and has no executable
    statement), `keygenerator.ts`, `getUidConfig.ts`, `middleware` (4 files) and
    `financial-handlers` (8 files: top-up, POS charge, refund, void, `lnurlHandler`,
    `lnurlwHandler`, `lnurlPayHandler`, `withdrawHandler`) — 26 files with executable
    statements.
-3. A file on the baseline's file list for the scope is missing from the report
+3. Any scope or critical-area denominator (`counts` for lines, statements, functions or
+   branches) shrinks without a file leaving the report (or area). This catches narrowing
+   the denominator via `/* istanbul ignore */` hints or removing untested code without
+   re-baselining.
+4. A file on the baseline's file list for the scope is missing from the report
    (`source file disappeared from coverage report`): a discovery or include regression.
-4. A file that `coverage.include` matches on disk is missing from the report
+5. In the `merged` scope (checked by `coverage:check`), a new source file not yet in the
+   baseline has zero test coverage (`new source file has zero test coverage`): catches
+   untested new files even when they are too small to push percentages past tolerance.
+6. A file that `coverage.include` matches on disk is missing from the report
    (`source file matched by coverage.include but missing from report`): the report is
    narrower than the tree.
-5. A file is in the report but nothing that `coverage.include` matches on disk carries
+7. A file is in the report but nothing that `coverage.include` matches on disk carries
    it (`in report but not matched by coverage.include on disk`): the report is wider
    than the tree, typically a renamed file or a stale entry.
-6. A critical area matches no file, or a baseline area is no longer defined.
-7. The baseline is missing, malformed, missing a scope, or has an empty file list for a
-   scope. The report is missing, or was produced in another checkout. These stop the run
-   with one line; the rules above are listed per scope.
+8. A critical area matches no file, or a baseline area is no longer defined.
+9. The baseline is missing, malformed, missing a scope, missing per-scope `tolerance` or
+   `counts`, or has an empty file list for a scope. The report is missing, or was
+   produced in another checkout. These stop the run with one line; the rules above are
+   listed per scope.
 
-What the baseline pins, per scope: the four totals, the four totals of each critical
-area, and the sorted list of files. It does not pin a percentage per file; a drop inside
-one non-critical file shows up in the scope total. The ratchet does not compare the
-baseline's file list with the tree — rules 4 and 5 already hold the report to the tree. A
-unit test holds the committed baseline to the tree (`npm test` fails when
-`coverage.include` matches a file the committed baseline does not list, or the other way
-round).
+What the baseline pins, per scope: `tolerance`, the four percentage totals, the four
+denominator `counts`, the four percentage totals and denominator `counts` of each
+critical area, and the sorted list of files. It does not pin a percentage per file; a
+drop inside one non-critical file shows up in the scope total. In the default unit tier
+(`npm test`), `tests/coverage/config.test.ts` fails only on stale baseline entries (a
+file listed in the baseline that is no longer matched by `coverage.include` on disk) and
+on a narrowed include list (also guarded by the bundle-input test). New source files on
+disk are left to the ratchet (`coverage:check`), which fails if a new file has zero tests
+in `merged` and otherwise prints a notice until `--update-baseline` is run.
 
 `--update-baseline` rewrites the baseline and prints the diff. It refuses to write a
 baseline narrower than what `coverage.include` matches on disk. It refuses to run under a
@@ -306,25 +324,36 @@ of pre-rebase `054bd2d` after a real install (`a3-14`, Run 3), and the rebased t
 - The unit difference in Run 3 is one comparison on operation timestamps
   (`if (op.ts > summary.lastActivity)` at `utils/shiftSummary.ts:119`), +0.02 statement
   and +0.03 branch points.
-- The integration scope is the one whose totals move between runs:
-  - lines 2306 (Run 1) → 2311 (Run 3, Run 4) (+0.10 pts),
-  - statements 2434 → 2439 (+0.10 pts),
-  - functions 358 → 359 (+0.15 pts),
-  - branches 1524 → 1528 (Run 3, +0.11 pts) → 1530 (Run 4, +0.17 pts).
-  Five files moved across the three integration runs: `handlers/posChargeHandler.ts`,
-  `handlers/cardBatchHandler.ts`, `handlers/cardDashboardHandler.ts` (86.36 % → 85.22 % →
-  87.50 % statements), `handlers/lnurlwHandler.ts` (68.78 % → 68.78 % → 67.63 %
-  statements) and `durableObjects/cardReplay/stateExportHandlers.ts`. Every run builds
-  its card identifiers from a random nonce and the clock
-  (`tests/integration/helpers.ts:23,28`), which is the likely origin; this unit did not
-  establish it further.
-- Consequence for the ratchet: the integration scope moved by up to 0.17 points between
-  runs of unchanged code, so a nightly run can fail on that scope alone. The merged scope
-  did not move at all. A red on `integration` with green `unit`, `do` and `merged`
-  should be read against the previous night's report before it is treated as a drop.
-  Nothing was changed here: the tolerance is the brief's, and the tier's tests are not
-  this unit's files. Two ways to remove the wobble are listed as follow-ups in the pull
-  request.
+- The integration scope moves **both downward and upward** across runs of unchanged code,
+  and area metrics move more than the scope totals because area denominators are smaller:
+  - Scope totals: lines 2306 (Run 1) → 2308–2311 (+0.04 to +0.10 pts), statements
+    2434 → 2435–2439 (+0.02 to +0.10 pts), functions 358 → 359 (+0.15 pts), branches
+    1524 → 1525–1531 (+0.03 to +0.19 pts).
+  - Critical area `financial-handlers` (522 lines, 560 statements, 47 functions, 422
+    branches): in the independent review run at `131ffb9`, this area moved **downward**
+    below the committed baseline — lines 54.02 % → 53.83 % (−0.19), statements
+    53.03 % → 52.85 % (−0.18), branches 49.76 % → 49.52 % (−0.24) — failing the original
+    global 0.10 tolerance. Across that run and three consecutive `npm run coverage:check`
+    runs at `ba179ae` (`evidence/A3d/a3d-f1-coverage-check-run{1,2,3}.log`),
+    `financial-handlers` spanned −0.19 to +0.19 pts on lines, −0.18 to +0.54 pts on
+    statements, 0.00 to +2.12 pts on functions (1 of 47), and −0.24 to +1.18 pts on
+    branches against the committed baseline.
+  - Five files moved across runs: `handlers/posChargeHandler.ts`,
+    `handlers/cardBatchHandler.ts`, `handlers/cardDashboardHandler.ts` (86.36 % → 85.22 % →
+    87.50 % statements), `handlers/lnurlwHandler.ts` (68.78 % → 67.63 % statements, −2
+    statements / −2 branches), `handlers/refundHandler.ts` (76 % → 80 % statements), and
+    `durableObjects/cardReplay/stateExportHandlers.ts`. Every run builds its card
+    identifiers from a random nonce and the clock (`tests/integration/helpers.ts:23,28`),
+    which is the likely origin; fixing those identifiers belongs to another unit.
+- Consequence for the ratchet: each scope now carries its own `tolerance` in
+  `tests/coverage/baseline.json` (`unit` 0.1, `do` 0.1, `integration` 0.5, `merged` 0.1).
+  All three consecutive `npm run coverage:check` runs at `ba179ae` passed on all four
+  scopes, and a seeded drop exceeding the per-scope tolerance (−0.55 on `integration`,
+  −0.15 on `merged`) still fails (`a3d-f1-seeded-drop-RED.log`). Note that the committed
+  `integration` baseline sits near the low end of the observed wobble; re-baselining
+  `integration` on a high-end run (where `financial-handlers` functions is +2.12 pts
+  higher) could still wobble below −0.50 until `tests/integration/helpers.ts:23,28` is
+  seeded deterministically. The `merged` scope remained identical across every run.
 
 ## Clean checkout
 
@@ -369,9 +398,11 @@ skipped).
   `coverage/` kept 7 days, no deploy). If E4 wants it per pull request, add one
   non-required job with the same steps as the last job of the extended tier, and
   `actions/upload-artifact` with `if: always()`.
-- Expect the integration scope to be the one that can go red on its own (previous
-  section). Do not make the job required until that scope has a per-scope tolerance or
-  the tier's identifiers are fixed.
+- The `integration` scope now carries a per-scope tolerance of `0.5` in
+  `tests/coverage/baseline.json` (while `unit`, `do`, and `merged` remain at `0.1`), so
+  the observed downward area wobble no longer turns the nightly red. Seeding the random
+  identifiers in `tests/integration/helpers.ts:23,28` remains the follow-up to remove the
+  wobble altogether before considering a required PR check.
 - The ratchet must run in the checkout that produced the reports, which the invocation
   above guarantees (it produces them). Never run `coverage:check` on reports uploaded
   from another machine or path.
@@ -400,13 +431,22 @@ catalogued in `POOL-MIGRATION.md`.
 | `a3-14-clean-checkout-coverage-check.log` | `054bd2d` | clean checkout `npm run coverage:check` alone, PASS on all 4 scopes |
 | `a3-T1`, `a3-T2` (`.log` + `.tsv`) | `ec301c1`, `ab4dca0`, `e0179c9`, `054bd2d` | 3-round no-coverage timing comparison (unit, do, integration; tip unit with/without coverage tests) |
 | `a3-28-coverage-check-rebased-tip.log` | `7415e5e` (rebased onto `3467813`) | `npm run coverage:check` on rebased tip: PASS on all 4 scopes, 2:32.42 wall, 794,096 KB peak RSS |
+| `A3d/a3d-f1..f8-*.log` | `025c4b0`…`ba179ae` | Review-remediation red/green proofs for findings 1–8, including 3 consecutive green `npm run coverage:check` runs and seeded red drop at `ba179ae`, denominator shrink probe at `b694686`, and `git check-ignore` before/after at `025c4b0` |
 
 ## Notes and limits
 
-- `.gitignore` has the pattern `coverage/`, which matches every directory of that name,
-  including `scripts/coverage/` and `tests/coverage/`. Their files are tracked (added with
-  `git add -f`), and any new file there needs `git add -f` too. Proposed change, outside
-  this unit's ownership: make the pattern `/coverage/`.
+- **Adding or removing Worker source files across parallel lanes**: `npm test`
+  (`tests/coverage/config.test.ts`) fails only when a file listed in
+  `tests/coverage/baseline.json` is stale (deleted from disk or dropped by narrowing
+  `coverage.include`). Adding a new Worker source file does **not** break `npm test` for
+  other lanes; instead, `npm run coverage:check` (nightly and pre-merge) enforces that
+  every new source file has test coverage in the `merged` scope (`new source file has
+  zero test coverage` exits 1) and prints a notice for tested new files until a human
+  runs `--update-baseline`. Removing or renaming a source file requires updating
+  `tests/coverage/baseline.json` (both `npm test` and `coverage:check` reject stale
+  baseline entries).
+- `.gitignore` now uses `/coverage/` (anchored to repo root, `025c4b0`), so
+  `scripts/coverage/` and `tests/coverage/` are tracked normally without `git add -f`.
 - `templates/operatorShared.ts` and `utils/fiat-rails/index.ts` are matched by
   `coverage.include` on disk but are not inputs of the Worker bundle built from
   `index.ts`. They may be unused; flagged for their owners, not changed here.
