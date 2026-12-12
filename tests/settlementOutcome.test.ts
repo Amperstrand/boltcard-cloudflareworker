@@ -409,6 +409,14 @@ describe("settlement record — the CLN REST node address", () => {
     "ftp://cln.example.com",
     "unix:///run/cln/rest.sock",
     "https://user:synthetic-password@cln.example.com",
+    // The exact request string must parse too: a trailing space survives the
+    // parse of the address alone and lands inside the authority once the path
+    // is appended (review ORCH-URL, M1).
+    "https://cln.example.com ",
+    // A node address is a base URL: a query or a fragment would be sent as part
+    // of the path (review ORCH-URL, L2).
+    "https://cln.example.com/node?token=synthetic-token",
+    "https://cln.example.com#fragment",
   ])("refuses %j as failed before the marker is written; nothing is sent", async (host) => {
     const env = envWithHost(host);
     const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
@@ -434,17 +442,38 @@ describe("settlement record — the CLN REST node address", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "completed" });
   });
 
-  it("the log line that names the node endpoint carries no credentials, path or query", async () => {
+  function recordLogLines(): string[] {
     const lines: string[] = [];
     for (const level of ["info", "warn", "error"] as const) {
       vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => {
         lines.push(JSON.stringify(args));
       });
     }
-    const env = envWithHost("https://user:synthetic-password@cln.example.com:3010/node?token=synthetic-token");
+    return lines;
+  }
+
+  it("the log line that names the node is emitted for an accepted address and carries its origin only", async () => {
+    const lines = recordLogLines();
+    // A path is accepted, so the request reaches the node and the line is
+    // written; it must not repeat the path.
+    const env = envWithHost("https://cln.example.com:3010/node");
     const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
-    expect(res.status).toBe(400);
-    expect(lines.join("\n")).not.toContain("synthetic-password");
-    expect(lines.join("\n")).not.toContain("synthetic-token");
+    expect(res.status).toBe(200);
+    const emitted = lines.find((l) => l.includes("Calling CLN REST pay endpoint"));
+    expect(emitted, "the line is written for an accepted address").toBeDefined();
+    expect(emitted).toContain("https://cln.example.com:3010");
+    expect(emitted).not.toContain("/node");
+  });
+
+  it("a rejection of the outbound call does not put the request URL into the log", async () => {
+    const lines = recordLogLines();
+    const env = envWithHost("https://cln.example.com:3010/node");
+    const res = await callback(env, 2, async () => {
+      throw new TypeError("Failed to parse URL from https://cln.example.com:3010/node/v1/pay");
+    });
+    expect(res.status).toBe(500);
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown" });
+    expect(lines.join("\n")).not.toContain("cln.example.com:3010/node");
+    expect(lines.join("\n")).toContain("<url>");
   });
 });

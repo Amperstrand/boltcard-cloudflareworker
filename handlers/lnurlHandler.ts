@@ -245,6 +245,11 @@ const CLN_RETRY_FOR_SECONDS = clnRetryForSeconds(FETCH_TIMEOUT_MS);
  * as a URL whose scheme is the host, and the runtime would refuse it only at
  * the call, leaving an `unknown` tap to reconcile by hand.
  */
+/** A runtime error message can quote the whole request URL. Nothing that looks like a URL reaches the log. */
+function redactUrls(message: string): string {
+  return message.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<url>");
+}
+
 function parseNodeUrl(value: string): URL | null {
   try {
     const url = new URL(value);
@@ -298,13 +303,16 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
 
     const clnrest = config.clnrest;
     const clnrest_endpoint = `${clnrest.host ?? ""}`;
-    // One pre-send failure the Worker can prove: a host that is not an http(s)
-    // URL without credentials never leaves, so it is refused before anything is
-    // looked up or marked, and it is recorded `failed` (review of C3f, L4).
-    // Every rejection of the outbound call itself is `unknown` (C3c L5).
+    // One pre-send failure the Worker can prove: the request the Worker would
+    // send must be an http(s) URL without credentials, query or fragment. The
+    // exact request string is parsed, not the address alone: a trailing space
+    // survives the first parse and lands inside the authority once the path is
+    // appended (reviews: C3f L4; ORCH-C3F M1; ORCH-URL M1 and L2). Every
+    // rejection of the outbound call itself is `unknown` (C3c L5).
     const nodeUrl = parseNodeUrl(clnrest_endpoint);
-    if (!nodeUrl) {
-      logger.error("CLN REST host is not an http(s) URL without credentials", { uid: normalizedUid });
+    const requestUrl = nodeUrl ? parseNodeUrl(`${clnrest_endpoint}${CLN_REST_PAY_PATH}`) : null;
+    if (!nodeUrl || !requestUrl || nodeUrl.search !== "" || nodeUrl.hash !== "") {
+      logger.error("CLN REST host is not a usable http(s) node address", { uid: normalizedUid });
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
     }
 
@@ -355,17 +363,19 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     try {
       logger.info("Calling CLN REST pay endpoint", {
         uid: normalizedUid,
-        endpoint: `${nodeUrl.origin}${CLN_REST_PAY_PATH}`,
+        node: requestUrl.origin,
       });
 
-      response = await fetch(clnrest_endpoint + CLN_REST_PAY_PATH, {
+      response = await fetch(requestUrl, {
         method: "POST",
         headers,
         body: requestBody,
         signal: controller.signal,
       });
     } catch (error: unknown) {
-      logger.error("CLN REST pay request failed", { uid: normalizedUid, error: getErrorMessage(error) });
+      // The runtime's message can quote the whole request URL; it is redacted
+      // before it reaches the log (review ORCH-URL, L3).
+      logger.error("CLN REST pay request failed", { uid: normalizedUid, error: redactUrls(getErrorMessage(error)) });
       // Once the transmission marker is written and fetch() has been invoked,
       // any rejection (TypeError, AbortError/TimeoutError from our signal or
       // the runtime, or workerd's Error("Network connection lost")) leaves the
