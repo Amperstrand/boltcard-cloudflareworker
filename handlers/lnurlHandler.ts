@@ -222,6 +222,16 @@ async function findSettledInvoice(env: Env, uidHex: string, bolt11: string): Pro
   return (await res.json()) as { settled: boolean; counter: number | null };
 }
 
+// CLN keeps finding routes and retrying the payment until `retry_for` seconds
+// have passed — 60 by default (doc/pay.7.md:29). The Worker stops waiting at
+// FETCH_TIMEOUT_MS, so at the default the node's retry loop can outlast that
+// wait and settle a payment the Worker has already recorded `unknown`. Keep
+// the search inside the Worker's window, two seconds short of it, so the
+// node's final answer has time to come back. This bounds the retry loop
+// only: an attempt already in flight is not cut off (measured on regtest,
+// PAYMENT-INTENTS.md §5), and such a tap stays `unknown`, as it should.
+const CLN_RETRY_FOR_SECONDS = Math.floor(FETCH_TIMEOUT_MS / 1000) - 2;
+
 async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<WithdrawalResult> {
   if (!rawUid) {
     logger.error("Received undefined UID in processWithdrawalPayment");
@@ -285,7 +295,7 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     const headers = new Headers();
     headers.set("Content-Type", "application/json");
     headers.set("Rune", clnrest.rune);
-    const requestBody = JSON.stringify({ bolt11: pr });
+    const requestBody = JSON.stringify({ bolt11: pr, retry_for: CLN_RETRY_FOR_SECONDS });
 
     // Record "this request is being sent" BEFORE the outbound call
     // (FAULT-FINDING-3). A request whose marker cannot be written is not sent:

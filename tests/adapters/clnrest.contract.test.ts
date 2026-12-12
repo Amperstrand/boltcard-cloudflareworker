@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { handleLnurlpPayment } from "../../handlers/lnurlHandler.js";
 import { getDeterministicKeys } from "../../keygenerator.js";
+import { FETCH_TIMEOUT_MS } from "../../utils/constants.js";
 import { buildCardTestEnv, virtualTap } from "../testHelpers.js";
 import type { ReplayNamespace } from "../replayNamespace.js";
 import type { CardConfig, Env } from "../../types/core.js";
@@ -48,7 +49,7 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     globalThis.fetch = originalFetch;
   });
 
-  it("pins exact outbound request shape: POST {host}/v1/pay with Rune header and JSON {bolt11}, ignoring unused protocol/port config fields", async () => {
+  it("pins exact outbound request shape: POST {host}/v1/pay with Rune header and JSON {bolt11, retry_for}, ignoring unused protocol/port config fields", async () => {
     const fake = makeFakeClnRest({ behaviour: "success", expectedRune: CLN_RUNE });
     globalThis.fetch = fake.fetch;
     const { env, keys } = setupClnCard();
@@ -63,7 +64,25 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
     expect(req.url).toBe(`${CLN_HOST}/v1/pay`);
     expect(req.headers["content-type"]).toBe("application/json");
     expect(req.headers["rune"]).toBe(CLN_RUNE);
-    expect(JSON.parse(req.body!)).toEqual({ bolt11: SYNTHETIC_BOLT11 });
+    expect(JSON.parse(req.body!)).toEqual({ bolt11: SYNTHETIC_BOLT11, retry_for: 8 });
+  });
+
+  it("sends retry_for just under FETCH_TIMEOUT_MS, so the node stops retrying before the Worker stops waiting (doc/pay.7.md:29; the node's default is 60)", async () => {
+    const fake = makeFakeClnRest({ behaviour: "success" });
+    globalThis.fetch = fake.fetch;
+    const { env, keys } = setupClnCard();
+    const { pHex, cHex } = virtualTap(UID, 2, keys.k1, keys.k2);
+
+    await handleLnurlpPayment(callbackReq(pHex, cHex), env);
+
+    const body = JSON.parse(fake.requests[0]!.body!) as { bolt11: string; retry_for: number };
+    expect(body.bolt11).toBe(SYNTHETIC_BOLT11);
+    // A u16 of whole seconds, inside the Worker's window, with time to spare
+    // for the node's final answer to come back.
+    expect(Number.isInteger(body.retry_for)).toBe(true);
+    expect(body.retry_for).toBeGreaterThan(0);
+    expect(body.retry_for).toBeLessThanOrEqual(65_535);
+    expect(FETCH_TIMEOUT_MS - body.retry_for * 1000).toBeGreaterThanOrEqual(2_000);
   });
 
   it("distinguishes fakewallet internal DO accounting (no outbound fetch) from CLN REST Lightning settlement", async () => {

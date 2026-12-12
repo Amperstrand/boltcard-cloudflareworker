@@ -316,3 +316,31 @@ debit for one real payment.
   `failed`, nothing transmitted.
 - Fakewallet cards are unchanged. There is no external settlement there, so the same
   invoice on a fresh tap is a new internal debit, as before.
+
+### The node's search is bounded by `retry_for` (B3 trade-off, D6)
+
+The CLN REST payment request carries `retry_for: 8` — `FETCH_TIMEOUT_MS` (10 s) less
+two seconds. CLN keeps finding routes and retrying until that many seconds have
+passed, 60 by default (`doc/pay.7.md:29`). At the default, a payment the node was
+still retrying at 10 s was cut off by the Worker's own timeout and recorded
+`unknown`, while the node's search went on and could still settle it. Inside the
+Worker's window, a route that is found and keeps failing is meant to end with the
+node's own refusal before the Worker stops waiting — a `failed` tap, not an
+`unknown` one. This does not change what an `unknown` tap means (table row 3), and
+the outbound timeout itself is untouched (`ADAPTER-CONTRACTS.md` §3).
+
+Measured on regtest (CLN v26.06, 2026-12-12, ad-hoc probe on the two-node stack
+of `tests/regtest/docker-compose.bcw.yml`; script, test and log in the evidence
+directory, `c3f-07-retryfor-probe*`):
+
+- **An attempt already in flight is not cut off.** Payee frozen after the channel
+  was up: `/v1/pay` with `retry_for: 8` was still open at the Worker's 10 s
+  timeout; the Worker recorded `unknown` (nothing transmitted again), `listpays`
+  said `pending`, and the payment was `complete` once the payee resumed. The
+  control without `retry_for` behaved the same. So `retry_for` does not turn this
+  case into a `failed` tap — which is right, because the payment did settle.
+- **No usable path is refused at once.** Payee stopped: code 205, "All 1 channels
+  to the source are disabled", in 20 ms, with or without `retry_for`.
+- **Not reproduced:** the retry loop itself — a route that is found and keeps
+  failing quickly. It needs a third node. The benefit of `retry_for` rests on
+  the node's documentation, not on a measurement.
