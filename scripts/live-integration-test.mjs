@@ -361,27 +361,29 @@ async function main() {
   });
 
   // ── 7. Identity verification with real card params ───────────────────────
+  // Default posture fails closed (IDENTITY_DEMO_FALLBACK is OFF by default);
+  // demo Backstage Guest answers exist only when IDENTITY_DEMO_FALLBACK is enabled.
   console.log("\n🛡️ 7. Identity Verification");
 
   const tapId = virtualTap(TEST_UID, 200, K1, K2);
   await req("GET", `/api/verify-identity?p=${tapId.pHex}&c=${tapId.cHex}`, {
-    label: "Identity verify with valid card → demo-backstage (card not enrolled)",
+    label: "Identity verify with unenrolled card → verified: false (fail-closed default)",
     expectStatus: 200,
-    expectJson: (j) => j.verified === true && j.demoMode === true,
+    expectJson: (j) => j.verified === false && j.demoMode === undefined && j.uid === undefined,
   });
 
-  // Empty params → demo fallback
+  // Empty params → 400 fail-closed refusal (demo fallback only when IDENTITY_DEMO_FALLBACK is on)
   await req("GET", `/api/verify-identity?p=&c=`, {
-    label: "Identity verify (empty params) → demo-backstage",
-    expectStatus: 200,
-    expectJson: (j) => j.verified === true && j.demoMode === true,
+    label: "Identity verify (empty params) → 400 verified: false",
+    expectStatus: 400,
+    expectJson: (j) => j.verified === false && j.demoMode === undefined && j.uid === undefined,
   });
 
-  // No params at all → demo fallback
+  // No params at all → 400 fail-closed refusal (demo fallback only when IDENTITY_DEMO_FALLBACK is on)
   await req("GET", `/api/verify-identity`, {
-    label: "Identity verify (no params) → demo-backstage",
-    expectStatus: 200,
-    expectJson: (j) => j.verified === true && j.demoMode === true,
+    label: "Identity verify (no params) → 400 verified: false",
+    expectStatus: 400,
+    expectJson: (j) => j.verified === false && j.demoMode === undefined && j.uid === undefined,
   });
 
   // ── 8. Balance check with real card ──────────────────────────────────────

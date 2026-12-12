@@ -8138,7 +8138,7 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
       button.classList.toggle('bg-pink-500/10', active);
       button.classList.toggle('scale-105', active);
     });
-    profile.emojiSaveButton.disabled = !emoji;
+    profile.emojiSaveButton.disabled = !emoji || !currentVerification;
   }
 
   function setSaveStatus(message, tone) {
@@ -8173,7 +8173,9 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
   }
 
   async function saveEmojiSelection() {
-    if (!currentVerification || !selectedEmoji) {
+    var verification = currentVerification;
+    var emoji = selectedEmoji;
+    if (!verification || !emoji) {
       return;
     }
 
@@ -8185,22 +8187,28 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          p: currentVerification.p,
-          c: currentVerification.c,
-          emoji: selectedEmoji,
+          p: verification.p,
+          c: verification.c,
+          emoji: emoji,
         }),
       });
       var data = await response.json();
+      if (currentVerification !== verification) {
+        return;
+      }
       if (!response.ok || !data.success) {
         throw new Error(data.reason || data.error || 'Unable to save avatar');
       }
-      hydrateVerifiedProfile(Object.assign({}, data, { maskedUid: data.maskedUid || profile.uid.textContent }), currentVerification);
+      hydrateVerifiedProfile(Object.assign({}, data, { maskedUid: data.maskedUid || profile.uid.textContent }), verification);
       setSaveStatus('Saved. This emoji will show the next time this card is verified.', 'success');
-     } catch (error) {
-       if (typeof window.reportClientError === 'function') window.reportClientError(error, 'identity.js:save-profile');
-       setSaveStatus(error.message || 'Unable to save avatar.', 'error');
-     } finally {
-      profile.emojiSaveButton.disabled = !selectedEmoji;
+    } catch (error) {
+      if (currentVerification !== verification) {
+        return;
+      }
+      if (typeof window.reportClientError === 'function') window.reportClientError(error, 'identity.js:save-profile');
+      setSaveStatus(error.message || 'Unable to save avatar.', 'error');
+    } finally {
+      profile.emojiSaveButton.disabled = !currentVerification || !selectedEmoji;
     }
   }
 
@@ -8347,7 +8355,7 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
   profile.emojiSaveButton.addEventListener('click', saveEmojiSelection);
   profile.emojiSaveButton.disabled = true;
 })();`;
-export const IDENTITY_JS_HASH = "258902b942c1";
+export const IDENTITY_JS_HASH = "43f649e3d8c5";
 
 export const SW_REGISTER_JS = `// sw-register.js — classic script (no import/export)
 // Registers the PWA service worker for offline support
