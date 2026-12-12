@@ -89,10 +89,294 @@ function normalizeBrowserNfcUrl(rawUrl) {
   return rawUrl.replace(/^http:\/\//i, 'https://');
 }
 
+var BoltcardNfc = (function initBoltcardNfc() {
+  var holdEnabled = true;
+  var hasAcquiredOnce = false;
+  var state = browserSupportsNfc() ? 'released' : 'unavailable';
+  var reason = browserSupportsNfc() ? '' : 'Web NFC not supported';
+  var abortCtrl = null;
+  var activeReader = null;
+  var scanInFlight = false;
+  var retryTimer = null;
+  var retryAttempt = 0;
+  var BASE_BACKOFF_MS = 200;
+  var MAX_BACKOFF_MS = 5000;
+  var MAX_RETRIES = 6;
+  var stateListeners = [];
+  var subscribers = [];
+
+  function formatStatusText(st, rsn) {
+    if (st === 'held') return 'NFC: held';
+    if (st === 'unavailable') return 'NFC: unavailable';
+    if (st === 'refused') return 'NFC: refused' + (rsn ? ' (' + rsn + ')' : '');
+    if (st === 'lost') {
+      if (rsn && rsn.toLowerCase().indexOf('tap to resume') !== -1) {
+        return 'NFC: lost \u2014 tap to resume';
+      }
+      return 'NFC: lost' + (rsn ? ' (' + rsn + ')' : '');
+    }
+    return 'NFC: released' + (rsn ? ' (' + rsn + ')' : '');
+  }
+
+  function syncHoldBar() {
+    if (typeof document === 'undefined') return;
+    var bar = document.getElementById('nfc-hold-bar');
+    if (!bar) return;
+    var statusEl = document.getElementById('nfc-hold-status');
+    var toggleEl = document.getElementById('nfc-hold-toggle');
+    bar.setAttribute('data-nfc-hold-state', state);
+    if (browserSupportsNfc() || state === 'unavailable' || state === 'refused') {
+      bar.classList.remove('hidden');
+      bar.classList.add('flex');
+    }
+    if (statusEl) {
+      statusEl.textContent = formatStatusText(state, reason);
+    }
+    if (toggleEl) {
+      toggleEl.textContent = holdEnabled ? 'Hold off' : 'Hold on';
+      toggleEl.classList.toggle('hidden', state === 'unavailable');
+    }
+  }
+
+  function getState() {
+    return { state: state, reason: reason, holdEnabled: holdEnabled };
+  }
+
+  function setState(nextState, nextReason) {
+    state = nextState;
+    reason = nextReason || '';
+    syncHoldBar();
+    var snapshot = getState();
+    for (var i = 0; i < stateListeners.length; i++) {
+      try { stateListeners[i](snapshot); } catch (e) {}
+    }
+  }
+
+  function clearRetry() {
+    if (retryTimer !== null) {
+      clearTimeout(retryTimer);
+      retryTimer = null;
+    }
+  }
+
+  function releaseHardware(nextState, nextReason) {
+    clearRetry();
+    if (abortCtrl) {
+      try { abortCtrl.abort(); } catch (e) {}
+      abortCtrl = null;
+    }
+    activeReader = null;
+    scanInFlight = false;
+    setState(nextState, nextReason);
+  }
+
+  function scheduleRetry(errMsg) {
+    if (!holdEnabled) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (abortCtrl) {
+      try { abortCtrl.abort(); } catch (e) {}
+      abortCtrl = null;
+    }
+    activeReader = null;
+    scanInFlight = false;
+    if (retryAttempt >= MAX_RETRIES) {
+      setState('lost', 'Tap to resume');
+      return;
+    }
+    var delay = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * Math.pow(2, retryAttempt));
+    retryAttempt++;
+    setState('lost', errMsg ? 'Retrying\u2026' : 'Retrying\u2026');
+    clearRetry();
+    retryTimer = setTimeout(function() {
+      retryTimer = null;
+      acquire({ fromRetry: true });
+    }, delay);
+  }
+
+  async function acquire(opts) {
+    var options = opts || {};
+    if (!browserSupportsNfc()) {
+      setState('unavailable', 'Web NFC not supported');
+      return false;
+    }
+    if (!holdEnabled) {
+      setState('released', 'hold off');
+      return false;
+    }
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      setState('released', 'page hidden');
+      return false;
+    }
+    if (state === 'held' && activeReader && abortCtrl && !abortCtrl.signal.aborted) {
+      return true;
+    }
+    if (scanInFlight) return false;
+    clearRetry();
+    scanInFlight = true;
+    if (abortCtrl) {
+      try { abortCtrl.abort(); } catch (e) {}
+    }
+    var ctrl = new AbortController();
+    abortCtrl = ctrl;
+    try {
+      var ndef = new NDEFReader();
+      await ndef.scan({ signal: ctrl.signal });
+      if (ctrl.signal.aborted) {
+        scanInFlight = false;
+        return false;
+      }
+      activeReader = ndef;
+      hasAcquiredOnce = true;
+      retryAttempt = 0;
+      scanInFlight = false;
+      setState('held', '');
+
+      ndef.onreadingerror = function() {
+        var subs = subscribers.slice();
+        for (var i = 0; i < subs.length; i++) {
+          if (subs[i].armed && subs[i].onReadingError) {
+            try { subs[i].onReadingError(); } catch (e) {}
+          }
+        }
+        scheduleRetry('NFC read error');
+      };
+
+      ndef.onreading = function(event) {
+        var subs = subscribers.slice();
+        for (var i = 0; i < subs.length; i++) {
+          if (subs[i].armed && subs[i].onReading) {
+            try { subs[i].onReading(event); } catch (e) {}
+          }
+        }
+      };
+
+      return true;
+    } catch (error) {
+      scanInFlight = false;
+      if (error && error.name === 'AbortError') {
+        return false;
+      }
+      if (error && error.name === 'NotSupportedError') {
+        setState('unavailable', 'Web NFC not supported');
+        return false;
+      }
+      if (error && error.name === 'NotAllowedError') {
+        if (options.fromResume && hasAcquiredOnce) {
+          setState('lost', 'Tap to resume');
+        } else {
+          setState('refused', 'permission denied');
+        }
+        return false;
+      }
+      scheduleRetry((error && error.message) || 'NFC scan error');
+      return false;
+    }
+  }
+
+  function setHoldEnabled(enabled) {
+    holdEnabled = !!enabled;
+    if (!holdEnabled) {
+      releaseHardware('released', 'hold off');
+    } else {
+      retryAttempt = 0;
+      acquire();
+    }
+  }
+
+  function onStateChange(fn) {
+    if (typeof fn !== 'function') return function() {};
+    stateListeners.push(fn);
+    try { fn(getState()); } catch (e) {}
+    return function unsubscribe() {
+      var idx = stateListeners.indexOf(fn);
+      if (idx !== -1) stateListeners.splice(idx, 1);
+    };
+  }
+
+  function subscribe(sub) {
+    subscribers.push(sub);
+    return function unsubscribe() {
+      var idx = subscribers.indexOf(sub);
+      if (idx !== -1) subscribers.splice(idx, 1);
+    };
+  }
+
+  function isHeld() {
+    return state === 'held';
+  }
+
+  function bindUi() {
+    if (typeof document === 'undefined') return;
+    var toggleEl = document.getElementById('nfc-hold-toggle');
+    if (toggleEl && !toggleEl._nfcBound) {
+      toggleEl._nfcBound = true;
+      toggleEl.addEventListener('click', function() {
+        setHoldEnabled(!holdEnabled);
+      });
+    }
+    var statusEl = document.getElementById('nfc-hold-status');
+    if (statusEl && !statusEl._nfcBound) {
+      statusEl._nfcBound = true;
+      statusEl.addEventListener('click', function() {
+        if (state === 'lost' || (state === 'released' && holdEnabled)) {
+          retryAttempt = 0;
+          acquire();
+        }
+      });
+    }
+    syncHoldBar();
+  }
+
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', function() {
+      if (document.visibilityState === 'hidden') {
+        if (state === 'held' || scanInFlight || retryTimer !== null) {
+          releaseHardware('released', 'page hidden');
+        }
+      } else if (document.visibilityState === 'visible') {
+        if (holdEnabled && hasAcquiredOnce && state !== 'held' && state !== 'refused' && state !== 'unavailable') {
+          acquire({ fromResume: true });
+        }
+      }
+    });
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bindUi);
+    } else {
+      bindUi();
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('focus', function() {
+      if (holdEnabled && hasAcquiredOnce && state !== 'held' && state !== 'refused' && state !== 'unavailable') {
+        acquire({ fromResume: true });
+      }
+    });
+    window.addEventListener('pagehide', function() {
+      releaseHardware('released', 'page closed');
+    });
+    window.addEventListener('beforeunload', function() {
+      releaseHardware('released', 'page closed');
+    });
+  }
+
+  var api = {
+    acquire: acquire,
+    setHoldEnabled: setHoldEnabled,
+    getState: getState,
+    onStateChange: onStateChange,
+    isHeld: isHeld,
+    _subscribe: subscribe,
+  };
+  if (typeof window !== 'undefined') {
+    window.BoltcardNfc = api;
+  }
+  return api;
+})();
+
 function createNfcScanner(opts) {
   window._nfcPageHandler = true;
   if (window._nfcGateAbort) { window._nfcGateAbort.abort(); window._nfcGateAbort = null; }
-  var abortCtrl = null;
   var _active = false;
   var lastReadTime = 0;
   var o = Object.assign({
@@ -104,49 +388,53 @@ function createNfcScanner(opts) {
     debounceMs: 1500
   }, opts || {});
 
+  var sub = {
+    armed: false,
+    onReadingError: function() {
+      if (o.onError) o.onError(new Error('NFC read failed'), 'scan');
+    },
+    onReading: async function(event) {
+      if (!sub.armed) return;
+      var now = Date.now();
+      if (o.debounceMs > 0 && now - lastReadTime < o.debounceMs) return;
+      lastReadTime = now;
+      var serial = normalizeNfcSerial(event.serialNumber);
+      var url = await extractNdefUrl(event.message.records, o.prefixes);
+      url = normalizeBrowserNfcUrl(url);
+      if (!o.continuous && _active) stop();
+      if (o.onTap) {
+        try { await o.onTap({ url: url, serial: serial, records: event.message.records, event: event }); }
+        catch (e) { if (o.onError) o.onError(e, 'parse'); }
+      }
+    }
+  };
+  BoltcardNfc._subscribe(sub);
+
   async function scan() {
     if (!browserSupportsNfc()) {
       if (o.onError) o.onError(new Error('Web NFC not supported'), 'permission');
       return;
     }
-    if (abortCtrl) abortCtrl.abort();
-    abortCtrl = new AbortController();
+    sub.armed = true;
     if (o.onStatus) o.onStatus('starting');
-    try {
-      var ndef = new NDEFReader();
-      await ndef.scan({ signal: abortCtrl.signal });
+    var ok = await BoltcardNfc.acquire();
+    if (ok && sub.armed) {
       _active = true;
       if (o.onStatus) o.onStatus('scanning');
-      ndef.onreadingerror = function() {
-        if (o.onError) o.onError(new Error('NFC read failed'), 'scan');
-      };
-      ndef.onreading = async function(event) {
-        var now = Date.now();
-        if (o.debounceMs > 0 && now - lastReadTime < o.debounceMs) return;
-        lastReadTime = now;
-        var serial = normalizeNfcSerial(event.serialNumber);
-        var url = await extractNdefUrl(event.message.records, o.prefixes);
-        url = normalizeBrowserNfcUrl(url);
-        if (!o.continuous && _active) stop();
-        if (o.onTap) {
-          try { await o.onTap({ url: url, serial: serial, records: event.message.records, event: event }); }
-          catch (e) { if (o.onError) o.onError(e, 'parse'); }
-        }
-      };
-    } catch (error) {
+    } else {
       _active = false;
-      if (error.name === 'AbortError') {
-        if (o.onStatus) o.onStatus('stopped');
-      } else {
-        var phase = (error.name === 'NotAllowedError' || error.name === 'NotSupportedError') ? 'permission' : 'scan';
-        if (o.onError) o.onError(error, phase);
-        if (o.onStatus) o.onStatus('stopped');
+      var st = BoltcardNfc.getState();
+      if (st.state === 'refused') {
+        if (o.onError) o.onError(new DOMException('Permission denied', 'NotAllowedError'), 'permission');
+      } else if (st.state === 'unavailable') {
+        if (o.onError) o.onError(new Error('Web NFC not supported'), 'permission');
       }
+      if (o.onStatus) o.onStatus('stopped');
     }
   }
 
   function stop() {
-    if (abortCtrl) { abortCtrl.abort(); abortCtrl = null; }
+    sub.armed = false;
     _active = false;
     if (o.onStatus) o.onStatus('stopped');
   }

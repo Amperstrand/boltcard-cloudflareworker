@@ -34,7 +34,46 @@ window._nfcPageHandler = true;
   var scanError = document.getElementById('scan-error');
   var scanButton = document.getElementById('scan-button');
   var scanIndicator = document.getElementById('scan-indicator');
-  var scanAbortController = null;
+  var scanner = createNfcScanner({
+    continuous: false,
+    prefixes: ['lnurlw://', 'https://'],
+    onStatus: function(status) {
+      if (status === 'scanning') {
+        updateIndicator(true);
+        scanStatus.textContent = 'Scanning for boltcard payload\u2026';
+        scanDetail.textContent = 'Tap the card now. We will redirect into the live TOTP/HOTP view.';
+      } else if (status === 'stopped') {
+        updateIndicator(false);
+      }
+    },
+    onError: function(error, phase) {
+      if (phase === 'scan') {
+        showError('NFC read failed. Try holding the card still against the back of the device.');
+      } else {
+        if (typeof window.reportClientError === 'function') window.reportClientError(error, 'two-factor.js:scan');
+        updateIndicator(false);
+        showError((error && error.message) || 'Unable to start NFC scan.');
+        scanStatus.textContent = 'Unable to start NFC scan';
+      }
+    },
+    onTap: function(tap) {
+      if (!tap.url) {
+        showError('No compatible boltcard URL was found on the card.');
+        scanner.scan();
+        return;
+      }
+      var parsed = new URL(tap.url);
+      var p = parsed.searchParams.get('p');
+      var c = parsed.searchParams.get('c');
+      if (!p || !c) {
+        showError('The scanned card did not include the signed 2FA parameters.');
+        scanner.scan();
+        return;
+      }
+      scanStatus.textContent = 'Card read. Opening OTP screen\u2026';
+      window.location.href = BASE_URL + '/2fa?p=' + encodeURIComponent(p) + '&c=' + encodeURIComponent(c);
+    }
+  });
 
   function updateIndicator(active) {
     if (active) {
@@ -64,57 +103,7 @@ window._nfcPageHandler = true;
       showError('Web NFC is not supported on this device/browser.');
       return;
     }
-
-    if (scanAbortController) {
-      scanAbortController.abort();
-    }
-
-    try {
-      var ndef = new NDEFReader();
-      scanAbortController = new AbortController();
-      ndef.scan({ signal: scanAbortController.signal }).then(function() {
-        updateIndicator(true);
-        scanStatus.textContent = 'Scanning for boltcard payload\u2026';
-        scanDetail.textContent = 'Tap the card now. We will redirect into the live TOTP/HOTP view.';
-
-        ndef.onreadingerror = function() {
-          showError('NFC read failed. Try holding the card still against the back of the device.');
-        };
-
-        ndef.onreading = function(event) {
-          extractNdefUrl(event.message.records, ['lnurlw://', 'https://']).then(function(rawUrl) {
-            var url = normalizeBrowserNfcUrl(rawUrl);
-            if (!url) {
-              showError('No compatible boltcard URL was found on the card.');
-              return;
-            }
-
-            var parsed = new URL(url);
-            var p = parsed.searchParams.get('p');
-            var c = parsed.searchParams.get('c');
-            if (!p || !c) {
-              showError('The scanned card did not include the signed 2FA parameters.');
-              return;
-            }
-
-            scanStatus.textContent = 'Card read. Opening OTP screen\u2026';
-            window.location.href = BASE_URL + '/2fa?p=' + encodeURIComponent(p) + '&c=' + encodeURIComponent(c);
-          });
-        };
-       }).catch(function(error) {
-         updateIndicator(false);
-         if (error.name !== 'AbortError') {
-           if (typeof window.reportClientError === 'function') window.reportClientError(error, 'two-factor.js:scan');
-           showError(error.message || 'Unable to start NFC scan.');
-           scanStatus.textContent = 'Unable to start NFC scan';
-         }
-       });
-     } catch (error) {
-       if (typeof window.reportClientError === 'function') window.reportClientError(error, 'two-factor.js:scan');
-       updateIndicator(false);
-       showError(error.message || 'Unable to start NFC scan.');
-       scanStatus.textContent = 'Unable to start NFC scan';
-     }
+    scanner.scan();
   }
 
   scanButton.addEventListener('click', startScan);
