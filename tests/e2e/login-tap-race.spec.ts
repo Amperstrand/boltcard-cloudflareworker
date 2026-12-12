@@ -1,16 +1,82 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 import { MOCK_NDEF_READER_SCRIPT, buildNfcUrl } from "./support/mock-ndef-reader.js";
 
+/*
+ * Issue #140: the /login page runs one card flow at a time. A flow is a server
+ * validation plus any request it triggers (the wipe confirmation's terminate).
+ * A tap during a running flow is ignored; a flow that has run for 30 s or more
+ * counts as hung and the next tap supersedes it, whatever that tap is.
+ *
+ * Every wait below is a state barrier, never a timed sleep:
+ *  - `loginPosts()` reads the page's own fetch counter, so "the ignored tap
+ *    started no request" is checked in page state right after the tap.
+ *  - `quiesced()` waits until every fetch the page started has answered and
+ *    every JSON body it asked for has been parsed. The handlers that consume a
+ *    parsed body are microtasks of the same checkpoint, so they have run before
+ *    the poll can observe quiescence.
+ */
+
+const STILL_VERIFYING = "Still verifying the previous card. Tap again in a moment.";
+
+/** Moves both clocks the page reads: the scanner debounce (Date.now) and the flow bound (performance.now). */
 const CLOCK_OFFSET_SCRIPT = `
 (function() {
-  var origNow = Date.now.bind(Date);
-  window.__testClockOffsetMs = 0;
-  Date.now = function() { return origNow() + (window.__testClockOffsetMs || 0); };
+  var origDateNow = Date.now.bind(Date);
+  var origPerfNow = performance.now.bind(performance);
+  window.__testClock = { wallOffsetMs: 0, monoOffsetMs: 0 };
+  Date.now = function() { return origDateNow() + window.__testClock.wallOffsetMs; };
+  performance.now = function() { return origPerfNow() + window.__testClock.monoOffsetMs; };
 })();
 `;
 
+/** Counts every fetch() the page starts, every JSON body it asks for, and the POSTs to /login. */
+const FETCH_PROBE_SCRIPT = `
+(function() {
+  var probe = { started: 0, answered: 0, bodies: 0, settled: 0, loginPosts: 0 };
+  window.__fetchProbe = probe;
+  var origFetch = window.fetch;
+  window.fetch = function(resource) {
+    probe.started++;
+    if (String(resource).endsWith('/login')) probe.loginPosts++;
+    return origFetch.apply(this, arguments).then(
+      function(resp) { probe.answered++; return resp; },
+      function(err) { probe.answered++; throw err; });
+  };
+  var origJson = Response.prototype.json;
+  Response.prototype.json = function() {
+    probe.bodies++;
+    return origJson.call(this).then(
+      function(value) { probe.settled++; return value; },
+      function(err) { probe.settled++; throw err; });
+  };
+})();
+`;
+
+interface TestClock {
+  wallOffsetMs: number;
+  monoOffsetMs: number;
+}
+
+interface FetchProbe {
+  started: number;
+  answered: number;
+  bodies: number;
+  settled: number;
+  loginPosts: number;
+}
+
+interface LoginCall {
+  payload: Record<string, unknown>;
+  route: Route;
+}
+
+type Payload = Record<string, unknown>;
+
+// ─── Page-side instruments ───────────────────────────────────────────────────
+
 async function installMockNdef(page: Page): Promise<void> {
   await page.addInitScript({ content: CLOCK_OFFSET_SCRIPT });
+  await page.addInitScript({ content: FETCH_PROBE_SCRIPT });
   await page.addInitScript({ content: MOCK_NDEF_READER_SCRIPT });
   // Same service-worker neutralisation as support/nfc-test-fixtures.ts: the mocked
   // /login answers must reach the page untouched.
@@ -23,32 +89,90 @@ async function installMockNdef(page: Page): Promise<void> {
   await page.route(/\/sw-register\.js(\?|$)/, (route) => route.abort());
 }
 
-async function simulateTap(page: Page, url: string, serial: string): Promise<void> {
+async function advanceClock(page: Page, ms: number): Promise<void> {
+  await page.evaluate((delta) => {
+    const clock = (window as unknown as { __testClock: TestClock }).__testClock;
+    clock.wallOffsetMs += delta;
+    clock.monoOffsetMs += delta;
+  }, ms);
+}
+
+async function stepWallClockBack(page: Page, ms: number): Promise<void> {
+  await page.evaluate((delta) => {
+    (window as unknown as { __testClock: TestClock }).__testClock.wallOffsetMs -= delta;
+  }, ms);
+}
+
+/** One animation frame: lets the page finish delivering a reading before the test reads page state. */
+async function tapDelivered(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const raf = (window as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame;
+        raf(() => resolve());
+      })
+  );
+}
+
+function loginPosts(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe.loginPosts);
+}
+
+/** Every fetch answered and every JSON body parsed: the page has applied every answer it received. */
+async function quiesced(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const probe = (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe;
+    return probe.started === probe.answered && probe.bodies === probe.settled;
+  });
+}
+
+/** At least `n` JSON bodies parsed; the handlers of the nth have run (same microtask checkpoint). */
+async function jsonBodiesSettled(page: Page, n: number): Promise<void> {
+  await page.waitForFunction(
+    (expected) => (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe.settled >= expected,
+    n
+  );
+}
+
+// ─── Taps ────────────────────────────────────────────────────────────────────
+
+const uid = (n: number): string => `04c1000000000${n}`;
+const uidText = (n: number): string => `UID: ${uid(n).toUpperCase()}`;
+const serial = (n: number): string => `04:c1:00:00:00:00:0${n}`;
+
+async function simulateUrlTap(page: Page, url: string, n: number): Promise<void> {
   await page.evaluate(
     ({ u, s }) => {
       (window as unknown as { __mockNFC: { simulateTap: (url: string, serial?: string) => void } }).__mockNFC.simulateTap(u, s);
     },
-    { u: url, s: serial }
+    { u: url, s: serial(n) }
   );
+  await tapDelivered(page);
 }
 
-async function simulateBlankTap(page: Page, serial: string): Promise<void> {
+/** A card whose NDEF message carries `url`, as a programmed NTAG 424 presents it. */
+async function tapCard(page: Page, n: number): Promise<void> {
+  const digit = n.toString(16);
+  await simulateUrlTap(page, buildNfcUrl("https://example.com", digit.repeat(32), digit.repeat(16)), n);
+}
+
+/** A card without an NDEF URL: only the serial number is delivered. */
+async function tapBlank(page: Page, n: number): Promise<void> {
   await page.evaluate((s) => {
     const readers = (window as unknown as {
-      __mockNFC: {
-        _readers: Array<{ _active: boolean; onreading?: (ev: unknown) => void }>;
-      };
+      __mockNFC: { _readers: Array<{ _active: boolean; onreading?: (event: unknown) => unknown }> };
     }).__mockNFC._readers.slice();
-    const event = {
-      serialNumber: s,
-      message: { records: [] },
-    };
+    const event = { serialNumber: s, message: { records: [] } };
     for (const reader of readers) {
-      if (reader._active && typeof reader.onreading === "function") {
-        reader.onreading(event);
-      }
+      if (reader._active && typeof reader.onreading === "function") reader.onreading(event);
     }
-  }, serial);
+  }, serial(n));
+  await tapDelivered(page);
+}
+
+/** The page has started `n` POSTs to /login: the taps so far were really delivered. */
+async function loginPostsReached(page: Page, n: number): Promise<void> {
+  await expect.poll(() => loginPosts(page), `the page must have started ${n} POST(s) to /login`).toBe(n);
 }
 
 /**
@@ -66,488 +190,440 @@ async function rescan(page: Page): Promise<void> {
   await expect(page.locator("#scan-status")).toHaveText("Scanning... tap your card");
 }
 
-test.describe("Login page concurrent tap race & duplicate wipe guard (issue #140)", () => {
-  test("second URL tap during in-flight validation does not start a second POST /login or race shared state", async ({ page }) => {
+// ─── Mocked server ───────────────────────────────────────────────────────────
+
+async function openLogin(page: Page): Promise<void> {
+  await page.goto("/login", { waitUntil: "domcontentloaded" });
+  await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
+}
+
+async function json(route: Route, body: unknown, status = 200): Promise<void> {
+  await route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+}
+
+/** A promise the test resolves by hand to hold (or later fail) one request. */
+function gate(): { promise: Promise<void>; resolve: () => void } {
+  let resolve!: () => void;
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+async function mockLogin(page: Page, answer: (call: LoginCall) => Promise<void>): Promise<LoginCall[]> {
+  const calls: LoginCall[] = [];
+  await page.route("**/login", async (route) => {
+    if (route.request().method() !== "POST") {
+      await route.continue();
+      return;
+    }
+    const call: LoginCall = { payload: route.request().postDataJSON() as Payload, route };
+    calls.push(call);
+    await answer(call);
+  });
+  return calls;
+}
+
+const isValidation = (p: Payload): boolean => typeof p.p === "string";
+const isLookup = (p: Payload): boolean => typeof p.uid === "string" && !p.action;
+const isTerminate = (p: Payload): boolean => p.action === "terminate";
+const count = (calls: LoginCall[], is: (p: Payload) => boolean): number => calls.filter((c) => is(c.payload)).length;
+
+const privateCard = (n: number, balance: number) => ({
+  success: true,
+  uidHex: uid(n),
+  counterValue: 1,
+  cardType: "fakewallet",
+  cmacValid: true,
+  issuerKey: "dev-01",
+  k0: "11".repeat(16),
+  k1: "22".repeat(16),
+  k2: "33".repeat(16),
+  k3: "44".repeat(16),
+  k4: "55".repeat(16),
+  ndef: `https://example.com/?p=${n.toString(16).repeat(32)}&c=${n.toString(16).repeat(16)}`,
+  compromised: false,
+  public: false,
+  deployed: true,
+  cardState: "active",
+  balance,
+  keyVersion: 1,
+  tapHistory: [],
+});
+
+const uidCard = (n: number, cardState: string) => ({
+  success: true,
+  uidHex: uid(n),
+  deployed: true,
+  cardState,
+  keyVersion: 1,
+});
+
+const terminated = (n: number) => ({ success: true, uidHex: uid(n), cardState: "terminated", keyVersion: 2 });
+
+// ─── Tests ───────────────────────────────────────────────────────────────────
+
+test.describe("Login page one card flow at a time (issue #140)", () => {
+  test("a second URL tap during an in-flight validation starts no second POST /login and the first card's view wins", async ({ page }) => {
     await installMockNdef(page);
-
-    const loginPayloads: Array<Record<string, unknown>> = [];
-    let releaseFirst!: () => void;
-    const firstReleased = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-    let firstSeenResolve!: () => void;
-    const firstSeen = new Promise<void>((resolve) => {
-      firstSeenResolve = resolve;
-    });
-
-    await page.route("**/login", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
+    const first = gate();
+    const calls = await mockLogin(page, async ({ payload, route }) => {
+      if (payload.p === "1".repeat(32)) {
+        await first.promise;
+        await json(route, privateCard(1, 500));
         return;
       }
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-      loginPayloads.push(payload);
-      if (loginPayloads.length === 1) {
-        firstSeenResolve();
-        await firstReleased;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            success: true,
-            uidHex: "04c10000000001",
-            counterValue: 1,
-            cardType: "fakewallet",
-            cmacValid: true,
-            issuerKey: "dev-01",
-            k0: "11".repeat(16),
-            k1: "22".repeat(16),
-            k2: "33".repeat(16),
-            k3: "44".repeat(16),
-            k4: "55".repeat(16),
-            ndef: "https://example.com/?p=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&c=1111111111111111",
-            compromised: false,
-            public: false,
-            deployed: true,
-            cardState: "active",
-            balance: 500,
-            keyVersion: 1,
-            tapHistory: [],
-          }),
-        });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          success: true,
-          uidHex: "04c10000000002",
-          counterValue: 2,
-          cardType: "fakewallet",
-          cmacValid: true,
-          issuerKey: "dev-01",
-          k0: "aa".repeat(16),
-          k1: "bb".repeat(16),
-          k2: "cc".repeat(16),
-          k3: "dd".repeat(16),
-          k4: "ee".repeat(16),
-          ndef: "https://example.com/?p=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb&c=2222222222222222",
-          compromised: false,
-          public: false,
-          deployed: true,
-          cardState: "active",
-          balance: 999,
-          keyVersion: 1,
-          tapHistory: [],
-        }),
-      });
+      await json(route, privateCard(2, 999));
     });
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
+    await openLogin(page);
+    await tapCard(page, 1);
+    await loginPostsReached(page, 1);
+    await advanceClock(page, 4000);
+    await tapCard(page, 2);
 
-    const urlA = buildNfcUrl("https://example.com", "a".repeat(32), "1".repeat(16));
-    const urlB = buildNfcUrl("https://example.com", "b".repeat(32), "2".repeat(16));
+    expect(await loginPosts(page), "second tap while first is in flight must not fire a second POST /login").toBe(1);
+    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
 
-    await simulateTap(page, urlA, "04:c1:00:00:00:00:01");
-    await firstSeen;
+    first.resolve();
+    await quiesced(page);
 
-    await page.evaluate(() => {
-      (window as unknown as { __testClockOffsetMs: number }).__testClockOffsetMs += 4000;
-    });
-
-    await simulateTap(page, urlB, "04:c1:00:00:00:00:02");
-    await page.waitForTimeout(150);
-
-    expect(loginPayloads.length, "second tap while first is in flight must not fire a second POST /login").toBe(1);
-
-    releaseFirst();
-    await page.waitForLoadState("networkidle");
-
-    await expect(page.locator("#private-view")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#priv-uid-display")).toHaveText("UID: 04C10000000001");
+    await expect(page.locator("#private-view")).toBeVisible();
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(1));
     await expect(page.locator("#priv-balance")).toHaveText("500");
-    expect(loginPayloads.length).toBe(1);
+    expect(count(calls, isValidation)).toBe(1);
   });
 
-  test("second blank-NDEF tap during in-flight wipe_requested lookup does not confirm wipe twice", async ({ page }) => {
+  test("a second blank tap during an in-flight wipe_requested lookup confirms the wipe once", async ({ page }) => {
     await installMockNdef(page);
-
-    const uidLookups: Array<Record<string, unknown>> = [];
-    const terminateCalls: Array<Record<string, unknown>> = [];
-    let releaseFirstLookup!: () => void;
-    const firstLookupReleased = new Promise<void>((resolve) => {
-      releaseFirstLookup = resolve;
-    });
-    let firstLookupSeenResolve!: () => void;
-    const firstLookupSeen = new Promise<void>((resolve) => {
-      firstLookupSeenResolve = resolve;
-    });
-
-    await page.route("**/login", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
+    const lookup = gate();
+    const calls = await mockLogin(page, async ({ payload, route }) => {
+      if (isTerminate(payload)) {
+        await json(route, terminated(3));
         return;
       }
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-      if (payload.action === "terminate") {
-        terminateCalls.push(payload);
-        if (terminateCalls.length === 1) {
-          await route.fulfill({
-            status: 200,
-            contentType: "application/json",
-            body: JSON.stringify({
-              success: true,
-              uidHex: "04c10000000003",
-              cardState: "terminated",
-              keyVersion: 2,
-              programmingEndpoint: "https://example.com/api/v1/pull-payments/default/boltcards?onExisting=UpdateVersion",
-            }),
-          });
-        } else {
-          await route.fulfill({
-            status: 400,
-            contentType: "application/json",
-            body: JSON.stringify({
-              error: "Card is in 'terminated' state, cannot terminate.",
-            }),
-          });
-        }
-        return;
-      }
-
-      uidLookups.push(payload);
-      if (uidLookups.length === 1) {
-        firstLookupSeenResolve();
-        await firstLookupReleased;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          success: true,
-          uidHex: "04c10000000003",
-          deployed: true,
-          cardState: "wipe_requested",
-          keyVersion: 1,
-          programmingEndpoint: "https://example.com/api/v1/pull-payments/default/boltcards?onExisting=UpdateVersion",
-        }),
-      });
+      await lookup.promise;
+      await json(route, uidCard(3, "wipe_requested"));
     });
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
+    await openLogin(page);
+    await tapBlank(page, 3);
+    await loginPostsReached(page, 1);
+    await advanceClock(page, 4000);
+    await tapBlank(page, 3);
 
-    await simulateBlankTap(page, "04:c1:00:00:00:00:03");
-    await firstLookupSeen;
+    expect(await loginPosts(page), "second tap while the lookup is in flight must not fire a second POST /login").toBe(1);
+    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
 
-    await page.evaluate(() => {
-      (window as unknown as { __testClockOffsetMs: number }).__testClockOffsetMs += 4000;
-    });
+    lookup.resolve();
+    await quiesced(page);
 
-    await simulateBlankTap(page, "04:c1:00:00:00:00:03");
-    await page.waitForTimeout(150);
-
-    releaseFirstLookup();
-
-    await page.waitForLoadState("networkidle");
-    expect(terminateCalls.length, "wipe_requested card must receive exactly one terminate request").toBe(1);
-    expect(uidLookups.length, "overlapping blank tap must not start a second UID lookup").toBe(1);
-    await expect(page.locator("#terminated-view")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#term-uid-display")).toHaveText("UID: 04C10000000003");
-    await expect(page.locator("#error-box")).toBeHidden();
+    expect(count(calls, isTerminate), "a wipe_requested card must receive exactly one terminate request").toBe(1);
+    await expect(page.locator("#terminated-view")).toBeVisible();
+    await expect(page.locator("#term-uid-display")).toHaveText(uidText(3));
   });
 
-  test("guard spans the follow-up request: a blank tap while the wipe confirmation is in flight starts nothing", async ({ page }) => {
+  test("the guard spans the follow-up request: a tap while the wipe confirmation is in flight starts nothing", async ({ page }) => {
     await installMockNdef(page);
-
-    const uidLookups: Array<Record<string, unknown>> = [];
-    const terminateCalls: Array<Record<string, unknown>> = [];
-    let releaseTerminate!: () => void;
-    const terminateReleased = new Promise<void>((resolve) => {
-      releaseTerminate = resolve;
-    });
-    let terminateSeenResolve!: () => void;
-    const terminateSeen = new Promise<void>((resolve) => {
-      terminateSeenResolve = resolve;
-    });
-
-    await page.route("**/login", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
+    const confirm = gate();
+    const calls = await mockLogin(page, async ({ payload, route }) => {
+      if (isTerminate(payload)) {
+        await confirm.promise;
+        await json(route, terminated(5));
         return;
       }
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-      if (payload.action === "terminate") {
-        terminateCalls.push(payload);
-        terminateSeenResolve();
-        await terminateReleased;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            success: true,
-            uidHex: "04c10000000005",
-            cardState: "terminated",
-            keyVersion: 2,
-          }),
-        });
-        return;
-      }
-      uidLookups.push(payload);
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          success: true,
-          uidHex: "04c10000000005",
-          deployed: true,
-          cardState: "wipe_requested",
-          keyVersion: 1,
-        }),
-      });
+      await json(route, uidCard(5, "wipe_requested"));
     });
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
-
-    await simulateBlankTap(page, "04:c1:00:00:00:00:05");
-    await terminateSeen;
+    await openLogin(page);
+    await tapBlank(page, 5);
+    await loginPostsReached(page, 2);
 
     await rescan(page);
-    await page.evaluate(() => {
-      (window as unknown as { __testClockOffsetMs: number }).__testClockOffsetMs += 4000;
+    await advanceClock(page, 4000);
+    await tapBlank(page, 5);
+
+    expect(await loginPosts(page), "tap during the in-flight wipe confirmation must not start a lookup").toBe(2);
+    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
+
+    confirm.resolve();
+    await quiesced(page);
+
+    expect(count(calls, isLookup)).toBe(1);
+    expect(count(calls, isTerminate)).toBe(1);
+    await expect(page.locator("#terminated-view")).toBeVisible();
+    await expect(page.locator("#term-uid-display")).toHaveText(uidText(5));
+  });
+
+  test("a hung validation is superseded: its late answer does not render over the newer card", async ({ page }) => {
+    await installMockNdef(page);
+    const hung = gate();
+    const calls = await mockLogin(page, async ({ payload, route }) => {
+      if (payload.p === "6".repeat(32)) {
+        await hung.promise;
+        await json(route, privateCard(6, 600));
+        return;
+      }
+      await json(route, privateCard(7, 700));
     });
-    await simulateBlankTap(page, "04:c1:00:00:00:00:05");
-    await page.waitForTimeout(400);
 
-    expect(uidLookups.length, "tap during the in-flight wipe confirmation must not start a lookup").toBe(1);
-    expect(terminateCalls.length, "the wipe confirmation must not be sent twice").toBe(1);
+    await openLogin(page);
+    await tapCard(page, 6);
+    await loginPostsReached(page, 1);
+    await advanceClock(page, 31000);
+    await tapCard(page, 7);
 
-    releaseTerminate();
+    await expect(page.locator("#private-view")).toBeVisible();
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(7));
 
-    await page.waitForLoadState("networkidle");
-    expect(terminateCalls.length).toBe(1);
-    await expect(page.locator("#terminated-view")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#term-uid-display")).toHaveText("UID: 04C10000000005");
-    await expect(page.locator("#error-box")).toBeHidden();
+    hung.resolve();
+    await quiesced(page);
+
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(7));
+    await expect(page.locator("#priv-balance")).toHaveText("700");
+    expect(count(calls, isValidation)).toBe(2);
+  });
+
+  test("a hung UID lookup is superseded: its late answer does not render over the newer card", async ({ page }) => {
+    await installMockNdef(page);
+    const hung = gate();
+    await mockLogin(page, async ({ payload, route }) => {
+      if (payload.uid === uid(8)) {
+        await hung.promise;
+        await json(route, uidCard(8, "terminated"));
+        return;
+      }
+      await json(route, uidCard(9, "terminated"));
+    });
+
+    await openLogin(page);
+    await tapBlank(page, 8);
+    await loginPostsReached(page, 1);
+    await advanceClock(page, 31000);
+    await tapBlank(page, 9);
+
+    await expect(page.locator("#terminated-view")).toBeVisible();
+    await expect(page.locator("#term-uid-display")).toHaveText(uidText(9));
+
+    hung.resolve();
+    await quiesced(page);
+
+    await expect(page.locator("#terminated-view")).toBeVisible();
+    await expect(page.locator("#term-uid-display")).toHaveText(uidText(9));
   });
 
   test("a hung wipe confirmation is superseded: its late answer does not render over the newer card", async ({ page }) => {
     await installMockNdef(page);
-
-    const terminateCalls: Array<Record<string, unknown>> = [];
-    let releaseTerminate!: () => void;
-    const terminateReleased = new Promise<void>((resolve) => {
-      releaseTerminate = resolve;
-    });
-    let terminateSeenResolve!: () => void;
-    const terminateSeen = new Promise<void>((resolve) => {
-      terminateSeenResolve = resolve;
-    });
-
-    await page.route("**/login", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
+    const hung = gate();
+    await mockLogin(page, async ({ payload, route }) => {
+      if (isTerminate(payload)) {
+        await hung.promise;
+        await json(route, terminated(4));
         return;
       }
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-      if (payload.action === "terminate") {
-        terminateCalls.push(payload);
-        terminateSeenResolve();
-        await terminateReleased;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({ success: true, uidHex: "04c10000000005", cardState: "terminated", keyVersion: 2 }),
-        });
-        return;
-      }
-      const wiping = payload.uid === "04c10000000005";
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          success: true,
-          uidHex: wiping ? "04c10000000005" : "04c10000000008",
-          deployed: true,
-          cardState: wiping ? "wipe_requested" : "active",
-          keyVersion: 1,
-        }),
-      });
+      await json(route, uidCard(payload.uid === uid(4) ? 4 : 8, payload.uid === uid(4) ? "wipe_requested" : "active"));
     });
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
+    await openLogin(page);
+    await tapBlank(page, 4);
+    await loginPostsReached(page, 2);
 
-    await simulateBlankTap(page, "04:c1:00:00:00:00:05");
-    await terminateSeen;
-
-    await page.evaluate(() => {
-      (window as unknown as { __testClockOffsetMs: number }).__testClockOffsetMs += 31000;
-    });
+    await advanceClock(page, 31000);
     await rescan(page);
-    await simulateBlankTap(page, "04:c1:00:00:00:00:08");
-    await expect(page.locator("#wiped-detection-view")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#wiped-uid-display")).toHaveText("UID: 04C10000000008");
+    await tapBlank(page, 8);
 
-    releaseTerminate();
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(200);
-
-    expect(terminateCalls.length).toBe(1);
     await expect(page.locator("#wiped-detection-view")).toBeVisible();
-    await expect(page.locator("#wiped-uid-display")).toHaveText("UID: 04C10000000008");
+    await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(8));
+
+    hung.resolve();
+    await quiesced(page);
+
+    await expect(page.locator("#wiped-detection-view")).toBeVisible();
+    await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(8));
     await expect(page.locator("#terminated-view")).toBeHidden();
   });
 
-  test("a hung validation does not brick the page: after the bound a new tap supersedes it and its late answer is dropped", async ({ page }) => {
+  test("a tap that starts no request still supersedes a hung flow", async ({ page }) => {
     await installMockNdef(page);
-
-    const loginPayloads: Array<Record<string, unknown>> = [];
-    let releaseFirst!: () => void;
-    const firstReleased = new Promise<void>((resolve) => {
-      releaseFirst = resolve;
-    });
-    let firstSeenResolve!: () => void;
-    const firstSeen = new Promise<void>((resolve) => {
-      firstSeenResolve = resolve;
-    });
-    const card = (n: string, balance: number) => ({
-      success: true,
-      uidHex: `04c1000000000${n}`,
-      counterValue: 1,
-      cardType: "fakewallet",
-      cmacValid: true,
-      issuerKey: "dev-01",
-      k0: "11".repeat(16),
-      k1: "22".repeat(16),
-      k2: "33".repeat(16),
-      k3: "44".repeat(16),
-      k4: "55".repeat(16),
-      ndef: "https://example.com/?p=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&c=1111111111111111",
-      compromised: false,
-      public: false,
-      deployed: true,
-      cardState: "active",
-      balance,
-      keyVersion: 1,
-      tapHistory: [],
+    const hung = gate();
+    await mockLogin(page, async ({ route }) => {
+      await hung.promise;
+      await json(route, privateCard(6, 600));
     });
 
-    await page.route("**/login", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
-        return;
-      }
-      const payload = route.request().postDataJSON() as Record<string, unknown>;
-      loginPayloads.push(payload);
-      if (loginPayloads.length === 1) {
-        firstSeenResolve();
-        await firstReleased;
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify(card("6", 100)),
-        });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify(card("7", 700)),
-      });
-    });
+    await openLogin(page);
+    await tapCard(page, 6);
+    await loginPostsReached(page, 1);
+    await advanceClock(page, 31000);
+    await simulateUrlTap(page, "https://example.com/no-params", 6);
+    await expect(page.locator("#error-box")).toContainText("Card URL missing p/c parameters");
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
+    hung.resolve();
+    await quiesced(page);
 
-    // Hung first request: beyond the bound a new tap must be accepted.
-    await simulateTap(page, buildNfcUrl("https://example.com", "d".repeat(32), "4".repeat(16)), "04:c1:00:00:00:00:06");
-    await firstSeen;
-    await page.evaluate(() => {
-      (window as unknown as { __testClockOffsetMs: number }).__testClockOffsetMs += 31000;
-    });
-
-    await simulateTap(page, buildNfcUrl("https://example.com", "e".repeat(32), "5".repeat(16)), "04:c1:00:00:00:00:07");
-    await expect(page.locator("#private-view")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#priv-uid-display")).toHaveText("UID: 04C10000000007");
-    expect(loginPayloads.length).toBe(2);
-
-    // The hung request's answer arrives last: it must not overwrite the newer card.
-    releaseFirst();
-    await page.waitForLoadState("networkidle");
-    await page.waitForTimeout(200);
-
-    await expect(page.locator("#private-view")).toBeVisible();
-    await expect(page.locator("#priv-uid-display")).toHaveText("UID: 04C10000000007");
-    await expect(page.locator("#priv-balance")).toHaveText("700");
-    expect(loginPayloads.length).toBe(2);
+    await expect(page.locator("#login-view")).toBeVisible();
+    await expect(page.locator("#private-view")).toBeHidden();
+    await expect(page.locator("#error-box")).toContainText("Card URL missing p/c parameters");
   });
 
-  test("failed validation releases in-flight lock so the next tap succeeds", async ({ page }) => {
+  test("a stale flow settling while a newer flow is in flight does not release the newer flow", async ({ page }) => {
     await installMockNdef(page);
+    const stale = gate();
+    const newer = gate();
+    await mockLogin(page, async ({ payload, route }) => {
+      if (payload.p === "1".repeat(32)) {
+        await stale.promise;
+        await json(route, privateCard(1, 100));
+        return;
+      }
+      if (payload.p === "2".repeat(32)) {
+        await newer.promise;
+        await json(route, privateCard(2, 200));
+        return;
+      }
+      await json(route, privateCard(3, 300));
+    });
 
-    let attempts = 0;
-    await page.route("**/login", async (route) => {
-      if (route.request().method() !== "POST") {
-        await route.continue();
+    await openLogin(page);
+    await tapCard(page, 1);
+    await loginPostsReached(page, 1);
+    await advanceClock(page, 31000);
+    await tapCard(page, 2);
+    await loginPostsReached(page, 2);
+
+    stale.resolve();
+    await jsonBodiesSettled(page, 1);
+
+    await advanceClock(page, 4000);
+    await tapCard(page, 3);
+
+    expect(await loginPosts(page), "a stale flow settling must not release the newer flow").toBe(2);
+    await expect(page.locator("#scan-status")).toHaveText(STILL_VERIFYING);
+
+    newer.resolve();
+    await quiesced(page);
+
+    await expect(page.locator("#private-view")).toBeVisible();
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
+    await expect(page.locator("#priv-balance")).toHaveText("200");
+  });
+
+  test("a wall-clock step backwards does not stretch the hung bound", async ({ page }) => {
+    await installMockNdef(page);
+    const hung = gate();
+    await mockLogin(page, async ({ payload, route }) => {
+      if (payload.p === "4".repeat(32)) {
+        await hung.promise;
+        await json(route, privateCard(4, 400));
         return;
       }
-      attempts++;
-      if (attempts === 1) {
-        await route.fulfill({
-          status: 403,
-          contentType: "application/json",
-          body: JSON.stringify({ success: false, error: "Card authentication failed" }),
-        });
-        return;
-      }
-      await route.fulfill({
-        status: 200,
-        contentType: "application/json",
-        body: JSON.stringify({
-          success: true,
-          uidHex: "04c10000000004",
-          counterValue: 5,
-          cardType: "fakewallet",
-          cmacValid: true,
-          issuerKey: "dev-01",
-          k0: "11".repeat(16),
-          k1: "22".repeat(16),
-          k2: "33".repeat(16),
-          k3: "44".repeat(16),
-          k4: "55".repeat(16),
-          ndef: "https://example.com/?p=cccccccccccccccccccccccccccccccc&c=3333333333333333",
-          compromised: false,
-          public: false,
-          deployed: true,
-          cardState: "active",
-          balance: 250,
-          keyVersion: 1,
-          tapHistory: [],
-        }),
+      await json(route, privateCard(2, 200));
+    });
+
+    await openLogin(page);
+    await tapCard(page, 4);
+    await loginPostsReached(page, 1);
+    await stepWallClockBack(page, 10000);
+    await advanceClock(page, 31000);
+    await tapCard(page, 2);
+
+    await expect(page.locator("#private-view")).toBeVisible();
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
+
+    hung.resolve();
+    await quiesced(page);
+
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
+    await expect(page.locator("#priv-balance")).toHaveText("200");
+  });
+
+  for (const kind of ["url", "uid", "wipe"] as const) {
+    const label = { url: "URL validation", uid: "UID lookup", wipe: "wipe confirmation" }[kind];
+
+    test(`a superseded flow's failed ${label} renders nothing and is not reported`, async ({ page }) => {
+      await installMockNdef(page);
+      const hungCard = kind === "url" ? 1 : 4;
+      const newerCard = 2;
+      const hung = gate();
+      let clientErrors = 0;
+      page.on("request", (req) => {
+        if (req.url().includes("/api/client-error") && (req.postData() ?? "").includes("login.js")) clientErrors++;
       });
+      await mockLogin(page, async ({ payload, route }) => {
+        const isHung =
+          kind === "url"
+            ? payload.p === "1".repeat(32)
+            : kind === "uid"
+              ? payload.uid === uid(hungCard)
+              : isTerminate(payload);
+        if (isHung) {
+          await hung.promise;
+          await route.abort();
+          return;
+        }
+        if (isValidation(payload)) {
+          await json(route, privateCard(newerCard, 200));
+          return;
+        }
+        const isHungCard = payload.uid === uid(hungCard);
+        // hung card: "wipe" needs its wipe_requested answer to trigger the held terminate;
+        // newer card: "wipe" lands on the wiped-detection view, "uid" on the terminated view.
+        const cardState = isHungCard
+          ? kind === "wipe"
+            ? "wipe_requested"
+            : "terminated"
+          : kind === "wipe"
+            ? "active"
+            : "terminated";
+        await json(route, uidCard(isHungCard ? hungCard : newerCard, cardState));
+      });
+
+      await openLogin(page);
+      if (kind === "url") await tapCard(page, hungCard);
+      else await tapBlank(page, hungCard);
+      await loginPostsReached(page, kind === "wipe" ? 2 : 1);
+
+      await advanceClock(page, 31000);
+      if (kind === "wipe") await rescan(page);
+      if (kind === "url") await tapCard(page, newerCard);
+      else await tapBlank(page, newerCard);
+
+      const view = kind === "url" ? "#private-view" : kind === "uid" ? "#terminated-view" : "#wiped-detection-view";
+      const uidLine = kind === "url" ? "#priv-uid-display" : kind === "uid" ? "#term-uid-display" : "#wiped-uid-display";
+      await expect(page.locator(view)).toBeVisible();
+      await expect(page.locator(uidLine)).toHaveText(uidText(newerCard));
+
+      hung.resolve();
+      await quiesced(page);
+
+      expect(clientErrors, "a superseded flow's failure must not be reported as a client error").toBe(0);
+      await expect(page.locator(view)).toBeVisible();
+      await expect(page.locator(uidLine)).toHaveText(uidText(newerCard));
+      await expect(page.locator("#private-error-box")).toBeHidden();
+      await expect(page.locator("#private-error-msg")).toHaveText("");
+      await expect(page.locator("#error-msg")).toHaveText("");
+    });
+  }
+
+  test("a failed validation releases the flow so the next tap succeeds", async ({ page }) => {
+    await installMockNdef(page);
+    await mockLogin(page, async ({ payload, route }) => {
+      if (payload.p === "1".repeat(32)) {
+        await json(route, { success: false, reason: "Card not found" }, 403);
+        return;
+      }
+      await json(route, privateCard(2, 999));
     });
 
-    await page.goto("/login", { waitUntil: "domcontentloaded" });
-    await expect(page.locator("#scan-status")).toContainText(/Scanning/i);
+    await openLogin(page);
+    await tapCard(page, 1);
+    await loginPostsReached(page, 1);
+    await expect(page.locator("#error-box")).toContainText("Card not found");
 
-    const urlBad = buildNfcUrl("https://example.com", "c".repeat(32), "0".repeat(16));
-    const urlGood = buildNfcUrl("https://example.com", "c".repeat(32), "3".repeat(16));
+    await advanceClock(page, 4000);
+    await tapCard(page, 2);
 
-    await simulateTap(page, urlBad, "04:c1:00:00:00:00:04");
-    await expect(page.locator("#error-box")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#error-msg")).toContainText("Card authentication failed");
-
-    await page.evaluate(() => {
-      (window as unknown as { __testClockOffsetMs: number }).__testClockOffsetMs += 4000;
-    });
-
-    await simulateTap(page, urlGood, "04:c1:00:00:00:00:04");
-    await expect(page.locator("#private-view")).toBeVisible({ timeout: 5000 });
-    await expect(page.locator("#priv-uid-display")).toHaveText("UID: 04C10000000004");
-    expect(attempts).toBe(2);
+    await expect(page.locator("#private-view")).toBeVisible();
+    await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
   });
 });
