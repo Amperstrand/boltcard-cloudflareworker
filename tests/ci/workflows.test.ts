@@ -10,6 +10,7 @@ const WORKFLOWS_DIR = path.join(REPO_ROOT, ".github", "workflows");
 const ORG_REUSABLE_WORKFLOWS = new Set(["conflict-sentinel.yml", "gitleaks.yml"]);
 const MAIN_PUSH_ALLOWED_WORKFLOWS = new Set(["ci.yml", "publish-evidence.yml"]);
 const PRE_EXISTING_WORKFLOWS = new Set(["ci.yml", "publish-evidence.yml", "posture-watch.yml"]);
+const CI_DEPLOY_JOB_IDS = new Set(["deploy-staging", "deploy-production"]);
 
 function normalizeJobNeeds(needs: unknown): string[] {
   if (typeof needs === "string") {
@@ -226,7 +227,7 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
 
       for (const [jobId, job] of Object.entries(doc.jobs)) {
         expect(job.permissions, `${file}:${jobId} missing job permissions`).toEqual({ contents: "read" });
-        const isDeployJob = file === "ci.yml" && (jobId === "deploy-staging" || jobId === "deploy-production");
+        const isDeployJob = file === "ci.yml" && CI_DEPLOY_JOB_IDS.has(jobId);
         if (isDeployJob) {
           expect(job["timeout-minutes"], `${file}:${jobId} must not add timeout-minutes`).toBeUndefined();
         } else {
@@ -273,7 +274,18 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     const staging = ci.jobs["deploy-staging"];
     const prod = ci.jobs["deploy-production"];
     expect(staging?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(new Set(normalizeJobNeeds(staging?.needs))).toEqual(new Set(["test", "e2e-local"]));
+    const { expected: expectedStagingNeeds, actual: actualStagingNeeds } = getDeployGateSets(
+      ci,
+      "deploy-staging",
+      CI_DEPLOY_JOB_IDS
+    );
+    expect(
+      actualStagingNeeds.has("e2e-local"),
+      "deploy-staging.needs must include the browser tier (e2e-local)"
+    ).toBe(true);
+    expect(actualStagingNeeds, "deploy-staging.needs must equal every non-deploy job in ci.yml").toEqual(
+      expectedStagingNeeds
+    );
     expect(staging?.["timeout-minutes"]).toBeUndefined();
     expect(prod?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(prod?.needs).toBe("deploy-staging");
@@ -283,12 +295,11 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
 
   it("gates deploy-staging on the full set of non-deploy verification jobs in ci.yml", () => {
     const ci = parseWorkflowYaml("ci.yml");
-    const deployJobs = new Set(["deploy-staging", "deploy-production"]);
 
     expect(ci.jobs["deploy-staging"], "ci.yml missing deploy-staging job").toBeDefined();
     expect(ci.jobs["deploy-production"], "ci.yml missing deploy-production job").toBeDefined();
 
-    const { expected, actual, rawNeeds } = getDeployGateSets(ci, "deploy-staging", deployJobs);
+    const { expected, actual, rawNeeds } = getDeployGateSets(ci, "deploy-staging", CI_DEPLOY_JOB_IDS);
     expect(expected.size, "ci.yml must define verification jobs").toBeGreaterThan(0);
     expect(actual.size, "deploy-staging.needs must not contain duplicate job IDs").toBe(rawNeeds.length);
     expect(actual, "deploy-staging.needs must equal every non-deploy job defined in ci.yml").toEqual(expected);
@@ -300,7 +311,7 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
         "extra-verification-tier": { "runs-on": "ubuntu-latest" },
       },
     };
-    const addedTierCheck = getDeployGateSets(withAddedTier, "deploy-staging", deployJobs);
+    const addedTierCheck = getDeployGateSets(withAddedTier, "deploy-staging", CI_DEPLOY_JOB_IDS);
     expect(addedTierCheck.expected.has("extra-verification-tier")).toBe(true);
     expect(addedTierCheck.actual).not.toEqual(addedTierCheck.expected);
 
