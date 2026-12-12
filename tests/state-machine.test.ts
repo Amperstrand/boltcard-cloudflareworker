@@ -21,7 +21,12 @@ const TEST_SESSION: SessionPayload = TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION;
 const PLANTED_STATE = "archived";
 
 type MockCardState = { state: string; balance: number; active_version: number | null; latest_issued_version: number; key_provenance?: string };
-type MockCardReplay = { __cardStates: Map<string, MockCardState>; __cardConfigs: Map<string, Record<string, unknown>> };
+type MockCardReplay = {
+  __cardStates: Map<string, MockCardState>;
+  __cardConfigs: Map<string, Record<string, unknown>>;
+  __counters: Map<string, number>;
+  __taps: Map<string, unknown>;
+};
 function mockDO(env: Env): MockCardReplay { return env.CARD_REPLAY as unknown as MockCardReplay; }
 
 function tapParams(env: Env, counter: number): { pHex: string; cHex: string } {
@@ -285,14 +290,19 @@ async function setupState(env: Env, state: string): Promise<void> {
   const id = env.CARD_REPLAY.idFromName(UID);
   const stub = env.CARD_REPLAY.get(id);
 
-  // Reset DO state completely: clear counters, taps, card state, config
-  await stub.fetch(new Request("https://card-replay.internal/reset", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({}),
-  }));
-  mockDO(env).__cardStates.delete(UID.toLowerCase());
-  mockDO(env).__cardConfigs.delete(UID.toLowerCase());
+  // Reset DO state completely: clear counters, taps, card state, config.
+  // The Durable Object has no route for this any more (/reset was retired
+  // by C3e: nothing clears a claim or a mark in production), so the test
+  // clears the mock's own maps.
+  const uidKey = UID.toLowerCase();
+  mockDO(env).__counters.delete(uidKey);
+  for (const key of [...mockDO(env).__taps.keys()]) {
+    if (key.startsWith(`${uidKey}:`)) {
+      mockDO(env).__taps.delete(key);
+    }
+  }
+  mockDO(env).__cardStates.delete(uidKey);
+  mockDO(env).__cardConfigs.delete(uidKey);
 
   switch (state) {
     case CARD_STATE.NEW:

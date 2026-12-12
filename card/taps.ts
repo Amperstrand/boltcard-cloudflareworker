@@ -2,7 +2,7 @@ import { logger, getErrorMessage } from "../utils/logger.js";
 import type { Env, CounterCheckResult, TapRecordResult, ListTapsResult, ClaimTapResult, CardStateRow } from "../types/core.js";
 import { DEFAULT_TAP_LIMIT, VERSION_SCAN_RANGE } from "../utils/constants.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { getCardStub, doPost, requireDo, doCounterPost, doSafeGet, doOptionalPost, doOptionalVoidPost, doRequiredPost } from "./doFacade.js";
+import { getCardStub, doPost, doCounterPost, doSafeGet, doOptionalPost, doOptionalVoidPost } from "./doFacade.js";
 import { resolveActiveVersion } from "./lifecycle.js";
 
 /**
@@ -88,8 +88,4 @@ export async function claimTap(
   { bolt11, amountMsat, keyVersion }: { bolt11?: string; amountMsat?: number; keyVersion?: number } = {}
 ): Promise<ClaimTapResult> {
   return doOptionalPost(env, uidHex, "/claim-tap", { counter: counterValue, keyVersion, bolt11: bolt11 || null, amountMsat: amountMsat ?? null }, { claimed: false });
-}
-
-export async function resetReplayProtection(env: Env, uidHex: string): Promise<void> {
-  return doRequiredPost(env, uidHex, "/reset", {}, "Replay protection reset failed");
 }

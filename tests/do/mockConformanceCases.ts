@@ -419,29 +419,18 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
 
-  // /reset
+  // /reset was retired (C3e,
+  // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): no operation
+  // deletes a claim or a counter mark. The route is gone, and what it used to
+  // clear stands.
   {
-    name: "/reset: check 5 then reset then check 5 accepted",
+    name: "/reset: retired — the route is gone, and the counter and the claim stand",
     steps: [
       () => post("/check", { counterValue: 5 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
       () => post("/reset"),
       () => post("/check", { counterValue: 5 }),
-    ],
-  },
-  {
-    name: "/reset: claim insert then reset then same claim claims again",
-    steps: [
-      () => post("/claim-tap", { counter: 5, bolt11: "lnbc1" }),
-      () => post("/reset"),
-      () => post("/claim-tap", { counter: 5, bolt11: "lnbc2" }),
-    ],
-  },
-  {
-    name: "/reset: outstanding k1 challenge cleared",
-    steps: [
-      () => post("/k1-issue", { counterValue: 3, maxAgeSec: 60 }),
-      () => post("/reset"),
-      (ctx) => post("/k1-verify", { k1: k1From(ctx[0]), counterValue: 3, ttlSeconds: 60 }),
+      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
     ],
   },
 

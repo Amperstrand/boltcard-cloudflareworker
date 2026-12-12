@@ -746,17 +746,6 @@ export const makeReplayNamespace = (
         return Response.json({ valid: true });
       }
 
-      if (request.method === "POST" && url.pathname === "/reset") {
-        counters.delete(idStr);
-        k1Challenges.delete(idStr);
-        for (const key of [...taps.keys()]) {
-          if (key.startsWith(`${idStr}:`)) {
-            taps.delete(key);
-          }
-        }
-        return Response.json({ reset: true });
-      }
-
       if (request.method === "POST" && url.pathname === "/check") {
         const body = await parseJsonBody<{ counterValue: number; keyVersion?: number }>(request);
         if (body === null) {

@@ -70,9 +70,9 @@ a) **Type the proof flag where the route is declared.** `durableObjects/cardRepl
 
 b) **Give the shared activation its own home.** `activateCardProvingKeys()` lives in `utils/validateCardTap.ts` because both callers are files C2d owns and `card/lifecycle.ts` is not. It repeats the two option lines of `activateCard` (`legacyFallback`, `indexMetadata`). Proposed: move it next to `activateCard` in `card/lifecycle.ts`, or give `activateCard` an optional fourth argument. Until then the two must be changed together.
 
-c) **`resetReplayProtection()` and Durable Object `/reset` have no production caller.** Kept because tests use them (`tests/replayProtection.test.ts`, `tests/adversarial.test.ts`, `tests/worker.test.ts`). Proposed: retire both, or keep `/reset` as an operator-free maintenance route with that stated.
+c) **`resetReplayProtection()` and Durable Object `/reset` are retired by unit C3e.** They had no production caller, and a route that deletes every claim contradicts "claims are never deleted". The tests that used them for isolation now clear the mock's own maps.
 
-d) **Stale comment in `tests/worker.test.ts`** (the "wipe keeps replay claims until the card is reprovisioned" test): it still says the programmer flow resets replay protection when it delivers keys. Since `401e620` it does not. The test itself passes — it calls `resetReplayProtection` directly — but for a reason production no longer has. Proposed: drop the direct reset from the test, or reword the comment to say what it exercises.
+d) **Stale comment in `tests/worker.test.ts`**: resolved by C3e — the test no longer calls a reset; it asserts that no activation deletes the claims and the mark.
 
 e) **`public/static/js/*.js` are byte-identical copies of `static/js/*.js` with no automated sync.** Wrangler's `[assets]` binding serves the `public/` copies, so an edit to a `static/js/` file that does not copy it over never reaches the deployed page. C2d updated `public/static/js/activate.js` by hand in `44cffb9` (it is the deploy twin of a file the unit owns; not in the unit's ownership list, flagged in the final report). Proposed: copy in the pre-commit hook next to `sync-js-exports`, or a lint that fails on a difference.
 

@@ -382,23 +382,6 @@ describe("CardReplayDO SQL logic", () => {
     });
   });
 
-  describe("reset", () => {
-    it("clears all taps and counters", () => {
-      db.prepare("INSERT INTO replay_state (singleton, last_counter) VALUES (1, ?)").run(10);
-      const now = nowSec();
-      db.prepare(
-        `INSERT INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-      ).run(5, "test", "completed", 1000, null, null, now, now);
-
-      db.exec("DELETE FROM taps");
-      db.exec("DELETE FROM replay_state WHERE singleton = 1");
-
-      expect(db.prepare("SELECT COUNT(*) as c FROM taps").get()!.c).toBe(0);
-      expect(db.prepare("SELECT * FROM replay_state WHERE singleton = 1").get()).toBeUndefined();
-    });
-  });
-
   describe("mark-pending", () => {
     it("creates pending row with provenance", () => {
       const now = nowSec();

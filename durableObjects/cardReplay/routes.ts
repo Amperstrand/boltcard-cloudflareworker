@@ -146,7 +146,7 @@ export interface VoidReq {
   transactionId: number;
 }
 
-/** No body expected (e.g. /deliver-keys, /terminate, /request-wipe, /reset) */
+/** No body expected (e.g. /deliver-keys, /terminate, /request-wipe) */
 export type EmptyReq = Record<string, never>;
 
 // ---------------------------------------------------------------------------
@@ -159,10 +159,6 @@ export interface RecordReadRes {
 
 export interface UpdateTapStatusRes {
   updated: boolean;
-}
-
-export interface ResetRes {
-  reset: boolean;
 }
 
 export interface SimpleOkRes {
@@ -228,7 +224,6 @@ export interface DoRouteMap {
   "/void":              { method: "POST"; req: VoidReq;          res: VoidResult };
   "/balance":           { method: "GET";  req: void;             res: BalanceResult };
   "/transactions":      { method: "GET";  req: void;             res: ListTransactionsResult };
-  "/reset":             { method: "POST"; req: EmptyReq;         res: ResetRes };
   "/mark-pending":      { method: "POST"; req: SetProvenanceReq; res: MarkPendingResult };
   "/discover":          { method: "POST"; req: DiscoverReq;      res: DiscoverResult };
   "/export-state":      { method: "GET";  req: void;              res: CardExportData };
