@@ -10,8 +10,10 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@noble/ciphers": "^2.4.0",
     "@playwright/test": "^1.64.1",
     "@tailwindcss/cli": "^4.3.3",
+    "@vitest/coverage-istanbul": "4.1.12",
     "aes-js": "3.1.2",
     "better-sqlite3": "13.0.3",
     "fast-check": "^4.10.2",
@@ -20,8 +22,7 @@
     "tailwindcss": "^4.3.3",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
-    "wrangler": "^4.156.1",
-    "@noble/ciphers": "^2.4.0"
+    "wrangler": "^4.156.1"
   },
   "dependencies": {
     "@noble/hashes": "2.5.0",
@@ -37,6 +38,10 @@
     "test:do": "vitest run --config vitest.do.config.js",
     "test:integration": "vitest run --config vitest.integration.config.js",
     "test:all": "npm test && npm run test:do && npm run test:integration",
+    "test:coverage": "node scripts/coverage/run.mjs unit",
+    "test:coverage:do": "node scripts/coverage/run.mjs do",
+    "test:coverage:integration": "node scripts/coverage/run.mjs integration",
+    "coverage:check": "node scripts/coverage/run.mjs all",
     "dev": "node scripts/dev/worker.mjs start",
     "dev:status": "node scripts/dev/worker.mjs status",
     "dev:stop": "node scripts/dev/worker.mjs stop",
