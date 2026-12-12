@@ -5329,6 +5329,7 @@ export const CARD_AUDIT_JS = `// card-audit.js — classic script (no import/exp
 // Depends on: nfc.js (stateLabel, stateColor, provenanceLabel, provenanceColor)
 
 var currentFilter = "";
+var currentPaymentMethod = "";
 var nextCursor = null;
 var hasMore = false;
 var allCards = [];
@@ -5384,6 +5385,7 @@ function _loadCards(append) {
   try {
     var url = '/operator/cards/data?limit=100';
     if (currentFilter) url += '&state=' + encodeURIComponent(currentFilter);
+    if (currentPaymentMethod) url += '&payment_method=' + encodeURIComponent(currentPaymentMethod);
     if (append && nextCursor) url += '&cursor=' + encodeURIComponent(nextCursor);
     fetch(url).then(function(resp) {
       return resp.json().then(function(data) {
@@ -5430,7 +5432,7 @@ function _renderCards() {
   var list = document.getElementById('cards-list');
   list.replaceChildren.apply(list, allCards.map(function(card) {
     var row = document.createElement('div');
-    row.className = 'grid grid-cols-7 gap-2 px-4 py-3 text-sm hover:bg-gray-700/30 transition-colors';
+    row.className = 'grid grid-cols-8 gap-2 px-4 py-3 text-sm hover:bg-gray-700/30 transition-colors';
 
     var checkCell = document.createElement('div');
     checkCell.className = 'w-5';
@@ -5454,6 +5456,11 @@ function _renderCards() {
     stateSpan.className = 'font-mono ' + stateColor(card.state);
     stateSpan.textContent = card.state;
     row.appendChild(stateSpan);
+
+    var methodSpan = document.createElement('span');
+    methodSpan.className = 'font-mono text-xs text-gray-300';
+    methodSpan.textContent = card.paymentMethod || '-';
+    row.appendChild(methodSpan);
 
     var provSpan = document.createElement('span');
     provSpan.className = 'font-mono text-xs ' + provenanceColor(card.keyProvenance);
@@ -5682,8 +5689,16 @@ function _handleRepair(btn) {
    });
  }
 
+var methodSelect = document.getElementById('filter-payment-method');
+if (methodSelect) {
+  methodSelect.addEventListener('change', function() {
+    currentPaymentMethod = this.value;
+    _loadCards(false);
+  });
+}
+
 _loadCards(false);`;
-export const CARD_AUDIT_JS_HASH = "7e6574c0d253";
+export const CARD_AUDIT_JS_HASH = "feab9c06d694";
 
 export const MENU_EDITOR_JS = `// menu-editor.js — classic script (no import/export)
 

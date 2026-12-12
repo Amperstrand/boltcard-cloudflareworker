@@ -37,6 +37,7 @@ export default defineConfig({
     "pos-keyboard-wedge.spec.ts",
     "nfc-hold.spec.ts",
     "card-tap-url.spec.ts",
+    "card-audit-method.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,
