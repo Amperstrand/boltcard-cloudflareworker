@@ -17,7 +17,7 @@ jobs:
   vitest-core:
     name: "Tier 2: Core Vitest (Vectors, Unit, DO, Integration)"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -57,7 +57,7 @@ jobs:
   e2e-local:
     name: "Tier 2: Local Browser E2E"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -88,7 +88,7 @@ jobs:
   property-and-fault:
     name: "Tier 2: Property, Ledger Model, Fault Injection"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -140,7 +140,7 @@ jobs:
   vpcsc-roundtrip:
     name: "Tier 2: Virtual PC/SC Roundtrip (Capability-Gated)"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

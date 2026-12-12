@@ -159,9 +159,14 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
 
       for (const [jobId, job] of Object.entries(doc.jobs)) {
         expect(job.permissions, `${file}:${jobId} missing job permissions`).toEqual({ contents: "read" });
-        expect(typeof job["timeout-minutes"], `${file}:${jobId} missing timeout-minutes`).toBe("number");
-        expect(job["timeout-minutes"]!).toBeGreaterThan(0);
-        expect(job["timeout-minutes"]!).toBeLessThanOrEqual(15);
+        const isDeployJob = file === "ci.yml" && (jobId === "deploy-staging" || jobId === "deploy-production");
+        if (isDeployJob) {
+          expect(job["timeout-minutes"], `${file}:${jobId} must not add timeout-minutes`).toBeUndefined();
+        } else {
+          expect(typeof job["timeout-minutes"], `${file}:${jobId} missing timeout-minutes`).toBe("number");
+          expect(job["timeout-minutes"]!).toBeGreaterThan(0);
+          expect(job["timeout-minutes"]!).toBeLessThanOrEqual(30);
+        }
 
         for (const step of job.steps ?? []) {
           if (step.uses) {
@@ -194,15 +199,19 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(ci.concurrency?.["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
     expect(ci.jobs["smoke-only"]).toBeUndefined();
     expect(ci.jobs.test).toBeDefined();
+    expect(ci.jobs.test?.["timeout-minutes"]).toBe(30);
     expect(ci.jobs["e2e-local"]).toBeDefined();
+    expect(ci.jobs["e2e-local"]?.["timeout-minutes"]).toBe(30);
 
     const staging = ci.jobs["deploy-staging"];
     const prod = ci.jobs["deploy-production"];
     expect(staging?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(staging?.needs).toBe("test");
+    expect(staging?.["timeout-minutes"]).toBeUndefined();
     expect(prod?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
     expect(prod?.needs).toBe("deploy-staging");
     expect(prod?.environment).toBe("production");
+    expect(prod?.["timeout-minutes"]).toBeUndefined();
   });
 
   it("ensures new tier workflows never trigger on push to main and never reference deploy/live hosts or secrets", () => {

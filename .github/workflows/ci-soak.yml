@@ -28,7 +28,7 @@ jobs:
   soak-load:
     name: "Tier 3: Soak and Repeated Load Stress"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:

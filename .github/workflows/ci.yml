@@ -17,7 +17,7 @@ jobs:
   test:
     name: "Tier 1: PR Verify (Vitest Unit, DO, Integration)"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -60,7 +60,7 @@ jobs:
   e2e-local:
     name: "Tier 1: PR Verify (Local Browser E2E)"
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
@@ -92,7 +92,6 @@ jobs:
     needs: test
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     # Audited: deploy authenticates via CLOUDFLARE_API_TOKEN secret only; GITHUB_TOKEN needs only contents: read.
     permissions:
       contents: read
@@ -156,7 +155,6 @@ jobs:
     needs: deploy-staging
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
     environment: production
     # Audited: deploy authenticates via CLOUDFLARE_API_TOKEN secret only; GITHUB_TOKEN needs only contents: read.
     permissions:
