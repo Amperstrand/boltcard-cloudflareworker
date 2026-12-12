@@ -17,9 +17,25 @@ export const COVERAGE_INCLUDE = [
   "static/pwa-assets.ts",
 ];
 
+/**
+ * Generated data modules that ship in the Worker bundle and are left out of
+ * coverage on purpose: each is a string or data constant produced by a script
+ * (`sync-js-exports.mjs`, `sync-tailwind-css.mjs`, `build_keys.js`) with no
+ * logic of its own. They are listed by name so that leaving a file out is a
+ * decision a test holds to account (see the bundle test in
+ * tests/coverage/config.test.ts): every other file the bundle takes from this
+ * repository must be matched by `COVERAGE_INCLUDE`.
+ */
+export const COVERAGE_GENERATED_MODULES = [
+  "static/js/exports.ts",
+  "static/tailwind-css.ts",
+  "utils/generatedKeyData.js",
+];
+
 export const COVERAGE_EXCLUDE = [
   "**/*.d.ts",
   "durableObjects/cardReplay/routes.ts",
+  ...COVERAGE_GENERATED_MODULES,
 ];
 
 /**

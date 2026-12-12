@@ -1,11 +1,12 @@
-import { describe, it, expect } from "vitest";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { beforeAll, describe, it, expect } from "vitest";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import {
   ALL_BASELINE_SCOPES,
   COVERAGE_EXCLUDE,
+  COVERAGE_GENERATED_MODULES,
   COVERAGE_INCLUDE,
   COVERAGE_METRICS,
   COVERAGE_NO_EXECUTABLE_STATEMENTS,
@@ -198,22 +199,27 @@ describe("committed coverage baseline", () => {
 });
 
 describe("coverage tooling stays out of the Worker bundle", () => {
-  it("never pulls @vitest/coverage-istanbul or instrumentation dependencies into the bundle built from index.ts", async () => {
+  let bundleInputs: string[] = [];
+  let bundleText = "";
+
+  beforeAll(async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-bundle-"));
     try {
       const repoReq = createRequire(path.join(REPO_ROOT, "package.json"));
       // esbuild is resolved through vitest, as tests/fault does through the pool: it is not a direct dependency.
       const vitestReq = createRequire(repoReq.resolve("vitest/package.json"));
       const esbuild = vitestReq("esbuild") as {
-        build: (options: Record<string, unknown>) => Promise<{ metafile: { inputs: Record<string, unknown> } }>;
+        build: (options: Record<string, unknown>) => Promise<{
+          metafile: { inputs: Record<string, unknown> };
+          outputFiles: { text: string }[];
+        }>;
       };
-      const outFile = path.join(tmp, "worker.js");
       const res = await esbuild.build({
         absWorkingDir: REPO_ROOT,
         entryPoints: ["index.ts"],
         bundle: true,
+        write: false,
         format: "esm",
-        outfile: outFile,
         platform: "browser",
         target: "es2022",
         conditions: ["workerd", "worker", "browser"],
@@ -221,15 +227,30 @@ describe("coverage tooling stays out of the Worker bundle", () => {
         metafile: true,
         logLevel: "error",
       });
-
-      const inputs = Object.keys(res.metafile.inputs);
-      expect(inputs).toContain("index.ts");
-      expect(inputs.filter((p) => /istanbul|@vitest\/coverage|\bvitest\b|@babel|magicast/i.test(p))).toEqual([]);
-
-      const bundleCode = readFileSync(outFile, "utf8");
-      expect(bundleCode).not.toMatch(/istanbul|@vitest\/coverage|__coverage__/i);
+      bundleInputs = Object.keys(res.metafile.inputs);
+      bundleText = res.outputFiles.map((f) => f.text).join("");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("never pulls @vitest/coverage-istanbul or instrumentation dependencies into the bundle built from index.ts", () => {
+    expect(bundleInputs).toContain("index.ts");
+    expect(bundleInputs.filter((p) => /istanbul|@vitest\/coverage|\bvitest\b|@babel|magicast/i.test(p))).toEqual([]);
+    expect(bundleText.length).toBeGreaterThan(1_000_000);
+    expect(bundleText).not.toMatch(/istanbul|@vitest\/coverage|__coverage__/i);
+  });
+
+  it("covers every file the bundle takes from this repository, except the generated data modules listed by name", async () => {
+    const onDisk = await listIncludedSourceFiles(REPO_ROOT);
+    const fromRepo = bundleInputs.filter((p) => !p.startsWith("node_modules/") && !p.includes("/node_modules/"));
+    expect(fromRepo.length).toBeGreaterThan(100);
+    const uncovered = fromRepo.filter((p) => !onDisk.includes(p)).sort();
+    // Equality in both directions: nothing else may be uncovered, and every
+    // listed generated module must still be a bundle input (no stale entries).
+    expect(uncovered).toEqual([...COVERAGE_GENERATED_MODULES].sort());
+    for (const generated of COVERAGE_GENERATED_MODULES) {
+      expect(COVERAGE_EXCLUDE, `${generated} must be excluded by name`).toContain(generated);
     }
   });
 });
