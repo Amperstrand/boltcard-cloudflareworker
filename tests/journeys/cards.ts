@@ -50,6 +50,11 @@ export interface JourneyCard {
 
 type KeyTuple = [Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array];
 
+/** The model card of a journey run: its random fill bytes restart from the journey's seed. */
+export function modelCardFor(uid: string, seed: string): ModelCard {
+  return new ModelCard(uid, seed);
+}
+
 /**
  * A random source that restarts from its seed. A card fills five bytes of
  * every tap with numbers of its own choosing; a transcript that should read

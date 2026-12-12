@@ -3,19 +3,58 @@
 // programmed over APDUs. The integration tier and the browser tier replay the
 // same data through the real pipeline.
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
+import { writeFileSync } from "node:fs";
+import path from "node:path";
 import { handleRequest } from "../../index.js";
+import { GOLDEN, GOLDEN_SEED } from "./golden.js";
 import { extractUIDAndCounter } from "../../boltCardHelper.js";
 import { buildCardTestEnv, virtualTap } from "../testHelpers.js";
-import { ArithmeticCard, ModelCard, corruptHex, type DeliveredKeys, type JourneyCard } from "./cards.js";
+import { ArithmeticCard, ModelCard, corruptHex, modelCardFor, type DeliveredKeys, type JourneyCard } from "./cards.js";
 import { loadJourneys, workerFetchPort } from "./ports.js";
-import { JourneyError, formatTranscript, runJourney, uidFor, type RunPorts, type Transcript } from "./runner.js";
+import {
+  JourneyError,
+  formatTranscript,
+  formatWireTranscript,
+  runJourney,
+  uidFor,
+  type RunPorts,
+  type Transcript,
+} from "./runner.js";
 import type { Journey, JourneysFile, Step } from "./schema.js";
 
-const SEED = "f4w-journeys-v1";
+/**
+ * JOURNEY_RECORD=1 rewrites ./golden.ts from this tier's transcripts instead
+ * of comparing with it. A recording is a decision: read the diff.
+ */
+const RECORD = process.env.JOURNEY_RECORD === "1";
+const SEED = GOLDEN_SEED;
 const ORIGIN = "https://boltcard.test";
 const file: JourneysFile = loadJourneys();
 const JOURNEY_IDS = ["provision-topup-charge", "withdraw-refuse-replay", "terminate-reprovision"];
+const recorded: Record<string, string> = {};
+
+type CardKind = "arithmetic" | "model";
+
+/** Executors whose cards tap with the same bytes for the same keys share a slot. */
+const SLOT: Record<CardKind, string> = { arithmetic: "sun", model: "model" };
+
+afterAll(() => {
+  if (!RECORD) return;
+  const entries = Object.entries(recorded).sort(([a], [b]) => a.localeCompare(b));
+  const lines = [
+    "// Recorded wire transcripts of the journeys in journeys.json, one per journey and slot.",
+    `// Recorded by: JOURNEY_RECORD=1 npx vitest run tests/journeys/journeys.test.ts (seed ${GOLDEN_SEED}).`,
+    "// Every executor compares its own transcript with these. A change here is a change in what",
+    "// reaches the Worker or in what the Worker answers: read it before accepting it.",
+    `export const GOLDEN_SEED = ${JSON.stringify(GOLDEN_SEED)};`,
+    "export const GOLDEN: Record<string, string> = {",
+    ...entries.map(([key, text]) => `  ${JSON.stringify(key)}: ${JSON.stringify(text)},`),
+    "};",
+    "",
+  ];
+  writeFileSync(path.join(import.meta.dirname, "golden.ts"), lines.join("\n"));
+});
 
 type Env = ReturnType<typeof buildCardTestEnv>;
 
@@ -25,12 +64,12 @@ function port(env: Env): RunPorts["http"] {
 
 async function replay(
   journey: Journey,
-  cardKind: "arithmetic" | "model",
+  cardKind: CardKind,
   env: Env,
   executor = `worker-fetch/${cardKind}`,
 ): Promise<{ transcript: Transcript; card: JourneyCard }> {
-  const uid = await uidFor(SEED, journey.id, cardKind);
-  const card = cardKind === "model" ? new ModelCard(uid, `${SEED}|${uid}`) : new ArithmeticCard(uid, virtualTap);
+  const uid = await uidFor(SEED, journey.id, SLOT[cardKind]);
+  const card = cardKind === "model" ? modelCardFor(uid, SEED) : new ArithmeticCard(uid, virtualTap);
   const transcript = await runJourney(journey, SEED, { executor, card, http: port(env) }, file);
   return { transcript, card };
 }
@@ -68,14 +107,19 @@ describe("journeys.json", () => {
 });
 
 describe.each(JOURNEY_IDS)("journey %s", (id) => {
-  it.each(["arithmetic", "model"] as const)("passes on the %s card, and prints its transcript", async (cardKind) => {
+  it.each(["arithmetic", "model"] as const)("passes on the %s card and reads as the recorded transcript", async (cardKind) => {
     const { transcript } = await replay(journey(id), cardKind, buildCardTestEnv({ operatorAuth: true }));
     console.log(formatTranscript(transcript));
     expect(transcript.result, formatTranscript(transcript)).toBe("passed");
     expect(transcript.steps.map((step) => step.outcome)).toEqual(transcript.steps.map(() => "passed"));
-    if (cardKind === "model") {
-      expect(transcript.steps[0]?.how).toBe("apdu-write");
+    expect(transcript.steps[0]?.how).toBe(cardKind === "model" ? "apdu-write" : "adopted-keys");
+    const wire = formatWireTranscript(transcript);
+    const key = `${id}.${SLOT[cardKind]}`;
+    if (RECORD) {
+      recorded[key] = wire;
+      return;
     }
+    expect(wire, `transcript of ${key} differs from golden.ts`).toBe(GOLDEN[key]);
   });
 });
 
@@ -134,7 +178,7 @@ describe("what is the card's and what is the journey's", () => {
     const envArithmetic = buildCardTestEnv({ operatorAuth: true });
     const envModel = buildCardTestEnv({ operatorAuth: true });
     const onArithmetic = await runJourney(source, SEED, { executor: "arithmetic", card: new ArithmeticCard(uid, virtualTap), http: port(envArithmetic) }, file);
-    const onModel = await runJourney(source, SEED, { executor: "model", card: new ModelCard(uid, SEED), http: port(envModel) }, file);
+    const onModel = await runJourney(source, SEED, { executor: "model", card: modelCardFor(uid, SEED), http: port(envModel) }, file);
     expect(onArithmetic.result).toBe("passed");
     expect(onModel.result).toBe("passed");
     const tapsOf = (transcript: Transcript) => transcript.steps.flatMap((step) => (step.tap ? [step.tap] : []));
@@ -194,7 +238,7 @@ describe("a step whose capability the executor lacks is reported, never passed",
     );
     const env = buildCardTestEnv({ operatorAuth: true });
     const uid = await uidFor(SEED, source.id, "model");
-    const card = new ModelCard(uid, SEED);
+    const card = modelCardFor(uid, SEED);
     expect(card.capabilities).toEqual(["card.provision"]);
     expect(() => card.tap()).toThrow(/not programmed/);
     const transcript = await runJourney(source, SEED, { executor: "model/unprogrammed", card, http: port(env) }, file);

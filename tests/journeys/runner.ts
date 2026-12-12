@@ -155,6 +155,12 @@ function parseJson(text: string): Json {
   }
 }
 
+/** The value as the transcript shows it, the Worker's origin left out: every executor must show the same. */
+function shown(value: unknown): string {
+  if (typeof value !== "string") return JSON.stringify(value) ?? String(value);
+  return value.replace(/^https?:\/\/[^/]+/, "<origin>");
+}
+
 function fieldOf(body: Json, field: string): unknown {
   if (body === null || typeof body !== "object" || Array.isArray(body)) return undefined;
   return (body as Record<string, Json>)[field];
@@ -171,12 +177,12 @@ function checkExpectation(
   const checks: Check[] = [{ field: "status", expected: String(expectation.status), actual: String(status), ok: status === expectation.status }];
   for (const [field, rule] of Object.entries(expectation.json ?? {})) {
     const actual = fieldOf(body, field);
-    const shown = actual === undefined ? "<absent>" : show(actual);
+    const seen = actual === undefined ? "<absent>" : shown(actual);
     if (rule !== null && typeof rule === "object" && "shape" in rule) {
       const shape = SHAPES[rule.shape];
       const ok = typeof actual === "string" && shape.test(actual);
       if (ok) volatile.add(actual as string);
-      checks.push({ field, expected: shape.name, actual: ok ? shape.name : shown, ok });
+      checks.push({ field, expected: shape.name, actual: ok ? shape.name : seen, ok });
       continue;
     }
     let expected: string;
@@ -193,23 +199,27 @@ function checkExpectation(
       ok = typeof actual === "string" && actual.includes(render(rule.contains, vars, volatile));
     } else if (typeof rule === "string") {
       expected = render(rule, vars, volatile);
-      ok = shown === expected;
+      ok = seen === expected;
     } else {
       expected = show(rule);
       ok = actual === rule;
     }
-    checks.push({ field, expected, actual: shown, ok });
+    checks.push({ field, expected, actual: seen, ok });
   }
   if (expectation.text !== undefined) {
     const expected = render(expectation.text, vars, volatile);
-    checks.push({ field: "body", expected: `contains ${expected}`, actual: show(text).slice(0, 160), ok: text.includes(expected) });
+    checks.push({ field: "body", expected: `contains ${expected}`, actual: shown(text).slice(0, 160), ok: text.includes(expected) });
   }
   return checks;
 }
 
-/** A UID for the run: 04 and six bytes of the seed, the journey and the card. */
-export async function uidFor(seed: string, journeyId: string, cardKind: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${seed}|${journeyId}|${cardKind}`));
+/**
+ * A UID for the run: 04 and six bytes of the seed, the journey and a slot.
+ * Executors whose cards tap with the same bytes for the same keys share a
+ * slot, so that they print the same transcript.
+ */
+export async function uidFor(seed: string, journeyId: string, slot: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${seed}|${journeyId}|${slot}`));
   const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `04${hex.slice(0, 12)}`;
 }
@@ -244,28 +254,42 @@ function validate(journey: Journey): void {
   }
 }
 
-/** One line per step, then the digest: the same seed prints the same text. */
-export function formatTranscript(transcript: Transcript): string {
-  const lines = [
-    `journey=${transcript.journey} executor=${transcript.executor} card=${transcript.card} seed=${transcript.seed} uid=${transcript.uid}`,
-  ];
-  if (transcript.posture) lines.push(`posture: ${transcript.posture}`);
+export const WIRE_STEP_WIDTH = 36;
+
+function stepLine(step: StepRecord): string {
+  const head = `  ${step.id.padEnd(WIRE_STEP_WIDTH)} ${step.outcome.toUpperCase()}`;
+  const tap = step.tap ? ` [tap ${step.tap.p}/${step.tap.c}${step.tap.reused ? ", again" : ""}]` : "";
+  if (step.action === "tap") return `${head}  tap ${step.tap ? `${step.tap.p}/${step.tap.c}` : ""}`;
+  return `${head}  ${step.method} ${step.path}${step.action === "http" ? tap : ""} -> ${step.status}`;
+}
+
+/**
+ * What reached the Worker and what it answered, step by step. The executor's
+ * own affairs (its name, how the card was programmed) are left out, so that
+ * executors which tap with the same bytes print the same text.
+ */
+export function formatWireTranscript(transcript: Transcript): string {
+  const lines = [`journey=${transcript.journey} seed=${transcript.seed} uid=${transcript.uid}`];
   for (const step of transcript.steps) {
-    const head = `  ${step.id.padEnd(36)} ${step.outcome.toUpperCase()}`;
-    if (step.action === "tap") {
-      lines.push(`${head}  tap ${step.tap ? `${step.tap.p} / ${step.tap.c}` : ""}`);
-    } else if (step.action === "provision") {
-      lines.push(`${head}  ${step.method} ${step.path} -> ${step.status}${step.how ? ` card=${step.how}` : ""}`);
-    } else {
-      lines.push(`${head}  ${step.method} ${step.path}${step.tap ? ` [tap ${step.tap.p}/${step.tap.c}${step.tap.reused ? ", again" : ""}]` : ""} -> ${step.status}`);
-    }
+    lines.push(stepLine(step));
     for (const check of step.checks) {
       lines.push(`      ${check.ok ? "ok  " : "FAIL"} ${check.field}: ${check.actual}${check.ok ? "" : ` (expected ${check.expected})`}`);
     }
     if (step.reason) lines.push(`      ${step.reason}`);
   }
   lines.push(`result=${transcript.result} digest=sha256:${transcript.digest}`);
-  return lines.join("\n");
+  return `${lines.join("\n")}\n`;
+}
+
+/** For people: the wire transcript, under a line that names the executor and how the card was programmed. */
+export function formatTranscript(transcript: Transcript): string {
+  const programmed = transcript.steps.find((step) => step.action === "provision")?.how ?? "not-programmed";
+  const header = [
+    `executor=${transcript.executor} card=${transcript.card} programmed=${programmed}`,
+    transcript.posture ? `posture: ${transcript.posture}` : null,
+    transcript.title,
+  ].filter((line): line is string => line !== null);
+  return `${header.join("\n")}\n${formatWireTranscript(transcript)}`;
 }
 
 export interface RunContext {
@@ -381,7 +405,8 @@ export async function runJourney(journey: Journey, seed: string, ports: RunPorts
     : steps.some((step) => step.outcome === "skipped")
       ? "skipped"
       : "passed";
-  const digest = await sha256Hex(JSON.stringify(steps));
+  const wire = steps.map(({ how: _how, ...wireStep }) => wireStep);
+  const digest = await sha256Hex(JSON.stringify(wire));
   return {
     seed,
     journey: journey.id,
