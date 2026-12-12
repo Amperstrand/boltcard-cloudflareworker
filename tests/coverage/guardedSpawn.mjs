@@ -31,6 +31,11 @@ function guardedCommand(args, options) {
     no_proxy: "",
     NO_PROXY: "",
     NODE_OPTIONS: guard ? `--require=${NETWORK_GUARD}` : "",
+    // The ratchet refuses --update-baseline under a test run (VITEST set). The
+    // tests that exercise it do so on purpose, on a baseline of their own, and
+    // spawn the CLI the way a developer's shell would: without VITEST, unless
+    // the caller sets it on purpose (the test of that refusal does).
+    VITEST: options.env && "VITEST" in options.env ? options.env.VITEST : undefined,
   };
   const useNamespace = guard && HAS_UNSHARE_NET;
   return {

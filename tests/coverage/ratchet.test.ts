@@ -576,6 +576,32 @@ describe("coverage ratchet CLI end-to-end", () => {
     }
   });
 
+  it("--update-baseline never runs inside a test: a baseline is rewritten by hand", async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-handonly-"));
+    try {
+      const covDir = path.join(tmp, "coverage");
+      mkdirSync(path.join(covDir, "unit"), { recursive: true });
+      writeFileSync(path.join(covDir, "unit", "coverage-summary.json"), JSON.stringify(makeRepoReport()));
+      const baselinePath = path.join(tmp, "baseline.json");
+      writeFileSync(baselinePath, "must-stay-untouched");
+
+      await expect(
+        runRatchet({ tier: "unit", coverageDir: covDir, baselinePath, rootDir: REPO_ROOT, updateBaseline: true })
+      ).rejects.toThrow(/inside a test run/);
+
+      // A test that spawns the CLI without thinking inherits VITEST, as here.
+      const spawned = runGuardedNode(
+        [RATCHET_CLI, "--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath, "--update-baseline"],
+        { cwd: REPO_ROOT, env: { VITEST: "true" } }
+      );
+      expect(spawned.exitCode).toBe(1);
+      expect(spawned.stderr).toContain("inside a test run");
+      expect(readFileSync(baselinePath, "utf8")).toBe("must-stay-untouched");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
   it("fails closed when the report or the baseline is missing or malformed", () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-closed-"));
     try {

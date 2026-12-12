@@ -602,6 +602,11 @@ function inventoryFailures(tier, inventory) {
  * @param {(msg: string) => void} [options.logError]
  */
 export async function runRatchet(options = {}) {
+  if (options.updateBaseline && process.env.VITEST) {
+    throw new Error(
+      "--update-baseline refuses to run inside a test run (VITEST is set): a baseline is rewritten by hand, never by a test"
+    );
+  }
   const rootDir = options.rootDir ?? REPO_ROOT;
   const tier = options.tier ?? "unit";
   const baselinePath = options.baselinePath ?? DEFAULT_BASELINE_PATH;
