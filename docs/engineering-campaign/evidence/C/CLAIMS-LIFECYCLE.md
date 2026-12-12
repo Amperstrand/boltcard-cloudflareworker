@@ -2,7 +2,7 @@
 
 Which operations forget a card's withdrawal claims, which keep them, and why. Written for C2 review MEDIUM-2. This document states the unit's decisions; it is not a quotation of an existing rule.
 
-- **Status**: MEDIUM-2 `fixed in 9da9d23` (red-first test in `07727fb`). Extended by unit C2d (`ec1ffe1`, `d7278ee`, `401e620`, `700c069`). **Superseded by unit C3e (design below)**: the clear-on-activation rule is replaced by versioned claims and per-version high-water marks so no activation ever deletes claims and neither C2d review M1 nor residual 8 can settle twice.
+- **Status**: MEDIUM-2 `fixed in 9da9d23` (red-first test in `07727fb`). Extended by unit C2d (`ec1ffe1`, `d7278ee`, `401e620`, `700c069`). **Superseded by unit C3e (design below)**: the clear-on-activation rule is replaced by versioned claims and per-version high-water marks so no activation ever deletes claims and neither C2d review M1 nor residual 8 can settle twice. C3e is implemented, red-first: sequences (a) M1, (b) residual 8 and (e) failed on the trunk the unit started from (`evidence/C/c3e-claim-versions-red.log`) and pass now (`evidence/C/c3e-claim-versions-green-1.log`); (c) and (d) passed before and after — they are the behaviour the new rule has to keep.
 - **Scope**: `durableObjects/cardReplay/schema.ts`, `tapHandlers.ts`, `cardStateHandlers.ts`, `routes.ts`, `types.ts`, `card/taps.ts`, `card/lifecycle.ts`, `handlers/lnurlHandler.ts` (claim check), `handlers/lnurlwHandler.ts`, `utils/validateCardTap.ts`, `tests/replayNamespace.ts`.
 
 ## Terms

@@ -34,14 +34,23 @@ export type { K1IssuePayload, K1VerifyPayload };
 // Request payload types — one per route where the DO expects a body
 // ---------------------------------------------------------------------------
 
+/**
+ * `keyVersion` on the counter and claim routes (C3e): the key version that
+ * authenticated the tap. The mark and the claim are those of that version
+ * alone. Omitted, a request is answered against the global mark and is
+ * refused by a claim under any version.
+ */
+
 /** POST /check, POST /check-readonly */
 export interface CheckReq {
   counterValue: number;
+  keyVersion?: number;
 }
 
 /** POST /record-tap */
 export interface RecordTapReq {
   counterValue: number;
+  keyVersion?: number;
   bolt11?: string | null;
   amountMsat?: number | null;
   userAgent?: string | null;
@@ -51,6 +60,7 @@ export interface RecordTapReq {
 /** POST /record-read */
 export interface RecordReadReq {
   counterValue: number | null;
+  keyVersion?: number;
   userAgent?: string | null;
   requestUrl?: string;
 }
@@ -75,6 +85,7 @@ export interface MarkTransmittedRes {
 /** POST /claim-tap */
 export interface ClaimTapReq {
   counter: number;
+  keyVersion?: number;
   bolt11: string | null;
   amountMsat: number | null;
 }

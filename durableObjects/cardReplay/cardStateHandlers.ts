@@ -77,18 +77,15 @@ export async function handleActivate(sql: SqlStorage, request: Request): Promise
     return Response.json({ error: "Invalid active_version" }, { status: 400 });
   }
 
-  // The claims of a card's previous keys are forgotten here, in the same
-  // write as the activation, and only when
+  // An activation deletes no withdrawal claim and no counter mark (C3e,
+  // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): claims are
+  // filed per key version, so the previous keys' claims cannot block a
+  // re-programmed card and stay refused for good. The one thing still
+  // cleared is the K1_FRESH challenges — single-use, short-lived
+  // authorizations, not claims — and only when
   //   - the tap proved the NEWEST issued keys,
   //   - the card is still waiting for its first tap with them, and
   //   - the card had keys before: the newest version is above 1.
-  // The last condition keeps the claims of a card on its first key version.
-  // Those were made with the keys the card holds now, before it was ever
-  // activated (a callback that arrives before the first tap), and a replay
-  // of a settled one must stay refused. The comparison is against the row as
-  // it is now: a request that read the card earlier and arrives after
-  // another activation finds it active and clears nothing, so a claim made
-  // after that activation survives.
   if (body.proves_new_keys === true) {
     const current = sql.exec(
       `SELECT state, latest_issued_version FROM card_state WHERE singleton = 1`
@@ -98,9 +95,7 @@ export async function handleActivate(sql: SqlStorage, request: Request): Promise
       Number(current.latest_issued_version) === active_version &&
       active_version > 1
     ) {
-      sql.exec("DELETE FROM taps");
       sql.exec("DELETE FROM k1_challenges");
-      sql.exec("DELETE FROM replay_state WHERE singleton = 1");
     }
   }
 

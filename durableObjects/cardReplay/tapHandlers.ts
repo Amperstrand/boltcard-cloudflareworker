@@ -7,14 +7,268 @@ import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
 // it is never produced for a request that was refused or never sent.
 const VALID_TAP_STATUSES = ["read", "pending", "paying", "completed", "failed", "expired", "unknown"];
 
+// ---------------------------------------------------------------------------
+// Claims and counter marks carry their key version (C3e,
+// docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md)
+//
+//   tap_claims     one withdrawal claim per (key_version, counter); nothing
+//                  deletes it. Claimed = status is not 'read' or bolt11 set.
+//   counter_marks  the counter high-water mark of ONE key version.
+//   replay_state   the global mark: the highest counter under any version.
+//
+// A request that states `keyVersion` is checked against that version alone.
+// A request without one is answered as before this change — against the
+// global mark — and is refused by a claim under ANY version, so a caller
+// that does not say which keys authenticated it never gets a fresh view.
+// ---------------------------------------------------------------------------
+
+const CLAIMED = "(bolt11 IS NOT NULL OR status != 'read')";
+
+/** A row of `tap_claims` (or of `taps`): `bolt11`, `status`, `amount_msat`. */
+type ClaimRow = Record<string, SqlStorageValue>;
+
+function validKeyVersion(keyVersion: unknown): boolean {
+  return keyVersion === undefined || (Number.isInteger(keyVersion) && (keyVersion as number) > 0);
+}
+
+/** The version a request without one is filed under: the card's current one. */
+function currentKeyVersion(sql: SqlStorage): number {
+  const row = sql
+    .exec(`SELECT active_version, latest_issued_version FROM card_state WHERE singleton = 1`)
+    .toArray()[0] as { active_version: number | null; latest_issued_version: number } | undefined;
+  return row?.active_version || row?.latest_issued_version || 1;
+}
+
+function versionMark(sql: SqlStorage, keyVersion: number): number | null {
+  const row = sql
+    .exec(`SELECT last_counter FROM counter_marks WHERE key_version = ?`, keyVersion)
+    .toArray()[0] as { last_counter: number } | undefined;
+  return row ? Number(row.last_counter) : null;
+}
+
+/** Raises the global mark — the highest counter seen under any version. It only moves up. */
+function raiseGlobalMark(sql: SqlStorage, counterValue: number): void {
+  sql.exec(
+    `
+      INSERT INTO replay_state (singleton, last_counter)
+      VALUES (1, ?)
+      ON CONFLICT(singleton) DO UPDATE SET
+        last_counter = excluded.last_counter
+      WHERE replay_state.last_counter < excluded.last_counter
+    `,
+    counterValue
+  );
+}
+
+/**
+ * The claim filed for a counter. With a key version: that version's claim.
+ * Without: the claim of any version. A `taps` row with no key version (one
+ * restored by /import-state) counts for every version.
+ */
+function findClaim(sql: SqlStorage, keyVersion: number | null, counter: number): ClaimRow | null {
+  const scoped =
+    keyVersion === null
+      ? sql
+          .exec(
+            `SELECT bolt11, status, amount_msat FROM tap_claims WHERE counter = ? AND ${CLAIMED} ORDER BY updated_at, key_version LIMIT 1`,
+            counter
+          )
+          .toArray()
+      : sql
+          .exec(
+            `SELECT bolt11, status, amount_msat FROM tap_claims WHERE key_version = ? AND counter = ? AND ${CLAIMED}`,
+            keyVersion,
+            counter
+          )
+          .toArray();
+  if (scoped.length > 0) {
+    return scoped[0] as ClaimRow;
+  }
+  const legacy = sql
+    .exec(`SELECT bolt11, status, amount_msat FROM taps WHERE counter = ? AND key_version IS NULL AND ${CLAIMED}`, counter)
+    .toArray();
+  return (legacy[0] as ClaimRow | undefined) ?? null;
+}
+
+function writeClaim(
+  sql: SqlStorage,
+  keyVersion: number,
+  counter: number,
+  status: string,
+  bolt11: string | null,
+  amountMsat: number | null
+): void {
+  const now = nowSec();
+  sql.exec(
+    `INSERT INTO tap_claims (key_version, counter, bolt11, status, amount_msat, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(key_version, counter) DO UPDATE SET
+       bolt11 = excluded.bolt11, status = excluded.status,
+       amount_msat = COALESCE(excluded.amount_msat, tap_claims.amount_msat), updated_at = excluded.updated_at`,
+    keyVersion,
+    counter,
+    bolt11,
+    status,
+    amountMsat,
+    now,
+    now
+  );
+}
+
+/** The `taps` row of a counter records the newest claim on it — the table keeps one row per counter. */
+function writeTapRow(
+  sql: SqlStorage,
+  counter: number,
+  status: string,
+  bolt11: string | null,
+  amountMsat: number | null,
+  userAgent: string | null,
+  requestUrl: string | null,
+  keyVersion: number
+): void {
+  const now = nowSec();
+  sql.exec(
+    `INSERT INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at, key_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(counter) DO UPDATE SET
+       bolt11 = excluded.bolt11, status = excluded.status, amount_msat = excluded.amount_msat,
+       user_agent = excluded.user_agent, request_url = excluded.request_url,
+       payment_hash = NULL, transmitted = NULL,
+       created_at = excluded.created_at, updated_at = excluded.updated_at, key_version = excluded.key_version`,
+    counter,
+    bolt11,
+    status,
+    amountMsat,
+    userAgent,
+    requestUrl,
+    now,
+    now,
+    keyVersion
+  );
+}
+
+function counterReplay(lastCounter: number | null): Response {
+  return Response.json(
+    { accepted: false, reason: "Counter replay detected — tap rejected", lastCounter },
+    { status: 409 }
+  );
+}
+
+/** /check and /check-readonly for one key version. */
+function checkVersionedCounter(sql: SqlStorage, keyVersion: number, counterValue: number, readOnly: boolean): Response {
+  const lastCounter = versionMark(sql, keyVersion);
+  if (lastCounter !== null && counterValue <= lastCounter) {
+    return counterReplay(lastCounter);
+  }
+  if (!readOnly) {
+    sql.exec(
+      `INSERT INTO counter_marks (key_version, last_counter) VALUES (?, ?)
+       ON CONFLICT(key_version) DO UPDATE SET last_counter = excluded.last_counter`,
+      keyVersion,
+      counterValue
+    );
+    raiseGlobalMark(sql, counterValue);
+    return Response.json({ accepted: true, lastCounter: counterValue });
+  }
+  return Response.json({ accepted: true, lastCounter });
+}
+
+/**
+ * /record-tap for one key version. The claim gate comes FIRST and is
+ * unconditional (C2d review M1): a counter that is already claimed under
+ * this version is refused even when it would advance the mark.
+ */
+function recordVersionedTap(
+  sql: SqlStorage,
+  keyVersion: number,
+  counterValue: number,
+  bolt11: string | null | undefined,
+  amountMsat: number | null | undefined,
+  userAgent: string | null | undefined,
+  requestUrl: string | undefined
+): Response {
+  const lastCounter = versionMark(sql, keyVersion);
+  if (findClaim(sql, keyVersion, counterValue)) {
+    return Response.json({ accepted: false, reason: "Tap already claimed", lastCounter }, { status: 409 });
+  }
+  if (lastCounter !== null && counterValue <= lastCounter) {
+    return counterReplay(lastCounter);
+  }
+  sql.exec(
+    `INSERT INTO counter_marks (key_version, last_counter) VALUES (?, ?)
+     ON CONFLICT(key_version) DO UPDATE SET last_counter = excluded.last_counter`,
+    keyVersion,
+    counterValue
+  );
+  raiseGlobalMark(sql, counterValue);
+  writeClaim(sql, keyVersion, counterValue, "pending", bolt11 || null, amountMsat || null);
+  writeTapRow(sql, counterValue, "pending", bolt11 || null, amountMsat || null, userAgent || null, requestUrl || null, keyVersion);
+  return Response.json({ accepted: true, lastCounter: counterValue, tapRecorded: true });
+}
+
+/** /claim-tap for one key version: first callback wins. */
+function claimVersionedTap(
+  sql: SqlStorage,
+  keyVersion: number,
+  counter: number,
+  bolt11: string | null | undefined,
+  amountMsat: number | null | undefined
+): Response {
+  const claimed = findClaim(sql, keyVersion, counter);
+  if (claimed) {
+    return Response.json(
+      { claimed: false, reason: "Tap already claimed", ...(claimed.bolt11 ? { bolt11: claimed.bolt11 } : {}) },
+      { status: 409 }
+    );
+  }
+  const now = nowSec();
+  const fromRead = sql
+    .exec(
+      `UPDATE tap_claims SET bolt11 = ?, amount_msat = COALESCE(?, amount_msat), status = 'paying', updated_at = ?
+       WHERE key_version = ? AND counter = ? AND bolt11 IS NULL AND status = 'read'
+       RETURNING counter`,
+      bolt11 || null,
+      amountMsat ?? null,
+      now,
+      keyVersion,
+      counter
+    ).toArray();
+  if (fromRead.length === 0) {
+    writeClaim(sql, keyVersion, counter, "pending", bolt11 || null, amountMsat ?? null);
+  }
+  // The settlement record is keyed by counter alone: this claim now owns the row.
+  sql.exec(
+    `INSERT INTO taps (counter, bolt11, status, amount_msat, created_at, updated_at, key_version)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(counter) DO UPDATE SET
+       bolt11 = excluded.bolt11, status = excluded.status,
+       amount_msat = COALESCE(excluded.amount_msat, taps.amount_msat),
+       updated_at = excluded.updated_at, key_version = excluded.key_version`,
+    counter,
+    bolt11 || null,
+    fromRead.length > 0 ? "paying" : "pending",
+    amountMsat ?? null,
+    now,
+    now,
+    keyVersion
+  );
+  return Response.json({ claimed: true });
+}
+
 export async function handleCheck(sql: SqlStorage, request: Request, readOnly: boolean): Promise<Response> {
   const body = await parseJsonBody<CheckCounterPayload>(request);
   if (body === null) {
     return invalidJsonBodyResponse();
   }
-  const { counterValue } = body;
+  const { counterValue, keyVersion } = body;
   if (!Number.isInteger(counterValue) || counterValue < 0) {
     return Response.json({ accepted: false, reason: "Invalid counter value" }, { status: 400 });
+  }
+  if (!validKeyVersion(keyVersion)) {
+    return Response.json({ accepted: false, reason: "Invalid key version" }, { status: 400 });
+  }
+  if (keyVersion !== undefined) {
+    return checkVersionedCounter(sql, keyVersion, counterValue, readOnly);
   }
 
   if (readOnly) {
@@ -64,49 +318,40 @@ export async function handleRecordTap(sql: SqlStorage, request: Request): Promis
   if (body === null) {
     return invalidJsonBodyResponse();
   }
-  const { counterValue, bolt11, amountMsat, userAgent, requestUrl } = body;
+  const { counterValue, bolt11, amountMsat, userAgent, requestUrl, keyVersion } = body;
   if (!Number.isInteger(counterValue) || counterValue < 0) {
     return Response.json({ accepted: false, reason: "Invalid counter value" }, { status: 400 });
   }
-
-  const updated = sql.exec(
-    `
-      INSERT INTO replay_state (singleton, last_counter)
-      VALUES (1, ?)
-      ON CONFLICT(singleton) DO UPDATE SET
-        last_counter = excluded.last_counter
-      WHERE replay_state.last_counter < excluded.last_counter
-      RETURNING last_counter
-    `,
-    counterValue
-  ).toArray();
-
-  if (updated.length === 1) {
-    const now = nowSec();
-    sql.exec(
-      `INSERT OR REPLACE INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at)
-       VALUES (?, ?, 'pending', ?, ?, ?, ?, ?)`,
-      counterValue,
-      bolt11 || null,
-      amountMsat || null,
-      userAgent || null,
-      requestUrl || null,
-      now,
-      now
-    );
-
-    return Response.json({ accepted: true, lastCounter: updated[0]!.last_counter as number, tapRecorded: true });
+  if (!validKeyVersion(keyVersion)) {
+    return Response.json({ accepted: false, reason: "Invalid key version" }, { status: 400 });
+  }
+  if (keyVersion !== undefined) {
+    return recordVersionedTap(sql, keyVersion, counterValue, bolt11, amountMsat, userAgent, requestUrl);
   }
 
+  // Without a key version: the global mark, then the claim gate. Both are
+  // read before anything is written, so a refused request changes nothing.
   const existing = sql.exec(
     "SELECT last_counter FROM replay_state WHERE singleton = 1"
   ).toArray();
   const lastCounter: number | null = (existing[0]?.last_counter as number) ?? null;
 
-  return Response.json(
-    { accepted: false, reason: "Counter replay detected — tap rejected", lastCounter },
-    { status: 409 }
-  );
+  if (lastCounter !== null && counterValue <= lastCounter) {
+    return counterReplay(lastCounter);
+  }
+  if (findClaim(sql, null, counterValue)) {
+    return Response.json(
+      { accepted: false, reason: "Tap already claimed", lastCounter },
+      { status: 409 }
+    );
+  }
+
+  raiseGlobalMark(sql, counterValue);
+  const claimVersion = currentKeyVersion(sql);
+  writeClaim(sql, claimVersion, counterValue, "pending", bolt11 || null, amountMsat || null);
+  writeTapRow(sql, counterValue, "pending", bolt11 || null, amountMsat || null, userAgent || null, requestUrl || null, claimVersion);
+
+  return Response.json({ accepted: true, lastCounter: counterValue, tapRecorded: true });
 }
 
 export async function handleRecordRead(sql: SqlStorage, request: Request): Promise<Response> {
@@ -114,18 +359,33 @@ export async function handleRecordRead(sql: SqlStorage, request: Request): Promi
   if (body === null) {
     return invalidJsonBodyResponse();
   }
-  const { counterValue, userAgent, requestUrl } = body;
+  const { counterValue, userAgent, requestUrl, keyVersion } = body;
+  if (!validKeyVersion(keyVersion)) {
+    return Response.json({ recorded: false, reason: "Invalid key version" }, { status: 400 });
+  }
   const counter: number = (Number.isInteger(counterValue) && counterValue >= 0)
     ? counterValue
     : Date.now();
+  const claimVersion = keyVersion ?? currentKeyVersion(sql);
 
   const now = nowSec();
   sql.exec(
-    `INSERT OR IGNORE INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at)
-     VALUES (?, NULL, 'read', NULL, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at, key_version)
+     VALUES (?, NULL, 'read', NULL, ?, ?, ?, ?, ?)`,
     counter,
     userAgent || null,
     requestUrl || null,
+    now,
+    now,
+    claimVersion
+  );
+  // The withdraw request files an unclaimed row under its key version. A
+  // claimed row is never touched: the first callback's claim stands.
+  sql.exec(
+    `INSERT OR IGNORE INTO tap_claims (key_version, counter, bolt11, status, amount_msat, created_at, updated_at)
+     VALUES (?, ?, NULL, 'read', NULL, ?, ?)`,
+    claimVersion,
+    counter,
     now,
     now
   );
@@ -191,9 +451,15 @@ export async function handleClaimTap(sql: SqlStorage, request: Request): Promise
   if (body === null) {
     return invalidJsonBodyResponse();
   }
-  const { counter, bolt11, amountMsat } = body;
+  const { counter, bolt11, amountMsat, keyVersion } = body;
   if (!Number.isInteger(counter) || counter < 0) {
     return Response.json({ claimed: false, reason: "Invalid counter" }, { status: 400 });
+  }
+  if (!validKeyVersion(keyVersion)) {
+    return Response.json({ claimed: false, reason: "Invalid key version" }, { status: 400 });
+  }
+  if (keyVersion !== undefined) {
+    return claimVersionedTap(sql, keyVersion, counter, bolt11, amountMsat);
   }
 
   const rows = sql.exec(
@@ -202,16 +468,23 @@ export async function handleClaimTap(sql: SqlStorage, request: Request): Promise
   ).toArray();
 
   if (rows.length === 0) {
+    // A claim under another version refuses the counter just the same.
+    if (findClaim(sql, null, counter)) {
+      return Response.json({ claimed: false, reason: "Tap already claimed" }, { status: 409 });
+    }
     const now = nowSec();
+    const claimVersion = currentKeyVersion(sql);
     sql.exec(
-      `INSERT INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at)
-       VALUES (?, ?, 'pending', ?, NULL, NULL, ?, ?)`,
+      `INSERT INTO taps (counter, bolt11, status, amount_msat, user_agent, request_url, created_at, updated_at, key_version)
+       VALUES (?, ?, 'pending', ?, NULL, NULL, ?, ?, ?)`,
       counter,
       bolt11 || null,
       amountMsat ?? null,
       now,
-      now
+      now,
+      claimVersion
     );
+    writeClaim(sql, claimVersion, counter, "pending", bolt11 || null, amountMsat ?? null);
     return Response.json({ claimed: true });
   }
 
@@ -231,6 +504,11 @@ export async function handleClaimTap(sql: SqlStorage, request: Request): Promise
   // REQUEST, which never bumps replay_state; any 'pending'+'paying'+
   // 'completed' row means a callback was already attempted). Single atomic
   // SQLite statement inside the serialized DO.
+  // A claim filed for this counter under another version refuses it too.
+  if (findClaim(sql, null, counter)) {
+    return Response.json({ claimed: false, reason: "Tap already claimed" }, { status: 409 });
+  }
+
   const now = nowSec();
   const claimed = sql.exec(
     `UPDATE taps SET bolt11 = ?, amount_msat = COALESCE(?, amount_msat), status = 'paying', updated_at = ?
@@ -245,6 +523,7 @@ export async function handleClaimTap(sql: SqlStorage, request: Request): Promise
   if (claimed.length === 0) {
     return Response.json({ claimed: false, reason: "Tap already claimed" }, { status: 409 });
   }
+  writeClaim(sql, currentKeyVersion(sql), counter, "paying", bolt11 || null, amountMsat ?? null);
   return Response.json({ claimed: true });
 }
 

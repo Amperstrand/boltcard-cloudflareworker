@@ -224,7 +224,7 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     expect(second.status).toBe(200);
   });
 
-  test("wipe resets replay state, allows re-provisioning", async () => {
+  test("wipe keeps the replay state; the re-programmed card starts again at counter 1", async () => {
     const k1Hex = env.BOLT_CARD_K1!.split(",")[0]!;
 
     // Record counter=5 via callback
@@ -259,13 +259,26 @@ describe("E2E: Virtual card — LNURL-withdraw (fakewallet)", () => {
     expect(reprov.version).toBe(2);
     expect(env.CARD_REPLAY.__counters.get(UID)).toBe(5);
 
-    // That tap activates the card and clears the previous keys' claims, so
-    // the re-programmed card's counter may start again below the old mark.
+    // That tap activates the card. It deletes nothing (C3e,
+    // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): the counter
+    // mark is per key version, so the re-programmed card's counter may start
+    // again below the old mark, and the old claim stays refused.
     const tap1 = virtualTap(UID, 1, k1Hex, reprov.keys.k2);
     const after = await makeRequest(`/?p=${tap1.pHex}&c=${tap1.cHex}`, "GET", null, env);
     expect(after.status).toBe(200);
     expect(env.CARD_REPLAY.__cardStates.get(UID.toLowerCase())!.active_version).toBe(2);
-    expect(env.CARD_REPLAY.__counters.get(UID)).toBe(1);
+    // The global mark — the highest counter under any version — never moves down.
+    expect(env.CARD_REPLAY.__counters.get(UID)).toBe(5);
+
+    // Data signed with the previous keys no longer authenticates at all.
+    const replay = virtualTap(UID, 5, k1Hex, keys.k2);
+    const replayResp = await makeRequest(
+      `/boltcards/api/v1/lnurl/cb/${replay.pHex}?k1=${replay.cHex}&pr=lnbc10n1tap5`,
+      "GET",
+      null,
+      env
+    );
+    expect(replayResp.status).toBe(403);
   });
 });
 

@@ -1037,27 +1037,37 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
   {
-    // The claims of the previous keys are forgotten in the activation write
-    // itself, and only when the tap proved the newest issued keys and the
-    // card is still keys_delivered.
-    name: "/activate: proves_new_keys at the latest version above 1 clears taps, replay_state and k1 challenges",
+    // C3e (docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): an
+    // activation deletes no withdrawal claim and no counter mark — they are
+    // filed per key version. The one deletion that remains is the K1_FRESH
+    // challenges (single-use authorizations, not claims), and only when the
+    // tap proved the newest issued keys.
+    name: "/activate: proves_new_keys at the latest version above 1 keeps taps and marks, and clears k1 challenges",
     steps: [
       () => post("/deliver-keys"),
       () => post("/activate", { active_version: 1 }),
-      () => post("/check", { counterValue: 5 }),
-      () => post("/claim-tap", { counter: 6, bolt11: "lnbc1" }),
+      () => post("/check", { counterValue: 5, keyVersion: 1 }),
+      () => post("/claim-tap", { counter: 6, keyVersion: 1, bolt11: "lnbc1" }),
       () => post("/k1-issue", { counterValue: 7, maxAgeSec: 60 }),
       () => post("/deliver-keys"),
       () => post("/activate", { active_version: 2, proves_new_keys: true }),
-      () => post("/check", { counterValue: 5 }),
-      () => post("/claim-tap", { counter: 6, bolt11: "lnbc2" }),
+      // The previous keys' counter and claim stay refused, under their own version.
+      () => post("/check", { counterValue: 5, keyVersion: 1 }),
+      () => post("/claim-tap", { counter: 6, keyVersion: 1, bolt11: "lnbc2" }),
+      // The new version has a mark of its own: a re-programmed card may
+      // start again below the old mark ...
+      () => post("/check", { counterValue: 1, keyVersion: 2 }),
+      // ... while the global mark — the highest counter under any version —
+      // did not move down.
+      () => post("/check-readonly", { counterValue: 4 }),
       (ctx) => post("/k1-verify", { k1: k1From(ctx[4]), counterValue: 7, ttlSeconds: 60 }),
     ],
   },
   {
-    // A card on its first key version had no previous keys: its claims were
+    // A card on its first key version has no previous keys: its claims were
     // made with the keys it holds now and stay (issue #53: a callback
-    // refused for balance still consumes the tap, across the first activation).
+    // refused for balance still consumes the tap, across the first
+    // activation). The k1 challenge stays too: there are no new keys to prove.
     name: "/activate: proves_new_keys on a card's first key version keeps everything",
     steps: [
       () => post("/deliver-keys"),

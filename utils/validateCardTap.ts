@@ -4,7 +4,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getDeterministicKeys } from "../keygenerator.js";
-import { getCardState, checkAndAdvanceCounter, recordTapRead } from "../replayProtection.js";
+import { getCardState, checkAndAdvanceCounter, recordTapRead, authenticatingKeyVersion } from "../replayProtection.js";
 import { doStateTransition, doPost, getCardStub, legacyCardState } from "../card/doFacade.js";
 import type { DoRequestBody } from "../durableObjects/cardReplay/routes.js";
 import { logger } from "../utils/logger.js";
@@ -36,16 +36,15 @@ interface ValidateCardTapFailure {
 export type ValidateCardTapResult = ValidateCardTapSuccess | ValidateCardTapFailure;
 
 /**
- * Activate a key-delivered card at the version its tap proved, and let the
- * Durable Object forget the claims of its previous keys in the same write
- * (POST /activate with proves_new_keys; the rule is the Durable Object's).
- * Shared by step 1 and the operator taps, so the two cannot diverge.
+ * Activate a key-delivered card at the version its tap proved. Shared by
+ * step 1 and the operator taps, so the two cannot diverge.
  *
  * The proven K2 is stored first. Once it is, data signed with the previous
- * keys fails authentication, whether or not a claim still exists for it. If
- * that store fails the activation still goes ahead, without the clear: a
- * card blocked below its old high-water mark is the availability residual,
- * a settled withdrawal paid twice is not.
+ * keys fails authentication. Claims and counter marks are filed per key
+ * version and are never deleted (C3e,
+ * docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): a tap of the
+ * previous keys is refused by its own version's claims even if it does
+ * authenticate, and a re-programmed card is not blocked by them.
  */
 export async function activateCardProvingKeys(env: Env, uidHex: string, activeVersion: number, provenK2: string): Promise<void> {
   let k2Stored = false;
@@ -155,9 +154,13 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     }
   }
 
+  // The counter mark and the read row belong to the key version that
+  // authenticated this tap (C3e): the K2 that just validated it.
+  const keyVersion: number = config.K2 ? authenticatingKeyVersion(uidHex, config.K2, env, cardState) : activeVersion;
+
   let replayResult: CounterCheckResult;
   try {
-    replayResult = await checkAndAdvanceCounter(env, uidHex, counterValue);
+    replayResult = await checkAndAdvanceCounter(env, uidHex, counterValue, { keyVersion });
   } catch (error: unknown) {
     logger.error(`${context}: replay protection check failed`, { uidHex, counterValue, error: getErrorMessage(error) });
     return { ok: false, status: 503, error: "Replay protection unavailable" };
@@ -187,6 +190,7 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
   recordTapRead(env, uidHex, counterValue, {
     userAgent: request.headers.get("user-agent"),
     requestUrl: request.url,
+    keyVersion,
   }).catch((e: unknown) => logger.warn(`Failed to record ${context} tap`, { uidHex, counterValue, error: getErrorMessage(e) }));
 
   return {

@@ -1,9 +1,17 @@
+/**
+ * `keyVersion` (C3e): the key version that authenticated the tap. With it,
+ * the counter mark and the claim are those of that version alone. Without
+ * it, a request is answered against the global mark and is refused by a
+ * claim under any version; its claim is filed under the card's current one.
+ */
 export interface CheckCounterPayload {
   counterValue: number;
+  keyVersion?: number;
 }
 
 export interface RecordTapPayload {
   counterValue: number;
+  keyVersion?: number;
   bolt11: string;
   amountMsat: number;
   userAgent: string;
@@ -12,6 +20,7 @@ export interface RecordTapPayload {
 
 export interface RecordReadPayload {
   counterValue: number;
+  keyVersion?: number;
   userAgent: string;
   requestUrl: string;
 }
@@ -40,6 +49,7 @@ export interface ClaimTapPayload {
 
 export interface ClaimTapNoBolt11Payload {
   counter: number;
+  keyVersion?: number;
   bolt11: string;
   amountMsat: number;
 }

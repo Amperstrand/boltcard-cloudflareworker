@@ -322,7 +322,7 @@ describe("Cloudflare Worker Tests", () => {
       expect((kvEnv.__replayStore as Map<string, number>).get("04996c6a926980")).toBe(5);
     });
 
-    test("wipe keeps replay claims until the card proves its new keys", async () => {
+    test("no activation deletes replay claims — they are filed per key version", async () => {
       const kvEnv = makeKvEnv() as Record<string, unknown>;
 
       (kvEnv.CARD_REPLAY as any).__activate("04996c6a926980", 1);
@@ -364,11 +364,15 @@ describe("Cloudflare Worker Tests", () => {
       expect((await activate({ active_version: 1 })).status).toBe(200);
       expect(hasClaims()).toBe(true);
 
-      // ...and the activation that proves the newest keys clears them, in the
-      // same Durable Object write (utils/validateCardTap.ts, handlers/lnurlwHandler.ts).
+      // ...and so does the activation that proves the newest keys (C3e,
+      // docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md): claims
+      // and counter marks are filed per key version and never deleted. The
+      // previous keys' claims stay refused; the new version has a mark of
+      // its own, so the card is not blocked by them.
       ns.__cardStates.get("04996c6a926980")!.state = "keys_delivered";
       expect((await activate({ active_version: 2, proves_new_keys: true })).status).toBe(200);
-      expect(hasClaims()).toBe(false);
+      expect(hasClaims()).toBe(true);
+      expect((kvEnv.__replayStore as Map<string, number>).get("04996c6a926980")).toBe(3);
     });
   });
 });
