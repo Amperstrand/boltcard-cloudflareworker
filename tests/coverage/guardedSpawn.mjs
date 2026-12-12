@@ -46,36 +46,10 @@ function guardedCommand(args, options) {
 }
 
 /**
- * Run `node <args...>` and collect its exit code and output.
- * @param {string[]} args
- * @param {{ cwd?: string, env?: Record<string, string | undefined>, guard?: boolean, timeout?: number }} [options]
- *   `guard: false` is for the control run of the guard's self-test only.
- * @returns {{ exitCode: number, stdout: string, stderr: string }}
- */
-export function runGuardedNode(args, options = {}) {
-  const { cmd, args: fullArgs, env } = guardedCommand(args, options);
-  try {
-    const stdout = execFileSync(cmd, fullArgs, {
-      cwd: options.cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-      env,
-      timeout: options.timeout ?? 60_000,
-    });
-    return { exitCode: 0, stdout, stderr: "" };
-  } catch (err) {
-    const e = /** @type {{ status?: number | null, stdout?: string, stderr?: string }} */ (err);
-    return {
-      exitCode: typeof e.status === "number" ? e.status : 1,
-      stdout: typeof e.stdout === "string" ? e.stdout : "",
-      stderr: typeof e.stderr === "string" ? e.stderr : "",
-    };
-  }
-}
-
-/**
- * Same guard, asynchronous: for a child that needs this process to answer it
- * (a synchronous wait would block the event loop and deadlock the pair).
+ * Run `node <args...>` under the guard and collect its exit code and output.
+ * Always asynchronous: a synchronous wait would block this worker's event loop,
+ * which deadlocks a child that needs this process to answer it and keeps the
+ * tests that spawn processes from running at the same time.
  * @param {string[]} args
  * @param {{ cwd?: string, env?: Record<string, string | undefined>, guard?: boolean, timeout?: number }} [options]
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}

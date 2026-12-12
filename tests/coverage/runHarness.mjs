@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { COVERAGE_NO_EXECUTABLE_STATEMENTS } from "../../scripts/coverage/config.mjs";
-import { runGuardedNode } from "./guardedSpawn.mjs";
+import { runGuardedNodeAsync } from "./guardedSpawn.mjs";
 
 const REAL_REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
 const SCRIPTS_DIR = path.join(REAL_REPO_ROOT, "scripts", "coverage");
@@ -180,13 +180,16 @@ export function createTempCoverageRepo() {
   const callsFile = path.join(root, ".stub-calls.log");
   writeFileSync(callsFile, "");
 
+  // Asynchronous so that tests which spawn processes can run at the same time
+  // (a synchronous wait would block this worker's event loop).
   /**
    * @param {string} mode
    * @param {string[]} [args]
    * @param {Record<string, string>} [extraEnv]
+   * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
    */
   function run(mode, args = [], extraEnv = {}) {
-    return runGuardedNode([path.join(root, "scripts", "coverage", "run.mjs"), mode, ...args], {
+    return runGuardedNodeAsync([path.join(root, "scripts", "coverage", "run.mjs"), mode, ...args], {
       cwd: root,
       env: { STUB_CALLS_FILE: callsFile, STUB_REPO_ROOT: root, ...extraEnv },
     });

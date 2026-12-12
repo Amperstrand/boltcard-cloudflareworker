@@ -22,7 +22,7 @@ import {
   validateBaselineTier,
 } from "../../scripts/coverage/ratchet.mjs";
 import { listIncludedSourceFiles } from "../../scripts/coverage/sourceFiles.mjs";
-import { HAS_UNSHARE_NET, runGuardedNode, runGuardedNodeAsync } from "./guardedSpawn.mjs";
+import { HAS_UNSHARE_NET, runGuardedNodeAsync } from "./guardedSpawn.mjs";
 import { createTempCoverageRepo, TEMP_REPORTED_FILES } from "./runHarness.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -141,8 +141,8 @@ function makeRepoReport(overrides: Record<string, FileEntry> = {}, omit: readonl
   return report;
 }
 
-function runRatchetCli(args: string[]): GuardedRun {
-  return runGuardedNode([RATCHET_CLI, ...args], { cwd: REPO_ROOT });
+function runRatchetCli(args: string[]): Promise<GuardedRun> {
+  return runGuardedNodeAsync([RATCHET_CLI, ...args], { cwd: REPO_ROOT });
 }
 
 describe("coverage ratchet core logic", () => {
@@ -451,7 +451,7 @@ const CONNECT_SCRIPT = [
   'sock.on("error", (e) => { process.stderr.write(String(e && e.code)); process.exit(3); });',
 ].join("\n");
 
-describe("network guard used by every spawned process in these tests", () => {
+describe.concurrent("network guard used by every spawned process in these tests", () => {
   it("makes a real network call impossible, and the guard is the reason it fails", async () => {
     const endpoint = await listenOnLoopback();
     try {
@@ -497,40 +497,53 @@ describe("network guard used by every spawned process in these tests", () => {
   );
 });
 
-describe("coverage ratchet CLI end-to-end", () => {
+describe.concurrent("coverage ratchet CLI end-to-end", () => {
   it("supports --update-baseline, a passing check, a below-baseline failure, and a missing-file failure", async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-cli-"));
     try {
-      const covDir = path.join(tmp, "coverage");
-      const unitDir = path.join(covDir, "unit");
-      mkdirSync(unitDir, { recursive: true });
-      const reportPath = path.join(unitDir, "coverage-summary.json");
+      // One report directory per scenario, so that the checks which depend on
+      // the written baseline can run at the same time.
+      const passing = path.join(tmp, "pass");
+      const dropped = path.join(tmp, "drop");
+      const missing = path.join(tmp, "missing");
       const baselinePath = path.join(tmp, "baseline.json");
-      writeFileSync(reportPath, JSON.stringify(makeRepoReport(), null, 2));
+      const reports: [string, Record<string, unknown>][] = [
+        [passing, makeRepoReport()],
+        [dropped, makeRepoReport({ "middleware/operatorAuth.ts": makeFileEntry(90) })],
+        [missing, makeRepoReport({}, ["keygenerator.ts"])],
+      ];
+      for (const [dir, report] of reports) {
+        mkdirSync(path.join(dir, "unit"), { recursive: true });
+        writeFileSync(path.join(dir, "unit", "coverage-summary.json"), JSON.stringify(report, null, 2));
+      }
 
-      const upd = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath, "--update-baseline"]);
+      const upd = await runRatchetCli([
+        "--tier",
+        "unit",
+        "--coverage-dir",
+        passing,
+        "--baseline",
+        baselinePath,
+        "--update-baseline",
+      ]);
       expect(upd.exitCode, upd.stderr).toBe(0);
       expect(upd.stdout).toContain("[unit] baseline diff:");
       expect(upd.stdout).toContain("Source files with zero tests (unit): 1");
       expect(upd.stdout).toContain("no executable statement (no report entry): 2");
       expect(existsSync(baselinePath)).toBe(true);
 
-      const pass = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath]);
+      const [pass, failDrop, failMissing] = await Promise.all([
+        runRatchetCli(["--tier", "unit", "--coverage-dir", passing, "--baseline", baselinePath]),
+        runRatchetCli(["--tier", "unit", "--coverage-dir", dropped, "--baseline", baselinePath]),
+        runRatchetCli(["--tier", "unit", "--coverage-dir", missing, "--baseline", baselinePath]),
+      ]);
       expect(pass.exitCode, pass.stderr).toBe(0);
       expect(pass.stdout).toContain("[coverage-ratchet:unit] PASS");
       expect(pass.stdout).toContain("handlers/reportsHandler.ts");
 
-      writeFileSync(
-        reportPath,
-        JSON.stringify(makeRepoReport({ "middleware/operatorAuth.ts": makeFileEntry(90) }), null, 2)
-      );
-      const failDrop = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath]);
       expect(failDrop.exitCode).toBe(1);
       expect(failDrop.stderr).toContain('area "middleware"');
 
-      const missingFileReport = makeRepoReport({}, ["keygenerator.ts"]);
-      writeFileSync(reportPath, JSON.stringify(missingFileReport, null, 2));
-      const failMissing = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath]);
       expect(failMissing.exitCode).toBe(1);
       expect(failMissing.stderr).toContain("source file disappeared from coverage report: keygenerator.ts");
       expect(failMissing.stderr).toContain(
@@ -541,7 +554,7 @@ describe("coverage ratchet CLI end-to-end", () => {
       const errors: string[] = [];
       const inProcess = await runRatchet({
         tier: "unit",
-        coverageDir: covDir,
+        coverageDir: missing,
         baselinePath,
         rootDir: REPO_ROOT,
         log: (m: string) => logs.push(m),
@@ -555,7 +568,7 @@ describe("coverage ratchet CLI end-to-end", () => {
     }
   });
 
-  it("refuses --update-baseline when a report is narrower than coverage.include", () => {
+  it("refuses --update-baseline when a report is narrower than coverage.include", async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-narrow-"));
     try {
       const covDir = path.join(tmp, "coverage");
@@ -566,7 +579,15 @@ describe("coverage ratchet CLI end-to-end", () => {
         JSON.stringify(makeRepoReport({}, ["getUidConfig.ts"]), null, 2)
       );
 
-      const res = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath, "--update-baseline"]);
+      const res = await runRatchetCli([
+        "--tier",
+        "unit",
+        "--coverage-dir",
+        covDir,
+        "--baseline",
+        baselinePath,
+        "--update-baseline",
+      ]);
       expect(res.exitCode).toBe(1);
       expect(res.stderr).toContain("Refusing to write a narrower baseline");
       expect(res.stderr).toContain("getUidConfig.ts");
@@ -590,7 +611,7 @@ describe("coverage ratchet CLI end-to-end", () => {
       ).rejects.toThrow(/inside a test run/);
 
       // A test that spawns the CLI without thinking inherits VITEST, as here.
-      const spawned = runGuardedNode(
+      const spawned = await runGuardedNodeAsync(
         [RATCHET_CLI, "--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath, "--update-baseline"],
         { cwd: REPO_ROOT, env: { VITEST: "true" } }
       );
@@ -602,41 +623,41 @@ describe("coverage ratchet CLI end-to-end", () => {
     }
   });
 
-  it("fails closed when the report or the baseline is missing or malformed", () => {
+  it("fails closed when the report or the baseline is missing or malformed", async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-closed-"));
     try {
       const covDir = path.join(tmp, "coverage");
       mkdirSync(path.join(covDir, "unit"), { recursive: true });
       writeFileSync(path.join(covDir, "unit", "coverage-summary.json"), JSON.stringify(makeRepoReport()));
 
-      const missingReport = runRatchetCli([
-        "--tier",
-        "unit",
-        "--coverage-dir",
-        path.join(tmp, "nope"),
-        "--baseline",
-        path.join(tmp, "missing-baseline.json"),
-      ]);
-      expect(missingReport.exitCode).toBe(1);
-      expect(missingReport.stderr).toContain("Coverage report not found");
-
-      const missingBaseline = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", path.join(tmp, "no.json")]);
-      expect(missingBaseline.exitCode).toBe(1);
-      expect(missingBaseline.stderr).toContain("Coverage baseline not found");
-
       const malformedPath = path.join(tmp, "malformed.json");
       writeFileSync(malformedPath, JSON.stringify({ version: 1 }));
-      const malformed = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", malformedPath]);
-      expect(malformed.exitCode).toBe(1);
-      expect(malformed.stderr).toContain("Malformed coverage baseline");
-
       const partialPath = path.join(tmp, "partial.json");
       writeFileSync(partialPath, JSON.stringify({ version: 1, provider: "istanbul", tolerance: 0.1, tiers: { unit: { total: {}, areas: {}, files: [] } } }));
       for (const tier of ["do", "integration", "merged"]) {
         mkdirSync(path.join(covDir, tier), { recursive: true });
         writeFileSync(path.join(covDir, tier, "coverage-summary.json"), JSON.stringify(makeRepoReport()));
       }
-      const partial = runRatchetCli(["--tier", "all", "--coverage-dir", covDir, "--baseline", partialPath]);
+
+      const [missingReport, missingBaseline, malformed, partial] = await Promise.all([
+        runRatchetCli([
+          "--tier",
+          "unit",
+          "--coverage-dir",
+          path.join(tmp, "nope"),
+          "--baseline",
+          path.join(tmp, "missing-baseline.json"),
+        ]),
+        runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", path.join(tmp, "no.json")]),
+        runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", malformedPath]),
+        runRatchetCli(["--tier", "all", "--coverage-dir", covDir, "--baseline", partialPath]),
+      ]);
+      expect(missingReport.exitCode).toBe(1);
+      expect(missingReport.stderr).toContain("Coverage report not found");
+      expect(missingBaseline.exitCode).toBe(1);
+      expect(missingBaseline.stderr).toContain("Coverage baseline not found");
+      expect(malformed.exitCode).toBe(1);
+      expect(malformed.stderr).toContain("Malformed coverage baseline");
       expect(partial.exitCode).toBe(1);
       expect(partial.stderr).toContain('baseline missing tier "merged"');
       expect(partial.stdout).toContain("[coverage-ratchet:merged] FAIL");
@@ -646,21 +667,21 @@ describe("coverage ratchet CLI end-to-end", () => {
   });
 });
 
-describe("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarded)", () => {
-  it("passes --coverage and --maxWorkers=2 by default, lets the caller override workers, and maps the exit code", () => {
+describe.concurrent("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarded)", () => {
+  it("passes --coverage and --maxWorkers=2 by default, lets the caller override workers, and maps the exit code", async () => {
     const repo = createTempCoverageRepo();
     try {
       const baselinePath = path.join(repo.root, "baseline.json");
-      const upd = repo.run("unit", ["--baseline", baselinePath, "--update-baseline"]);
+      const upd = await repo.run("unit", ["--baseline", baselinePath, "--update-baseline"]);
       expect(upd.exitCode, upd.stderr).toBe(0);
       expect(repo.vitestCalls()).toEqual([["run", "--coverage", "--maxWorkers=2"]]);
       expect(existsSync(baselinePath)).toBe(true);
 
-      const pass = repo.run("unit", ["--baseline", baselinePath]);
+      const pass = await repo.run("unit", ["--baseline", baselinePath]);
       expect(pass.exitCode, pass.stderr).toBe(0);
       expect(pass.stdout).toContain("[coverage-ratchet:unit] PASS");
 
-      const overridden = repo.run("unit", ["--baseline", baselinePath, "--", "--maxWorkers=4"]);
+      const overridden = await repo.run("unit", ["--baseline", baselinePath, "--", "--maxWorkers=4"]);
       expect(overridden.exitCode, overridden.stderr).toBe(0);
       expect(repo.vitestCalls().at(-1)).toEqual(["run", "--coverage", "--maxWorkers=4"]);
 
@@ -669,7 +690,7 @@ describe("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarde
       };
       lowered.tiers.unit!.total.lines += 5;
       writeFileSync(baselinePath, JSON.stringify(lowered));
-      const fail = repo.run("unit", ["--baseline", baselinePath]);
+      const fail = await repo.run("unit", ["--baseline", baselinePath]);
       expect(fail.exitCode).toBe(1);
       expect(fail.stderr).toContain("total lines dropped");
     } finally {
@@ -677,10 +698,10 @@ describe("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarde
     }
   });
 
-  it("stops on a failing vitest tier with that tier's exit code and does not run the ratchet", () => {
+  it("stops on a failing vitest tier with that tier's exit code and does not run the ratchet", async () => {
     const repo = createTempCoverageRepo();
     try {
-      const res = repo.run("do", ["--update-baseline"], { STUB_EXIT: "3" });
+      const res = await repo.run("do", ["--update-baseline"], { STUB_EXIT: "3" });
       expect(res.exitCode).toBe(3);
       expect(res.stdout).not.toContain("coverage-ratchet");
       expect(repo.vitestCalls()).toEqual([["run", "--config", "vitest.do.config.js", "--coverage", "--maxWorkers=2"]]);
@@ -702,11 +723,11 @@ describe("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarde
     }
   });
 
-  it("runs the three tiers in order, merges them, and checks all four scopes in 'all' mode", () => {
+  it("runs the three tiers in order, merges them, and checks all four scopes in 'all' mode", async () => {
     const repo = createTempCoverageRepo();
     try {
       const baselinePath = path.join(repo.root, "baseline.json");
-      const upd = repo.run("all", ["--baseline", baselinePath, "--update-baseline"]);
+      const upd = await repo.run("all", ["--baseline", baselinePath, "--update-baseline"]);
       expect(upd.exitCode, upd.stderr).toBe(0);
       const tierOf = (args: string[]): string =>
         args.includes("vitest.do.config.js") ? "do" : args.includes("vitest.integration.config.js") ? "integration" : "unit";
@@ -721,7 +742,7 @@ describe("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarde
       ) as { total: { statements: { pct: number; covered: number; total: number } } };
       expect(merged.total.statements).toMatchObject({ covered: TEMP_REPORTED_FILES.length * 2, total: TEMP_REPORTED_FILES.length * 2 });
 
-      const check = repo.run("all", ["--baseline", baselinePath]);
+      const check = await repo.run("all", ["--baseline", baselinePath]);
       expect(check.exitCode, check.stderr).toBe(0);
       for (const scope of ["unit", "do", "integration", "merged"]) {
         expect(check.stdout).toContain(`[coverage-ratchet:${scope}] PASS`);
