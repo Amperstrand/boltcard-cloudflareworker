@@ -6,7 +6,7 @@ import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { CARD_STATE, CLN_REST_PAY_PATH, FETCH_TIMEOUT_MS, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
 import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds, authenticatingKeyVersion } from "../replayProtection.js";
 import { decodeBolt11Amount } from "../utils/bolt11.js";
-import { doRequiredPost } from "../card/doFacade.js";
+import { doPost, getCardStub, requireDo } from "../card/doFacade.js";
 import { resolveCardIdentity } from "../utils/cardAuth.js";
 import { parsePositiveInt } from "../utils/validation.js";
 import { isFlagOn } from "../utils/envFlags.js";
@@ -250,7 +250,14 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     // without the marker a crash mid-payment would be indistinguishable from a
     // payment that never started.
     try {
-      await doRequiredPost(env, normalizedUid, "/mark-transmitted", { counter: counterValue }, "Replay protection unavailable");
+      requireDo(env);
+      const markRes = await doPost(getCardStub(env, normalizedUid), "/mark-transmitted", { counter: counterValue });
+      const markBody = markRes.ok
+        ? ((await markRes.json().catch(() => null)) as { updated?: boolean } | null)
+        : null;
+      if (!markRes.ok || markBody?.updated !== true) {
+        throw new Error("Transmission marker not recorded");
+      }
     } catch (error: unknown) {
       logger.error("Failed to record the transmission marker — payment not sent", { uid: normalizedUid, counterValue, error: getErrorMessage(error) });
       return settled(errorResponse("Replay protection unavailable", 500), "failed");

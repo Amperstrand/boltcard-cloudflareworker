@@ -454,7 +454,11 @@ export async function handleMarkTransmitted(sql: SqlStorage, request: Request): 
     counter
   ).toArray();
 
-  return Response.json({ updated: updated.length > 0 });
+  if (updated.length === 0) {
+    return Response.json({ updated: false, error: "Tap not found" }, { status: 404 });
+  }
+
+  return Response.json({ updated: true });
 }
 
 export async function handleClaimTap(sql: SqlStorage, request: Request): Promise<Response> {

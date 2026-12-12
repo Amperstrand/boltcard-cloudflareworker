@@ -1075,4 +1075,15 @@ describe("CardReplayDO real SQLite", () => {
       expect(list.taps.map((t: { counter: number }) => t.counter).sort((a: number, b: number) => b - a)).toEqual([9, -4, -5]);
     });
   });
+
+  describe("/mark-transmitted fail-closed (C3c L1)", () => {
+    it("answers 404 {updated:false} when no tap row matches and creates nothing", async () => {
+      const res = await doPost(stub, "/mark-transmitted", { counter: 42 });
+      expect(res.status).toBe(404);
+      const data = await json(res);
+      expect(data).toMatchObject({ updated: false });
+      const exported = await json(await doGet(stub, "/export-state"));
+      expect(exported.taps).toEqual([]);
+    });
+  });
 });

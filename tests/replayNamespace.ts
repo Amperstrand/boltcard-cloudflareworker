@@ -1053,7 +1053,7 @@ export const makeReplayNamespace = (
         }
         const tap = taps.get(`${idStr}:${counter}`);
         if (!tap) {
-          return Response.json({ updated: false });
+          return Response.json({ updated: false, error: "Tap not found" }, { status: 404 });
         }
         tap.transmitted = 1;
         tap.status = "paying";

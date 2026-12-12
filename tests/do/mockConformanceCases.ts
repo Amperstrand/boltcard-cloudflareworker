@@ -207,8 +207,8 @@ export const CONTRACT_CASES: ContractCase[] = [
     ],
   },
   {
-    // A tap that was never recorded is not created by the marker.
-    name: "/mark-transmitted: unknown tap answers updated:false, creates nothing",
+    // A tap that was never recorded is not created by the marker, and fails closed (404).
+    name: "/mark-transmitted: unknown tap answers 404 updated:false, creates nothing",
     steps: [() => post("/mark-transmitted", { counter: 6 }), () => get("/export-state")],
   },
   {

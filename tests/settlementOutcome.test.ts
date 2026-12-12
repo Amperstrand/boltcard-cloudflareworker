@@ -180,6 +180,58 @@ describe("settlement record — CLN REST", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "failed" });
     expect(tapRow(env, 2)!.transmitted).toBeFalsy();
   });
+
+  it("when /mark-transmitted answers 200 {updated:false}, fails closed and does NOT call the node", async () => {
+    const env = clnEnv();
+    const origGet = env.CARD_REPLAY.get.bind(env.CARD_REPLAY);
+    (env as unknown as { CARD_REPLAY: { get: unknown } }).CARD_REPLAY.get = (id: DurableObjectId) => {
+      const stub = origGet(id);
+      const origFetch = stub.fetch.bind(stub);
+      return {
+        fetch: async (request: Request) => {
+          if (new URL(request.url).pathname === "/mark-transmitted") {
+            return Response.json({ updated: false }, { status: 200 });
+          }
+          return origFetch(request);
+        },
+      } as unknown as DurableObjectStub;
+    };
+
+    const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
+    expect(res.status).toBe(500);
+    expect(((await json(res)) as { error?: string }).error).toBe("Replay protection unavailable");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+    expect(tapRow(env, 2)).toMatchObject({ status: "failed" });
+    expect(tapRow(env, 2)!.transmitted).toBeFalsy();
+  });
+
+  it("when the tap row is absent at /mark-transmitted, DO answers 404 and the node is NOT called", async () => {
+    const env = clnEnv();
+    const replay = env.CARD_REPLAY as unknown as ReplayNamespace;
+    const origGet = env.CARD_REPLAY.get.bind(env.CARD_REPLAY);
+    let markStatus = 0;
+    (env as unknown as { CARD_REPLAY: { get: unknown } }).CARD_REPLAY.get = (id: DurableObjectId) => {
+      const stub = origGet(id);
+      const origFetch = stub.fetch.bind(stub);
+      return {
+        fetch: async (request: Request) => {
+          if (new URL(request.url).pathname === "/mark-transmitted") {
+            replay.__taps.delete(`${UID}:2`);
+            const res = await origFetch(request);
+            markStatus = res.status;
+            return res;
+          }
+          return origFetch(request);
+        },
+      } as unknown as DurableObjectStub;
+    };
+
+    const res = await callback(env, 2, async () => Response.json({ status: "complete" }, { status: 201 }));
+    expect(markStatus).toBe(404);
+    expect(res.status).toBe(500);
+    expect(((await json(res)) as { error?: string }).error).toBe("Replay protection unavailable");
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
 });
 
 describe("settlement record — fakewallet", () => {
