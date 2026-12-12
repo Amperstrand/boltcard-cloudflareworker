@@ -1,0 +1,654 @@
+import { beforeAll, describe, it, expect } from "vitest";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, type Server } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import {
+  COVERAGE_METRICS,
+  COVERAGE_NO_EXECUTABLE_STATEMENTS,
+  DEFAULT_TOLERANCE,
+} from "../../scripts/coverage/config.mjs";
+import { checkMapCompatibility, mergeCoverageTiers } from "../../scripts/coverage/merge.mjs";
+import {
+  buildTierBaseline,
+  diffTierBaseline,
+  evaluateSourceFileInventory,
+  evaluateTier,
+  formatZeroTestFiles,
+  istanbulPercent,
+  normalizeCoverageData,
+  parseCliArgs,
+  runRatchet,
+  validateBaselineTier,
+} from "../../scripts/coverage/ratchet.mjs";
+import { listIncludedSourceFiles } from "../../scripts/coverage/sourceFiles.mjs";
+import { runGuardedNode, runGuardedNodeAsync } from "./guardedSpawn.mjs";
+import { createTempCoverageRepo, TEMP_REPORTED_FILES } from "./runHarness.mjs";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
+const RATCHET_CLI = path.join(REPO_ROOT, "scripts", "coverage", "ratchet.mjs");
+const GUARD_MARKER = "BCW_TEST_NETWORK_GUARD";
+
+interface MetricSnapshot {
+  total: number;
+  covered: number;
+  skipped: number;
+  pct: number;
+}
+interface FileEntry {
+  lines: MetricSnapshot;
+  statements: MetricSnapshot;
+  functions: MetricSnapshot;
+  branches: MetricSnapshot;
+}
+interface Position {
+  start: { line: number; column: number };
+  end: { line: number; column: number };
+}
+interface FinalEntry {
+  path: string;
+  statementMap: Record<string, Position>;
+  fnMap: Record<string, { name: string; decl: { line: number; column: number }; loc: Position }>;
+  branchMap: Record<string, never>;
+  s: Record<string, number>;
+  f: Record<string, number>;
+  b: Record<string, never>;
+}
+interface GuardedRun {
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+}
+type MetricName = "lines" | "statements" | "functions" | "branches";
+const METRICS = ["lines", "statements", "functions", "branches"] as const satisfies readonly MetricName[];
+
+function makeMetric(covered: number, total: number): MetricSnapshot {
+  return { total, covered, skipped: 0, pct: istanbulPercent(covered, total) };
+}
+
+function makeFileEntry(pct: number, total = 100): FileEntry {
+  const covered = Math.round((pct / 100) * total);
+  return {
+    lines: makeMetric(covered, total),
+    statements: makeMetric(covered, total),
+    functions: makeMetric(covered, total),
+    branches: makeMetric(covered, total),
+  };
+}
+
+function makeFinalEntry(absPath: string, coveredStmts: [number, number]): FinalEntry {
+  const span = (line: number): Position => ({ start: { line, column: 0 }, end: { line, column: 10 } });
+  return {
+    path: absPath,
+    statementMap: { "0": span(1), "1": span(2) },
+    fnMap: { "0": { name: "fn", decl: { line: 1, column: 0 }, loc: { start: { line: 1, column: 0 }, end: { line: 2, column: 10 } } } },
+    branchMap: {},
+    s: { "0": coveredStmts[0], "1": coveredStmts[1] },
+    f: { "0": coveredStmts[0] > 0 || coveredStmts[1] > 0 ? 1 : 0 },
+    b: {},
+  };
+}
+
+// The real files `coverage.include` matches on disk, so that a synthetic report
+// is exactly as wide as the tree.
+let onDiskFiles: string[] = [];
+beforeAll(async () => {
+  onDiskFiles = await listIncludedSourceFiles(REPO_ROOT);
+});
+
+const DEFAULT_ENTRY: Readonly<[number, number]> = [90, 20];
+const FIXED_ENTRIES: Record<string, Readonly<[number, number]>> = {
+  "durableObjects/CardReplayStore.ts": [95, 100],
+  "durableObjects/cardReplay/balanceHandlers.ts": [98, 100],
+  "boltCardHelper.ts": [96, 100],
+  "utils/cmacScan.ts": [100, 100],
+  "keygenerator.ts": [100, 100],
+  "getUidConfig.ts": [97, 100],
+  "middleware/operatorAuth.ts": [99, 100],
+  "handlers/topupHandler.ts": [92, 100],
+  "handlers/reportsHandler.ts": [0, 50],
+};
+
+function makeRepoReport(overrides: Record<string, FileEntry> = {}, omit: readonly string[] = []): Record<string, unknown> {
+  const files: Record<string, FileEntry> = {};
+  for (const rel of onDiskFiles) {
+    if (COVERAGE_NO_EXECUTABLE_STATEMENTS.includes(rel) || omit.includes(rel)) continue;
+    const [pct, total] = FIXED_ENTRIES[rel] ?? DEFAULT_ENTRY;
+    files[rel] = makeFileEntry(pct, total);
+  }
+  Object.assign(files, overrides);
+
+  const totals: Record<MetricName, { total: number; covered: number; skipped: number; pct: number }> = {
+    lines: { total: 0, covered: 0, skipped: 0, pct: 0 },
+    statements: { total: 0, covered: 0, skipped: 0, pct: 0 },
+    functions: { total: 0, covered: 0, skipped: 0, pct: 0 },
+    branches: { total: 0, covered: 0, skipped: 0, pct: 0 },
+  };
+  for (const entry of Object.values(files)) {
+    for (const m of METRICS) {
+      totals[m].total += entry[m].total;
+      totals[m].covered += entry[m].covered;
+    }
+  }
+  for (const m of METRICS) {
+    totals[m].pct = istanbulPercent(totals[m].covered, totals[m].total);
+  }
+
+  const report: Record<string, unknown> = { total: totals };
+  for (const [rel, entry] of Object.entries(files)) {
+    report[path.join(REPO_ROOT, rel)] = entry;
+  }
+  return report;
+}
+
+function runRatchetCli(args: string[]): GuardedRun {
+  return runGuardedNode([RATCHET_CLI, ...args], { cwd: REPO_ROOT });
+}
+
+describe("coverage ratchet core logic", () => {
+  it("computes Istanbul-compatible truncated percentages", () => {
+    expect(COVERAGE_METRICS).toEqual([...METRICS]);
+    expect(istanbulPercent(0, 0)).toBe(100);
+    expect(istanbulPercent(44, 45)).toBe(97.77);
+    expect(istanbulPercent(1, 3)).toBe(33.33);
+    expect(istanbulPercent(0, 50)).toBe(0);
+    expect(istanbulPercent(50, 50)).toBe(100);
+  });
+
+  it("normalizes coverage-summary.json, maps critical areas, and lists zero-test files", () => {
+    const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const reportedCount = onDiskFiles.length - COVERAGE_NO_EXECUTABLE_STATEMENTS.length;
+    expect(onDiskFiles.length).toBeGreaterThan(100);
+    expect(report.fileList).toHaveLength(reportedCount);
+    expect(report.fileList.every((f) => !f.startsWith("/") && !f.includes("\\"))).toBe(true);
+    expect(report.zeroTestFiles).toEqual([{ file: "handlers/reportsHandler.ts", statements: 50, lines: 50 }]);
+    expect(report.areas["durableObjects/CardReplayStore"]?.fileCount).toBe(1);
+    expect(report.areas["keygenerator.ts"]?.fileCount).toBe(1);
+    expect(report.areas.crypto?.fileCount).toBe(2);
+    expect(report.areas["durableObjects/cardReplay"]?.fileCount).toBe(
+      onDiskFiles.filter((f) => f.startsWith("durableObjects/cardReplay/")).length
+    );
+    expect(report.areas.middleware?.fileCount).toBe(onDiskFiles.filter((f) => f.startsWith("middleware/")).length);
+    expect(report.areas["financial-handlers"]?.fileCount).toBe(8);
+  });
+
+  it("normalizes coverage-final.json directly", () => {
+    const absA = path.join(REPO_ROOT, "keygenerator.ts");
+    const absB = path.join(REPO_ROOT, "handlers/reportsHandler.ts");
+    const report = normalizeCoverageData(
+      {
+        [absA]: makeFinalEntry(absA, [1, 0]),
+        [absB]: makeFinalEntry(absB, [0, 0]),
+      },
+      REPO_ROOT
+    );
+    expect(report.files["keygenerator.ts"]?.statements.pct).toBe(50);
+    expect(report.zeroTestFiles).toEqual([{ file: "handlers/reportsHandler.ts", statements: 2, lines: 2 }]);
+  });
+
+  it("passes at exact tolerance boundary (0.10 pts) and fails at 0.11 pts drop", () => {
+    const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+
+    const atBoundary = buildTierBaseline(baseReport);
+    atBoundary.total.lines = Number((baseReport.total.lines + 0.1).toFixed(2));
+    const okRes = evaluateTier({ tier: "unit", report: baseReport, baselineTier: atBoundary, tolerance: DEFAULT_TOLERANCE });
+    expect(okRes.ok).toBe(true);
+
+    const overBoundary = buildTierBaseline(baseReport);
+    overBoundary.total.lines = Number((baseReport.total.lines + 0.11).toFixed(2));
+    const failRes = evaluateTier({ tier: "unit", report: baseReport, baselineTier: overBoundary, tolerance: DEFAULT_TOLERANCE });
+    expect(failRes.ok).toBe(false);
+    expect(failRes.failures.some((f) => f.includes("total lines dropped"))).toBe(true);
+  });
+
+  it("fails when any financially or security-critical area drops below tolerance", () => {
+    const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const baselineTier = buildTierBaseline(baseReport);
+    const regressed = normalizeCoverageData(
+      makeRepoReport({ "handlers/topupHandler.ts": makeFileEntry(90) }),
+      REPO_ROOT
+    );
+    const res = evaluateTier({ tier: "unit", report: regressed, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(res.ok).toBe(false);
+    expect(res.failures.some((f) => f.includes('area "financial-handlers"'))).toBe(true);
+  });
+
+  it("fails when a source file present in the baseline disappears from the report", () => {
+    const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const baselineTier = buildTierBaseline(baseReport);
+    const smallerReport = normalizeCoverageData(makeRepoReport({}, ["getUidConfig.ts"]), REPO_ROOT);
+    const res = evaluateTier({ tier: "unit", report: smallerReport, baselineTier, tolerance: DEFAULT_TOLERANCE });
+    expect(res.ok).toBe(false);
+    expect(res.missingFiles).toEqual(["getUidConfig.ts"]);
+    expect(res.failures.some((f) => f.includes("source file disappeared from coverage report: getUidConfig.ts"))).toBe(true);
+    expect(res.failures.some((f) => f.includes('critical area "getUidConfig.ts" matched 0 files'))).toBe(true);
+  });
+
+  it("fails closed on malformed baseline tiers", () => {
+    const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const good = buildTierBaseline(report);
+    expect(validateBaselineTier("unit", good)).toEqual([]);
+
+    const missing = evaluateTier({ tier: "unit", report, baselineTier: undefined, tolerance: DEFAULT_TOLERANCE });
+    expect(missing.ok).toBe(false);
+    expect(missing.failures).toEqual(['baseline missing tier "unit"']);
+
+    const emptyFiles = evaluateTier({
+      tier: "unit",
+      report,
+      baselineTier: { ...good, files: [] },
+      tolerance: DEFAULT_TOLERANCE,
+    });
+    expect(emptyFiles.ok).toBe(false);
+    expect(emptyFiles.failures).toContain('baseline tier "unit" missing non-empty files list');
+
+    const notAnObject = evaluateTier({ tier: "unit", report, baselineTier: [] as unknown as typeof good, tolerance: DEFAULT_TOLERANCE });
+    expect(notAnObject.ok).toBe(false);
+  });
+
+  it("rejects empty reports and invalid tolerance values", () => {
+    expect(() => normalizeCoverageData({}, REPO_ROOT)).toThrow(/zero files/i);
+    expect(() => normalizeCoverageData({ "a.ts": { nonsense: true } }, REPO_ROOT)).toThrow(/Unrecognized coverage report entry/);
+    const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const baselineTier = buildTierBaseline(report);
+    expect(() => evaluateTier({ tier: "unit", report, baselineTier, tolerance: -0.1 })).toThrow(/Invalid tolerance/i);
+    expect(() => parseCliArgs(["--tolerance", "-1"])).toThrow(/Invalid --tolerance/i);
+    expect(() => parseCliArgs(["--tolerance", "abc"])).toThrow(/Invalid --tolerance/i);
+    expect(() => parseCliArgs(["--tier", "bogus"])).toThrow(/Invalid --tier/i);
+    expect(() => parseCliArgs(["--report", "x.json", "--tier", "all"])).toThrow(/--report cannot be combined/);
+    expect(() => parseCliArgs(["--nonsense"])).toThrow(/Unknown argument/);
+  });
+
+  it("parses CLI arguments with safe defaults", () => {
+    const defaults = parseCliArgs([]);
+    expect(defaults.tier).toBe("unit");
+    expect(defaults.tolerance).toBe(DEFAULT_TOLERANCE);
+    expect(defaults.updateBaseline).toBe(false);
+
+    const explicit = parseCliArgs([
+      "--tier",
+      "integration",
+      "--tolerance",
+      "0.25",
+      "--update-baseline",
+      "--report",
+      "reports/integration.json",
+    ]);
+    expect(explicit.tier).toBe("integration");
+    expect(explicit.tolerance).toBe(0.25);
+    expect(explicit.updateBaseline).toBe(true);
+    expect(explicit.reportPath).toBe(path.resolve("reports/integration.json"));
+  });
+
+  it("formats zero-test files section and baseline diffs clearly", () => {
+    const formatted = formatZeroTestFiles([{ file: "handlers/reportsHandler.ts", statements: 59, lines: 57 }], "merged");
+    expect(formatted).toContain("Source files with zero tests (merged): 1");
+    expect(formatted).toContain("handlers/reportsHandler.ts (0/59 statements, 0/57 lines)");
+    expect(formatZeroTestFiles([], "merged")).toContain("(none)");
+
+    const oldTier = buildTierBaseline(normalizeCoverageData(makeRepoReport(), REPO_ROOT));
+    const newTier = buildTierBaseline(
+      normalizeCoverageData(makeRepoReport({ "handlers/topupHandler.ts": makeFileEntry(95) }), REPO_ROOT)
+    );
+    const diff = diffTierBaseline("unit", oldTier, newTier).join("\n");
+    expect(diff).toContain("[unit] baseline diff:");
+    expect(diff).toContain("area financial-handlers.lines: 90.83% -> 92.08% (+1.25)");
+
+    const unchanged = diffTierBaseline("unit", oldTier, structuredClone(oldTier)).join("\n");
+    expect(unchanged).toContain("(no changes)");
+  });
+});
+
+describe("coverage.include inventory (never silently narrower)", () => {
+  it("accepts only the documented no-executable-statement files as absent from a report", () => {
+    const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const inventory = evaluateSourceFileInventory({
+      onDisk: onDiskFiles,
+      report,
+      noExecutableStatements: COVERAGE_NO_EXECUTABLE_STATEMENTS,
+    });
+    expect(inventory).toEqual({
+      missingFromReport: [],
+      expectedAbsent: ["cryptoutils.ts", "replayProtection.ts"],
+      notOnDisk: [],
+      staleNoExecutable: [],
+    });
+  });
+
+  it("reports a matched-on-disk file the report does not carry, and report entries nothing on disk matches", () => {
+    const report = normalizeCoverageData(makeRepoReport({}, ["handlers/topupHandler.ts"]), REPO_ROOT);
+
+    const undocumented = evaluateSourceFileInventory({ onDisk: onDiskFiles, report, noExecutableStatements: [] });
+    expect(undocumented.missingFromReport).toEqual(["cryptoutils.ts", "handlers/topupHandler.ts", "replayProtection.ts"]);
+    expect(undocumented.expectedAbsent).toEqual([]);
+
+    const documented = evaluateSourceFileInventory({
+      onDisk: onDiskFiles,
+      report,
+      noExecutableStatements: COVERAGE_NO_EXECUTABLE_STATEMENTS,
+    });
+    expect(documented.missingFromReport).toEqual(["handlers/topupHandler.ts"]);
+    expect(documented.expectedAbsent).toEqual(["cryptoutils.ts", "replayProtection.ts"]);
+
+    const narrowDisk = evaluateSourceFileInventory({ onDisk: ["index.ts"], report, noExecutableStatements: [] });
+    expect(narrowDisk.notOnDisk).toEqual(report.fileList.filter((f) => f !== "index.ts"));
+  });
+
+  it("flags allow-list entries that coverage.include no longer matches on disk", () => {
+    const report = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
+    const inventory = evaluateSourceFileInventory({
+      onDisk: onDiskFiles.filter((f) => f !== "replayProtection.ts"),
+      report,
+      noExecutableStatements: COVERAGE_NO_EXECUTABLE_STATEMENTS,
+    });
+    expect(inventory.missingFromReport).toEqual([]);
+    expect(inventory.expectedAbsent).toEqual(["cryptoutils.ts"]);
+    expect(inventory.staleNoExecutable).toEqual(["replayProtection.ts"]);
+  });
+});
+
+describe("coverage cross-tier merge", () => {
+  it("merges compatible coverage-final.json maps without mutating inputs and emits HTML + JSON", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-merge-"));
+    try {
+      const absA = path.join(REPO_ROOT, "keygenerator.ts");
+      const absB = path.join(REPO_ROOT, "handlers/reportsHandler.ts");
+      mkdirSync(path.join(tmp, "unit"), { recursive: true });
+      mkdirSync(path.join(tmp, "do"), { recursive: true });
+      const unitEntry = makeFinalEntry(absA, [1, 0]);
+      const unitReport = { [absA]: unitEntry, [absB]: makeFinalEntry(absB, [0, 0]) };
+      const unitJson = JSON.stringify(unitReport);
+      writeFileSync(path.join(tmp, "unit", "coverage-final.json"), unitJson);
+      writeFileSync(
+        path.join(tmp, "do", "coverage-final.json"),
+        JSON.stringify({ [absA]: makeFinalEntry(absA, [0, 1]), [absB]: makeFinalEntry(absB, [0, 0]) })
+      );
+
+      const outDir = path.join(tmp, "merged");
+      const result = mergeCoverageTiers({ coverageDir: tmp, tiers: ["unit", "do"], outDir, rootDir: REPO_ROOT, printSummary: false });
+
+      expect(result.fileCount).toBe(2);
+      expect(result.summary.statements.covered).toBe(2);
+      expect(result.summary.statements.total).toBe(4);
+      expect(JSON.stringify(unitReport)).toBe(unitJson);
+      expect(existsSync(path.join(outDir, "coverage-final.json"))).toBe(true);
+      expect(existsSync(path.join(outDir, "coverage-summary.json"))).toBe(true);
+      expect(existsSync(path.join(outDir, "index.html"))).toBe(true);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses to merge incompatible statementMap structures", () => {
+    const absA = path.join(REPO_ROOT, "keygenerator.ts");
+    const unitEntry = makeFinalEntry(absA, [1, 0]);
+    const doEntry = makeFinalEntry(absA, [0, 1]);
+    doEntry.statementMap["0"]!.end.column = 99;
+
+    const compat = checkMapCompatibility({ unit: { [absA]: unitEntry }, do: { [absA]: doEntry } }, REPO_ROOT);
+    expect(compat.compatible).toBe(false);
+    expect(compat.issues[0]).toContain("statementMap mismatch");
+
+    const missingFile = checkMapCompatibility(
+      { unit: { [absA]: unitEntry }, do: { [path.join(REPO_ROOT, "index.ts")]: doEntry } },
+      REPO_ROOT
+    );
+    expect(missingFile.compatible).toBe(false);
+    expect(missingFile.issues).toEqual([
+      "file keygenerator.ts present in unit but missing in do",
+      "file index.ts present in do but missing in unit",
+    ]);
+  });
+});
+
+describe("network guard used by every spawned process in these tests", () => {
+  it("makes a real network call impossible, and the guard is the reason it fails", async () => {
+    const payload = "loopback-endpoint-reached";
+    let server: Server | null = null;
+    const port = await new Promise<number>((resolve, reject) => {
+      server = createServer((socket) => {
+        socket.setEncoding("utf8");
+        socket.end(payload);
+      });
+      server.on("error", reject);
+      server.listen(0, "127.0.0.1", () => {
+        const addr = server?.address();
+        const chosen = typeof addr === "object" && addr ? addr.port : 0;
+        if (chosen > 0) resolve(chosen);
+        else reject(new Error("loopback listener returned no port"));
+      });
+    });
+
+    const script = [
+      'const net = require("node:net");',
+      'const sock = net.connect(Number(process.argv[process.argv.length - 1]), "127.0.0.1");',
+      'sock.setEncoding("utf8");',
+      'let out = "";',
+      'sock.on("data", (d) => { out += d; });',
+      'sock.on("end", () => { process.stdout.write(out); });',
+      'sock.on("error", (e) => { process.stderr.write(String(e && e.code)); process.exit(3); });',
+    ].join("\n");
+
+    try {
+      const open = await runGuardedNodeAsync(["-e", script, "--", String(port)], { guard: false });
+      expect(open.exitCode, open.stderr).toBe(0);
+      expect(open.stdout).toBe(payload);
+
+      const guarded = await runGuardedNodeAsync(["-e", script, "--", String(port)]);
+      expect(guarded.exitCode).not.toBe(0);
+      expect(guarded.stderr).toContain(GUARD_MARKER);
+    } finally {
+      await new Promise<void>((resolve) => server?.close(() => resolve()));
+    }
+  });
+});
+
+describe("coverage ratchet CLI end-to-end", () => {
+  it("supports --update-baseline, a passing check, a below-baseline failure, and a missing-file failure", async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-cli-"));
+    try {
+      const covDir = path.join(tmp, "coverage");
+      const unitDir = path.join(covDir, "unit");
+      mkdirSync(unitDir, { recursive: true });
+      const reportPath = path.join(unitDir, "coverage-summary.json");
+      const baselinePath = path.join(tmp, "baseline.json");
+      writeFileSync(reportPath, JSON.stringify(makeRepoReport(), null, 2));
+
+      const upd = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath, "--update-baseline"]);
+      expect(upd.exitCode, upd.stderr).toBe(0);
+      expect(upd.stdout).toContain("[unit] baseline diff:");
+      expect(upd.stdout).toContain("Source files with zero tests (unit): 1");
+      expect(upd.stdout).toContain("no executable statement (no report entry): 2");
+      expect(existsSync(baselinePath)).toBe(true);
+
+      const pass = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath]);
+      expect(pass.exitCode, pass.stderr).toBe(0);
+      expect(pass.stdout).toContain("[coverage-ratchet:unit] PASS");
+      expect(pass.stdout).toContain("handlers/reportsHandler.ts");
+
+      writeFileSync(
+        reportPath,
+        JSON.stringify(makeRepoReport({ "middleware/operatorAuth.ts": makeFileEntry(90) }), null, 2)
+      );
+      const failDrop = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath]);
+      expect(failDrop.exitCode).toBe(1);
+      expect(failDrop.stderr).toContain('area "middleware"');
+
+      const missingFileReport = makeRepoReport({}, ["keygenerator.ts"]);
+      writeFileSync(reportPath, JSON.stringify(missingFileReport, null, 2));
+      const failMissing = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath]);
+      expect(failMissing.exitCode).toBe(1);
+      expect(failMissing.stderr).toContain("source file disappeared from coverage report: keygenerator.ts");
+      expect(failMissing.stderr).toContain(
+        "source file matched by coverage.include but missing from report: keygenerator.ts"
+      );
+
+      const logs: string[] = [];
+      const errors: string[] = [];
+      const inProcess = await runRatchet({
+        tier: "unit",
+        coverageDir: covDir,
+        baselinePath,
+        rootDir: REPO_ROOT,
+        log: (m: string) => logs.push(m),
+        logError: (m: string) => errors.push(m),
+      });
+      expect(inProcess.ok).toBe(false);
+      expect(errors.length).toBeGreaterThan(0);
+      expect(logs.join("\n")).toContain("[coverage-ratchet:unit] FAIL");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses --update-baseline when a report is narrower than coverage.include", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-narrow-"));
+    try {
+      const covDir = path.join(tmp, "coverage");
+      mkdirSync(path.join(covDir, "unit"), { recursive: true });
+      const baselinePath = path.join(tmp, "baseline.json");
+      writeFileSync(
+        path.join(covDir, "unit", "coverage-summary.json"),
+        JSON.stringify(makeRepoReport({}, ["getUidConfig.ts"]), null, 2)
+      );
+
+      const res = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", baselinePath, "--update-baseline"]);
+      expect(res.exitCode).toBe(1);
+      expect(res.stderr).toContain("Refusing to write a narrower baseline");
+      expect(res.stderr).toContain("getUidConfig.ts");
+      expect(existsSync(baselinePath)).toBe(false);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("fails closed when the report or the baseline is missing or malformed", () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-closed-"));
+    try {
+      const covDir = path.join(tmp, "coverage");
+      mkdirSync(path.join(covDir, "unit"), { recursive: true });
+      writeFileSync(path.join(covDir, "unit", "coverage-summary.json"), JSON.stringify(makeRepoReport()));
+
+      const missingReport = runRatchetCli([
+        "--tier",
+        "unit",
+        "--coverage-dir",
+        path.join(tmp, "nope"),
+        "--baseline",
+        path.join(tmp, "missing-baseline.json"),
+      ]);
+      expect(missingReport.exitCode).toBe(1);
+      expect(missingReport.stderr).toContain("Coverage report not found");
+
+      const missingBaseline = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", path.join(tmp, "no.json")]);
+      expect(missingBaseline.exitCode).toBe(1);
+      expect(missingBaseline.stderr).toContain("Coverage baseline not found");
+
+      const malformedPath = path.join(tmp, "malformed.json");
+      writeFileSync(malformedPath, JSON.stringify({ version: 1 }));
+      const malformed = runRatchetCli(["--tier", "unit", "--coverage-dir", covDir, "--baseline", malformedPath]);
+      expect(malformed.exitCode).toBe(1);
+      expect(malformed.stderr).toContain("Malformed coverage baseline");
+
+      const partialPath = path.join(tmp, "partial.json");
+      writeFileSync(partialPath, JSON.stringify({ version: 1, provider: "istanbul", tolerance: 0.1, tiers: { unit: { total: {}, areas: {}, files: [] } } }));
+      for (const tier of ["do", "integration", "merged"]) {
+        mkdirSync(path.join(covDir, tier), { recursive: true });
+        writeFileSync(path.join(covDir, tier, "coverage-summary.json"), JSON.stringify(makeRepoReport()));
+      }
+      const partial = runRatchetCli(["--tier", "all", "--coverage-dir", covDir, "--baseline", partialPath]);
+      expect(partial.exitCode).toBe(1);
+      expect(partial.stderr).toContain('baseline missing tier "merged"');
+      expect(partial.stdout).toContain("[coverage-ratchet:merged] FAIL");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("scripts/coverage/run.mjs orchestration (stubbed vitest, network guarded)", () => {
+  it("passes --coverage and --maxWorkers=2 by default, lets the caller override workers, and maps the exit code", () => {
+    const repo = createTempCoverageRepo();
+    try {
+      const baselinePath = path.join(repo.root, "baseline.json");
+      const upd = repo.run("unit", ["--baseline", baselinePath, "--update-baseline"]);
+      expect(upd.exitCode, upd.stderr).toBe(0);
+      expect(repo.vitestCalls()).toEqual([["run", "--coverage", "--maxWorkers=2"]]);
+      expect(existsSync(baselinePath)).toBe(true);
+
+      const pass = repo.run("unit", ["--baseline", baselinePath]);
+      expect(pass.exitCode, pass.stderr).toBe(0);
+      expect(pass.stdout).toContain("[coverage-ratchet:unit] PASS");
+
+      const overridden = repo.run("unit", ["--baseline", baselinePath, "--", "--maxWorkers=4"]);
+      expect(overridden.exitCode, overridden.stderr).toBe(0);
+      expect(repo.vitestCalls().at(-1)).toEqual(["run", "--coverage", "--maxWorkers=4"]);
+
+      const lowered = JSON.parse(readFileSync(baselinePath, "utf8")) as {
+        tiers: Record<string, { total: { lines: number } }>;
+      };
+      lowered.tiers.unit!.total.lines += 5;
+      writeFileSync(baselinePath, JSON.stringify(lowered));
+      const fail = repo.run("unit", ["--baseline", baselinePath]);
+      expect(fail.exitCode).toBe(1);
+      expect(fail.stderr).toContain("total lines dropped");
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it("stops on a failing vitest tier with that tier's exit code and does not run the ratchet", () => {
+    const repo = createTempCoverageRepo();
+    try {
+      const res = repo.run("do", ["--update-baseline"], { STUB_EXIT: "3" });
+      expect(res.exitCode).toBe(3);
+      expect(res.stdout).not.toContain("coverage-ratchet");
+      expect(repo.vitestCalls()).toEqual([["run", "--config", "vitest.do.config.js", "--coverage", "--maxWorkers=2"]]);
+      expect(existsSync(path.join(repo.root, "baseline.json"))).toBe(false);
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it("lists on disk exactly the included files, honoring the exclude list", async () => {
+    const repo = createTempCoverageRepo();
+    try {
+      const listed = await listIncludedSourceFiles(repo.root);
+      expect(listed).toEqual([...TEMP_REPORTED_FILES, ...COVERAGE_NO_EXECUTABLE_STATEMENTS].sort());
+      expect(listed).not.toContain("durableObjects/cardReplay/routes.ts");
+      expect(listed).not.toContain("utils/example.d.ts");
+    } finally {
+      repo.cleanup();
+    }
+  });
+
+  it("runs the three tiers in order, merges them, and checks all four scopes in 'all' mode", () => {
+    const repo = createTempCoverageRepo();
+    try {
+      const baselinePath = path.join(repo.root, "baseline.json");
+      const upd = repo.run("all", ["--baseline", baselinePath, "--update-baseline"]);
+      expect(upd.exitCode, upd.stderr).toBe(0);
+      const tierOf = (args: string[]): string =>
+        args.includes("vitest.do.config.js") ? "do" : args.includes("vitest.integration.config.js") ? "integration" : "unit";
+      expect(repo.vitestCalls().map(tierOf)).toEqual(["unit", "do", "integration"]);
+      expect(existsSync(path.join(repo.root, "coverage", "merged", "index.html"))).toBe(true);
+
+      const baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as { tiers: Record<string, unknown> };
+      expect(Object.keys(baseline.tiers)).toEqual(["unit", "do", "integration", "merged"]);
+
+      const merged = JSON.parse(
+        readFileSync(path.join(repo.root, "coverage", "merged", "coverage-summary.json"), "utf8")
+      ) as { total: { statements: { pct: number; covered: number; total: number } } };
+      expect(merged.total.statements).toMatchObject({ covered: TEMP_REPORTED_FILES.length * 2, total: TEMP_REPORTED_FILES.length * 2 });
+
+      const check = repo.run("all", ["--baseline", baselinePath]);
+      expect(check.exitCode, check.stderr).toBe(0);
+      for (const scope of ["unit", "do", "integration", "merged"]) {
+        expect(check.stdout).toContain(`[coverage-ratchet:${scope}] PASS`);
+      }
+      expect(check.stdout).toContain("Source files with zero tests (merged): 0");
+    } finally {
+      repo.cleanup();
+    }
+  });
+});

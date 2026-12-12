@@ -22,6 +22,77 @@ export const COVERAGE_EXCLUDE = [
   "durableObjects/cardReplay/routes.ts",
 ];
 
+/**
+ * Files that `COVERAGE_INCLUDE` lists but that Istanbul reports no entry for,
+ * because they consist only of `export ... from` re-exports and have no
+ * executable statement. The ratchet accepts these and no others: every other
+ * included file missing from a report fails the check.
+ */
+export const COVERAGE_NO_EXECUTABLE_STATEMENTS = ["cryptoutils.ts", "replayProtection.ts"];
+
+export const COVERAGE_METRICS = ["lines", "statements", "functions", "branches"];
+
+export const COVERAGE_TIERS = ["unit", "do", "integration"];
+
+export const ALL_BASELINE_SCOPES = ["unit", "do", "integration", "merged"];
+
+export const DEFAULT_TOLERANCE = 0.1;
+
+const CRYPTO_FILES = new Set([
+  "cryptoutils.ts",
+  "boltCardHelper.ts",
+  "utils/cmacScan.ts",
+]);
+
+const FINANCIAL_HANDLER_FILES = new Set([
+  "handlers/topupHandler.ts",
+  "handlers/posChargeHandler.ts",
+  "handlers/refundHandler.ts",
+  "handlers/voidHandler.ts",
+  "handlers/lnurlHandler.ts",
+  "handlers/lnurlwHandler.ts",
+  "handlers/lnurlPayHandler.ts",
+  "handlers/withdrawHandler.ts",
+]);
+
+export const CRITICAL_AREAS = [
+  {
+    name: "durableObjects/cardReplay",
+    description: "Durable Object SQLite replay, state, balance, claim, and import/export handlers",
+    match: (relPath) => relPath.startsWith("durableObjects/cardReplay/"),
+  },
+  {
+    name: "durableObjects/CardReplayStore",
+    description: "Durable Object dispatcher shell",
+    match: (relPath) => relPath === "durableObjects/CardReplayStore.ts",
+  },
+  {
+    name: "crypto",
+    description: "SDM/CMAC verification wrappers (boltCardHelper.ts, utils/cmacScan.ts; cryptoutils.ts is a 0-statement re-export of @ntag424/crypto)",
+    match: (relPath) => CRYPTO_FILES.has(relPath),
+  },
+  {
+    name: "keygenerator.ts",
+    description: "Deterministic NTAG 424 K0-K4 key derivation",
+    match: (relPath) => relPath === "keygenerator.ts",
+  },
+  {
+    name: "getUidConfig.ts",
+    description: "Card UID configuration and K1 resolution",
+    match: (relPath) => relPath === "getUidConfig.ts",
+  },
+  {
+    name: "middleware",
+    description: "Operator session auth, CSRF, host pinning, and key-endpoint gate",
+    match: (relPath) => relPath.startsWith("middleware/"),
+  },
+  {
+    name: "financial-handlers",
+    description: "Top-up, POS charge, refund, void, and LNURL withdrawal/settlement handlers",
+    match: (relPath) => FINANCIAL_HANDLER_FILES.has(relPath),
+  },
+];
+
 export function createCoverageConfig(reportsDirectory) {
   return {
     provider: "istanbul",

@@ -1,0 +1,50 @@
+name: "Coverage Ratchet"
+
+on:
+  schedule:
+    # 04:23 UTC daily — destaggered off top-of-hour and away from ci-extended (03:17),
+    # posture-watch (05:37) and gitleaks (05:53).
+    - cron: "23 4 * * *"
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: coverage-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  coverage-ratchet:
+    name: "Coverage ratchet (unit, Durable Object, integration, merged)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Ensure PyYAML for workflow YAML tests
+        run: |
+          if ! python3 -c "import yaml" 2>/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends python3-yaml
+          fi
+      - run: node scripts/sync-js-exports.mjs
+      # The three tiers run here only through the ratchet script, never as a bare
+      # vitest command: a drop below the committed baseline must fail this job.
+      - name: Run the three coverage tiers and check the ratchet
+        run: npm run coverage:check
+      - name: Upload coverage reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-reports
+          path: coverage/
+          retention-days: 7
+          if-no-files-found: warn
