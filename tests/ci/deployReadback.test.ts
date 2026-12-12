@@ -56,6 +56,7 @@ interface RunResult {
   stderr: string;
   curlCalls: number;
   curlUrls: string[];
+  curlArgvs: string[][];
   sleeps: string[];
 }
 
@@ -124,6 +125,14 @@ function runInIsolatedEnv(bashArgs: string[], options: RunOptions): RunResult {
 
     const curlStub = [
       "#!/usr/bin/env bash",
+      'idx=$(cat "$STUB_DIR/curl_count")',
+      "idx=$((idx + 1))",
+      'printf "%s" "$idx" > "$STUB_DIR/curl_count"',
+      "if [ $# -gt 0 ]; then",
+      '  printf "%s\\0" "$@" > "$STUB_DIR/curl_argv_${idx}"',
+      "else",
+      '  : > "$STUB_DIR/curl_argv_${idx}"',
+      "fi",
       'out_file=""',
       'write_out=""',
       'url=""',
@@ -137,9 +146,6 @@ function runInIsolatedEnv(bashArgs: string[], options: RunOptions): RunResult {
       "    *) shift ;;",
       "  esac",
       "done",
-      'idx=$(cat "$STUB_DIR/curl_count")',
-      "idx=$((idx + 1))",
-      'printf "%s" "$idx" > "$STUB_DIR/curl_count"',
       'printf "%s\\n" "$url" >> "$STUB_DIR/curl_urls"',
       'pick="$idx"',
       'if [ "$pick" -gt "$STUB_RESPONSE_COUNT" ]; then',
@@ -223,11 +229,16 @@ function runInIsolatedEnv(bashArgs: string[], options: RunOptions): RunResult {
     const curlUrls = readFileSync(path.join(stubDir, "curl_urls"), "utf8")
       .split("\n")
       .filter((l) => l.length > 0);
+    const curlArgvs: string[][] = [];
+    for (let i = 1; i <= curlCalls; i++) {
+      const rawArgv = readFileSync(path.join(stubDir, `curl_argv_${i}`), "utf8");
+      curlArgvs.push(rawArgv.length === 0 ? [] : rawArgv.slice(0, -1).split("\0"));
+    }
     const sleeps = readFileSync(path.join(stubDir, "sleeps"), "utf8")
       .split("\n")
       .filter((l) => l.length > 0);
 
-    return { exitCode, stdout, stderr, curlCalls, curlUrls, sleeps };
+    return { exitCode, stdout, stderr, curlCalls, curlUrls, curlArgvs, sleeps };
   } finally {
     rmSync(stubDir, { recursive: true, force: true });
   }
@@ -283,6 +294,28 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(prodSteps[prodSmokeIdx]?.run).toContain("node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me");
   });
 
+  function expectCurlContract(argv: string[] | undefined, expectedUrl: string): void {
+    expect(argv).toBeDefined();
+    const args = argv!;
+    const connectIdx = args.indexOf("--connect-timeout");
+    expect(connectIdx, `missing --connect-timeout in ${JSON.stringify(args)}`).toBeGreaterThanOrEqual(0);
+    expect(args[connectIdx + 1]).toBe("10");
+
+    const maxTimeIdx = args.indexOf("--max-time");
+    expect(maxTimeIdx, `missing --max-time in ${JSON.stringify(args)}`).toBeGreaterThanOrEqual(0);
+    expect(args[maxTimeIdx + 1]).toBe("30");
+
+    const outIdx = args.indexOf("-o");
+    expect(outIdx, `missing -o in ${JSON.stringify(args)}`).toBeGreaterThanOrEqual(0);
+    expect(args[outIdx + 1]).toMatch(/^[^-].+/);
+
+    const writeOutIdx = args.indexOf("-w");
+    expect(writeOutIdx, `missing -w in ${JSON.stringify(args)}`).toBeGreaterThanOrEqual(0);
+    expect(args[writeOutIdx + 1]).toBe("%{http_code}");
+
+    expect(args[args.length - 1]).toBe(expectedUrl);
+  }
+
   it("accepts HTTP 200 with a matching version, works when executed directly, and normalizes trailing slashes", () => {
     const res = runCheckScript([`${TEST_HOST}///`, "8411be9", "Production"], {
       responses: [{ status: "200", body: JSON.stringify({ status: "OK", version: "8411be9" }) }],
@@ -291,6 +324,7 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(res.stdout).toContain("Production health check passed (200, version=8411be9) on attempt 1/10");
     expect(res.curlCalls).toBe(1);
     expect(res.curlUrls).toEqual([TEST_STATUS_URL]);
+    expectCurlContract(res.curlArgvs[0], TEST_STATUS_URL);
     expect(res.sleeps).toEqual(["5"]);
 
     const directExec = runInIsolatedEnv(["-e", "-c", `./scripts/ci/check-deploy-version.sh "${TEST_HOST}" "8411be9" "Production"`], {
@@ -300,6 +334,7 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(directExec.stdout).toContain("Production health check passed (200, version=8411be9) on attempt 1/10");
     expect(directExec.curlCalls).toBe(1);
     expect(directExec.curlUrls).toEqual([TEST_STATUS_URL]);
+    expectCurlContract(directExec.curlArgvs[0], TEST_STATUS_URL);
   });
 
   it("uses default label when omitted", () => {
