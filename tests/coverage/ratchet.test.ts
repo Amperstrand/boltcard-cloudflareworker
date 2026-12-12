@@ -780,4 +780,53 @@ describe.concurrent("scripts/coverage/run.mjs orchestration (stubbed vitest, net
       repo.cleanup();
     }
   });
+
+  it("supports =value control flags, rejects unknown control flags, and refuses --update-baseline with extra vitest args", async () => {
+    const repo = createTempCoverageRepo();
+    try {
+      const baselinePath = path.join(repo.root, "baseline.json");
+
+      const unknown = await repo.run("unit", ["--unknown-flag"]);
+      expect(unknown.exitCode).not.toBe(0);
+      expect(unknown.stderr).toContain("Unknown control argument");
+      expect(repo.vitestCalls()).toEqual([]);
+
+      const barePositional = await repo.run("unit", ["tests/x.test.ts"]);
+      expect(barePositional.exitCode).not.toBe(0);
+      expect(barePositional.stderr).toContain("Unknown control argument");
+      expect(repo.vitestCalls()).toEqual([]);
+
+      const badTol = await repo.run("unit", ["--tolerance=abc"]);
+      expect(badTol.exitCode).not.toBe(0);
+      expect(badTol.stderr).toContain("Invalid --tolerance");
+      expect(repo.vitestCalls()).toEqual([]);
+
+      const emptyBaseline = await repo.run("unit", ["--baseline="]);
+      expect(emptyBaseline.exitCode).not.toBe(0);
+      expect(emptyBaseline.stderr).toContain("Missing value for --baseline");
+      expect(repo.vitestCalls()).toEqual([]);
+
+      const narrowedUpdate = await repo.run("unit", ["--baseline", baselinePath, "--update-baseline", "--", "tests/x.test.ts"]);
+      expect(narrowedUpdate.exitCode).not.toBe(0);
+      expect(narrowedUpdate.stderr).toContain("--update-baseline");
+      expect(repo.vitestCalls()).toEqual([]);
+      expect(existsSync(baselinePath)).toBe(false);
+
+      const eqUpdate = await repo.run("unit", [`--baseline=${baselinePath}`, "--update-baseline"]);
+      expect(eqUpdate.exitCode, eqUpdate.stderr).toBe(0);
+      expect(existsSync(baselinePath)).toBe(true);
+
+      const lowered = JSON.parse(readFileSync(baselinePath, "utf8")) as {
+        tiers: Record<string, { total: { lines: number } }>;
+      };
+      lowered.tiers.unit!.total.lines += 2;
+      writeFileSync(baselinePath, JSON.stringify(lowered));
+
+      const eqTolerance = await repo.run("unit", [`--baseline=${baselinePath}`, "--tolerance=2.5"]);
+      expect(eqTolerance.exitCode, eqTolerance.stderr).toBe(0);
+      expect(eqTolerance.stdout).toContain("tolerance 2.5");
+    } finally {
+      repo.cleanup();
+    }
+  });
 });

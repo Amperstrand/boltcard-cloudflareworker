@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { COVERAGE_TIERS } from "./config.mjs";
 import { mergeCoverageTiers } from "./merge.mjs";
 import { runRatchet } from "./ratchet.mjs";
 
@@ -49,32 +50,77 @@ function main(argv) {
   });
 }
 
-async function run(argv) {
+function takeFlagValue(controlArgs, index, flag) {
+  const value = controlArgs[index + 1];
+  if (value === undefined || value.length === 0) {
+    throw new Error(`Missing value for ${flag}`);
+  }
+  return value;
+}
+
+function parseToleranceValue(raw) {
+  if (raw.trim().length === 0) {
+    throw new Error(`Invalid --tolerance "${raw}" (expected non-negative number)`);
+  }
+  const num = Number(raw);
+  if (!Number.isFinite(num) || num < 0) {
+    throw new Error(`Invalid --tolerance "${raw}" (expected non-negative number)`);
+  }
+  return num;
+}
+
+export function parseRunArgs(argv) {
   const mode = argv[0];
+  if (mode !== "all" && !COVERAGE_TIERS.includes(mode)) {
+    return { usageError: true };
+  }
   const rawRest = argv.slice(1);
   const sepIdx = rawRest.indexOf("--");
   const controlArgs = sepIdx === -1 ? rawRest : rawRest.slice(0, sepIdx);
-  const vitestExtra = sepIdx === -1 ? [] : rawRest.slice(sepIdx + 1);
+  const extraVitestArgs = sepIdx === -1 ? [] : rawRest.slice(sepIdx + 1);
 
   let baselinePath;
   let tolerance;
   let updateBaseline = false;
-  const passthrough = [];
   for (let i = 0; i < controlArgs.length; i++) {
     const arg = controlArgs[i];
     if (arg === "--baseline") {
-      baselinePath = path.resolve(controlArgs[++i]);
+      baselinePath = path.resolve(takeFlagValue(controlArgs, i, "--baseline"));
+      i++;
+    } else if (arg.startsWith("--baseline=")) {
+      const value = arg.slice("--baseline=".length);
+      if (value.length === 0) throw new Error("Missing value for --baseline");
+      baselinePath = path.resolve(value);
     } else if (arg === "--tolerance") {
-      tolerance = Number(controlArgs[++i]);
+      tolerance = parseToleranceValue(takeFlagValue(controlArgs, i, "--tolerance"));
+      i++;
+    } else if (arg.startsWith("--tolerance=")) {
+      tolerance = parseToleranceValue(arg.slice("--tolerance=".length));
     } else if (arg === "--update-baseline") {
       updateBaseline = true;
     } else {
-      passthrough.push(arg);
+      throw new Error(`Unknown control argument: ${arg} (pass extra vitest arguments after "--")`);
     }
   }
-  const extraVitestArgs = [...passthrough, ...vitestExtra];
 
-  if (mode === "unit" || mode === "do" || mode === "integration") {
+  if (updateBaseline && extraVitestArgs.length > 0) {
+    throw new Error(
+      `--update-baseline refuses extra vitest arguments (${extraVitestArgs.join(" ")}): a baseline must come from a full tier run`
+    );
+  }
+
+  return { usageError: false, mode, baselinePath, tolerance, updateBaseline, extraVitestArgs };
+}
+
+async function run(argv) {
+  const parsed = parseRunArgs(argv);
+  if (parsed.usageError) {
+    console.error("Usage: node scripts/coverage/run.mjs <unit|do|integration|all> [--baseline <path>] [--tolerance <num>] [--update-baseline] [-- ...vitestArgs]");
+    process.exit(2);
+  }
+  const { mode, baselinePath, tolerance, updateBaseline, extraVitestArgs } = parsed;
+
+  if (COVERAGE_TIERS.includes(mode)) {
     const rc = runVitestTier(mode, extraVitestArgs);
     if (rc !== 0) process.exit(rc);
     const outcome = await runRatchet({
@@ -87,7 +133,7 @@ async function run(argv) {
   }
 
   if (mode === "all") {
-    for (const tier of ["unit", "do", "integration"]) {
+    for (const tier of COVERAGE_TIERS) {
       const rc = runVitestTier(tier, extraVitestArgs);
       if (rc !== 0) process.exit(rc);
     }
@@ -100,9 +146,6 @@ async function run(argv) {
     });
     process.exit(outcome.ok ? 0 : 1);
   }
-
-  console.error("Usage: node scripts/coverage/run.mjs <unit|do|integration|all> [--baseline <path>] [--tolerance <num>] [--update-baseline] [-- ...vitestArgs]");
-  process.exit(2);
 }
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
