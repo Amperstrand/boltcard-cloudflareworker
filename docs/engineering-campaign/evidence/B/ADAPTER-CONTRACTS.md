@@ -106,7 +106,7 @@ Sources: `AGENTS.md` ("Cashu Payment Method"); read-only `/root/src/lnforward`: 
 - **Balance check**, `POST /api/balance-check` (`handlers/balanceCheckHandler.ts:21-37`): `GET {backend_url}?p=&c=` with no custom headers and no `AbortSignal` (`balanceCheckHandler.ts:26`).
   - Numeric `maxWithdrawable`: `200 {"success":true,"balance":<maxWithdrawable>,"uidHex":"<uid>","source":"cashu"}`.
   - `{"status":"ERROR","reason":...}` from `lnforward`: `200 {"success":false,"balance":0,"reason":"<reason>"}`.
-  - **Characterized quirk:** `resp.ok` is never checked (`balanceCheckHandler.ts:26-32`). Any JSON body that has neither `status === "ERROR"` nor a numeric `maxWithdrawable` becomes `200 {"success":true,"balance":0,...}`, for example `401 {"error":"..."}`.
+  - **Characterized quirk, fixed on the trunk in `67d8cf8`:** `resp.ok` was never checked (`balanceCheckHandler.ts:26-32`). Any JSON body that had neither `status === "ERROR"` nor a numeric `maxWithdrawable` became `200 {"success":true,"balance":0,...}`, for example `401 {"error":"..."}`. A non-2xx status now answers `502 {"status":"ERROR","reason":"Cashu backend error"}`; the contract test and `tests/balanceCheckHandler.test.ts` pin both.
   - A rejected fetch or a body that is not JSON: `502 {"status":"ERROR","reason":"Failed to reach Cashu backend","error":"Failed to reach Cashu backend","success":false}`.
 
 Tests: `tests/adapters/cashu.contract.test.ts` (7).

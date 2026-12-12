@@ -204,7 +204,7 @@ describe("Cashu adapter contract — /api/balance-check (handlers/balanceCheckHa
     }
   });
 
-  it("characterization: non-ERROR JSON without numeric maxWithdrawable (including unknown_outcome 202 or HTTP 401 {error}) maps to 200 {success:true, balance:0, source:'cashu'}", async () => {
+  it("characterization: a 2xx without numeric maxWithdrawable (including unknown_outcome 202) maps to 200 {success:true, balance:0, source:'cashu'}", async () => {
     const fake = makeFakeCashu({ behaviour: "unknown_outcome" });
     globalThis.fetch = fake.fetch;
     const { env, keys } = setupCashuCard();
@@ -231,7 +231,7 @@ describe("Cashu adapter contract — /api/balance-check (handlers/balanceCheckHa
     });
   });
 
-  it("maps network_error and malformed_body (non-JSON) to 502 Failed to reach Cashu backend", async () => {
+  it("maps network_error to 502 Failed to reach Cashu backend, and an error status with a non-JSON body to 502 Cashu backend error", async () => {
     const fake = makeFakeCashu({ behaviour: "network_error" });
     globalThis.fetch = fake.fetch;
     const { env, keys } = setupCashuCard();
@@ -252,8 +252,8 @@ describe("Cashu adapter contract — /api/balance-check (handlers/balanceCheckHa
     expect(resMalformed.status).toBe(502);
     expect(await resMalformed.json()).toEqual({
       status: "ERROR",
-      reason: "Failed to reach Cashu backend",
-      error: "Failed to reach Cashu backend",
+      reason: "Cashu backend error",
+      error: "Cashu backend error",
       success: false,
     });
   });
