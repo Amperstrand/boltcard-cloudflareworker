@@ -10,9 +10,9 @@ function listFiles(dir: URL): string[] {
   return readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
 }
 
-// AGENTS.md documents a Wrangler [assets] binding that would serve public/ from
-// the CDN. Nothing serves the mirror today, but the day the binding is
-// restored it must not ship code that differs from the audited source.
+// public/ is an unserved mirror: there is no Wrangler [assets] binding (AGENTS.md,
+// "Static assets"). The day a binding is restored it must not ship code that
+// differs from the audited source in static/.
 describe("public/static/js mirrors static/js byte for byte (E2 review F3)", () => {
   it("every mirrored script is byte-identical to its static/js counterpart", () => {
     const sourceFiles = readdirSync(SOURCE_DIR);

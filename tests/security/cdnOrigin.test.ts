@@ -7,8 +7,8 @@ import { TAILWIND_CSS_HASH } from "../../static/tailwind-css.js";
 
 const TEMPLATES_DIR = new URL("../../templates/", import.meta.url);
 const STATIC_JS_DIR = new URL("../../static/js/", import.meta.url);
-// Tracked mirror of static/js (see AGENTS.md on the [assets] binding): scanned
-// so a stale copy cannot ship a CDN loader unnoticed (E2 review F3).
+// Tracked mirror of static/js (an unserved copy; see AGENTS.md, "Static assets"):
+// scanned so a stale copy cannot ship a CDN loader unnoticed (E2 review F3).
 const PUBLIC_STATIC_JS_DIR = new URL("../../public/static/js/", import.meta.url);
 
 const EXTERNAL_SCRIPT_TAG_RE = /<script\b[^>]*\bsrc\s*=\s*["']\s*(?:https?:)?\/\//gi;
