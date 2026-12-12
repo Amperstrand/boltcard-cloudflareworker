@@ -162,16 +162,18 @@ Specified, not implemented:
   decision.
 - **Cashu**: the melt-quote status of the mint, via lnforward; out of this Worker's
   hands entirely.
-- **Backend idempotency**: whether a real CLN node refuses or duplicates a repeated
-  `pay` for the same invoice is UNTESTED. No automatic retry of an `unknown` tap may
-  be built before that is measured on regtest.
+- **Backend idempotency**: measured on regtest by unit B3 — a repeated `pay` for an
+  already-settled invoice is not refused: it answers `201 complete` again and settles
+  once. Unit C3f refuses a fresh-counter tap carrying an invoice the card already
+  settled (section 5). That is not a retry of an `unknown` tap: none is built.
 
 Owner decision points:
 
 1. May the Worker query the node on its own initiative (read-only rune capability)?
 2. How long does an `unknown` tap stay open before an operator must resolve it?
 3. Is an operator action needed to mark an `unknown` tap paid or unpaid, with a note?
-4. Measure on regtest whether `pay` on an already-paid invoice is refused.
+4. Measure on regtest whether `pay` on an already-paid invoice is refused. (Done by
+   unit B3: not refused — `201 complete`, settled once.)
 
 Until then every outcome-3 tap is resolved by hand: take the `bolt11` from the tap
 record, look it up at the node, correct the record.
@@ -275,6 +277,42 @@ never started.
 
 - `handlers/loginActions.ts:133` `amountMsat` rounding bug in the manual top-up
   path: fixed in unit C3f (C3c L4).
-- Reconciliation of `unknown` taps and the regtest measurement of a repeated `pay`
-  (section 2) wait on the owner decisions listed there.
-- A state restore drops idempotency keys (section 1, "What remains manual").
+- Reconciliation of `unknown` taps waits on the owner decisions listed in section 2.
+  The repeated-`pay` measurement was taken by unit B3 (section 5).
+- A state restore drops idempotency keys (section 1, "What remains manual"). Still
+  true after unit C3f, which restores only `taps.transmitted` (C3c L2).
+
+### Review follow-ups fixed in unit C3f (`campaign/C3f-settlement-fixups`)
+
+- **C3c L1** — `POST /mark-transmitted` answers `404 {updated:false}` when no tap row
+  matches, and the Worker treats anything but `200 {updated:true}` as a marker that was
+  not written: nothing is sent, the tap is `failed`, `transmitted` stays empty.
+- **C3c L5** — every `fetch()` rejection after the marker is written is `unknown`
+  (table row 3), whatever the rejection's type.
+- **C3c L4** — a lifecycle refusal of the manual top-up (`POST /login`) answers `403`
+  with the Durable Object's reason instead of `500` (section 4).
+
+### An invoice this card already settled (B3 duplicate debit)
+
+Measured on regtest by unit B3: a repeated `pay` for an already-settled bolt11 answers
+`201 complete` again and does not pay a second time (`doc/pay.7.md:18`; the runner
+counts the node's completed payments for the invoice). The Worker cannot tell that
+answer from a payment, so a fresh-counter tap carrying the same invoice became a second
+debit for one real payment.
+
+- Before it sends a CLN REST payment request, the Worker asks the Durable Object
+  (`POST /find-settled-invoice {bolt11}`) whether an earlier tap on the card
+  `completed` with exactly that invoice. Bech32 is case-insensitive; so is the compare.
+- If so, the callback answers like a replay — `409 {"status":"ERROR","reason":"Invoice
+  already settled"}` — nothing is marked transmitted, the node is not called, and the
+  tap is recorded `failed`, never `completed`.
+- Taps that failed, or whose outcome is `unknown`, do not count: a retry of those is a
+  payment attempt, not a duplicate. **Residual**: when an earlier attempt for the same
+  invoice ended `unknown`, or is still in flight, and did settle, a fresh-counter retry
+  is still sent and the node's `201 complete` debits the card again. Closing that
+  takes the reconciliation of section 2, or a decision to refuse retries while an
+  earlier attempt for the invoice is unresolved.
+- If the lookup itself fails, nothing is sent: 500 "Replay protection unavailable",
+  `failed`, nothing transmitted.
+- Fakewallet cards are unchanged. There is no external settlement there, so the same
+  invoice on a fresh tap is a new internal debit, as before.

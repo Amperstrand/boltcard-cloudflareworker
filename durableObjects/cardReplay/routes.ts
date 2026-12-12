@@ -73,6 +73,17 @@ export interface UpdateTapStatusReq {
   amountMsat?: number | null;
 }
 
+/** POST /find-settled-invoice — is there an earlier `completed` tap for this exact invoice? */
+export interface FindSettledInvoiceReq {
+  bolt11: string;
+}
+
+export interface FindSettledInvoiceRes {
+  settled: boolean;
+  /** the earliest completed tap carrying the invoice; null when not settled */
+  counter: number | null;
+}
+
 /** POST /mark-transmitted — written before the payment request is sent (FAULT-FINDING-3) */
 export interface MarkTransmittedReq {
   counter: number;
@@ -211,8 +222,9 @@ export interface DoRouteMap {
   "/k1-verify":         { method: "POST"; req: K1VerifyPayload; res: K1ChallengeVerifyResult };
   "/record-tap":        { method: "POST"; req: RecordTapReq;     res: TapRecordResult };
   "/record-read":       { method: "POST"; req: RecordReadReq;    res: RecordReadRes };
-  "/update-tap-status": { method: "POST"; req: UpdateTapStatusReq; res: UpdateTapStatusRes };
-  "/mark-transmitted":  { method: "POST"; req: MarkTransmittedReq;   res: MarkTransmittedRes };
+  "/update-tap-status":    { method: "POST"; req: UpdateTapStatusReq;    res: UpdateTapStatusRes };
+  "/mark-transmitted":     { method: "POST"; req: MarkTransmittedReq;    res: MarkTransmittedRes };
+  "/find-settled-invoice": { method: "POST"; req: FindSettledInvoiceReq; res: FindSettledInvoiceRes };
   "/claim-tap":         { method: "POST"; req: ClaimTapReq;      res: ClaimTapResult };
   "/list-taps":         { method: "GET";  req: void;             res: ListTapsResult };
   "/analytics":         { method: "GET";  req: void;             res: AnalyticsResult };

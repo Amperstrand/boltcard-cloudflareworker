@@ -205,6 +205,23 @@ interface WithdrawalResult {
 
 const settled = (response: Response, outcome: SettlementOutcome): WithdrawalResult => ({ response, outcome });
 
+/**
+ * B3 duplicate debit. CLN answers a repeated `pay` for an already-settled
+ * bolt11 with `201 complete` immediately (doc/pay.7.md:18): the node does not
+ * pay a second time, so a second debit would take money off the card for
+ * nothing. The Worker therefore asks, before it sends anything, whether an
+ * earlier tap on this card already `completed` with this very invoice. Throws
+ * when the lookup itself fails — the caller then sends nothing.
+ */
+async function findSettledInvoice(env: Env, uidHex: string, bolt11: string): Promise<{ settled: boolean; counter: number | null }> {
+  requireDo(env);
+  const res = await doPost(getCardStub(env, uidHex), "/find-settled-invoice", { bolt11 });
+  if (!res.ok) {
+    throw new Error(`Settled-invoice lookup failed (${res.status})`);
+  }
+  return (await res.json()) as { settled: boolean; counter: number | null };
+}
+
 async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<WithdrawalResult> {
   if (!rawUid) {
     logger.error("Received undefined UID in processWithdrawalPayment");
@@ -243,6 +260,24 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     if (!config.clnrest || !config.clnrest.rune) {
       logger.error("Missing CLN REST configuration or rune", { uid: normalizedUid });
       return settled(jsonResponse({ status: "ERROR", reason: "Invalid CLN REST configuration" }, 400), "failed");
+    }
+
+    // A fresh-counter tap carrying an invoice this card already settled is
+    // refused like a replay: nothing is marked transmitted and the node is
+    // not called (CLN would answer `201 complete` again without paying — see
+    // findSettledInvoice above).
+    if (pr) {
+      let prior: { settled: boolean; counter: number | null };
+      try {
+        prior = await findSettledInvoice(env, normalizedUid, pr);
+      } catch (error: unknown) {
+        logger.error("Failed to look up earlier settlements of this invoice — payment not sent", { uid: normalizedUid, counterValue, error: getErrorMessage(error) });
+        return settled(errorResponse("Replay protection unavailable", 500), "failed");
+      }
+      if (prior.settled) {
+        logger.warn("Duplicate invoice settlement rejected — invoice already settled", { uid: normalizedUid, counterValue, priorCounter: prior.counter });
+        return settled(jsonResponse({ status: "ERROR", reason: "Invoice already settled" }, 409), "failed");
+      }
     }
 
     const clnrest = config.clnrest;

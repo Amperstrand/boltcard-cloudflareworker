@@ -1061,6 +1061,29 @@ export const makeReplayNamespace = (
         return Response.json({ updated: true });
       }
 
+      // Real DO (tapHandlers.handleFindSettledInvoice, B3 duplicate debit):
+      // the earliest `completed` tap of this card carrying exactly this
+      // invoice, compared case-insensitively — SQLite's COLLATE NOCASE folds
+      // ASCII letters only, so does this.
+      if (request.method === "POST" && url.pathname === "/find-settled-invoice") {
+        const body = await parseJsonBody<{ bolt11?: unknown }>(request);
+        if (body === null) {
+          return invalidJsonBodyResponse();
+        }
+        const foldAscii = (value: string): string => value.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+        const bolt11 = typeof body.bolt11 === "string" ? body.bolt11 : "";
+        if (bolt11.length === 0) {
+          return Response.json({ error: "Missing bolt11" }, { status: 400 });
+        }
+        let match: TapRecord | null = null;
+        for (const [key, tap] of taps.entries()) {
+          if (!key.startsWith(`${idStr}:`) || tap.status !== "completed" || tap.bolt11 == null) continue;
+          if (foldAscii(tap.bolt11) !== foldAscii(bolt11)) continue;
+          if (!match || tap.counter < match.counter) match = tap;
+        }
+        return Response.json(match ? { settled: true, counter: match.counter } : { settled: false, counter: null });
+      }
+
       if (request.method === "POST" && url.pathname === "/update-tap-status") {
         const body = await parseJsonBody<{
           counter: number;

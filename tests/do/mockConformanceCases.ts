@@ -223,6 +223,28 @@ export const CONTRACT_CASES: ContractCase[] = [
       () => post("/update-tap-status", { counter: 6, status: "settled-externally" }),
     ],
   },
+  // /find-settled-invoice (B3 duplicate debit): consulted by the Worker before
+  // it sends a CLN payment request. Only a `completed` tap settles an invoice.
+  {
+    name: "/find-settled-invoice: earliest completed tap with this exact invoice, case-insensitive; failed/unknown/unsent taps do not count; empty bolt11 400",
+    steps: [
+      () => post("/record-tap", { counterValue: 2, bolt11: "lnbc10n1unsettled", amountMsat: 1000 }),
+      () => post("/update-tap-status", { counter: 2, status: "failed" }),
+      () => post("/record-tap", { counterValue: 3, bolt11: "lnbc10n1unsettled", amountMsat: 1000 }),
+      () => post("/update-tap-status", { counter: 3, status: "unknown" }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1unsettled" }),
+      () => post("/record-tap", { counterValue: 4, bolt11: "lnbc10n1settled", amountMsat: 1000 }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1settled" }),
+      () => post("/update-tap-status", { counter: 4, status: "completed" }),
+      () => post("/record-tap", { counterValue: 5, bolt11: "LNBC10N1SETTLED", amountMsat: 1000 }),
+      () => post("/update-tap-status", { counter: 5, status: "completed" }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1settled" }),
+      () => post("/find-settled-invoice", { bolt11: "LNBC10N1Settled" }),
+      () => post("/find-settled-invoice", { bolt11: "lnbc10n1other" }),
+      () => post("/find-settled-invoice", { bolt11: "" }),
+      () => post("/find-settled-invoice", {}),
+    ],
+  },
 
   // /claim-tap
   {

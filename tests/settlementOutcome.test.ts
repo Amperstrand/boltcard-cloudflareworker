@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleLnurlpPayment } from "../handlers/lnurlHandler.js";
 import { getDeterministicKeys } from "../keygenerator.js";
 import { virtualTap, buildCardTestEnv } from "./testHelpers.js";
+import { makeFakeClnRest } from "./adapters/fakes/index.js";
 import { logger } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
 import type { ReplayNamespace } from "./replayNamespace.js";
@@ -242,6 +243,118 @@ describe("settlement record — CLN REST", () => {
     expect(res.status).toBe(500);
     expect(((await json(res)) as { error?: string }).error).toBe("Replay protection unavailable");
     expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  // B3 duplicate debit: CLN answers a repeated `pay` for an already-settled
+  // bolt11 with `201 complete` immediately and does not pay again
+  // (doc/pay.7.md:18). Left alone, a fresh-counter tap carrying that invoice
+  // became a second debit for one real payment.
+  describe("an invoice this card already settled", () => {
+    const SETTLED = "lnbc10n1alreadysettled0001";
+
+    /** One successful payment of `SETTLED` on counter 2; the fake node is left in place. */
+    async function settleOnce(env: Env) {
+      const fake = makeFakeClnRest({ behaviour: "success" });
+      globalThis.fetch = fake.fetch;
+      const keys = getDeterministicKeys(UID, env, 1);
+      const tap = virtualTap(UID, 2, keys.k1, keys.k2);
+      expect((await handleLnurlpPayment(new Request(callbackUrl(tap.pHex, tap.cHex, { pr: SETTLED })), env)).status).toBe(200);
+      expect(tapRow(env, 2)).toMatchObject({ status: "completed", transmitted: 1 });
+      return fake;
+    }
+
+    async function freshTap(env: Env, counter: number, pr: string): Promise<Response> {
+      const keys = getDeterministicKeys(UID, env, 1);
+      const tap = virtualTap(UID, counter, keys.k1, keys.k2);
+      return handleLnurlpPayment(new Request(callbackUrl(tap.pHex, tap.cHex, { pr })), env);
+    }
+
+    it("a fresh-counter tap with the settled invoice is refused 409: the node is not called, nothing is transmitted, the tap is not completed", async () => {
+      const env = clnEnv();
+      const fake = await settleOnce(env);
+      // What the node would answer if it were asked: `201 complete`, again.
+      fake.setBehaviour({ kind: "duplicate_request", duplicateMode: "idempotent_success" });
+
+      const dup = await freshTap(env, 3, SETTLED);
+      expect(dup.status).toBe(409);
+      expect(await json(dup)).toEqual({ status: "ERROR", reason: "Invoice already settled" });
+      expect(fake.requests).toHaveLength(1);
+      expect(tapRow(env, 3)).toMatchObject({ status: "failed" });
+      expect(tapRow(env, 3)!.transmitted).toBeFalsy();
+
+      // The refused tap replays like any other claimed tap.
+      expect((await freshTap(env, 3, SETTLED)).status).toBe(409);
+      expect(fake.requests).toHaveLength(1);
+    });
+
+    it("the invoice is compared case-insensitively (bech32)", async () => {
+      const env = clnEnv();
+      const fake = await settleOnce(env);
+
+      const dup = await freshTap(env, 3, SETTLED.toUpperCase());
+      expect(dup.status).toBe(409);
+      expect(fake.requests).toHaveLength(1);
+      expect(tapRow(env, 3)).toMatchObject({ status: "failed" });
+    });
+
+    it("a different invoice on a fresh counter is paid normally", async () => {
+      const env = clnEnv();
+      const fake = await settleOnce(env);
+
+      expect((await freshTap(env, 3, "lnbc10n1anotherinvoice0001")).status).toBe(200);
+      expect(fake.requests).toHaveLength(2);
+      expect(tapRow(env, 3)).toMatchObject({ status: "completed", transmitted: 1 });
+    });
+
+    it("an invoice whose earlier tap failed is sent again — that is a retry, not a duplicate", async () => {
+      const env = clnEnv();
+      const fake = makeFakeClnRest({ behaviour: { kind: "payment_failure" } });
+      globalThis.fetch = fake.fetch;
+      expect((await freshTap(env, 2, SETTLED)).status).toBe(500);
+      expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
+
+      fake.setBehaviour("success");
+      expect((await freshTap(env, 3, SETTLED)).status).toBe(200);
+      expect(fake.requests).toHaveLength(2);
+      expect(tapRow(env, 3)).toMatchObject({ status: "completed", transmitted: 1 });
+    });
+
+    it("an invoice whose earlier attempt ended unknown is still sent — only a completed tap marks an invoice settled", async () => {
+      const env = clnEnv();
+      globalThis.fetch = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed")) as unknown as typeof fetch;
+      expect((await freshTap(env, 2, SETTLED)).status).toBe(500);
+      expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+
+      const fake = makeFakeClnRest({ behaviour: "success" });
+      globalThis.fetch = fake.fetch;
+      expect((await freshTap(env, 3, SETTLED)).status).toBe(200);
+      expect(fake.requests).toHaveLength(1);
+      expect(tapRow(env, 3)).toMatchObject({ status: "completed", transmitted: 1 });
+    });
+
+    it("when the settled-invoice lookup itself fails, nothing is sent", async () => {
+      const env = clnEnv();
+      const origGet = env.CARD_REPLAY.get.bind(env.CARD_REPLAY);
+      (env as unknown as { CARD_REPLAY: { get: unknown } }).CARD_REPLAY.get = (id: DurableObjectId) => {
+        const stub = origGet(id);
+        const origFetch = stub.fetch.bind(stub);
+        return {
+          fetch: async (request: Request) =>
+            new URL(request.url).pathname === "/find-settled-invoice"
+              ? Response.json({ error: "lookup unavailable" }, { status: 500 })
+              : origFetch(request),
+        } as unknown as DurableObjectStub;
+      };
+      const fetchMock = vi.fn();
+      globalThis.fetch = fetchMock as unknown as typeof fetch;
+
+      const res = await freshTap(env, 2, SETTLED);
+      expect(res.status).toBe(500);
+      expect(((await json(res)) as { error?: string }).error).toBe("Replay protection unavailable");
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(tapRow(env, 2)).toMatchObject({ status: "failed" });
+      expect(tapRow(env, 2)!.transmitted).toBeFalsy();
+    });
   });
 });
 

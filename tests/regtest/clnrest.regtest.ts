@@ -38,7 +38,7 @@ function callbackReq(pHex: string, cHex: string, pr: string): Request {
 }
 
 describe.skipIf(!REGTEST_URL)("CLN REST live regtest adapter contract", () => {
-  it.skipIf(PHASE !== "live")("valid invoice -> 200 OK and tap completed; same tap replay -> 409; fresh tap same invoice -> real CLN pay idempotency", async () => {
+  it.skipIf(PHASE !== "live")("valid invoice -> 200 OK and tap completed; same tap replay -> 409; fresh tap with the settled invoice -> 409 before egress (C3f, B3 duplicate debit)", async () => {
     expect(REGTEST_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(PAY_RUNE).toBeTruthy();
     expect(VALID_INVOICE).toBeTruthy();
@@ -61,8 +61,9 @@ describe.skipIf(!REGTEST_URL)("CLN REST live regtest adapter contract", () => {
     const sameInvoiceNewTap = await handleLnurlpPayment(callbackReq(tap3.pHex, tap3.cHex, VALID_INVOICE!), env);
     const body3 = (await sameInvoiceNewTap.json()) as Record<string, unknown>;
     console.log("[regtest] replay same invoice on new tap:", { status: sameInvoiceNewTap.status, body: body3 });
-    expect(sameInvoiceNewTap.status).toBe(200);
-    expect(body3).toEqual({ status: "OK", message: "Payment processed successfully" });
+    expect(sameInvoiceNewTap.status).toBe(409);
+    expect(body3).toEqual({ status: "ERROR", reason: "Invoice already settled" });
+    expect(replay.__taps.get(`${UID}:3`)?.status).not.toBe("completed");
   });
 
   // checkrune never answers valid:false on the pinned node (lightningd/runes.c:975-977):

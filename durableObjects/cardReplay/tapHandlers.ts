@@ -1,4 +1,4 @@
-import type { CheckCounterPayload, ClaimTapNoBolt11Payload, ClaimTapPayload, DoCardStateRow, RecordReadPayload, RecordTapPayload } from "./types.js";
+import type { CheckCounterPayload, ClaimTapNoBolt11Payload, ClaimTapPayload, DoCardStateRow, FindSettledInvoicePayload, RecordReadPayload, RecordTapPayload } from "./types.js";
 import { nowSec } from "./types.js";
 import { invalidJsonBodyResponse, parseJsonBody } from "./bodyParse.js";
 
@@ -429,6 +429,38 @@ export async function handleUpdateTapStatus(sql: SqlStorage, request: Request): 
   ).toArray();
 
   return Response.json({ updated: updated.length > 0 });
+}
+
+/**
+ * POST /find-settled-invoice (B3 duplicate debit). CLN answers a repeated
+ * `pay` for an already-settled bolt11 with `201 complete` immediately
+ * (doc/pay.7.md:18), so the Worker cannot tell a re-pay from a payment: before
+ * it sends one, it asks whether an earlier tap on this card already
+ * `completed` with this very invoice. Bech32 is case-insensitive, so the
+ * comparison is too. Only `completed` counts: a tap that failed did not pay,
+ * so a retry of it is a payment attempt. A tap whose outcome is `unknown`
+ * does not count either — that residual is written down in
+ * PAYMENT-INTENTS.md §5 ("An invoice this card already settled").
+ */
+export async function handleFindSettledInvoice(sql: SqlStorage, request: Request): Promise<Response> {
+  const body = await parseJsonBody<FindSettledInvoicePayload>(request);
+  if (body === null) {
+    return invalidJsonBodyResponse();
+  }
+  const bolt11 = typeof body.bolt11 === "string" ? body.bolt11 : "";
+  if (bolt11.length === 0) {
+    return Response.json({ error: "Missing bolt11" }, { status: 400 });
+  }
+
+  const rows = sql.exec(
+    `SELECT counter FROM taps WHERE status = 'completed' AND bolt11 = ? COLLATE NOCASE ORDER BY counter ASC LIMIT 1`,
+    bolt11
+  ).toArray();
+
+  if (rows.length === 0) {
+    return Response.json({ settled: false, counter: null });
+  }
+  return Response.json({ settled: true, counter: rows[0]!.counter });
 }
 
 /**
