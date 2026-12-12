@@ -83,6 +83,24 @@ export function normalizeRelPath(filePath, rootDir = REPO_ROOT) {
   return rel.split(path.sep).join("/").replace(/^\.\//, "");
 }
 
+/**
+ * Report keys are absolute paths of the checkout that produced the report.
+ * A key outside `rootDir` means the report was moved from another checkout:
+ * refuse it here instead of failing later with every file "not on disk".
+ * @param {string} filePath
+ * @param {string} rootDir
+ * @returns {string}
+ */
+function reportKeyToRel(filePath, rootDir) {
+  const rel = normalizeRelPath(filePath, rootDir);
+  if (rel === ".." || rel.startsWith("../")) {
+    throw new Error(
+      `Coverage report was produced in another checkout (${filePath}); run the ratchet in the checkout that produced it`
+    );
+  }
+  return rel;
+}
+
 function isSummaryMetric(obj) {
   return (
     obj !== null &&
@@ -159,7 +177,7 @@ export function normalizeCoverageData(raw, rootDir = REPO_ROOT) {
           throw new Error(`Malformed "${metric}" metric for ${key}`);
         }
       }
-      const rel = normalizeRelPath(key, rootDir);
+      const rel = reportKeyToRel(key, rootDir);
       files[rel] = {
         lines: toMetricSnapshot(value.lines),
         statements: toMetricSnapshot(value.statements),
@@ -178,7 +196,7 @@ export function normalizeCoverageData(raw, rootDir = REPO_ROOT) {
         throw new Error(`Unrecognized coverage report entry for ${key}`);
       }
       const summary = libCoverage.createFileCoverage(value).toSummary().toJSON();
-      const rel = normalizeRelPath(key, rootDir);
+      const rel = reportKeyToRel(key, rootDir);
       files[rel] = {
         lines: toMetricSnapshot(summary.lines),
         statements: toMetricSnapshot(summary.statements),

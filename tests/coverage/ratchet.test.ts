@@ -186,6 +186,17 @@ describe("coverage ratchet core logic", () => {
     expect(report.zeroTestFiles).toEqual([{ file: "handlers/reportsHandler.ts", statements: 2, lines: 2 }]);
   });
 
+  it("refuses a report produced in another checkout instead of reporting every file as missing", () => {
+    const foreign = path.join(tmpdir(), "some-other-checkout", "keygenerator.ts");
+    expect(foreign.startsWith(REPO_ROOT)).toBe(false);
+    const summary = makeRepoReport();
+    summary[foreign] = makeFileEntry(50);
+    expect(() => normalizeCoverageData(summary, REPO_ROOT)).toThrow(/produced in another checkout/);
+    expect(() =>
+      normalizeCoverageData({ [foreign]: makeFinalEntry(foreign, [1, 0]) }, REPO_ROOT)
+    ).toThrow(/produced in another checkout/);
+  });
+
   it("passes at exact tolerance boundary (0.10 pts) and fails at 0.11 pts drop", () => {
     const baseReport = normalizeCoverageData(makeRepoReport(), REPO_ROOT);
 
