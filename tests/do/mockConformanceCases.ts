@@ -1,3 +1,5 @@
+import { MAX_BALANCE } from "../../utils/constants.js";
+
 export interface StepReq {
   method: "GET" | "POST";
   path: string;
@@ -809,7 +811,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     // Exactly MAX_BALANCE fits; the next sat is the overflow boundary.
     name: "/credit: MAX_BALANCE accepted then +1 rejected 400",
     steps: [
-      () => post("/credit", { amount: 2147483647 }),
+      () => post("/credit", { amount: MAX_BALANCE }),
       () => post("/credit", { amount: 1 }),
     ],
   },
@@ -1027,7 +1029,7 @@ export const CONTRACT_CASES: ContractCase[] = [
     steps: [
       () => post("/credit", { amount: 500 }),
       () => post("/debit", { counter: 3, amount: 500, note: "pos:1" }),
-      () => post("/credit", { amount: 2147483647 }),
+      () => post("/credit", { amount: MAX_BALANCE }),
       () => post("/void", { transactionId: 2 }),
       () => get("/balance"),
       () => get("/transactions"),

@@ -584,6 +584,14 @@ describe("ledger model: claims and counter marks carry their key version (C3h)",
     await agree("withdrawal at 5 under the version-2 keys", ACCEPTED, m.withdrawCallback(2, 5, "100", AUTH_OK), withdraw(v2, 5));
     await agree("the replay under the version-2 keys", ALREADY_CLAIMED, m.withdrawCallback(2, 5, "100", AUTH_OK), withdraw(v2, 5));
 
+    // A probe the `taps` fallback cannot mask (review of C3h, M1): the claim of
+    // the earlier key version on counter 5 survives the proving activation that
+    // came after it, although the `taps` row of counter 5 now belongs to
+    // version 2. An activation that deleted only `tap_claims` answers
+    // claimed: true here.
+    const oldVersionClaim = await doJson(uid, "/claim-tap", { counter: 5, keyVersion: 1 });
+    expect([m.claimTap(5, 1).ok, oldVersionClaim.claimed], "a claim of an earlier key version survives a proving activation").toEqual([false, false]);
+
     // What the model holds after these requests.
     const stores = m.claimStores();
     expect(stores).toEqual({ filed: ["1:5", "1:7", "2:3", "2:5"], restored: [], marks: [[1, 7], [2, 5]], globalMark: 7 });
@@ -624,6 +632,15 @@ describe("ledger model: claims and counter marks carry their key version (C3h)",
     // mark (8 > 5) — the C2d review's M1.
     const gated = await doJson(uid, "/record-tap", { counterValue: 8, keyVersion: 2 });
     expect([m.recordTap(8, 2), gated], "the claim gate comes before the counter mark").toEqual([
+      { ok: false, reason: "tap already claimed" },
+      { accepted: false, reason: "Tap already claimed", lastCounter: 5 },
+    ]);
+
+    // And below the mark the reason tells which gate ran first (review of
+    // C3h, L3): counter 3 is claimed under version 2 and under its mark of 5;
+    // the answer is the claim's, not the mark's.
+    const gatedBelowMark = await doJson(uid, "/record-tap", { counterValue: 3, keyVersion: 2 });
+    expect([m.recordTap(3, 2), gatedBelowMark], "the claim gate comes before the counter mark, below the mark too").toEqual([
       { ok: false, reason: "tap already claimed" },
       { accepted: false, reason: "Tap already claimed", lastCounter: 5 },
     ]);
