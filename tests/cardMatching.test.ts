@@ -60,6 +60,7 @@ describe("matchCardIssuer candidate loop (issue #133)", () => {
     expect(result.matched).toBe(false);
     expect(result.decryptedWithoutVerification).toBe(true);
     expect(result.cmacValid).toBe(false);
+    expect(Object.keys(result).sort()).toEqual(["cmacValid", "decryptedWithoutVerification", "matched"]);
     expect(result.uidHex).toBeUndefined();
     expect(result.ctr).toBeUndefined();
     expect(result.issuerKey).toBeUndefined();
@@ -79,6 +80,7 @@ describe("matchCardIssuer candidate loop (issue #133)", () => {
 
     expect(result.matched).toBe(false);
     expect(result.decryptedWithoutVerification).toBe(false);
+    expect(Object.keys(result).sort()).toEqual(["cmacValid", "decryptedWithoutVerification", "matched"]);
     expect(result.uidHex).toBeUndefined();
     expect(result.issuerKey).toBeUndefined();
   });

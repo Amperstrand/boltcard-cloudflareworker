@@ -137,6 +137,31 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(typeof json.cmacValid).toBe("boolean");
   });
 
+  test("valid p/c tap for an unprogrammed card with no DO config returns 200 deployed:false and keys", async () => {
+    const uid = "04b10000000001";
+    const derived = deriveKeysFromHex(uid, ISSUER_KEY, 1);
+    const { pHex, cHex } = virtualTap(uid, 1, derived.k1, derived.k2);
+    const freshEnv: Env = {
+      ...env,
+      CARD_REPLAY: makeReplayNamespace() as unknown as DurableObjectNamespace,
+      UID_CONFIG: createMockKV(),
+    };
+
+    const response = await makeRequest("/login", "POST", { p: pHex, c: cHex }, freshEnv);
+    expect(response.status).not.toBe(403);
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Record<string, any>;
+    expect(json.success).toBe(true);
+    expect(json.uidHex).toBe(uid);
+    expect(json.cmacValid).toBe(true);
+    expect(json.deployed).toBe(false);
+    expect(json.cardState).toBe("new");
+    expect(json.programmingEndpoint).toBeUndefined();
+    for (const key of ["k0", "k1", "k2", "k3", "k4"]) {
+      expect(json[key]).toMatch(/^[0-9a-f]{32}$/);
+    }
+  });
+
   test("valid p with wrong c is refused (403) with no UID, state, or keys", async () => {
     const response = await makeRequest("/login", "POST", {
       p: VALID_P,

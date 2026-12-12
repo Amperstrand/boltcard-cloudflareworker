@@ -141,6 +141,7 @@ test.describe("NFC Scanning UI", () => {
 
   test("/login — NFC tap shows card key recovery info", async ({
     page,
+    nfcProvider,
     simulateNFCTap,
   }) => {
     await page.goto("/login", { waitUntil: "domcontentloaded" });
@@ -150,22 +151,41 @@ test.describe("NFC Scanning UI", () => {
       timeout: 5000,
     });
 
+    const loginResponsePromise = page.waitForResponse(
+      (r) => r.url().endsWith("/login") && r.request().method() === "POST",
+    );
+
     // Simulate NFC tap
     await simulateNFCTap();
 
-    // The login page validates the card with the server and shows
-    // one of several views depending on key provenance and card state.
-    // Virtual cards with public issuer key show the "public" view.
-    // Cards discovered as active show the "private" view.
+    const loginResponse = await loginResponsePromise;
+    expect(loginResponse.status()).toBe(200);
+    const loginData = (await loginResponse.json()) as {
+      success?: boolean;
+      cmacValid?: boolean;
+      deployed?: boolean;
+      public?: boolean;
+    };
+    expect(loginData.success).toBe(true);
+    expect(loginData.cmacValid).toBe(true);
+    expect(loginData.deployed).toBe(true);
+    if (nfcProvider.name === "virtual") {
+      expect(loginData.public).toBe(false);
+    }
+
     const publicView = page.locator("#public-view");
     const privateView = page.locator("#private-view");
     const undeployedView = page.locator("#undeployed-view");
 
-    await expect(
-      publicView.or(privateView).or(undeployedView).filter({ visible: true }),
-    ).toBeVisible({ timeout: 10000 });
+    const expectedView = loginData.public ? publicView : privateView;
+    const otherView = loginData.public ? privateView : publicView;
 
-    const ndef = await page.locator("#pub-ndef, #priv-ndef").filter({ visible: true }).textContent();
+    await expect(expectedView).toBeVisible({ timeout: 10000 });
+    await expect(otherView).toBeHidden();
+    await expect(undeployedView).toBeHidden();
+
+    const ndefSelector = loginData.public ? "#pub-ndef" : "#priv-ndef";
+    const ndef = await page.locator(ndefSelector).textContent();
     expect(ndef).toBeTruthy();
 
     await page.screenshot({ path: "test-results/login-key-recovery.png" });
@@ -211,8 +231,17 @@ test.describe("NFC Scanning UI", () => {
       timeout: 5000,
     });
 
-    const badCmacUrl = `${new URL(page.url()).origin}/?p=${validTap.p}&c=0000000000000000`;
+    const loginResponsePromise = page.waitForResponse(
+      (r) => r.url().endsWith("/login") && r.request().method() === "POST",
+    );
+    const badCmacUrl = `https://${new URL(page.url()).host}/?p=${validTap.p}&c=0000000000000000`;
     await simulateNFCTap(badCmacUrl);
+
+    const loginResponse = await loginResponsePromise;
+    expect(loginResponse.status()).toBe(403);
+    const postedBody = JSON.parse(loginResponse.request().postData() ?? "{}") as Record<string, unknown>;
+    expect(postedBody.p).toBe(validTap.p);
+    expect(postedBody.c).toBe("0000000000000000");
 
     await expect(page.locator("#error-box")).toBeVisible({ timeout: 10000 });
     await expect(page.locator("#scan-status")).toContainText(/tap card to retry/i);
