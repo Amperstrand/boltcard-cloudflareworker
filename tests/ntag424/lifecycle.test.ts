@@ -7,7 +7,7 @@ import vectorsDoc from "../conformance/ntag424-vectors/vectors.json";
 import {
   ACCESS_FREE,
   ACCESS_NEVER,
-  BOLT_CARD_MAC_INPUT_OFFSET,
+  BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET,
   DF_NAME_APP,
   Ntag424Card,
   SW_ISO_OK,
@@ -61,7 +61,7 @@ function personaliseCardViaApdu(
   const { session } = authenticateEv2First(card, 0, currentKeys[0]);
 
   const urlTemplate = buildBoltcardUrlTemplate(urlBase);
-  const offsets = computeBoltcardSdmOffsets(urlTemplate, BOLT_CARD_MAC_INPUT_OFFSET);
+  const offsets = computeBoltcardSdmOffsets(urlTemplate);
   writeData(card, 2, 0, offsets.ndefBytes, "plain", session);
 
   const settingsPayload = buildChangeFileSettingsPayload({
@@ -187,14 +187,11 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
     expect(extracted1.uidHex).toBe(SYNTHETIC_UID);
     expect(extracted1.ctr).toBe("000001");
 
-    const window1 = buildMacWindowData(tap1Url, c1);
-    expect(window1).not.toBeNull();
     const cmacCheck1 = validateCmac(
       hexToBytes(extracted1.uidHex),
       hexToBytes(extracted1.ctr),
       c1,
       v1Keys[2],
-      window1,
     );
     expect(cmacCheck1.cmac_validated).toBe(true);
 
@@ -253,7 +250,6 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
         hexToBytes(extractedV2.ctr),
         cV2,
         v2Keys[2],
-        buildMacWindowData(tapV2Url, cV2),
       );
       expect(checkV2.cmac_validated).toBe(true);
       const checkOldK2 = validateCmac(
@@ -261,7 +257,6 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
         hexToBytes(extractedV2.ctr),
         cV2,
         v1Keys[2],
-        buildMacWindowData(tapV2Url, cV2),
       );
       expect(checkOldK2.cmac_validated).toBe(false);
     }
@@ -279,16 +274,15 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
     expect(getFileSettings(card, 2, wipedSession).length).toBe(7);
   });
 
-  it("boltcard preset completes step-1 withdraw and step-2 LNURL callback against the Worker", async () => {
+  it("boltcard preset defaults to standard empty MAC window and completes step-1 and step-2 against the Worker", async () => {
     const uid = "04c0ffee112233";
-    const urlTemplate = buildBoltcardUrlTemplate(WORKER_ORIGIN);
-    const { macOffset } = computeBoltcardSdmOffsets(urlTemplate);
     const card = Ntag424Card.boltcard({
       uid,
       issuerKey: SYNTHETIC_ISSUER_KEY,
       urlBase: WORKER_ORIGIN,
-      macInputOffset: macOffset,
     });
+    const sdm = card.toJSON().files[1].sdm;
+    expect(sdm.macInputOffset).toBe(sdm.macOffset);
     const env = buildCardTestEnv({
       uid,
       issuerKey: SYNTHETIC_ISSUER_KEY,
@@ -327,7 +321,7 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
       uid,
       issuerKey: SYNTHETIC_ISSUER_KEY,
       urlBase: WORKER_ORIGIN,
-      macInputOffset: BOLT_CARD_MAC_INPUT_OFFSET,
+      macInputOffset: BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET,
     });
 
     const envDefault = buildCardTestEnv({
@@ -336,6 +330,18 @@ describe("NTAG 424 model: full hardware-free card lifecycle", () => {
       balance: 25000,
     });
     const tap1 = tapNdefUrl(card);
+    const tap1Url = new URL(tap1);
+    const p1 = tap1Url.searchParams.get("p")!;
+    const c1 = tap1Url.searchParams.get("c")!;
+    const ext1 = extractUIDAndCounter(p1, envDefault);
+    expect(ext1.success).toBe(true);
+    if (ext1.success) {
+      const k2 = derivedTuple(uid, SYNTHETIC_ISSUER_KEY, 1)[2];
+      const window1 = buildMacWindowData(tap1, c1);
+      expect(window1).not.toBeNull();
+      expect(validateCmac(hexToBytes(ext1.uidHex), hexToBytes(ext1.ctr), c1, k2).cmac_validated).toBe(false);
+      expect(validateCmac(hexToBytes(ext1.uidHex), hexToBytes(ext1.ctr), c1, k2, window1).cmac_validated).toBe(true);
+    }
     const step1Default = await handleRequest(new Request(tap1), envDefault);
     expect(step1Default.status).toBe(200);
     const w1 = (await step1Default.json()) as { callback: string; k1: string };

@@ -176,6 +176,12 @@ describe("vpcd-bridge.mjs JSON-lines transport", () => {
       expect(uidRes.ok).toBe(true);
       expect(uidRes.hex).toBe(SYNTHETIC_UID.toUpperCase());
 
+      const initState = await bridge.rpc({ op: "state" });
+      expect(initState.ok).toBe(true);
+      const initSdm = (initState.state as { files: Array<{ sdm: { macInputOffset: number; macOffset: number } }> })
+        .files[1]?.sdm;
+      expect(initSdm?.macInputOffset).toBe(initSdm?.macOffset);
+
       const badOp = await bridge.rpc({ op: "does_not_exist" });
       expect(badOp.ok).toBe(false);
 

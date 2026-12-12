@@ -56,16 +56,25 @@ export function buildBoltcardUrlTemplate(urlBase: string): string {
 }
 
 /**
- * Byte offset in the NDEF file where the URL body starts: NLEN (2) + record header (4) + type (1)
- * + URI identifier code (1). The boltcard Worker MACs the URL from the body up to the `c=` value
- * (`buildMacWindowData` in boltCardHelper.ts), so real boltcards carry SDMMACInputOffset = 7.
+ * Byte offset in the NDEF file where the URI body begins: NLEN (2) + flags/typeLen/payloadLen (3)
+ * + type 'U' (1) + URI identifier code (1) = 7.
+ *
+ * Standard Bolt Card programmers (`bolt-card-programmer` `app/class/NTag424.tsx`,
+ * `bolt-nfc-android-app` `src/class/Ntag424.js` / `BoltCardWrapper.java`, `bolty-rs`
+ * `standardize_url_template`, and `tools/vpcsc/sun.py`) configure an empty MAC input window
+ * (`SDMMACInputOffset === SDMMACOffset`, NXP AN12196 §4.4.4.2.1 Table 5).
+ *
+ * Offset 7 is the non-empty URI-body MAC window written by `scripts/pcscd-bridge.py`
+ * (`_compute_sdm_offsets`) and accepted on step-1 requests by the Worker's fallback
+ * (`buildMacWindowData` in `boltCardHelper.ts`).
  */
-export const BOLT_CARD_MAC_INPUT_OFFSET = 7;
+export const BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET = 7;
+export const BOLT_CARD_MAC_INPUT_OFFSET = BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET;
 export const AN_EXAMPLE_MAC_INPUT_OFFSET = 0x43;
 
 export function computeBoltcardSdmOffsets(
   urlTemplate: string,
-  macInputOffset = BOLT_CARD_MAC_INPUT_OFFSET,
+  macInputOffset: "empty" | number = "empty",
 ): {
   ndefBytes: Uint8Array;
   piccDataOffset: number;
@@ -81,8 +90,9 @@ export function computeBoltcardSdmOffsets(
   }
   const piccDataOffset = 7 + pMatch.index + 3;
   const macOffset = 7 + cMatch.index + 3;
-  if (macInputOffset > macOffset) {
-    throw new Error(`macInputOffset ${macInputOffset} is beyond macOffset ${macOffset}`);
+  const resolvedMacInputOffset = macInputOffset === "empty" ? macOffset : macInputOffset;
+  if (resolvedMacInputOffset < 0 || resolvedMacInputOffset > macOffset) {
+    throw new Error(`macInputOffset ${resolvedMacInputOffset} is outside [0, ${macOffset}]`);
   }
-  return { ndefBytes, piccDataOffset, macInputOffset, macOffset };
+  return { ndefBytes, piccDataOffset, macInputOffset: resolvedMacInputOffset, macOffset };
 }

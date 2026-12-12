@@ -27,7 +27,6 @@ import {
 } from "./crypto.js";
 import {
   buildBoltcardUrlTemplate,
-  BOLT_CARD_MAC_INPUT_OFFSET,
   computeBoltcardSdmOffsets,
 } from "./ndef.js";
 import {
@@ -231,11 +230,13 @@ export interface BoltcardOptions {
   version?: number;
   startCounter?: number;
   /**
-   * SDMMACInputOffset. Real boltcards carry 7 (the Worker MACs the URL body up to the `c=` value,
-   * see `buildMacWindowData` in boltCardHelper.ts). Pass `AN_EXAMPLE_MAC_INPUT_OFFSET` to
-   * reproduce AN12196's personalisation example.
+   * SDMMACInputOffset. Defaults to `"empty"` (`SDMMACInputOffset === SDMMACOffset`, NXP AN12196
+   * §4.4.4.2.1 Table 5), matching standard Bolt Card programmers (`bolt-card-programmer`,
+   * `bolt-nfc-android-app`, `bolty-rs`, `tools/vpcsc/sun.py`) and `vpcd-bridge.mjs`.
+   * Pass `BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET` (7) for the non-empty URI-body MAC window written
+   * by `scripts/pcscd-bridge.py`, or `AN_EXAMPLE_MAC_INPUT_OFFSET` (0x43) for AN12196's example.
    */
-  macInputOffset?: number;
+  macInputOffset?: "empty" | number;
   rng?: RandomSource;
 }
 
@@ -319,7 +320,7 @@ export class Ntag424Card {
     const urlTemplate = buildBoltcardUrlTemplate(options.urlBase);
     const { ndefBytes, piccDataOffset, macInputOffset, macOffset } = computeBoltcardSdmOffsets(
       urlTemplate,
-      options.macInputOffset ?? BOLT_CARD_MAC_INPUT_OFFSET,
+      options.macInputOffset ?? "empty",
     );
 
     const ndefFile = card.files[1];
