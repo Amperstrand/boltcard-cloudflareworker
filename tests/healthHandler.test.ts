@@ -1,5 +1,6 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { handleHealthData } from "../handlers/healthHandler.js";
+import { logger } from "../utils/logger.js";
 import type { Env, SessionPayload } from "../types/core.js";
 import { createMockKV } from "./testHelpers.js";
 
@@ -41,6 +42,10 @@ function authedRequest(): Request {
 }
 
 describe("handleHealthData", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("rejects unauthenticated access", async () => {
     const env = {
       UID_CONFIG: createMockKV(),
@@ -52,6 +57,10 @@ describe("handleHealthData", () => {
   });
 
   it("reports latency, seen buckets, and capped sorted top balances", async () => {
+    // The empty Durable Object binding is the degraded case on purpose. The handler logs one error line for
+    // it; that line reached every deploy log (the deploy job runs the unit tier), where it read like a
+    // production fault. The test now takes the line and asserts it, so it stays out of the deploy log.
+    const errorLog = vi.spyOn(logger, "error").mockImplementation(() => {});
     const resp = await handleHealthData(authedRequest(), seededEnv());
     expect(resp.status).toBe(200);
     const data = (await resp.json()) as {
@@ -65,6 +74,8 @@ describe("handleHealthData", () => {
     expect(data.system.kv).toBe("ok");
     expect(data.system.durableObject).toBe("error");
     expect(data.system.overall).toBe("degraded");
+    expect(errorLog).toHaveBeenCalledTimes(1);
+    expect(errorLog).toHaveBeenCalledWith("DO health check failed", expect.objectContaining({ error: expect.stringContaining("idFromName") }));
     expect(typeof data.latency.kvMs).toBe("number");
     expect(data.latency.kvMs).toBeGreaterThanOrEqual(0);
 
@@ -78,5 +89,22 @@ describe("handleHealthData", () => {
     expect(data.cards.total).toBe(15);
     expect(data.cards.active).toBe(14);
     expect(data.cards.terminated).toBe(1);
+  });
+
+  it("reports a working Durable Object as healthy when its binding answers", async () => {
+    const errorLog = vi.spyOn(logger, "error").mockImplementation(() => {});
+    const binding = {
+      idFromName: () => "health-check-id",
+      get: () => ({ fetch: async () => new Response("{}", { status: 200 }) }),
+    } as unknown as DurableObjectNamespace;
+    const resp = await handleHealthData(authedRequest(), { ...seededEnv(), CARD_REPLAY: binding });
+    expect(resp.status).toBe(200);
+    const data = (await resp.json()) as {
+      system: { kv: string; durableObject: string; overall: string };
+      latency: { doMs: number | null };
+    };
+    expect(data.system).toEqual({ kv: "ok", durableObject: "ok", overall: "healthy" });
+    expect(typeof data.latency.doMs).toBe("number");
+    expect(errorLog).not.toHaveBeenCalled();
   });
 });
