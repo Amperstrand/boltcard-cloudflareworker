@@ -3,7 +3,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import type { CardConfig, ClaimTapResult, Env, OpResult, TapRecordResult } from "../types/core.js";
 import type { ResolveResult } from "../utils/cardAuth.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { CARD_STATE, CLN_REST_PAY_PATH, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
+import { CARD_STATE, CLN_REST_PAY_PATH, FETCH_TIMEOUT_MS, PAYMENT_METHOD, UID_VALIDATION_MSG, canWithdraw } from "../utils/constants.js";
 import { recordTap, updateTapStatus, debitCard, claimTap, verifyK1Challenge, k1FreshTtlSeconds } from "../replayProtection.js";
 import { decodeBolt11Amount } from "../utils/bolt11.js";
 import { doRequiredPost } from "../card/doFacade.js";
@@ -248,6 +248,8 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     }
 
     let response: Response;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
       const clnrest = config.clnrest;
       const clnrest_endpoint = `${clnrest.host}`;
@@ -266,15 +268,22 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
         method: "POST",
         headers,
         body: requestBody,
+        signal: controller.signal,
       });
     } catch (error: unknown) {
       logger.error("CLN REST pay request failed", { uid: normalizedUid, error: getErrorMessage(error) });
-      // fetch() rejects with a TypeError when the network fails. From here
-      // "the connection failed before the request left" and "the connection
-      // dropped after the node paid" are the same event, so both are recorded
+      // fetch() rejects with a TypeError when the network fails, or with an
+      // AbortError when the outbound timeout fires. From here "the connection
+      // failed before the request left" and "the connection dropped or timed
+      // out after the node paid" are the same event, so both are recorded
       // unknown — the Worker does not claim to know which happened. Any other
-      // rejection is not a network failure: the request never left.
-      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), error instanceof TypeError ? "unknown" : "failed");
+      // rejection is not a network or timeout failure: the request never left.
+      return settled(
+        jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500),
+        error instanceof TypeError || controller.signal.aborted ? "unknown" : "failed",
+      );
+    } finally {
+      clearTimeout(timeoutId);
     }
 
     let responseBody: Record<string, unknown> | null = null;

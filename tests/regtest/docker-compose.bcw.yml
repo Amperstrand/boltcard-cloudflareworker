@@ -1,0 +1,69 @@
+# Opt-in local Core Lightning regtest stack for CLN REST adapter contract tests.
+# Trimmed 2-node copy of lightning-playground/scripts/cln-agent-lab/docker-compose.rebalance.yml.
+# Regtest ONLY — never connects to mainnet, signet, or testnet.
+# Loopback port 38491 is within lane B's assigned range (38490-38499).
+# Uses lncm/bitcoind:v25.1 and elementsproject/lightningd:v26.06 (pinned local images).
+name: bcw-clnrest-regtest
+
+services:
+  bitcoind:
+    image: lncm/bitcoind:v25.1
+    container_name: bcw-regtest-bitcoind
+    command:
+      - -regtest
+      - -datadir=/data
+      - -rpcuser=bcw
+      - -rpcpassword=bcwregtest
+      - -rpcallowip=0.0.0.0/0
+      - -rpcbind=0.0.0.0
+      - -fallbackfee=0.00001
+    volumes:
+      - bcw-bitcoind-data:/data
+
+  payer:
+    image: elementsproject/lightningd:v26.06
+    container_name: bcw-regtest-payer
+    depends_on:
+      - bitcoind
+    command:
+      - --network=regtest
+      - --bitcoin-rpcconnect=bcw-regtest-bitcoind
+      - --bitcoin-rpcport=18443
+      - --bitcoin-rpcuser=bcw
+      - --bitcoin-rpcpassword=bcwregtest
+      - --log-level=info
+      - --alias=BCW-PAYER
+      - --addr=:9735
+      - --fee-base=0
+      - --fee-per-satoshi=0
+      - --clnrest-port=38491
+      - --clnrest-protocol=http
+      - --clnrest-host=0.0.0.0
+    ports:
+      - "127.0.0.1:38491:38491"
+    volumes:
+      - bcw-payer-data:/root/.lightning
+
+  payee:
+    image: elementsproject/lightningd:v26.06
+    container_name: bcw-regtest-payee
+    depends_on:
+      - bitcoind
+    command:
+      - --network=regtest
+      - --bitcoin-rpcconnect=bcw-regtest-bitcoind
+      - --bitcoin-rpcport=18443
+      - --bitcoin-rpcuser=bcw
+      - --bitcoin-rpcpassword=bcwregtest
+      - --log-level=info
+      - --alias=BCW-PAYEE
+      - --addr=:9735
+      - --fee-base=0
+      - --fee-per-satoshi=0
+    volumes:
+      - bcw-payee-data:/root/.lightning
+
+volumes:
+  bcw-bitcoind-data:
+  bcw-payer-data:
+  bcw-payee-data:
