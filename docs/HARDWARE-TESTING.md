@@ -159,21 +159,22 @@ curl -X POST http://localhost:4321/burn \
 
 ## CI Strategy
 
-Hardware tests **never run in CI** — they require physical hardware. The CI pipeline runs:
+Physical hardware tests (`TEST_PROVIDER=usb`) **never run in `.github/workflows/ci.yml`** — they require a physical reader and card (hardware specs are skipped in CI and run only locally or via the manual `ci-hardware.yml` workflow). On pull requests and pushes to `main`, `.github/workflows/ci.yml` runs:
 
-1. Unit tests (`npm test`) — mocked DO, fast
-2. DO integration tests (`npm run test:do`) — real SQLite
-3. Worker integration tests (`npm run test:integration`) — full pipeline via Miniflare
-4. Smoke test (post-deploy) — 5 HTTP requests to live worker
+1. **Vitest verification (`test` job)**: `typecheck`, `lint`, conformance vectors (`tests/ntag424Vectors.test.ts`), unit tests (mocked DO), DO integration tests (`npm run test:do`, real SQLite), Worker integration tests (`npm run test:integration`, full pipeline via Miniflare), and result checks (`scripts/ci/check-test-results.mjs`)
+2. **Local browser E2E (`e2e-local` job)**: Playwright Chromium suite (`npm run test:e2e:local`, `virtual` provider) against an isolated local Worker, verified by `scripts/ci/check-test-results.mjs`
+3. **Staging deploy (`deploy-staging`, `push` to `main` only, `needs: [test, e2e-local]`)**: deploys staging and checks `/status` revision read-back (`scripts/ci/check-deploy-version.sh`)
+4. **Production deploy (`deploy-production`, `push` to `main` only, `needs: deploy-staging`)**: re-runs `typecheck:src`, `lint`, unit/DO/integration tests, deploys production, checks `/status` revision read-back, and runs the post-deploy smoke test (`scripts/live-smoke-test.mjs`)
 
-Playwright tests (both virtual and hardware) are **manual/local only**:
+Virtual Playwright tests run automatically in CI (`e2e-local`) and gate deploys on `main`; **hardware (`usb`) Playwright tests and bridge scripts remain manual/local**:
 
 | When | What | Provider |
 |------|------|----------|
-| Before deploy (UI changes) | Full Playwright suite | `virtual` (default) |
-| Card/firmware changes | Hardware test spec | `usb` |
-| New payment flow | `financial-flow-test.py` | `usb` via bridge |
-| Periodic validation | Full Playwright suite | both `virtual` + `usb` |
+| Every PR and `main` push (CI `e2e-local`) | Full local Playwright suite (`npm run test:e2e:local`) | `virtual` (default) |
+| Local UI verification | `npm run test:e2e:local` (isolated local Worker) | `virtual` (default) |
+| Card/firmware changes | Hardware test spec (`tests/e2e/hardware-financial.spec.ts`) | `usb` (manual/local) |
+| New payment flow | `financial-flow-test.py` | `usb` via bridge (manual/local) |
+| Periodic hardware validation | Hardware + virtual Playwright suite | `usb` (manual/local) |
 
 ## pcscd Bridge API
 
