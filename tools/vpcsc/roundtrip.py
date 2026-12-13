@@ -18,9 +18,14 @@ Modes:
 
   Single error-model mode (--error-model <model>):
     Runs the specified error model and exits non-zero with the characterized failure reason.
+
+The lane-private pcscd socket defaults to a file inside this checkout
+(.wrangler/vpcsc/pcscd.comm), so that nothing is written under /run and one
+removal of the checkout removes the rig's files too.
 """
 
 import argparse
+import inspect
 import json
 import os
 import signal
@@ -35,6 +40,48 @@ UP_SH = os.path.join(REPO_ROOT, "tools", "vpcsc", "up.sh")
 DOWN_SH = os.path.join(REPO_ROOT, "tools", "vpcsc", "down.sh")
 BRIDGE_PY = os.path.join(REPO_ROOT, "scripts", "pcscd-bridge.py")
 DEFAULT_VENV_PY = os.path.join(REPO_ROOT, ".wrangler", "vpcsc-venv", "bin", "python3")
+STATE_DIR = os.path.join(REPO_ROOT, ".wrangler", "vpcsc")
+# An AF_UNIX socket path is limited to 108 bytes on Linux and 104 on BSD/macOS,
+# NUL included. A longer one fails inside systemd-socket-activate, with a less
+# useful message.
+SOCKET_PATH_LIMIT = 100
+DEFAULT_CSOCK = os.path.join(STATE_DIR, "pcscd.comm")
+
+
+def check_socket_path(csock: str):
+    """Return a reason to refuse `csock` as the pcscd socket, or None."""
+    if not os.path.isabs(csock):
+        return f"--csock must be an absolute path: {csock}"
+    length = len(os.fsencode(csock))
+    if length > SOCKET_PATH_LIMIT:
+        return (
+            f"--csock is {length} bytes, over the limit of {SOCKET_PATH_LIMIT} for an AF_UNIX socket path: {csock}"
+            " (the checkout is too deep; pass --csock with a short path)"
+        )
+    return None
+
+
+def release_quietly(conn) -> None:
+    """Release a pyscard connection whose pcscd may be gone, without a traceback.
+
+    pyscard's PCSCCardConnection.__del__ calls release(), which raises when the
+    daemon went away under an open connection. An exception raised in __del__ is
+    printed as "Exception ignored in: <function PCSCCardConnection.__del__ ...>"
+    when the process exits: the phase passes and the log reads like a failure.
+    Release here, swallow that one expected error, and drop the handles so that
+    __del__ has nothing left to fail on.
+
+    A reader's createConnection() hands back a decorator around the connection,
+    and every call goes to the connection it keeps in `component`; the handles
+    are that connection's, and so is the __del__.
+    """
+    connection = getattr(conn, "component", conn)
+    try:
+        connection.release()
+    except Exception:
+        pass
+    connection.hcard = None
+    connection.hcontext = None
 
 ALL_ERROR_MODELS = (
     "card_removed_mid_read",
@@ -177,6 +224,40 @@ except Exception as e:
         return 124, "", f"TimeoutExpired: bridge read exceeded {timeout}s"
 
 
+def build_pcscd_restart_probe(unit: str) -> str:
+    """Python source of the pcscd_restart model's probe.
+
+    It opens a session, stops the lane-private pcscd under it and reads once
+    more. The read must fail, and the connection must be released before the
+    process exits: see release_quietly.
+    """
+    return f"""
+import importlib.util, subprocess, sys
+{inspect.getsource(release_quietly)}
+spec = importlib.util.spec_from_file_location("pcscd_bridge", {BRIDGE_PY!r})
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+r = mod._select_reader()
+conn = r.createConnection()
+try:
+    conn.connect()
+    mod._select_ndef_app(conn)
+    # Stop lane-private pcscd mid-session
+    subprocess.run(["systemctl", "stop", "{unit}.service"], check=True)
+    try:
+        mod._read_cc_get_ndef_file_id(conn)
+        print("UNEXPECTED_SUCCESS")
+        sys.exit(0)
+    except Exception as e:
+        print(f"{{type(e).__name__}}: {{e}}", file=sys.stderr)
+        sys.exit(2)
+finally:
+    # pcscd is gone: the connection is released here, where its error is
+    # expected, and not by __del__ at exit.
+    release_quietly(conn)
+"""
+
+
 def run_error_model(model: str, base_env: dict, venv_py: str, csock: str) -> tuple[bool, str]:
     """Exercise a single error model. Returns (characterized_failure_ok, detail)."""
     env = base_env.copy()
@@ -218,25 +299,7 @@ except Exception as e:
         if model == "pcscd_restart":
             vpcsc_up(env)
             unit = env.get("VPCSC_UNIT", "pcscd-lane-bcw")
-            probe = f"""
-import importlib.util, subprocess, sys
-spec = importlib.util.spec_from_file_location("pcscd_bridge", {BRIDGE_PY!r})
-mod = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(mod)
-r = mod._select_reader()
-conn = r.createConnection()
-conn.connect()
-mod._select_ndef_app(conn)
-# Stop lane-private pcscd mid-session
-subprocess.run(["systemctl", "stop", "{unit}.service"], check=True)
-try:
-    mod._read_cc_get_ndef_file_id(conn)
-    print("UNEXPECTED_SUCCESS")
-    sys.exit(0)
-except Exception as e:
-    print(f"{{type(e).__name__}}: {{e}}", file=sys.stderr)
-    sys.exit(2)
-"""
+            probe = build_pcscd_restart_probe(unit)
             sub_env = os.environ.copy()
             sub_env["PCSCLITE_CSOCK_NAME"] = csock
             proc = subprocess.run([venv_py, "-c", probe], env=sub_env, capture_output=True, text=True, timeout=15)
@@ -252,21 +315,26 @@ except Exception as e:
         vpcsc_down(env)
 
 
-def main():
+def build_parser():
     parser = argparse.ArgumentParser(description="Virtual PC/SC vertical round-trip harness")
     parser.add_argument("--worker-port", type=int, default=8896)
     parser.add_argument("--vpcd-port", type=int, default=35990)
-    parser.add_argument("--csock", default="/run/pcscd-lane-bcw.comm")
+    parser.add_argument("--csock", default=DEFAULT_CSOCK)
     parser.add_argument("--unit", default="pcscd-lane-bcw")
     parser.add_argument("--venv-python", default=DEFAULT_VENV_PY)
     parser.add_argument("--error-model", default="none", choices=("none",) + ALL_ERROR_MODELS)
     parser.add_argument("--skip-error-models", action="store_true")
     parser.add_argument("--no-start-worker", action="store_true")
-    parser.add_argument(
-        "--transcript",
-        default=os.path.join(REPO_ROOT, ".wrangler", "vpcsc", "transcript.json"),
-    )
-    args = parser.parse_args()
+    parser.add_argument("--transcript", default=os.path.join(STATE_DIR, "transcript.json"))
+    return parser
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    reason = check_socket_path(args.csock)
+    if reason is not None:
+        print(f"roundtrip.py: {reason}", file=sys.stderr)
+        sys.exit(2)
 
     worker_url = f"http://127.0.0.1:{args.worker_port}"
     base_env = os.environ.copy()

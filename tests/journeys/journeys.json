@@ -1,0 +1,262 @@
+{
+  "pullPaymentId": "fUDXsnySxvb5LYZ1bSLiWzLjVuT",
+  "journeys": [
+    {
+      "id": "provision-topup-charge",
+      "title": "A card is programmed with the keys the Worker delivers, funded, and spent from",
+      "needs": ["card.provision", "card.tap", "http", "http.operator"],
+      "steps": [
+        {
+          "id": "provision",
+          "provision": true,
+          "needs": ["card.provision", "http"],
+          "expect": {
+            "status": 200,
+            "json": {
+              "PROTOCOL_NAME": "NEW_BOLT_CARD_RESPONSE",
+              "PROTOCOL_VERSION": "1",
+              "Version": 1,
+              "CARD_NAME": "UID {uid.upper}",
+              "K0": { "shape": "hex32" },
+              "K1": { "shape": "hex32" },
+              "K2": { "shape": "hex32" },
+              "K3": { "shape": "hex32" },
+              "K4": { "shape": "hex32" }
+            }
+          }
+        },
+        {
+          "id": "first-tap-activates",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t1.p}&c={t1.c}",
+            "tap": "t1",
+            "as": "withdraw1"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": {
+            "status": 200,
+            "json": {
+              "tag": "withdrawRequest",
+              "k1": "{t1.c}",
+              "callback": { "contains": "/boltcards/api/v1/lnurl/cb/{t1.p}" }
+            }
+          }
+        },
+        {
+          "id": "state-is-active-balance-zero",
+          "http": {
+            "method": "GET",
+            "path": "/card/info?p={t2.p}&c={t2.c}",
+            "tap": "t2"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "state": "active", "activeVersion": 1, "balance": 0, "uid": "{uid}" } }
+        },
+        {
+          "id": "topup-5000",
+          "http": {
+            "method": "POST",
+            "path": "/operator/topup/apply",
+            "tap": "t3",
+            "json": { "p": "{t3.p}", "c": "{t3.c}", "amount": 5000 }
+          },
+          "needs": ["card.tap", "http.operator"],
+          "expect": { "status": 200 }
+        },
+        {
+          "id": "balance-is-5000",
+          "http": {
+            "method": "GET",
+            "path": "/card/info?p={t4.p}&c={t4.c}",
+            "tap": "t4"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "state": "active", "balance": 5000 } }
+        },
+        {
+          "id": "charge-1000",
+          "http": {
+            "method": "POST",
+            "path": "/operator/pos/charge",
+            "tap": "t5",
+            "json": { "p": "{t5.p}", "c": "{t5.c}", "amount": 1000 }
+          },
+          "needs": ["card.tap", "http.operator"],
+          "expect": { "status": 200 }
+        },
+        {
+          "id": "balance-is-4000",
+          "http": {
+            "method": "GET",
+            "path": "/card/info?p={t6.p}&c={t6.c}",
+            "tap": "t6"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "state": "active", "balance": 4000 } }
+        }
+      ]
+    },
+    {
+      "id": "withdraw-refuse-replay",
+      "title": "A withdrawal is paid once: the same tap, presented again, is refused",
+      "needs": ["card.provision", "card.tap", "http", "http.operator"],
+      "posture": "default-off (REPLAY_ENFORCE unset): step 1 answers a repeated tap again; the callback refuses it",
+      "steps": [
+        {
+          "id": "provision",
+          "provision": true,
+          "needs": ["card.provision", "http"],
+          "expect": { "status": 200, "json": { "Version": 1, "K1": { "shape": "hex32" }, "K2": { "shape": "hex32" } } }
+        },
+        {
+          "id": "first-tap-activates",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t1.p}&c={t1.c}",
+            "tap": "t1"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "tag": "withdrawRequest", "k1": "{t1.c}" } }
+        },
+        {
+          "id": "topup-1000",
+          "http": {
+            "method": "POST",
+            "path": "/operator/topup/apply",
+            "tap": "t2",
+            "json": { "p": "{t2.p}", "c": "{t2.c}", "amount": 1000 }
+          },
+          "needs": ["card.tap", "http.operator"],
+          "expect": { "status": 200 }
+        },
+        {
+          "id": "withdraw-step-1",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t3.p}&c={t3.c}",
+            "tap": "t3",
+            "as": "withdraw3"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": {
+            "status": 200,
+            "json": { "tag": "withdrawRequest", "k1": "{t3.c}", "callback": { "contains": "{t3.p}" } }
+          }
+        },
+        {
+          "id": "invoice-for-100",
+          "http": { "method": "GET", "path": "/api/fake-invoice?amount=100", "as": "invoice" },
+          "needs": ["http"],
+          "expect": { "status": 200, "json": { "pr": { "shape": "bolt11" } } }
+        },
+        {
+          "id": "callback-pays-100",
+          "http": {
+            "method": "GET",
+            "path": "{withdraw3.callback}?k1={t3.c}&pr={invoice.pr}&amount=100",
+            "reuse": "t3"
+          },
+          "needs": ["http"],
+          "expect": { "status": 200, "json": { "status": "OK" } }
+        },
+        {
+          "id": "same-tap-callback-again-is-refused",
+          "http": {
+            "method": "GET",
+            "path": "{withdraw3.callback}?k1={t3.c}&pr={invoice.pr}&amount=100",
+            "reuse": "t3"
+          },
+          "needs": ["http"],
+          "expect": { "status": 409, "json": { "status": "ERROR", "reason": "Tap already claimed" } }
+        },
+        {
+          "id": "same-tap-step-1-again",
+          "http": { "method": "GET", "path": "/?p={t3.p}&c={t3.c}", "reuse": "t3" },
+          "needs": ["http"],
+          "expect": { "status": 200, "json": { "tag": "withdrawRequest", "k1": "{t3.c}" } }
+        },
+        {
+          "id": "balance-paid-once",
+          "http": {
+            "method": "GET",
+            "path": "/card/info?p={t9.p}&c={t9.c}",
+            "tap": "t9"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "state": "active", "balance": 900 } }
+        }
+      ]
+    },
+    {
+      "id": "terminate-reprovision",
+      "title": "A terminated card is refused; programmed again with new keys, it works",
+      "needs": ["card.provision", "card.tap", "http"],
+      "steps": [
+        {
+          "id": "provision",
+          "provision": true,
+          "needs": ["card.provision", "http"],
+          "expect": { "status": 200, "json": { "Version": 1, "K1": { "shape": "hex32" }, "K2": { "shape": "hex32" } } }
+        },
+        {
+          "id": "first-tap-activates",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t1.p}&c={t1.c}",
+            "tap": "t1"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "tag": "withdrawRequest", "k1": "{t1.c}" } }
+        },
+        {
+          "id": "cardholder-terminates",
+          "http": {
+            "method": "POST",
+            "path": "/api/card/lock",
+            "tap": "t2",
+            "json": { "p": "{t2.p}", "c": "{t2.c}" }
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "success": true, "state": "terminated" } }
+        },
+        {
+          "id": "terminated-card-is-refused",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t3.p}&c={t3.c}",
+            "tap": "t3"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 403, "json": { "reason": "Card has been terminated. Re-activate to use." } }
+        },
+        {
+          "id": "reprovision",
+          "provision": true,
+          "needs": ["card.provision", "http"],
+          "expect": { "status": 200, "json": { "Version": 2, "K1": { "shape": "hex32" }, "K2": { "shape": "hex32" } } }
+        },
+        {
+          "id": "first-tap-new-keys-activates",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t4.p}&c={t4.c}",
+            "tap": "t4"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "tag": "withdrawRequest", "k1": "{t4.c}" } }
+        },
+        {
+          "id": "state-is-active-on-version-2",
+          "http": {
+            "method": "GET",
+            "path": "/card/info?p={t5.p}&c={t5.c}",
+            "tap": "t5"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": { "status": 200, "json": { "state": "active", "activeVersion": 2, "balance": 0 } }
+        }
+      ]
+    }
+  ]
+}
