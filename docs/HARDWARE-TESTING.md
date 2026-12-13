@@ -166,7 +166,7 @@ Physical hardware tests (`TEST_PROVIDER=usb`) **never run in `.github/workflows/
 3. **Staging deploy (`deploy-staging`, `push` to `main` only, `needs: [test, e2e-local]`)**: deploys staging and checks `/status` revision read-back (`scripts/ci/check-deploy-version.sh`)
 4. **Production deploy (`deploy-production`, `push` to `main` only, `needs: deploy-staging`)**: re-runs `typecheck:src`, `lint`, unit/DO/integration tests, deploys production, checks `/status` revision read-back, and runs the post-deploy smoke test (`scripts/live-smoke-test.mjs`)
 
-Virtual Playwright tests run automatically in CI (`e2e-local`) and gate deploys on `main`; **hardware (`usb`) Playwright tests and bridge scripts remain manual/local**:
+Virtual Playwright tests run automatically in CI (`e2e-local`) and gate deploys on `main`; **hardware (`usb`) Playwright tests, bridge scripts, and the `tests/hil` phone-as-reader harness remain manual/local**:
 
 | When | What | Provider |
 |------|------|----------|
@@ -175,6 +175,32 @@ Virtual Playwright tests run automatically in CI (`e2e-local`) and gate deploys 
 | Card/firmware changes | Hardware test spec (`tests/e2e/hardware-financial.spec.ts`) | `usb` (manual/local) |
 | New payment flow | `financial-flow-test.py` | `usb` via bridge (manual/local) |
 | Periodic hardware validation | Hardware + virtual Playwright suite | `usb` (manual/local) |
+
+## Phone-as-Reader Harness (`tests/hil/`)
+
+`tests/hil/` is a Python 3.12 and pytest harness for the Web NFC test in which a phone is the
+reader: Chrome on the bench phone holds the NFC reader, a card is presented, and one session
+records three verdicts (`reader_hold`, `tap_to_origin`, `tag_leak`), each `pass`, `fail` or
+`inconclusive`. It takes a bench lock and the labgrid places before it touches the phone,
+confirms the device serial against the places, and releases everything in reverse order. It
+starts a local Worker through `scripts/dev/worker.mjs` and never deploys.
+
+Its fake suite needs no hardware and no network, and is the default:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/ -v
+PYTHONDONTWRITEBYTECODE=1 python3 tests/hil/defect_injection.py
+```
+
+Hardware tests are skipped unless `--hil` is passed and run by hand only, from the bench host:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/test_phone_reader_hold.py -v -rs \
+  --hil --card-source=operator --evidence-dir=/tmp/boltcard-hil-runs
+```
+
+The harness has not yet run against real hardware. Verdict rules, options, what the fakes
+prove, and what only a hardware run can prove are in [`tests/hil/README.md`](../tests/hil/README.md).
 
 ## pcscd Bridge API
 
