@@ -656,3 +656,98 @@ def test_acquire_phone_bench_with_existing_readonly_lock_keeps_order_and_sidecar
         assert entry["lock_held"] is True
 
 
+def _show_compound_camera_place(phone_serial: str, board_serial: str) -> str:
+    return textwrap.dedent(
+        f"""\
+        Place 'f469-specter-film':
+          acquired: None
+        Matching resource 'USBSerialPort' (fake-nfc/stm32f469-stlink/USBSerialPort/USBSerialPort):
+          {{'avail': True,
+           'cls': 'USBSerialPort',
+           'params': {{'match': 'ID_SERIAL_SHORT={board_serial}'}}}}
+        Matching resource 'AndroidADDDevice' (fake-small-nfc/s20-camera/AndroidADDDevice/AndroidADDDevice):
+          {{'avail': True,
+           'cls': 'AndroidADDDevice',
+           'params': {{'extra': {{'proxy': 'ai-legion-small'}},
+                      'serial': '{phone_serial}'}}}}
+        """
+    )
+
+
+def test_compound_camera_place_holding_extra_board_serial_succeeds_and_releases_afterwards(
+    tmp_path: Path,
+) -> None:
+    fake_lg, state_file, log_file = _write_fake_labgrid(
+        tmp_path,
+        show_map={
+            "phone-s20": _show_usb_place("SYNTH000001"),
+            "f469-specter-film": _show_compound_camera_place("SYNTH000001", "F469STLINK01"),
+        },
+    )
+    lock_file = tmp_path / "bench.lock"
+    client = LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"})
+
+    with acquire_phone_bench(
+        lock_path=lock_file,
+        client=client,
+        report_serial_fn=lambda expected: expected,
+    ) as lease:
+        assert lease.serial == "SYNTH000001"
+        assert lease.places == ("phone-s20", "f469-specter-film")
+        assert set(json.loads(state_file.read_text(encoding="utf-8"))["holders"].keys()) == {
+            "phone-s20",
+            "f469-specter-film",
+        }
+
+    assert json.loads(state_file.read_text(encoding="utf-8"))["holders"] == {}
+    calls = _read_calls(log_file)
+    assert [c for c in calls if "release" in c] == [
+        ["-p", "f469-specter-film", "release"],
+        ["-p", "phone-s20", "release"],
+    ]
+
+
+def test_compound_camera_place_without_phone_serial_still_fails_closed(tmp_path: Path) -> None:
+    fake_lg, state_file, _ = _write_fake_labgrid(
+        tmp_path,
+        show_map={
+            "phone-s20": _show_usb_place("SYNTH000001"),
+            "f469-specter-film": _show_compound_camera_place("OTHERPHONE99", "F469STLINK01"),
+        },
+    )
+    lock_file = tmp_path / "bench.lock"
+    client = LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"})
+
+    with pytest.raises(IdentityMismatchError, match="disagree"):
+        with acquire_phone_bench(
+            lock_path=lock_file,
+            client=client,
+            report_serial_fn=lambda s: s,
+        ):
+            pass
+
+    assert json.loads(state_file.read_text(encoding="utf-8"))["holders"] == {}
+
+
+def test_unresolved_camera_place_rolls_back_phone_place_and_lock(tmp_path: Path) -> None:
+    fake_lg, state_file, log_file = _write_fake_labgrid(
+        tmp_path,
+        show_map={"phone-s20": _show_usb_place("SYNTH000001")},
+    )
+    lock_file = tmp_path / "bench.lock"
+    client = LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"})
+
+    with pytest.raises(CoordinatorError, match="matches nothing"):
+        with acquire_phone_bench(
+            places=("phone-s20", "s20-camera"),
+            lock_path=lock_file,
+            client=client,
+            report_serial_fn=lambda s: s,
+        ):
+            pass
+
+    assert json.loads(state_file.read_text(encoding="utf-8"))["holders"] == {}
+    assert ["-p", "phone-s20", "release"] in _read_calls(log_file)
+    assert _probe_flock_busy_from_subprocess(lock_file) is False
+
+

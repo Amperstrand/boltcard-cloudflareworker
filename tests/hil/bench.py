@@ -464,36 +464,54 @@ def verify_phone_identity(
     places: Sequence[str],
     report_serial_fn: Callable[[str], str],
 ) -> str:
-    """Verify the serial the live device reports equals the serial the acquired place(s) export."""
-    place_serials: dict[str, str] = {}
-    for place in places:
-        serials = parse_place_serials(client.show(place))
-        if len(serials) > 1:
-            raise IdentityMismatchError(place, None, None, f"ambiguous serial count: {len(serials)}")
-        if len(serials) == 1:
-            place_serials[place] = serials[0]
+    """Verify the serial the live device reports equals the serial the acquired place(s) export.
 
-    if not place_serials:
+    The first place (`places[0]`, the phone place) must export at most one serial.
+    Co-held compound seats (such as `f469-specter-film`, which can bundle another
+    board with the phone camera) satisfy the cross-check when they export either no
+    serials or a set of serials containing the primary place's phone serial.
+    """
+    place_serial_lists: list[tuple[str, list[str]]] = [
+        (place, parse_place_serials(client.show(place))) for place in places
+    ]
+    if not place_serial_lists:
+        raise IdentityMismatchError("", None, None, "no adb serial exported by acquired places")
+
+    primary_place, primary_serials = place_serial_lists[0]
+    if len(primary_serials) > 1:
+        raise IdentityMismatchError(
+            primary_place, None, None, f"ambiguous serial count: {len(primary_serials)}"
+        )
+
+    expected: str | None = primary_serials[0] if len(primary_serials) == 1 else None
+    resolved_place = primary_place if expected is not None else ""
+
+    for place, serials in place_serial_lists[1:]:
+        if not serials:
+            continue
+        if expected is None:
+            if len(serials) > 1:
+                raise IdentityMismatchError(place, None, None, f"ambiguous serial count: {len(serials)}")
+            expected = serials[0]
+            resolved_place = place
+        elif expected not in serials:
+            joined = f"{resolved_place},{place}"
+            raise IdentityMismatchError(joined, None, None, "acquired places disagree on device serial")
+
+    if expected is None:
         joined = ",".join(places)
         raise IdentityMismatchError(joined, None, None, "no adb serial exported by acquired places")
 
-    unique_expected = set(place_serials.values())
-    if len(unique_expected) != 1:
-        joined = ",".join(place_serials.keys())
-        raise IdentityMismatchError(joined, None, None, "acquired places disagree on device serial")
-
-    expected = next(iter(unique_expected))
-    primary_place = next(iter(place_serials.keys()))
     try:
         reported = report_serial_fn(expected).strip()
     except Exception as exc:
         raise IdentityMismatchError(
-            primary_place, expected, None, f"device serial probe raised {type(exc).__name__}"
+            resolved_place, expected, None, f"device serial probe raised {type(exc).__name__}"
         ) from exc
 
     if not reported or reported.lower() == "unknown" or reported != expected:
         raise IdentityMismatchError(
-            primary_place,
+            resolved_place,
             expected,
             reported or None,
             "device reported a different adb serial than the labgrid place",
