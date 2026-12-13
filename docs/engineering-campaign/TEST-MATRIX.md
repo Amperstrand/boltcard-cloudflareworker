@@ -3,6 +3,8 @@
 Measured at `campaign/integration@1e98f76` by the orchestrator (gate evidence `integ-1e98f76`; the unit-tier subdirectories
 are counted from the same run's report). Numbers are counts of tests, not of files, unless a file count is given.
 
+The user's view of the same evidence — each story with its acceptance criteria and the one test that proves it, plus the stories that have no test — is in [`docs/USER-STORIES.md`](../USER-STORIES.md).
+
 | # | Layer | Tool and location | Measured size | What it proves | What it cannot prove |
 |---|---|---|---|---|---|
 | 1 | Unit | Vitest, Node environment, in-memory Durable Object mock — `tests/*.test.ts` and the directories below | 140 files, 3042 pass + 1 explicit skip | Handler logic, input validation, templates, the pages' scripts, the operator pages' key handling, the integration-gate tooling itself | Real SQL, routing under a real runtime |
