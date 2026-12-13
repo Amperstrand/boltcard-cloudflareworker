@@ -1,0 +1,104 @@
+"""Run-directory evidence writer with automatic redaction of serials and non-loopback IPs."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+_IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+
+
+def _replace_non_loopback_ip(match: re.Match[str]) -> str:
+    ip = match.group(1)
+    if ip == "127.0.0.1":
+        return ip
+    return "<REDACTED_IP>"
+
+
+def redact_text(text: str, *, extra_tokens: Sequence[str] = ()) -> str:
+    out = _IPV4_RE.sub(_replace_non_loopback_ip, text)
+    for token in extra_tokens:
+        clean = token.strip()
+        if len(clean) >= 4:
+            out = out.replace(clean, "<REDACTED_SERIAL>")
+    return out
+
+
+def redact_obj(obj: Any, *, extra_tokens: Sequence[str] = ()) -> Any:
+    if isinstance(obj, str):
+        return redact_text(obj, extra_tokens=extra_tokens)
+    if isinstance(obj, list):
+        return [redact_obj(item, extra_tokens=extra_tokens) for item in obj]
+    if isinstance(obj, tuple):
+        return [redact_obj(item, extra_tokens=extra_tokens) for item in obj]
+    if isinstance(obj, dict):
+        return {str(k): redact_obj(v, extra_tokens=extra_tokens) for k, v in obj.items()}
+    return obj
+
+
+class EvidenceRun:
+    """Structured artifact directory for one HIL phone-reader test run."""
+
+    def __init__(self, run_dir: str | Path, *, redact_tokens: Sequence[str] = ()) -> None:
+        self.run_dir = Path(run_dir)
+        self.screenshots_dir = self.run_dir / "screenshots"
+        self.samples_path = self.run_dir / "samples.jsonl"
+        self.verdicts_path = self.run_dir / "verdicts.jsonl"
+        self.logcat_path = self.run_dir / "logcat-nfc.txt"
+        self.worker_log_path = self.run_dir / "worker-requests.log"
+        self.summary_path = self.run_dir / "summary.json"
+        self._redact_tokens = tuple(t for t in redact_tokens if t and t.strip())
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.screenshots_dir.mkdir(parents=True, exist_ok=True)
+
+    @classmethod
+    def create_default(
+        cls,
+        *,
+        base_dir: str | Path = "/tmp/boltcard-hil-runs",
+        redact_tokens: Sequence[str] = (),
+    ) -> EvidenceRun:
+        """A fresh run directory (`run-<UTC stamp>-<pid>`), so runs never share artifact files."""
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        return cls(Path(base_dir) / f"run-{stamp}-{os.getpid()}", redact_tokens=redact_tokens)
+
+    def screenshot_path(self, filename: str) -> Path:
+        clean = _SAFE_NAME_RE.sub("_", Path(filename).name)
+        if not clean.endswith(".png"):
+            clean = f"{clean}.png"
+        return self.screenshots_dir / clean
+
+    def record_sample(self, sample: dict[str, Any]) -> None:
+        redacted = redact_obj(sample, extra_tokens=self._redact_tokens)
+        with self.samples_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(redacted, sort_keys=True) + "\n")
+
+    def record_verdict(self, verdict: dict[str, Any]) -> None:
+        redacted = redact_obj(verdict, extra_tokens=self._redact_tokens)
+        with self.verdicts_path.open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(redacted, sort_keys=True) + "\n")
+
+    def write_logcat(self, lines: Sequence[str]) -> Path:
+        content = "\n".join(redact_text(line, extra_tokens=self._redact_tokens) for line in lines)
+        if content:
+            content += "\n"
+        self.logcat_path.write_text(content, encoding="utf-8")
+        return self.logcat_path
+
+    def write_worker_log(self, log_text: str) -> Path:
+        redacted = redact_text(log_text, extra_tokens=self._redact_tokens)
+        if redacted and not redacted.endswith("\n"):
+            redacted += "\n"
+        self.worker_log_path.write_text(redacted, encoding="utf-8")
+        return self.worker_log_path
+
+    def write_summary(self, metadata: dict[str, Any]) -> Path:
+        redacted = redact_obj(metadata, extra_tokens=self._redact_tokens)
+        self.summary_path.write_text(json.dumps(redacted, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        return self.summary_path
