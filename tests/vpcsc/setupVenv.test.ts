@@ -17,6 +17,7 @@ import {
   HAS_UNSHARE_NET,
   REPO_ROOT,
   listenOnLoopback,
+  listenOnTcpLoopback,
   runGuardedPython,
   runGuardedScript,
 } from "./guardedShell.mjs";
@@ -176,7 +177,14 @@ describe("network guard used by every spawned process in these tests", () => {
     "s = socket.socket()\n" +
     "s.settimeout(5)\n" +
     "s.connect(('127.0.0.1', int(sys.argv[1])))\n" +
-    "sys.stdout.write(s.recv(64).decode())";
+    "chunks = []\n" +
+    "while True:\n" +
+    "    chunk = s.recv(64)\n" +
+    "    if not chunk:\n" +
+    "        break\n" +
+    "    chunks.append(chunk)\n" +
+    "s.close()\n" +
+    "sys.stdout.write(b''.join(chunks).decode())";
 
   it("a package download over HTTP fails with the guard, and the guard is the reason", async () => {
     const payload = "package-index-reached";
@@ -202,8 +210,15 @@ describe("network guard used by every spawned process in these tests", () => {
 
   it("closes the network for a raw TCP connect where the host has network namespaces, and shows the limit where it has none", async () => {
     const payload = "raw-socket-reached";
-    const endpoint = await listenOnLoopback(payload);
+    const endpoint = await listenOnTcpLoopback(payload);
     try {
+      const withoutNamespace = await runGuardedPython(["-c", CONNECT, String(endpoint.port)], {
+        cwd: makeTempDir("bcw-vpcsc-guard-"),
+        namespace: false,
+      });
+      expect(withoutNamespace.exitCode, `without a namespace, the endpoint should be reached: ${withoutNamespace.stderr}`).toBe(0);
+      expect(withoutNamespace.stdout).toBe(payload);
+
       const guarded = await runGuardedPython(["-c", CONNECT, String(endpoint.port)], {
         cwd: makeTempDir("bcw-vpcsc-guard-"),
       });

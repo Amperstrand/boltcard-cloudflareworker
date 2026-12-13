@@ -107,19 +107,8 @@ export function runGuardedPython(pythonArgs, options) {
   return runGuarded([PYTHON, ...pythonArgs], options);
 }
 
-/**
- * A loopback TCP listener that answers each request with `payload` in an HTTP 200 response.
- * @returns {Promise<{ port: number, close: () => Promise<void> }>}
- */
-export async function listenOnLoopback(payload) {
-  const response =
-    `HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n` +
-    `Content-Length: ${Buffer.byteLength(payload)}\r\nConnection: close\r\n\r\n${payload}`;
-  const server = createServer((socket) => {
-    socket.once("data", () => {
-      socket.end(response);
-    });
-  });
+async function startLoopbackServer(onConnection) {
+  const server = createServer(onConnection);
   await new Promise((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolve());
@@ -135,4 +124,31 @@ export async function listenOnLoopback(payload) {
         server.close((error) => (error ? reject(error) : resolve()));
       }),
   };
+}
+
+/**
+ * A loopback TCP listener that answers each request with `payload` in an HTTP 200 response.
+ * @param {string} payload
+ * @returns {Promise<{ port: number, close: () => Promise<void> }>}
+ */
+export function listenOnLoopback(payload) {
+  const response =
+    `HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n` +
+    `Content-Length: ${Buffer.byteLength(payload)}\r\nConnection: close\r\n\r\n${payload}`;
+  return startLoopbackServer((socket) => {
+    socket.once("data", () => {
+      socket.end(response);
+    });
+  });
+}
+
+/**
+ * A loopback TCP listener that writes `payload` and closes on connection.
+ * @param {string} payload
+ * @returns {Promise<{ port: number, close: () => Promise<void> }>}
+ */
+export function listenOnTcpLoopback(payload) {
+  return startLoopbackServer((socket) => {
+    socket.end(payload);
+  });
 }
