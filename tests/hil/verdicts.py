@@ -1,0 +1,516 @@
+"""Three-verdict evaluation and session runner for the phone-as-reader NFC hold test.
+
+Verdicts and their statuses:
+
+- ``reader_hold``  pass / fail   - the page's NFC reader stayed held for the whole window.
+- ``tap_to_origin`` pass / fail / inconclusive - the page read the tag and the local Worker
+  logged the card request. ``inconclusive`` means no tap was observed anywhere.
+- ``tag_leak``     pass / fail / inconclusive - Android logged no tag dispatch to any app.
+  Any dispatch line is a leak from the page's point of view: to another app, or to Chrome
+  as an intent (which only happens when the page's reader is not holding the tag).
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .bench import RESERVED_HOST_PORTS
+from .card_source import CardSource
+from .evidence import EvidenceRun
+from .phone import (
+    CHROME_PACKAGE,
+    CdpError,
+    NfcLogcatReport,
+    PageState,
+    Phone,
+    PhoneError,
+    parse_nfc_logcat,
+)
+from .site import LocalWorkerSite, WorkerRequest, extract_log_delta, find_card_requests
+
+START_BUTTON_PATTERN = r"Start NFC"
+PERMISSION_ALLOW_PATTERN = r"^(Allow\b.*|While using (?:the )?(?:app|site).*)$"
+EMPTY_LOGCAT_REPORT = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_mode_lines=())
+
+
+@dataclass(frozen=True)
+class HoldSample:
+    elapsed_s: float
+    foreground_app: str
+    page: PageState | None
+    error: str = ""
+
+    def is_held(self, browser_package: str = CHROME_PACKAGE) -> bool:
+        return (
+            not self.error
+            and self.foreground_app == browser_package
+            and self.page is not None
+            and self.page.is_reader_held()
+        )
+
+    def to_dict(self, browser_package: str = CHROME_PACKAGE) -> dict[str, Any]:
+        return {
+            "elapsed_s": round(self.elapsed_s, 3),
+            "foreground_app": self.foreground_app,
+            "held": self.is_held(browser_package),
+            "error": self.error,
+            "page": self.page.to_dict() if self.page is not None else None,
+        }
+
+
+@dataclass(frozen=True)
+class VerdictRecord:
+    verdict: str
+    status: str
+    reason: str
+    evidence: dict[str, Any]
+    ts: str
+
+    @property
+    def passed(self) -> bool:
+        return self.status == "pass"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "ts": self.ts,
+            "verdict": self.verdict,
+            "passed": self.passed,
+            "status": self.status,
+            "reason": self.reason,
+            "evidence": self.evidence,
+        }
+
+
+@dataclass(frozen=True)
+class HarnessConfig:
+    hold_seconds: float = 60.0
+    sample_interval_s: float = 5.0
+    start_timeout_s: float = 10.0
+    start_poll_interval_s: float = 0.5
+    tap_timeout_s: float = 45.0
+    tap_poll_interval_s: float = 1.0
+    cdp_port: int = 9222
+    page_path: str = "/login"
+    start_button_pattern: str = START_BUTTON_PATTERN
+    permission_allow_pattern: str = PERMISSION_ALLOW_PATTERN
+    manual_nfc_tap_xy: tuple[int, int] | None = None
+    permission_wait_s: float = 1.5
+    settle_after_open_s: float = 2.0
+    browser_package: str = CHROME_PACKAGE
+
+    def validate(self) -> None:
+        """Reject settings that would make the session hang or collide with another service."""
+        positive = {
+            "hold_seconds": self.hold_seconds,
+            "sample_interval_s": self.sample_interval_s,
+            "start_timeout_s": self.start_timeout_s,
+            "start_poll_interval_s": self.start_poll_interval_s,
+            "tap_timeout_s": self.tap_timeout_s,
+            "tap_poll_interval_s": self.tap_poll_interval_s,
+        }
+        for name, value in positive.items():
+            if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+                raise ValueError(f"{name} must be a positive number of seconds, got {value!r}")
+        if self.permission_wait_s < 0 or self.settle_after_open_s < 0:
+            raise ValueError("permission_wait_s and settle_after_open_s must not be negative")
+        if (
+            isinstance(self.cdp_port, bool)
+            or not isinstance(self.cdp_port, int)
+            or self.cdp_port < 1
+            or self.cdp_port > 65535
+            or self.cdp_port in RESERVED_HOST_PORTS
+        ):
+            raise ValueError(f"cdp_port must be a free, unreserved TCP port, got {self.cdp_port!r}")
+        if not self.page_path.startswith("/"):
+            raise ValueError(f"page_path must start with '/', got {self.page_path!r}")
+        if self.manual_nfc_tap_xy is not None:
+            x, y = self.manual_nfc_tap_xy
+            if not all(isinstance(v, int) and not isinstance(v, bool) and v >= 0 for v in (x, y)):
+                raise ValueError(f"manual_nfc_tap_xy must be non-negative integer (x, y), got {self.manual_nfc_tap_xy!r}")
+
+
+@dataclass(frozen=True)
+class HarnessRunResult:
+    run_dir: Path
+    samples: tuple[HoldSample, ...]
+    verdict_reader_hold: VerdictRecord
+    verdict_tap_to_origin: VerdictRecord
+    verdict_tag_leak: VerdictRecord
+    screenshots: tuple[Path, ...]
+    logcat_path: Path
+    worker_log_path: Path
+    summary_path: Path
+
+
+def _utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_tap_coordinates(raw: str) -> tuple[int, int] | None:
+    """Parse an ``X,Y`` screen coordinate option; empty input means "not given"."""
+    text = (raw or "").strip()
+    if not text:
+        return None
+    parts = text.split(",")
+    if len(parts) != 2:
+        raise ValueError(f"expected X,Y coordinates, got {raw!r}")
+    try:
+        x, y = int(parts[0].strip()), int(parts[1].strip())
+    except ValueError as exc:
+        raise ValueError(f"expected integer X,Y coordinates, got {raw!r}") from exc
+    if x < 0 or y < 0:
+        raise ValueError(f"tap coordinates must be non-negative, got {raw!r}")
+    return (x, y)
+
+
+def evaluate_reader_hold(
+    samples: Sequence[HoldSample],
+    *,
+    browser_package: str = CHROME_PACKAGE,
+    target_duration_s: float = 0.0,
+) -> VerdictRecord:
+    total = len(samples)
+    held_count = sum(1 for sample in samples if sample.is_held(browser_package))
+    first_failure: dict[str, Any] | None = None
+    for sample in samples:
+        if not sample.is_held(browser_package):
+            first_failure = sample.to_dict(browser_package)
+            break
+
+    passed = total >= 1 and held_count == total
+    if passed:
+        reason = f"reader stayed held across all {total} sample(s) over {target_duration_s:.1f}s"
+    elif total == 0:
+        reason = "no reader-hold samples were recorded"
+    else:
+        reason = f"reader hold dropped ({held_count}/{total} samples held)"
+
+    return VerdictRecord(
+        verdict="reader_hold",
+        status="pass" if passed else "fail",
+        reason=reason,
+        evidence={
+            "samples_total": total,
+            "samples_held": held_count,
+            "target_duration_s": target_duration_s,
+            "first_failure": first_failure,
+        },
+        ts=_utc_now(),
+    )
+
+
+def evaluate_tap_to_origin(
+    page_after_tap: PageState | None,
+    new_card_requests: Sequence[WorkerRequest],
+    *,
+    expected_origin: str,
+) -> VerdictRecord:
+    page_saw_tag = bool(page_after_tap is not None and page_after_tap.saw_tag_read())
+    worker_saw_card = len(new_card_requests) >= 1
+
+    if page_saw_tag and worker_saw_card:
+        first_req = new_card_requests[0]
+        status = "pass"
+        reason = (
+            f"page read tag and sent card request {first_req.method} {first_req.path} "
+            f"(HTTP {first_req.status}) to {expected_origin}"
+        )
+    elif page_saw_tag:
+        status = "fail"
+        reason = f"page reported a tag read, but the local Worker ({expected_origin}) logged no card request"
+    elif worker_saw_card:
+        status = "fail"
+        reason = (
+            f"local Worker ({expected_origin}) logged a card request, but the page state shows no tag read "
+            "(the request did not come from the page's reader)"
+        )
+    else:
+        status = "inconclusive"
+        reason = f"neither the page nor the local Worker ({expected_origin}) observed a card tap"
+
+    return VerdictRecord(
+        verdict="tap_to_origin",
+        status=status,
+        reason=reason,
+        evidence={
+            "expected_origin": expected_origin,
+            "page_saw_tag": page_saw_tag,
+            "worker_saw_card": worker_saw_card,
+            "ndef_raw": page_after_tap.ndef_raw if page_after_tap else "",
+            "visible_views": list(page_after_tap.visible_views) if page_after_tap else [],
+            "worker_card_requests": [req.to_dict() for req in new_card_requests],
+        },
+        ts=_utc_now(),
+    )
+
+
+def evaluate_tag_leak(
+    logcat: NfcLogcatReport,
+    page_after_tap: PageState | None,
+    new_card_requests: Sequence[WorkerRequest],
+    *,
+    foreground_after_tap: str,
+    browser_package: str = CHROME_PACKAGE,
+) -> VerdictRecord:
+    external = logcat.external_dispatches(browser_package)
+    to_browser = [ev for ev in logcat.dispatch_events if ev.target_package == browser_package]
+    unresolved = [ev for ev in logcat.dispatch_events if not ev.target_package]
+    tap_observed = bool(
+        (page_after_tap is not None and page_after_tap.saw_tag_read()) or new_card_requests
+    )
+    left_browser = bool(foreground_after_tap) and foreground_after_tap != browser_package
+
+    if external:
+        targets = sorted({ev.target_package or "unknown" for ev in external})
+        status = "fail"
+        reason = f"tag leaked to another app ({', '.join(targets)}) through Android tag dispatch"
+    elif to_browser or unresolved:
+        status = "fail"
+        reason = (
+            "Android dispatched the tag as an intent instead of the page's reader holding it "
+            f"({len(to_browser) + len(unresolved)} dispatch event(s) targeting {browser_package} or an "
+            "unresolved component)"
+        )
+    elif left_browser:
+        status = "fail"
+        reason = f"foreground left {browser_package} for {foreground_after_tap} during the tap window"
+    elif tap_observed:
+        status = "pass"
+        reason = "page read the tag and Android logged no tag dispatch to any app"
+    else:
+        status = "inconclusive"
+        reason = "no tap was observed by the page, the Worker, or Android; the leak check has nothing to judge"
+
+    return VerdictRecord(
+        verdict="tag_leak",
+        status=status,
+        reason=reason,
+        evidence={
+            "dispatch_events": [ev.to_dict() for ev in logcat.dispatch_events],
+            "external_targets": sorted({ev.target_package or "unknown" for ev in external}),
+            "tap_observed": tap_observed,
+            "foreground_after_tap": foreground_after_tap,
+            "left_browser": left_browser,
+        },
+        ts=_utc_now(),
+    )
+
+
+def _capture_sample(
+    phone: Phone,
+    *,
+    cdp_port: int,
+    url_prefix: str,
+    elapsed_s: float,
+) -> HoldSample:
+    fg = ""
+    page: PageState | None = None
+    err = ""
+    try:
+        fg = phone.foreground_app()
+    except PhoneError as exc:
+        err = str(exc)
+    try:
+        page = phone.read_page_state(cdp_port, url_prefix=url_prefix)
+    except (PhoneError, CdpError) as exc:
+        err = err or str(exc)
+    return HoldSample(elapsed_s=elapsed_s, foreground_app=fg, page=page, error=err)
+
+
+def _best_effort_screenshot(phone: Phone, evidence: EvidenceRun, filename: str, taken: list[Path]) -> None:
+    try:
+        path = phone.screenshot(evidence.screenshot_path(filename))
+    except PhoneError:
+        return
+    taken.append(path)
+
+
+def run_phone_reader_hold_session(
+    *,
+    phone: Phone,
+    site: LocalWorkerSite,
+    card_source: CardSource,
+    evidence: EvidenceRun,
+    config: HarnessConfig,
+    places: Sequence[str] = (),
+    sleep_fn: Callable[[float], None] = time.sleep,
+    monotonic_fn: Callable[[], float] = time.monotonic,
+) -> HarnessRunResult:
+    """Execute the full phone-as-reader hold, tap, and leak-check session and record evidence."""
+    config.validate()
+    screenshots: list[Path] = []
+    samples: list[HoldSample] = []
+    notes: dict[str, Any] = {}
+
+    screen = phone.require_unlocked()
+    phone.setup_cdp_forward(config.cdp_port)
+    try:
+        page_url = f"{site.base_url}{config.page_path}"
+        phone.open_url(page_url)
+        if config.settle_after_open_s > 0:
+            sleep_fn(config.settle_after_open_s)
+        if phone.foreground_app() != config.browser_package:
+            phone.bring_chrome_to_front()
+            if config.settle_after_open_s > 0:
+                sleep_fn(config.settle_after_open_s)
+        _best_effort_screenshot(phone, evidence, "00-initial.png", screenshots)
+
+        start_xy = phone.find_ui_element_center(config.start_button_pattern)
+        if start_xy is not None:
+            notes["start_tap"] = "page start button"
+            phone.tap(start_xy[0], start_xy[1])
+        elif config.manual_nfc_tap_xy is not None:
+            notes["start_tap"] = f"manual coordinates {config.manual_nfc_tap_xy[0]},{config.manual_nfc_tap_xy[1]}"
+            phone.tap(config.manual_nfc_tap_xy[0], config.manual_nfc_tap_xy[1])
+        else:
+            notes["start_tap"] = "none (start button not found and no manual coordinates given)"
+        if config.permission_wait_s > 0:
+            sleep_fn(config.permission_wait_s)
+
+        allow_xy = phone.find_ui_element_center(config.permission_allow_pattern)
+        if allow_xy is not None:
+            notes["permission_prompt"] = "Allow button tapped"
+            phone.tap(allow_xy[0], allow_xy[1])
+            if config.permission_wait_s > 0:
+                sleep_fn(config.permission_wait_s)
+        else:
+            notes["permission_prompt"] = "no Allow prompt found (permission already decided)"
+        _best_effort_screenshot(phone, evidence, "01-after-permission.png", screenshots)
+
+        first = _capture_sample(phone, cdp_port=config.cdp_port, url_prefix=site.base_url, elapsed_s=0.0)
+        start_deadline = monotonic_fn() + config.start_timeout_s
+        while not first.is_held(config.browser_package) and monotonic_fn() < start_deadline:
+            evidence.record_sample({**first.to_dict(config.browser_package), "phase": "await-hold"})
+            sleep_fn(config.start_poll_interval_s)
+            first = _capture_sample(phone, cdp_port=config.cdp_port, url_prefix=site.base_url, elapsed_s=0.0)
+
+        hold_start = monotonic_fn()
+        samples.append(first)
+        evidence.record_sample({**first.to_dict(config.browser_package), "phase": "hold"})
+
+        while True:
+            remaining = config.hold_seconds - (monotonic_fn() - hold_start)
+            if remaining <= 0:
+                break
+            sleep_fn(min(config.sample_interval_s, remaining))
+            sample = _capture_sample(
+                phone,
+                cdp_port=config.cdp_port,
+                url_prefix=site.base_url,
+                elapsed_s=monotonic_fn() - hold_start,
+            )
+            samples.append(sample)
+            evidence.record_sample({**sample.to_dict(config.browser_package), "phase": "hold"})
+
+        _best_effort_screenshot(phone, evidence, "02-hold-end.png", screenshots)
+        verdict_hold = evaluate_reader_hold(
+            samples,
+            browser_package=config.browser_package,
+            target_duration_s=config.hold_seconds,
+        )
+        evidence.record_verdict(verdict_hold.to_dict())
+
+        before_worker_log = site.read_request_log()
+        logcat_mark = phone.logcat_mark()
+        card_source.present_card(timeout_s=config.tap_timeout_s)
+
+        tap_start = monotonic_fn()
+        after_worker_log = before_worker_log
+        new_card_reqs: list[WorkerRequest] = []
+        page_after_tap: PageState | None = None
+        fg_after_tap = ""
+        logcat_text = ""
+        logcat_report = EMPTY_LOGCAT_REPORT
+
+        while True:
+            after_worker_log = site.read_request_log()
+            new_card_reqs = find_card_requests(extract_log_delta(before_worker_log, after_worker_log))
+            try:
+                fg_after_tap = phone.foreground_app()
+            except PhoneError:
+                fg_after_tap = ""
+            try:
+                page_after_tap = phone.read_page_state(config.cdp_port, url_prefix=site.base_url)
+            except (PhoneError, CdpError):
+                page_after_tap = None
+            try:
+                logcat_text = phone.read_logcat_since(logcat_mark)
+            except PhoneError:
+                logcat_text = ""
+            logcat_report = parse_nfc_logcat(logcat_text)
+
+            page_saw_tag = bool(page_after_tap and page_after_tap.saw_tag_read())
+            left_browser = bool(fg_after_tap) and fg_after_tap != config.browser_package
+            if (page_saw_tag and new_card_reqs) or logcat_report.has_any_tag_dispatch() or left_browser:
+                break
+            if (monotonic_fn() - tap_start) >= config.tap_timeout_s:
+                break
+            sleep_fn(config.tap_poll_interval_s)
+
+        _best_effort_screenshot(phone, evidence, "03-after-tap.png", screenshots)
+        logcat_path = evidence.write_logcat(logcat_report.raw_lines)
+        worker_log_path = evidence.write_worker_log(after_worker_log)
+
+        verdict_tap = evaluate_tap_to_origin(page_after_tap, new_card_reqs, expected_origin=site.base_url)
+        verdict_leak = evaluate_tag_leak(
+            logcat_report,
+            page_after_tap,
+            new_card_reqs,
+            foreground_after_tap=fg_after_tap,
+            browser_package=config.browser_package,
+        )
+        evidence.record_verdict(verdict_tap.to_dict())
+        evidence.record_verdict(verdict_leak.to_dict())
+
+        summary_path = evidence.write_summary(
+            {
+                "recorded_at": _utc_now(),
+                "places": list(places),
+                "card_source": card_source.name,
+                "worker_origin": site.base_url,
+                "page_url": page_url,
+                "screen_initial": {
+                    "wakefulness": screen.wakefulness,
+                    "unlocked": screen.unlocked,
+                    "nfc_enabled": screen.nfc_enabled,
+                },
+                "config": {
+                    "hold_seconds": config.hold_seconds,
+                    "sample_interval_s": config.sample_interval_s,
+                    "tap_timeout_s": config.tap_timeout_s,
+                    "cdp_port": config.cdp_port,
+                },
+                "notes": notes,
+                "verdicts": {
+                    "reader_hold": verdict_hold.status,
+                    "tap_to_origin": verdict_tap.status,
+                    "tag_leak": verdict_leak.status,
+                },
+                "artifacts": {
+                    "verdicts_jsonl": evidence.verdicts_path.name,
+                    "samples_jsonl": evidence.samples_path.name,
+                    "logcat": logcat_path.name,
+                    "worker_log": worker_log_path.name,
+                    "screenshots": [p.name for p in screenshots],
+                },
+            }
+        )
+
+        return HarnessRunResult(
+            run_dir=evidence.run_dir,
+            samples=tuple(samples),
+            verdict_reader_hold=verdict_hold,
+            verdict_tap_to_origin=verdict_tap,
+            verdict_tag_leak=verdict_leak,
+            screenshots=tuple(screenshots),
+            logcat_path=logcat_path,
+            worker_log_path=worker_log_path,
+            summary_path=summary_path,
+        )
+    finally:
+        phone.remove_cdp_forward(config.cdp_port)
