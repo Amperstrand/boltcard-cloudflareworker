@@ -56,8 +56,10 @@ state; the full account of a change is in the pull request.
   from branch `w3/docs-architecture`).
 - `docs/ARCHITECTURE.md` added: the architecture derived from the code (trust boundaries, routing and
   authentication, card identity, lifecycle, state ownership, financial operations, browser code,
-  simulators, the deploy path, known limitations), listed in `docs/README.md` (pull request from branch
-  `w3/docs-architecture`).
+  simulators, the deploy path, known limitations), listed in `docs/README.md` (pull request #164).
+- `docs/BOLTY-RS-INTEROP.md` added: software-only `bolty-cli` interoperability guide and measured results
+  against `tools/vpcsc/` and a local Worker, with decisions `D-037` and `D-038` in
+  `docs/engineering-campaign/DECISIONS.md` (pull request from branch `w3/bolty-interop-docs`).
 
 ### Removed
 
