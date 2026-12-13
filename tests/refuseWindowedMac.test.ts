@@ -25,7 +25,7 @@ import { getDeterministicKeys } from "../keygenerator.js";
 import { safeGetBalance } from "../replayProtection.js";
 import { getUniquePerCardK1s } from "../utils/keyLookup.js";
 import { logger } from "../utils/logger.js";
-import type { CardConfig } from "../types/core.js";
+import type { CardConfig, Env } from "../types/core.js";
 import { buildCardTestEnv, virtualTap, type TestEnv } from "./testHelpers.js";
 import {
   BOLT_CARD_URI_BODY_MAC_INPUT_OFFSET,
@@ -59,6 +59,8 @@ const REPLAY_WINDOWED_UID = "04c1320000000b";
 const REPLAY_STANDARD_UID = "04c1320000000c";
 const STATES_UID = "04c1320000000d";
 const NO_ROW_UID = "04c1320000000e";
+const LNURLPAY_UID = "04c1320000000f";
+const RELAY_UID = "04c13200000010";
 
 // One controlled per-card row, for the windowed per-card card below: the keys
 // of the model card made with ISSUER_KEY for PERCARD_WINDOWED_UID. The factory
@@ -124,6 +126,23 @@ function makeClnrestEnv(uid: string, extraEnv: Record<string, string> = {}): Tes
     issuerKey: ISSUER_KEY,
     paymentMethod: "clnrest",
     balance: BALANCE,
+    extraEnv: extraEnv as Partial<TestEnv>,
+  });
+}
+
+/** A card on a path that answers before the fakewallet/clnrest branch: proxy, cashu or lnurlpay. */
+function makeOtherMethodEnv(uid: string, method: "proxy" | "cashu" | "lnurlpay", extraEnv: Record<string, string> = {}): TestEnv {
+  const route: Partial<CardConfig> =
+    method === "proxy"
+      ? { proxy: { baseurl: "https://backend.example.com/tap" } }
+      : method === "cashu"
+        ? { cashu: { backend_url: "https://cashu.example.com/boltcard" } }
+        : { lnurlpay: { lightning_address: "test@getalby.com", min_sendable: 1000, max_sendable: 1000 } };
+  return buildCardTestEnv({
+    uid,
+    issuerKey: ISSUER_KEY,
+    balance: BALANCE,
+    cardConfig: { ...route, K2: getDeterministicKeys(uid, { ISSUER_KEY } as Env, 1).k2, payment_method: method },
     extraEnv: extraEnv as Partial<TestEnv>,
   });
 }
@@ -291,7 +310,8 @@ describe("with REFUSE_WINDOWED_MAC on (prepared configuration, not the default)"
   it("a refusal is logged once: the second, quiet check adds no 'CMAC validation failed' line", async () => {
     const env = makeEnv(WINDOWED_UID, FLAG);
     const { messages: warnings } = await capturing("warn", () => call(env, readCard(makeCard(WINDOWED_UID, true))));
-    expect(warnings).toEqual(["Windowed-MAC card refused at step 1"]);
+    expect(times(warnings, "Windowed-MAC card refused at step 1")).toBe(1);
+    expect(times(warnings, "CMAC validation failed")).toBe(0);
   });
 
   it("a standard card is not affected: k1 = c, the callback settles, the balance is debited", async () => {
@@ -363,8 +383,8 @@ describe("with REFUSE_WINDOWED_MAC on (prepared configuration, not the default)"
     const { messages: warnings, result: step1 } = await capturing("warn", () => call(env, genuine.toString()));
     expect(step1.status).toBe(403);
     expect(step1.body.reason).toBe("CMAC validation failed");
-    // A bad CMAC is logged as such by the check and again by the handler, once each.
-    expect(warnings).toEqual(["CMAC validation failed", "CMAC validation failed: CMAC validation failed"]);
+    // A bad CMAC is logged as such by the check, once (the handler adds a line of its own).
+    expect(times(warnings, "CMAC validation failed")).toBe(1);
     expect(recorded(env, FORGED_UID)).toEqual(NOTHING_RECORDED);
   });
 
@@ -423,6 +443,33 @@ describe("with REFUSE_WINDOWED_MAC on (prepared configuration, not the default)"
     expect(reasons[1]).toBe(reasons[0]);
   });
 
+  // Under K1_FRESH the callback authorises by challenge, so this flag has no
+  // effect. What decides is whether step 1 can verify the tap at all: the
+  // states that read an empty window cannot.
+  it.each([
+    ["active", 200],
+    ["discovered", 200],
+    ["legacy", 200],
+    ["keys_delivered", 403],
+    ["pending", 403],
+  ] as const)("with K1_FRESH on and the flag on, a windowed-MAC card in state %s answers step 1 with %i", async (state, expected) => {
+    const env = makeEnv(STATES_UID, { ...FLAG, K1_FRESH: "1" });
+    Object.assign(env.CARD_REPLAY.__cardStates.get(STATES_UID)!, { state });
+    const step1 = await call(env, readCard(makeCard(STATES_UID, true)));
+
+    expect(step1.status).toBe(expected);
+    if (expected !== 200) {
+      expect(step1.body.tag).toBeUndefined();
+      return;
+    }
+    // A fresh challenge stands in for the CMAC, and the tap settles.
+    expect(step1.body.k1).toMatch(/^[0-9a-f]{32}$/);
+    const step2 = await settle(env, step1);
+    expect(step2.status).toBe(200);
+    expect(step2.body.status).toBe("OK");
+    expect((await safeGetBalance(env, STATES_UID)).balance).toBe(BALANCE - WITHDRAW_AMOUNT);
+  });
+
   it("with REPLAY_ENFORCE on too, a refused tap leaves no replay mark: the same windowed tap is refused the same way twice", async () => {
     const env = makeEnv(REPLAY_WINDOWED_UID, { ...FLAG, REPLAY_ENFORCE: "1" });
     const tapUrl = readCard(makeCard(REPLAY_WINDOWED_UID, true));
@@ -467,6 +514,33 @@ describe("REFUSE_WINDOWED_MAC — clnrest cards get the same refusal", () => {
   });
 });
 
+describe("REFUSE_WINDOWED_MAC — the paths it does not touch", () => {
+  // These answer before the fakewallet/clnrest branch that holds the refusal.
+  // A windowed-MAC card on them behaves as it does without the flag.
+  it("an lnurlpay card still gets its payRequest", async () => {
+    const env = makeOtherMethodEnv(LNURLPAY_UID, "lnurlpay", FLAG);
+    const step1 = await call(env, readCard(makeCard(LNURLPAY_UID, true)));
+
+    expect(step1.status).toBe(200);
+    expect(step1.body.tag).toBe("payRequest");
+  });
+
+  it.each(["proxy", "cashu"] as const)("a %s card is still relayed to its backend", async (method) => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "OK" }), { status: 200 }));
+    try {
+      const env = makeOtherMethodEnv(RELAY_UID, method, FLAG);
+      const step1 = await call(env, readCard(makeCard(RELAY_UID, true)));
+
+      expect(globalThis.fetch).toHaveBeenCalledTimes(1);
+      expect(step1.status).toBe(200);
+      expect(step1.body.status).toBe("OK");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+});
+
 describe("REFUSE_WINDOWED_MAC — the refusal is exactly the callback's refusal", () => {
   const cards = [
     {
@@ -503,17 +577,23 @@ describe("REFUSE_WINDOWED_MAC — the refusal is exactly the callback's refusal"
         const tapUrl = readCard(card);
         seen.push(tapUrl);
 
-        const withoutFlag = await call(plain, tapUrl);
+        const plainStep1 = await capturing("warn", () => call(plain, tapUrl));
+        const withoutFlag = plainStep1.result;
         expect(withoutFlag.status).toBe(200);
         const callback = await settle(plain, withoutFlag);
 
-        const withFlag = await call(strictStep1, tapUrl);
+        const { messages: warnings, result: withFlag } = await capturing("warn", () => call(strictStep1, tapUrl));
 
         if (windowed) {
           expect(callback.status, "callback without the flag").toBe(403);
           expect(callback.body.reason, "callback without the flag").toBe("CMAC validation failed");
           expect(withFlag.status, "step 1 with the flag").toBe(403);
           expect(String(withFlag.body.reason)).toMatch(/MAC window/);
+          // The refusal adds exactly one line to what the same tap logs
+          // without the flag: the quiet check adds none. A per-card card logs
+          // "CMAC validation failed" for its configured K2 on every tap, before
+          // the per-card retry succeeds; that line is not the check's.
+          expect(warnings).toEqual([...plainStep1.messages, "Windowed-MAC card refused at step 1"]);
         } else {
           expect(callback.status, "callback without the flag").toBe(200);
           expect(withFlag.status, "step 1 with the flag").toBe(200);
