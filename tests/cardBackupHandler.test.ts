@@ -1,5 +1,7 @@
+import { handleRequest } from "../index.js";
 import { handleCardExport, handleCardRestore } from "../handlers/cardBackupHandler.js";
-import { buildCardTestEnv } from "./testHelpers.js";
+import { deriveKeysFromHex } from "../keygenerator.js";
+import { buildCardTestEnv, virtualTap } from "./testHelpers.js";
 
 const UID = "ff000000000001";
 const ISSUER_KEY = "00000000000000000000000000000001";
@@ -221,5 +223,93 @@ describe("export → restore round-trip", () => {
     expect(txns).toHaveLength(2);
     expect(txns[0].amount).toBe(10000);
     expect(txns[1].amount).toBe(2500);
+  });
+});
+
+describe("restore → authenticate tap with restored K2 (C7 defect 3)", () => {
+  it("authenticates a tap with the restored non-default K2 and rejects the default v1 K2 through the Worker pipeline", async () => {
+    const restoreUid = "04b30000000010";
+    const v1 = deriveKeysFromHex(restoreUid, ISSUER_KEY, 1);
+    const v2 = deriveKeysFromHex(restoreUid, ISSUER_KEY, 2);
+    expect(v2.k2.toLowerCase()).not.toBe(v1.k2.toLowerCase());
+
+    const env = buildCardTestEnv({
+      uid: restoreUid,
+      issuerKey: ISSUER_KEY,
+      paymentMethod: "fakewallet",
+      balance: 0,
+      operatorAuth: true,
+      extraEnv: {
+        ISSUER_KEY,
+        BOLT_CARD_K1: v1.k1,
+      },
+    });
+
+    const restorePayload = {
+      version: 1,
+      exported_at: Date.now(),
+      replay_state: { singleton: 1, last_counter: 4 },
+      card_state: {
+        singleton: 1,
+        state: "active",
+        latest_issued_version: 1,
+        active_version: 1,
+        activated_at: 1700000000,
+        terminated_at: null,
+        keys_delivered_at: null,
+        wipe_keys_fetched_at: null,
+        balance: 5000,
+        key_provenance: "public_issuer",
+        key_fingerprint: "0123456789abcdef",
+        key_label: "dev-01",
+        first_seen_at: 1699000000,
+      },
+      card_config: {
+        singleton: 1,
+        K2: v2.k2,
+        payment_method: "fakewallet",
+        config_json: null,
+        pull_payment_id: null,
+        updated_at: 1700000000,
+      },
+      taps: [],
+      transactions: [],
+    };
+
+    const restoreRes = await handleCardRestore(
+      new Request(`https://test.local/operator/cards/${restoreUid}/restore`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(restorePayload),
+      }),
+      env,
+    );
+    expect(restoreRes.status).toBe(200);
+
+    const restoredTap = virtualTap(restoreUid, 5, v1.k1, v2.k2);
+    const okTapRes = await handleRequest(
+      new Request(`https://test.local/?p=${restoredTap.pHex}&c=${restoredTap.cHex}`),
+      env,
+    );
+    expect(okTapRes.status).toBe(200);
+    const okBody = (await okTapRes.json()) as Record<string, unknown>;
+    expect(okBody.tag).toBe("withdrawRequest");
+    expect(okBody.k1).toBe(restoredTap.cHex);
+
+    const wrongK2Tap = virtualTap(restoreUid, 6, v1.k1, v1.k2);
+    const badTapRes = await handleRequest(
+      new Request(`https://test.local/?p=${wrongK2Tap.pHex}&c=${wrongK2Tap.cHex}`),
+      env,
+    );
+    expect(badTapRes.status).toBe(403);
+
+    const reExportRes = await handleCardExport(
+      new Request(`https://test.local/operator/cards/${restoreUid}/export`, { method: "GET" }),
+      env,
+    );
+    expect(reExportRes.status).toBe(200);
+    const reExported = (await reExportRes.json()) as { card_config: { K2: string } | null };
+    const reExportMatchesRestoredK2 = reExported.card_config?.K2?.toLowerCase() === v2.k2.toLowerCase();
+    expect(reExportMatchesRestoredK2).toBe(true);
   });
 });
