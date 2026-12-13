@@ -4500,6 +4500,8 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   var currentProgrammingEndpoint = DEFAULT_PROGRAMMING_ENDPOINT;
   var currentUndeployedUid = null;
   var currentTerminatedUid = null;
+  var topUpInFlight = false;
+  var topUpSeq = 0;
 
   // Event delegation for data-action buttons
   document.addEventListener('click', function(e) {
@@ -4756,6 +4758,9 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       document.getElementById('priv-balance').textContent = result.balance;
     }
     document.getElementById('priv-issuer').textContent = result.issuerKey || 'current';
+    topUpSeq++;
+    topUpInFlight = false;
+    setTopUpButtonBusy(false);
     document.getElementById('topup-amount').value = '';
     document.getElementById('topup-status').classList.add('hidden');
     var cmacEl = document.getElementById('priv-cmac');
@@ -4965,7 +4970,22 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     });
   }
 
+  function setTopUpButtonBusy(busy) {
+    var btn = document.getElementById('topup-btn') || document.querySelector('[data-action="topup"]');
+    if (!btn) return;
+    btn.disabled = !!busy;
+    btn.textContent = busy ? 'PROCESSING...' : 'TOP UP';
+    if (busy) {
+      btn.classList.add('opacity-50');
+    } else {
+      btn.classList.remove('opacity-50');
+    }
+  }
+
   function topUpBalance() {
+    if (topUpInFlight || !currentUid) return;
+    var btn = document.getElementById('topup-btn') || document.querySelector('[data-action="topup"]');
+    if (btn && btn.disabled) return;
     var amountInput = document.getElementById('topup-amount');
     var statusEl = document.getElementById('topup-status');
     var amount = parseInt(amountInput.value, 10);
@@ -4975,6 +4995,9 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       statusEl.classList.remove('hidden');
       return;
     }
+    var seq = ++topUpSeq;
+    topUpInFlight = true;
+    setTopUpButtonBusy(true);
     statusEl.textContent = 'Processing...';
     statusEl.className = 'text-xs mt-2 text-gray-400';
     statusEl.classList.remove('hidden');
@@ -4983,47 +5006,83 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: currentUid, action: 'top-up', amount: amount }),
-    }).then(function(resp) { return resp.json(); })
-    .then(function(result) {
-      if (result.success) {
-        document.getElementById('priv-balance').textContent = result.balance;
+    }).then(parseJsonResponse)
+    .then(function(res) {
+      if (seq !== topUpSeq) return;
+      if (res.ok && res.data.success) {
+        document.getElementById('priv-balance').textContent = res.data.balance;
         amountInput.value = '';
-        statusEl.textContent = result.message;
+        statusEl.textContent = res.data.message;
         statusEl.className = 'text-xs mt-2 text-emerald-400';
       } else {
-        statusEl.textContent = result.error || 'Top-up failed';
+        statusEl.textContent = res.data.error || 'Top-up failed';
         statusEl.className = 'text-xs mt-2 text-red-400';
       }
+      topUpInFlight = false;
+      setTopUpButtonBusy(false);
     }).catch(function(e) {
+      if (seq !== topUpSeq) return;
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:topup');
       statusEl.textContent = 'Error: ' + e.message;
       statusEl.className = 'text-xs mt-2 text-red-400';
+      topUpInFlight = false;
+      setTopUpButtonBusy(false);
+    });
+  }
+
+  function parseJsonResponse(resp) {
+    return resp.text().then(function(text) {
+      var data = {};
+      if (text) {
+        try { data = JSON.parse(text); } catch (e) { data = {}; }
+      }
+      return { ok: resp.ok, status: resp.status, data: data };
+    });
+  }
+
+  function recoverFailedWipeConfirmation(errorMsg, statusText) {
+    hideAllViews();
+    document.getElementById('login-view').classList.remove('hidden');
+    showPersistentError(errorMsg);
+    var statusEl = document.getElementById('scan-status');
+    if (statusEl && statusText) {
+      statusEl.textContent = statusText;
+    }
+    scanner.scan().then(function() {
+      var errorBox = document.getElementById('error-box');
+      if (statusEl && statusText && errorBox && !errorBox.classList.contains('hidden')) {
+        statusEl.textContent = statusText;
+      }
     });
   }
 
   function autoConfirmWipe(result) {
     clearErrors();
-    hideAllViews();
+    var statusEl = document.getElementById('scan-status');
+    if (statusEl) statusEl.textContent = 'Confirming card wipe...';
     showNdef('No NDEF record found. UID: ' + result.uidHex.toUpperCase());
-    fetch(API_HOST + '/login', {
+    return fetch(API_HOST + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: result.uidHex, action: 'terminate' }),
-    }).then(function(resp) { return resp.json(); })
-    .then(function(data) {
-      if (data.success) {
+    }).then(parseJsonResponse)
+    .then(function(res) {
+      if (res.ok && res.data.success) {
         showTerminatedCard({
           uidHex: result.uidHex,
-          keyVersion: data.keyVersion || (result.keyVersion + 1),
+          keyVersion: res.data.keyVersion || (result.keyVersion + 1),
           cardState: 'terminated',
-          programmingEndpoint: data.programmingEndpoint,
+          programmingEndpoint: res.data.programmingEndpoint,
         });
       } else {
-        showPersistentError('Failed to confirm wipe: ' + (data.error || 'unknown'));
+        recoverFailedWipeConfirmation(
+          'Failed to confirm wipe: ' + (res.data.error || ('HTTP ' + res.status)),
+          'Failed. Tap card to retry.'
+        );
       }
     }).catch(function(e) {
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:confirm-wipe');
-      showPersistentError('Wipe confirmation error: ' + e.message);
+      recoverFailedWipeConfirmation('Wipe confirmation error: ' + e.message, 'Error. Tap to retry.');
     });
   }
 
@@ -5129,13 +5188,16 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   }
 
   function rescanCard() {
+    topUpSeq++;
+    topUpInFlight = false;
+    setTopUpButtonBusy(false);
     hideAllViews();
     document.getElementById('login-view').classList.remove('hidden');
     document.getElementById('scan-status').textContent = 'Scanning... tap your card';
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "8e74fa157133";
+export const LOGIN_JS_HASH = "e9d730f116bd";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

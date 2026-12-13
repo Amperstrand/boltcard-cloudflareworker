@@ -9,8 +9,64 @@
  * Runs against live production: https://boltcardpoc.psbt.me
  */
 
+import { type Page } from "@playwright/test";
 import { test, expect } from "./support/nfc-test-fixtures.js";
 import { setupNFCTestCard, setupNFCTestCardWithBalance } from "./support/nfc-test-fixtures.js";
+import { MOCK_NDEF_READER_SCRIPT } from "./support/mock-ndef-reader.js";
+
+async function simulateBlankNdefTap(page: Page, serialNumber: string): Promise<number> {
+  return page.evaluate((serial: string) => {
+    const mock = (
+      window as unknown as {
+        __mockNFC?: {
+          _readers?: Array<{ _active?: boolean; onreading?: (event: unknown) => void }>;
+        };
+      }
+    ).__mockNFC;
+    const readers = (mock?._readers ?? []).slice();
+    const event = {
+      serialNumber: serial,
+      message: { records: [] },
+    };
+    let delivered = 0;
+    for (const reader of readers) {
+      if (reader._active && typeof reader.onreading === "function") {
+        delivered += 1;
+        reader.onreading(event);
+      }
+    }
+    return delivered;
+  }, serialNumber);
+}
+
+function makeUidLookupPayload(
+  uidHex: string,
+  overrides: { deployed: boolean; cardState: string },
+): Record<string, unknown> {
+  return {
+    success: true,
+    uidHex,
+    counterValue: null,
+    cardType: "fakewallet",
+    cmacValid: false,
+    deployed: overrides.deployed,
+    cardState: overrides.cardState,
+    awaitingProgramming: false,
+    balance: 0,
+    keysDeliveredAt: null,
+    keyVersion: 1,
+    k0: "0".repeat(32),
+    k1: "0".repeat(32),
+    k2: "0".repeat(32),
+    k3: "0".repeat(32),
+    k4: "0".repeat(32),
+    ndef: null,
+    compromised: false,
+    public: false,
+    timestamp: Date.now(),
+    tapHistory: [],
+  };
+}
 
 test.describe("NFC Scanning UI", () => {
   test.beforeEach(async ({ nfcSetupPage, nfcProvider }) => {
@@ -453,6 +509,104 @@ test.describe("NFC Scanning UI", () => {
     await expect(page.locator("#private-view")).toBeHidden();
   });
 
+  test("/login — double-clicking top-up submits once and re-enables on failure (#146)", async ({
+    page,
+    simulateNFCTap,
+  }) => {
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#scan-status")).toContainText("tap your card", {
+      timeout: 5000,
+    });
+
+    await simulateNFCTap();
+    await expect(page.locator("#private-view")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#priv-balance")).toHaveText("0");
+
+    const topupRequests: Array<Record<string, unknown>> = [];
+    let holdFirstTopup = true;
+    let failNextTopup = false;
+    let firstTopupStarted!: () => void;
+    const firstTopupStartedPromise = new Promise<void>((resolve) => {
+      firstTopupStarted = resolve;
+    });
+    let releaseFirstTopup!: () => void;
+    const releaseFirstTopupPromise = new Promise<void>((resolve) => {
+      releaseFirstTopup = resolve;
+    });
+
+    await page.route("**/login", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as Record<string, unknown> | null;
+      if (body?.action !== "top-up") {
+        await route.continue();
+        return;
+      }
+      topupRequests.push(body);
+      if (failNextTopup) {
+        failNextTopup = false;
+        await route.abort("failed");
+        return;
+      }
+      if (holdFirstTopup) {
+        holdFirstTopup = false;
+        firstTopupStarted();
+        await releaseFirstTopupPromise;
+      }
+      await route.continue();
+    });
+
+    const topupBtn = page.locator('button[data-action="topup"]');
+    await page.locator("#topup-amount").fill("250");
+
+    const firstRespPromise = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/login") &&
+        r.request().method() === "POST" &&
+        (r.request().postData() ?? "").includes('"top-up"'),
+    );
+
+    let disabledWhileInFlight = false;
+    try {
+      await topupBtn.click();
+      await firstTopupStartedPromise;
+      disabledWhileInFlight = await topupBtn.isDisabled();
+      await topupBtn.click({ force: true });
+      await topupBtn.dispatchEvent("click");
+      await page.waitForTimeout(150);
+    } finally {
+      releaseFirstTopup();
+    }
+
+    const firstResp = await firstRespPromise;
+    expect(firstResp.status()).toBe(200);
+    await expect(page.locator("#topup-status")).toContainText("Credited 250 units", {
+      timeout: 10000,
+    });
+    expect(topupRequests).toHaveLength(1);
+    expect(disabledWhileInFlight).toBe(true);
+    await expect(page.locator("#priv-balance")).toHaveText("250");
+    await expect(page.locator("#topup-amount")).toHaveValue("");
+    await expect(topupBtn).toBeEnabled();
+
+    failNextTopup = true;
+    await page.locator("#topup-amount").fill("100");
+    await topupBtn.click();
+    await expect(page.locator("#topup-status")).toContainText(/Error:/i, {
+      timeout: 10000,
+    });
+    await expect(topupBtn).toBeEnabled();
+
+    await topupBtn.click();
+    await expect(page.locator("#topup-status")).toContainText("Credited 100 units", {
+      timeout: 10000,
+    });
+    await expect(page.locator("#priv-balance")).toHaveText("350");
+    expect(topupRequests).toHaveLength(3);
+  });
+
   // ─── /operator/refund — Honest credit-mode wording (FINDING-1) ──
 
   test("/operator/refund — NFC tap and partial refund shows honest balance addition", async ({
@@ -484,5 +638,163 @@ test.describe("NFC Scanning UI", () => {
       "Balance 1000 + refund 300 = 1300 on the card",
     );
     await expect(page.locator("#card-balance")).toHaveText("1300");
+  });
+});
+
+test.describe("/login wipe confirmation failure (#144)", () => {
+  test.use({ storageState: { cookies: [], origins: [] } });
+
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript({ content: MOCK_NDEF_READER_SCRIPT });
+    await page.addInitScript({
+      content: `if(navigator.serviceWorker){navigator.serviceWorker.register=function(){return Promise.resolve()};navigator.serviceWorker.getRegistrations=function(){return Promise.resolve([])};}`,
+    });
+    await page.route(/\/sw\.js(\?|$)/, (route) => route.abort());
+    await page.route(/\/sw-register\.js(\?|$)/, (route) => route.abort());
+  });
+
+  test("failed wipe confirmation (401 without operator session) keeps view and error visible and accepts a new tap", async ({
+    page,
+  }) => {
+    const wipeUid = "04c10000000005";
+    const nextUid = "04c10000000006";
+    let terminateRequests = 0;
+
+    await page.route("**/login", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as Record<string, unknown> | null;
+      if (body?.uid === wipeUid && !body?.action) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(makeUidLookupPayload(wipeUid, { deployed: true, cardState: "wipe_requested" })),
+        });
+        return;
+      }
+      if (body?.uid === nextUid && !body?.action) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(makeUidLookupPayload(nextUid, { deployed: false, cardState: "new" })),
+        });
+        return;
+      }
+      if (body?.uid === wipeUid && body?.action === "terminate") {
+        terminateRequests += 1;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#scan-status")).toContainText("tap your card", {
+      timeout: 5000,
+    });
+
+    const terminateResponsePromise = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/login") &&
+        r.request().method() === "POST" &&
+        (r.request().postData() ?? "").includes('"terminate"'),
+    );
+
+    const delivered1 = await simulateBlankNdefTap(page, "04:c1:00:00:00:00:05");
+    expect(delivered1).toBe(1);
+
+    const terminateResponse = await terminateResponsePromise;
+    expect(terminateResponse.status()).toBe(401);
+    expect(terminateRequests).toBe(1);
+
+    await expect(page.locator("#login-view")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator("#error-box")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator("#error-msg")).toContainText("Operator authentication required");
+    await expect(page.locator("#last-ndef")).toBeVisible();
+    await expect(page.locator("#ndef-raw")).toContainText(wipeUid.toUpperCase());
+    await expect(page.locator("#nfc-indicator")).toBeVisible({ timeout: 5000 });
+
+    await page.waitForTimeout(3200);
+
+    const nextLookupPromise = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/login") &&
+        r.request().method() === "POST" &&
+        (r.request().postData() ?? "").includes(nextUid),
+    );
+    const delivered2 = await simulateBlankNdefTap(page, "04:c1:00:00:00:00:06");
+    expect(delivered2).toBe(1);
+
+    const nextLookup = await nextLookupPromise;
+    expect(nextLookup.status()).toBe(200);
+    await expect(page.locator("#undeployed-view")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#undep-uid-display")).toContainText(nextUid.toUpperCase());
+    await expect(page.locator("#error-box")).toBeHidden();
+  });
+
+  test("failed wipe confirmation (network error) keeps view and error visible and accepts a new tap", async ({
+    page,
+  }) => {
+    const wipeUid = "04c10000000008";
+    const nextUid = "04c10000000009";
+
+    await page.route("**/login", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as Record<string, unknown> | null;
+      if (body?.uid === wipeUid && !body?.action) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(makeUidLookupPayload(wipeUid, { deployed: true, cardState: "wipe_requested" })),
+        });
+        return;
+      }
+      if (body?.uid === nextUid && !body?.action) {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(makeUidLookupPayload(nextUid, { deployed: false, cardState: "new" })),
+        });
+        return;
+      }
+      if (body?.uid === wipeUid && body?.action === "terminate") {
+        await route.abort("failed");
+        return;
+      }
+      await route.continue();
+    });
+
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#scan-status")).toContainText("tap your card", {
+      timeout: 5000,
+    });
+
+    const delivered1 = await simulateBlankNdefTap(page, "04:c1:00:00:00:00:08");
+    expect(delivered1).toBe(1);
+
+    await expect(page.locator("#login-view")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator("#error-box")).toBeVisible({ timeout: 5000 });
+    await expect(page.locator("#error-msg")).toContainText(/Wipe confirmation error:/i);
+    await expect(page.locator("#nfc-indicator")).toBeVisible({ timeout: 5000 });
+
+    await page.waitForTimeout(3200);
+
+    const nextLookupPromise = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/login") &&
+        r.request().method() === "POST" &&
+        (r.request().postData() ?? "").includes(nextUid),
+    );
+    const delivered2 = await simulateBlankNdefTap(page, "04:c1:00:00:00:00:09");
+    expect(delivered2).toBe(1);
+
+    const nextLookup = await nextLookupPromise;
+    expect(nextLookup.status()).toBe(200);
+    await expect(page.locator("#undeployed-view")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#undep-uid-display")).toContainText(nextUid.toUpperCase());
+    await expect(page.locator("#error-box")).toBeHidden();
   });
 });
