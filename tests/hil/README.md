@@ -48,20 +48,27 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/ -v
 
 The suite passes in about half a minute with every bench tool replaced by a fake. It covers:
 
-- a busy bench lock skips and names the holder; a busy labgrid place skips, names the holder,
-  and gives back the places already taken; the bench lock is verified to be held with this
-  session's holder JSON before any `labgrid-client acquire` call and until after every
-  `release`;
+- a busy bench lock skips and names the holder; an existing lock file is opened read-only
+  so `fs.protected_regular = 2` on `/tmp` never refuses it, while this run's holder label is
+  written to a writable sidecar (`<lock>.holder`, falling back to `<lock>.holder.<uid>`) and
+  removed before unlock; `read_lock_holder` checks both the lock file and the sidecar;
+- a busy labgrid place skips, names the holder, and gives back the places already taken; the
+  bench lock is verified to be held with this session's holder JSON before any
+  `labgrid-client acquire` call and until after every `release`;
 - a device that reports a different serial than the labgrid place fails closed and releases
-  everything; a place that is not reported as held by this session after `acquire` is given
+  everything; a compound camera seat (`f469-specter-film`) that exports an extra board serial
+  alongside the primary phone serial passes the cross-check while disagreeing serials still
+  fail closed; a place that is not reported as held by this session after `acquire` is given
   back and never used;
 - the real `test_phone_reader_hold.py` module run end to end under pytest with fake
   `labgrid-client`, `adb` and `node` executables and loopback-only fake Worker and DevTools
   servers, in a subprocess whose `PATH` holds only decoys for the real tools;
 - each verdict scenario: held, hold dropped, tag dispatched to another app, tag dispatched to
   Chrome as an intent, no tap;
-- the logcat window: lines logged before the tap are never counted, and the buffer is never
-  cleared;
+- the logcat window: reads are bounded on the phone with `-T <mark>` (or a bounded tail when
+  unmarked), lines at or before the mark are never counted, the buffer is never cleared, and
+  text `adb` reads decode with UTF-8 replacement while binary reads (`screencap -p`) stay
+  byte-exact;
 - redaction: card tap parameters (`p=`, `c=`), serials, MAC addresses, and non-loopback
   IPv4/IPv6 addresses never reach an evidence file (loopback addresses stay readable);
 - the board as the card source, with the module's real remote program run by a fake `ssh`
@@ -184,10 +191,19 @@ Every option except the three switches (`--hil`, `--local-site`, `--local-adb`) 
 What a run does and does not do:
 
 - Acquires in the order bench lock, labgrid places, identity probe, and releases in reverse
-  order in `finally`. A busy lock or place skips with the holder's name; a serial mismatch
-  fails, with no override.
-- Holds `phone-s20` and `f469-specter-film` for the whole session. The second also covers the
-  Specter console place, so other lanes wait for the run to end.
+  order in `finally`. An existing `/tmp/amperstrand-bench.lock` is opened read-only so
+  `fs.protected_regular = 2` does not refuse it when another user owns the file; this run
+  records its holder JSON in `/tmp/amperstrand-bench.lock.holder` (or `.holder.<uid>` if a
+  sticky-directory replace is refused) and unlinks the sidecar before unlocking. A busy lock
+  or place skips with the holder's name; a serial mismatch fails, with no override.
+- Holds `phone-s20` and `f469-specter-film` for the whole session and releases them in reverse
+  order afterwards. There is no standalone camera place on the coordinator (passing a name
+  like `s20-camera` fails with `matches nothing` and rolls back `phone-s20`); `f469-specter-film`
+  is the filming seat for this phone and also covers the Specter console place, so other lanes
+  wait for the run to end. If `f469-specter-film` exports another device's serial alongside
+  the phone's serial, the identity probe accepts it as long as `phone-s20`'s unambiguous
+  serial is among the serials exported by `f469-specter-film`; if `f469-specter-film` exports
+  serials that do not include the phone's serial, the run fails closed.
 - Never holds the ACR place. With `--card-source=relay` it starts the `boltcard-relay-bridge`
   unit, which takes that place itself for each client session. With `--card-source=nucula`
   and `--card-message=card` it only looks, read-only, at who holds that place, and stops
@@ -196,8 +212,10 @@ What a run does and does not do:
   the run ends, last taken and first given back, and opens the board's console exactly once.
 - Starts the Worker with `scripts/dev/worker.mjs start` under `DEV_ENV=hil-phone` with
   ephemeral storage, and stops only that. It never deploys.
-- Never clears logcat, leaves no file on the phone (`uiautomator dump /dev/tty`), and removes
-  the `adb forward` and `adb reverse` entries it created.
+- Never clears logcat, bounds `read_logcat_since` on the device with `logcat -d -v epoch -T <mark>`
+  (or `-T 500` when unmarked) while decoding text `adb` output with UTF-8 replacement (keeping
+  binary `screencap -p` byte-exact), leaves no file on the phone (`uiautomator dump /dev/tty`),
+  and removes the `adb forward` and `adb reverse` entries it created.
 
 Evidence is written under the run directory: `verdicts.jsonl`, `samples.jsonl`,
 `logcat-nfc.txt`, `worker-requests.log`, `summary.json`, `screenshots/`, and, with the board
@@ -285,15 +303,21 @@ With a card on the reader in `bench` mode nothing reads it. With `--card-message
 card on the field, the run stops with `no card on the ACR1252 contactless field` before the
 board's port is opened.
 
-## Before the first hardware run
+## Before the next hardware run
 
-- The harness has not run against real hardware. The checkout on `--bench-host` named by
-  `--remote-repo-root`, its Node.js version, and the presence of `scripts/dev/worker.mjs`
-  there are unverified. Check them by hand first.
+- Confirm on the coordinator host that an existing `/tmp/amperstrand-bench.lock` owned by
+  another user under `fs.protected_regular = 2` opens read-only, takes `flock`, and records
+  the `.holder` sidecar cleanly.
+- Confirm that `labgrid-client -p f469-specter-film show` on the real coordinator exports
+  either no serial or a set of serials containing `phone-s20`'s serial (if it exports only an
+  unrelated board serial, `verify_phone_identity` fails closed with `acquired places disagree on
+  device serial`).
+- Confirm that the phone's `logcat` accepts `-d -v epoch -T <sssss.mmm>`, keeps each read
+  bounded, and decodes non-UTF-8 bytes with replacement instead of stopping the run.
+- Check the checkout on `--bench-host` named by `--remote-repo-root`, its Node.js version,
+  and `scripts/dev/worker.mjs` by hand if the remote checkout changes.
 - If a run is killed, the Worker stays up on `--bench-host`. Stop it in that checkout with
   `DEV_ENV=hil-phone npm run dev:stop`, and release any place from the coordinator host by
   hand with `labgrid-client -p <place> release`.
-- The board as the card source has not run against real hardware. The board host's by-id
-  port name, the settle and probe windows, `pyserial` on the board host, and `pyscard` for
-  `card` mode are unverified. In `card` mode the stored message of the real card has not
-  been read back on hardware: check it by hand first.
+- In `--card-message=card` mode the stored message of the real card has not been read back on
+  hardware yet: check `pyscard` and the read path by hand first.
