@@ -387,6 +387,7 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
         headers,
         body: requestBody,
         signal: controller.signal,
+        redirect: "manual",
       });
     } catch (error: unknown) {
       // The runtime's message can quote the whole request URL; it is redacted
@@ -400,6 +401,11 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
     } finally {
       clearTimeout(timeoutId);
+    }
+
+    if (response.status >= 300 && response.status < 400) {
+      logger.error("CLN REST returned a redirect", { uid: normalizedUid, status: response.status });
+      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
     }
 
     let responseBody: Record<string, unknown> | null = null;

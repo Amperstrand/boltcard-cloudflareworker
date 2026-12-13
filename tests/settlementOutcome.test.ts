@@ -503,3 +503,26 @@ describe("settlement record — the CLN REST node address", () => {
     expect(failure).not.toContain("cln.example.com:3010");
   });
 });
+
+describe("CLN REST redirect refusal (C3FR-12)", () => {
+  it("passes redirect: 'manual' on the outbound /v1/pay call so the Rune header is never forwarded", async () => {
+    const fake = makeFakeClnRest({ behaviour: "success" });
+    globalThis.fetch = fake.fetch;
+    const env = clnEnv();
+    const keys = getDeterministicKeys(UID, env, 1);
+    const { pHex, cHex } = virtualTap(UID, 2, keys.k1, keys.k2);
+
+    const res = await handleLnurlpPayment(new Request(callbackUrl(pHex, cHex, { pr: "lnbc10n1redir001" })), env);
+    expect(res.status).toBe(200);
+    expect(fake.requests).toHaveLength(1);
+    expect(fake.requests[0]!.redirect).toBe("manual");
+  });
+
+  it.each([301, 302, 307, 308])("treats a %i redirect as no answer from the node: 500 Payment request failed, tap unknown with marker kept", async (status) => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => new Response(null, { status, headers: { Location: "https://other.example.com/v1/pay" } }));
+    expect(res.status).toBe(500);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+});

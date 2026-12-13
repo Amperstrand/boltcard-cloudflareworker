@@ -52,6 +52,7 @@ never taken by the campaign.
 | D-029 | A browser-script mutation is judged on the served bundle: `static/js/exports.ts` is regenerated before the browser suite runs against the mutation. | A mutation of the source files alone left all four cases green (review of C3f, L8). | active |
 | D-027 | OWNER: removing the read-only production smoke from pull requests, serialised pushes to `main`, the extra checks on the job that gates deploys, and a conditional `python3-yaml` install inside the production deploy job are posture changes that need the owner's approval before the merge to `main` (the full list is `evidence/E/CI-TIERS.md` section 6). | The campaign may edit CI but does not change the owner's posture unnoticed. Units E4 and E4b; review findings I1 and L4. | owner decision |
 | D-030 | A change made by the orchestrator follows the lane rule: one commit and a stamped red log per follow-up, and it gets its own independent review before it is called reviewed. | Three follow-ups shared one commit and left an empty green log; the review of that commit found the first fix accepted `host:port` (its M1, L2). | active |
+| D-031 | The CLN REST settlement call sets `redirect: "manual"` and treats any 3xx or opaque redirect as `unknown` (`500 "Payment request failed"`, marker kept). | Following 307/308 redirects could forward the `Rune` header to another origin, and a redirect is not an answer from the node (C3FR-12). Unit C5w. | active |
 
 ## Lane decisions
 
