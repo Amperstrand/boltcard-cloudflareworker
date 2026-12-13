@@ -128,13 +128,16 @@ DEV_ENV=k1 DEV_PERSIST=ephemeral DEV_PORTS=8890-8898 node scripts/dev/worker.mjs
     `handleLnurlw()` sees no DO config row (`new`/`legacy`), calls
     `discoverUnknownCard()` / deterministic fallback (`getDeterministicKeys(uid, env, 1)`
     with issuer `0000...0001`), validates `c`, and returns HTTP `200` `withdrawRequest`
-    JSON with `k1 === c` (default `K1_FRESH` off) and `maxWithdrawable: 0` (unless topped up).
+    JSON with `k1 === c` (default `K1_FRESH` off) and `maxWithdrawable: 1000000`
+    (`WITHDRAW_MAX_MSAT_FAKWALLET`; DO balance is checked on callback debit or via
+    `POST /api/balance-check`).
   - If the card's NDEF URL points at a different host than the local Worker, extract
     `p` and `c` from the tap and send them to `http://127.0.0.1:<port>/?p=<P>&c=<C>`
     with `Accept: application/json`.
 - **Optional balance / POS testing**:
   - Authenticate as operator (`POST /operator/login` with dev PIN `1234`, carry cookie +
-    `X-CSRF-Token`) and credit via `POST /operator/topup/apply` with `{ p, c, amount }`.
+    `X-CSRF-Token`) and credit via `POST /operator/topup/apply` with `{ p, c, amount }`,
+    then confirm the updated DO balance via `POST /api/balance-check` with `{ p, c }`.
 - **Identity endpoint (`GET /api/verify-identity?p=<P>&c=<C>`)**:
   - **Requires explicit KV enrollment** (deterministic fallback cards are rejected unless
     the card has an explicit KV entry or `IDENTITY_DEMO_FALLBACK=1` is set in dev).
