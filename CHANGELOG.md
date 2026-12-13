@@ -1,0 +1,142 @@
+# Changelog
+
+All notable changes to the Boltcard Cloudflare Worker.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). The repository does not tag
+releases, so a section is dated by the day its last change merged into `main`, and every entry names the
+pull request that made it. The log starts on 2026-11-18; for anything earlier read
+`git log --first-parent --merges origin/main`. Each entry is limited to what its pull request title and body
+state; the full account of a change is in the pull request.
+
+## [Unreleased]
+
+### Documentation
+
+- README rewritten for a new reader: what the service is, a local quick start, the test tiers and what each
+  proves, how a change lands (pull request from branch `w2/E4-docs-refresh`).
+- `docs/README.md` added: an index of every file under `docs/`, grouped by topic.
+- `CHANGELOG.md` added (this file).
+- `AGENTS.md` corrected where statements no longer matched the code (routes table, static asset serving,
+  Playwright target, lint, test-only exports) (pull request from branch `w2/E4-docs-refresh`).
+- Corrections to `docs/percard-fallback.md`, `docs/HARDWARE-TESTING.md`,
+  `docs/engineering-campaign/FINAL-REPORT.md`, `DECISIONS.md` and the CI-tier and payment-intents evidence
+  notes (pull request from branch `w2/E4-docs-refresh`).
+
+### Removed
+
+- The unserved mirror files under `public/static/js/` and `public/static/icons/`, the duplicate
+  `public/static/manifest.webmanifest`, and the parity test that compared them with `static/`. The Worker
+  serves every asset from its bundle; `public/static/css/tailwind.css` stays because `npm run build:css`
+  writes it (pull request from branch `w2/E4-docs-refresh`).
+
+## 2026-12-12 – 2026-12-13
+
+Work after the campaign, merged to `main` between 2026-12-12 and 2026-12-13.
+
+### Added
+
+- USB keyboard-wedge card input on the POS terminal, with a shared tap-input parser (#130).
+- The site keeps hold of the Web NFC reader while a card-reading page is open (#131), hardened against reading
+  errors, visibility changes and loading before a user gesture (#137).
+- TypeScript NTAG 424 DNA virtual card model and vpcd transport (#129).
+- Cross-tier coverage tooling, a coverage ratchet and an evaluation of the new Workers test pool (#123),
+  with a one-minute budget for the process-spawning test groups (#136).
+- Three card journeys replayed with no hardware across the node, integration and browser tiers (#150).
+- A `payment_method` filter on the card audit page (`/operator/cards`) (#134).
+- Documentation: the proxy payment method and the legacy cards (#124), the virtualized rig (#126, #127),
+  a testing-automation survey (#119).
+
+### Fixed
+
+- The top-level `routes` block of `wrangler.toml` sat below `[vars]` and was parsed as a variable, so
+  production deploys carried no trigger (#122).
+- Issuer key matching tries every candidate and fails closed on an unverified tap (#139).
+- `/api/verify-identity` fails closed; the demo fallback stays available behind `IDENTITY_DEMO_FALLBACK`,
+  which is off by default (#141), with follow-ups closed (#143).
+- A failed wipe confirmation showed a blank page, and `/login` could submit a top-up twice (#148).
+- Per-card K3/K4 derivation, the identification of legacy cards, and the K2 restore tap tests (#156).
+- A service worker caching bug on `/card/info` (#134).
+- The data-attribute values of the activation and menu editor pages are escaped as HTML (#155).
+
+### Changed
+
+- CI verifies the deployed production revision after upload (#120, #121), requires the local browser suite to
+  pass before a staging deploy runs (#142), and hardens the deploy-gate workflow tests (#147).
+- CLN REST, proxy and Cashu settlement adapters hardened (#151).
+- Worker types regenerated and the `wrangler.toml` documentation checks hardened (#125).
+- Five development dependencies bumped by Dependabot: wrangler, `@playwright/test`, better-sqlite3, fast-check,
+  `@noble/ciphers` (#118).
+- Test-only: the expected Durable Object error line stays out of the deploy log (#138).
+
+## 2026-12-10 – 2026-12-12
+
+The engineering campaign, merged as #117: reviewed money and key paths, six test layers, tiered CI. The full
+account, with the evidence index and the decisions left to the owner, is in
+[`docs/engineering-campaign/FINAL-REPORT.md`](docs/engineering-campaign/FINAL-REPORT.md).
+
+### Added
+
+- One-command local development environment, and the browser suite against an isolated local Worker instead of
+  a remote host.
+- Cryptographic conformance against outside oracles (NTAG 424 and BOLT 11), adapter contracts for the payment
+  backends, an opt-in real-node regtest lane, and an outbound request timeout.
+- An independent reference ledger with a model-based test, and a fault-injection suite (63 scenarios).
+- Build provenance with content-addressed cache busting, a deploy gate, and tiered CI.
+- A virtual PC/SC reader rig in the repository, with the hardware test tiers and an acceptance procedure.
+- Documentation: architecture map, route inventory, test matrix, threat model, security review, dependency
+  review, simulator fidelity notes and hardware readiness.
+
+### Fixed
+
+- Ledger findings 2, 3, 5, 6, 7, 8 and 9: the withdraw path ignoring card lifecycle state, termination
+  deleting tap claims, truncated non-integer amounts, void reversing LNURL withdrawals, lost concurrent shift
+  summaries, unvalidated state restore, and the activation form resetting replay protection.
+- Fault findings 1 to 6: a failed config read turning a card into a fakewallet card, a retried operator request
+  applying twice, a settled payment recorded as failed, concurrent top-ups losing a shift update, healthy Cashu
+  taps answering 500, and a terminated card still debit-able.
+- A UID-only login that returned key material.
+
+### Open after the campaign
+
+- Ledger finding 1, what a refund means, waits on an owner decision.
+- Of 34 security rows, 24 are fixed and 10 low ones remain open.
+
+### Tests before and after
+
+| Layer | Before (`f6c4cbe`) | After (`1e98f76`) |
+|---|---|---|
+| Unit | 2296 pass | 3042 pass + 1 explicit skip |
+| Durable Object (real SQLite) | 250 pass | 308 pass |
+| Integration (real router and Durable Object) | 91 pass | 166 pass + 1 explicit skip |
+| Vitest total | 2637 | 3516 |
+| Browser (local Worker only) | 129 pass / 15 skip | 134 pass / 0 fail / 15 skip / 0 flaky |
+
+Also merged to `main` in this period, outside the campaign: Dependabot updates #114 and #115 and the owner's
+documentation pull request #116.
+
+## 2026-11-18 – 2026-11-26
+
+Hardening of the Durable Object `/import-state` endpoint and of the staging flag record.
+
+### Fixed
+
+- `/import-state` rejects reserved keys in `card_config.config_json` (#99), non-integer rowid binds such as
+  hex, octal and binary literals (#101), missing NOT NULL fields (#105), and duplicate effective rowid binds
+  (#108), each with a controlled `400` before any table is modified.
+- The card restore surface passes the `/import-state` contract `4xx` responses through (#106).
+
+### Changed
+
+- The unreachable `SyntaxError` catch in the Durable Object dispatcher was removed; each handler owns its
+  own `400` (#102). The import validators are deduplicated: the in-memory mock imports the real one (#104).
+- Staging: the wave-2 flags were armed for a live-verification window (#100) and disarmed again (#103).
+
+### Added
+
+- A daily posture watch of the default-off flags on production, with a strict mode for
+  `scripts/live-flag-verify.mjs` (#112).
+
+### Documentation
+
+- The `AGENTS.md` record of the `/import-state` failure classes (#107), explicit owner and repository links
+  (#110), and the wave-2 flag live-verification record (#103).
