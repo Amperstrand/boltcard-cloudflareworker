@@ -135,9 +135,9 @@ describe("settlement record — CLN REST", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
   });
 
-  it("a non-201 with an unreadable body keeps the reply it always produced and is a refusal", async () => {
+  it("a non-gateway error (500) with an unreadable body keeps the reply it always produced and is a refusal", async () => {
     const env = clnEnv();
-    const res = await callback(env, 2, async () => new Response("<html>bad gateway</html>", { status: 502 }));
+    const res = await callback(env, 2, async () => new Response("<html>internal error</html>", { status: 500 }));
     expect(res.status).toBe(500);
     expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
     expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
@@ -524,5 +524,22 @@ describe("CLN REST redirect refusal (C3FR-12)", () => {
     expect(res.status).toBe(500);
     expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+});
+
+describe("CLN REST unreadable gateway error (C3FR-4)", () => {
+  it.each([502, 503, 504])("records %i with an unreadable body as unknown with marker kept", async (status) => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => new Response("<html>Gateway error</html>", { status }));
+    expect(res.status).toBe(500);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+
+  it("still records 500 with a JSON error body as failed", async () => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => Response.json({ code: 205, message: "No route" }, { status: 500 }));
+    expect(res.status).toBe(500);
+    expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
   });
 });

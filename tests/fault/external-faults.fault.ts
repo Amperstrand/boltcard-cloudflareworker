@@ -254,7 +254,7 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
     title: "CLN REST malformed body when upstream did NOT settle (502 gateway garbage)",
     seed: 5006,
     expectedDurableOutcome:
-      "Unparseable 502 body without external settlement returns 500, marks tap failed, leaves 0 external settlements and DO balance 0.",
+      "Unparseable 502 body from a reverse proxy returns 500, marks tap unknown with transmitted=1 (payment may be in flight — C3FR-4), leaves 0 external settlements and DO balance 0.",
     async run(ctx) {
       const { uid, k1, k2 } = await setupAdapterCard(ctx, (k2) => ({
         K2: k2,
@@ -269,7 +269,7 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
       expect(ctx.external.totalExternallySettledCount("clnrest")).toBe(0);
       const snap = await ctx.assertLedgerWhole(uid);
       expect(snap.balance).toBe(0);
-      expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("failed");
+      expect(snap.taps.find((t) => t.counter === 2)?.status).toBe("unknown");
     },
   });
 

@@ -430,7 +430,11 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     }
 
     const isOther2xx = response.status >= 200 && response.status < 300;
-    const outcome: SettlementOutcome = isOther2xx && responseBody?.status !== "failed" ? "unknown" : "failed";
+    const isGatewayError = response.status === 502 || response.status === 503 || response.status === 504;
+    const outcome: SettlementOutcome =
+      (isOther2xx && responseBody?.status !== "failed") || (isGatewayError && responseBody === null)
+        ? "unknown"
+        : "failed";
 
     logger.error("CLN REST error", { uid: normalizedUid, status: response.status });
     if (responseBody === null) {
