@@ -1,6 +1,12 @@
 // The cards a journey runs on. A card is asked for one thing before any tap:
 // that it holds the keys the Worker delivered (loadKeys). How it comes to hold
 // them is the executor's business and is written into the transcript.
+//
+// The model card is programmed the way the reference programmer programs a
+// card (boltcard/bolt-card-programmer, app/components/SetupBoltcard.tsx):
+// authenticate with key 0, write the NDEF file the Worker named, turn the
+// secure chip's mirroring on, change keys 1 to 4 and then key 0. A card that
+// was programmed before is first reset the way the app's reset flow resets it.
 
 import {
   ACCESS_FREE,
@@ -16,6 +22,8 @@ import {
   changeFileSettings,
   changeKey,
   computeBoltcardSdmOffsets,
+  createDisabledSdm,
+  getFileSettings,
   hexToBytes,
   splitResponse,
   tapNdefUrl,
@@ -27,7 +35,7 @@ export interface Tap {
   c: string;
 }
 
-/** The keys the Worker's keys endpoint delivers: K0 to K4 (hex) and the key version. */
+/** The keys the Worker's keys endpoint delivers: K0 to K4 (hex), the key version, and the URL base the card must carry. */
 export interface DeliveredKeys {
   version: number;
   k0: string;
@@ -35,6 +43,8 @@ export interface DeliveredKeys {
   k2: string;
   k3: string;
   k4: string;
+  /** The Worker's answer names the URL the card's NDEF tag carries, such as lnurlw://host/ */
+  lnurlwBase: string;
 }
 
 export interface JourneyCard {
@@ -42,17 +52,45 @@ export interface JourneyCard {
   readonly kind: string;
   readonly uid: string;
   readonly capabilities: readonly string[];
+  /**
+   * Where a programmer is handed the keys of this card: a path on the Worker.
+   * Without it the journey asks the keys endpoint of the pull payment.
+   */
+  provisionPath?(): Promise<string>;
   /** Make the card hold these keys. Returns, for the transcript, how it did. */
-  loadKeys(keys: DeliveredKeys): string;
+  loadKeys(keys: DeliveredKeys): Promise<string>;
   /** A fresh tap: the card's next counter. */
-  tap(): Tap;
+  tap(): Promise<Tap>;
 }
 
 type KeyTuple = [Uint8Array, Uint8Array, Uint8Array, Uint8Array, Uint8Array];
 
-/** The model card of a journey run: its random fill bytes restart from the journey's seed. */
-export function modelCardFor(uid: string, seed: string): ModelCard {
-  return new ModelCard(uid, seed);
+const ZEROS = new Uint8Array(16);
+const FACTORY_KEYS: KeyTuple = [ZEROS, ZEROS, ZEROS, ZEROS, ZEROS];
+
+export const HEX32 = /^[0-9a-fA-F]{32}$/;
+
+/** Read the keys endpoint's answer as a card must: every key present and 16 bytes, and the URL base named. */
+export function deliveredKeysFrom(answer: unknown): DeliveredKeys {
+  if (!answer || typeof answer !== "object") throw new Error("the keys endpoint answered no JSON object");
+  const body = answer as Record<string, unknown>;
+  const version = Number(body.Version);
+  if (!Number.isInteger(version) || version < 1) throw new Error("the keys endpoint named no key version");
+  const keys: string[] = [];
+  for (const name of ["k0", "k1", "k2", "k3", "k4"]) {
+    const value = body[name];
+    if (typeof value !== "string" || !HEX32.test(value)) throw new Error(`the keys endpoint delivered no 16-byte ${name}`);
+    keys.push(value.toLowerCase());
+  }
+  const base = body.lnurlw_base ?? body.LNURLW_BASE;
+  if (typeof base !== "string" || base.length === 0) throw new Error("the keys endpoint named no lnurlw_base for the card to carry");
+  return { version, k0: keys[0]!, k1: keys[1]!, k2: keys[2]!, k3: keys[3]!, k4: keys[4]!, lnurlwBase: base };
+}
+
+/** Flip the last hex digit: a key of the same length that opens nothing. */
+export function corruptHex(hex: string): string {
+  const last = hex.slice(-1).toLowerCase();
+  return `${hex.slice(0, -1)}${last === "0" ? "1" : "0"}`;
 }
 
 /**
@@ -84,33 +122,9 @@ export function seededRandom(seed: string): RandomSource {
   };
 }
 
-const ZEROS = new Uint8Array(16);
-const FACTORY_KEYS: KeyTuple = [ZEROS, ZEROS, ZEROS, ZEROS, ZEROS];
-
-/** The NDEF URL template of the model card. A reserved top-level domain: the Worker is reached through the journey's own paths. */
-export const MODEL_URL_BASE = "https://boltcard.example";
-
-export const HEX32 = /^[0-9a-fA-F]{32}$/;
-
-/** Read the keys endpoint's answer as a card must: every key present and 16 bytes. */
-export function deliveredKeysFrom(answer: unknown): DeliveredKeys {
-  if (!answer || typeof answer !== "object") throw new Error("the keys endpoint answered no JSON object");
-  const body = answer as Record<string, unknown>;
-  const version = Number(body.Version);
-  if (!Number.isInteger(version) || version < 1) throw new Error("the keys endpoint named no key version");
-  const keys: string[] = [];
-  for (const name of ["k0", "k1", "k2", "k3", "k4"]) {
-    const value = body[name];
-    if (typeof value !== "string" || !HEX32.test(value)) throw new Error(`the keys endpoint delivered no 16-byte ${name}`);
-    keys.push(value.toLowerCase());
-  }
-  return { version, k0: keys[0]!, k1: keys[1]!, k2: keys[2]!, k3: keys[3]!, k4: keys[4]! };
-}
-
-/** Flip the last hex digit: a key of the same length that opens nothing. */
-export function corruptHex(hex: string): string {
-  const last = hex.slice(-1).toLowerCase();
-  return `${hex.slice(0, -1)}${last === "0" ? "1" : "0"}`;
+/** The model card of a journey run: its random fill bytes restart from the journey's seed. */
+export function modelCardFor(uid: string, seed: string): ModelCard {
+  return new ModelCard(uid, seed);
 }
 
 /**
@@ -131,12 +145,12 @@ export class ArithmeticCard implements JourneyCard {
     return this.keys ? ["card.provision", "card.tap"] : ["card.provision"];
   }
 
-  loadKeys(keys: DeliveredKeys): string {
+  async loadKeys(keys: DeliveredKeys): Promise<string> {
     this.keys = keys;
     return "adopted-keys";
   }
 
-  tap(): Tap {
+  async tap(): Promise<Tap> {
     if (!this.keys) throw new Error("arithmetic card holds no keys");
     const { pHex, cHex } = this.sun(this.uid, this.counter, this.keys.k1, this.keys.k2);
     this.counter += 1;
@@ -149,12 +163,12 @@ function selectApp(card: Ntag424Card): void {
   if (sw !== SW_ISO_OK) throw new Error(`select application refused: SW ${sw.toString(16)}`);
 }
 
-/** Program the card the way a programmer does: authenticate with key 0, write the NDEF file, turn SDM on, change every key. */
-function personalise(card: Ntag424Card, currentKeys: KeyTuple, newKeys: KeyTuple, keyVersion: number): void {
+/** Program the card the way the reference programmer does: authenticate with key 0, write the NDEF file, turn mirroring on, change keys 1 to 4 and then 0. */
+function personalise(card: Ntag424Card, currentKeys: KeyTuple, newKeys: KeyTuple, keyVersion: number, urlBase: string): void {
   selectApp(card);
   const { session } = authenticateEv2First(card, 0, currentKeys[0]);
 
-  const urlTemplate = buildBoltcardUrlTemplate(MODEL_URL_BASE);
+  const urlTemplate = buildBoltcardUrlTemplate(urlBase);
   const offsets = computeBoltcardSdmOffsets(urlTemplate);
   writeData(card, 2, 0, offsets.ndefBytes, "plain", session);
 
@@ -185,10 +199,32 @@ function personalise(card: Ntag424Card, currentKeys: KeyTuple, newKeys: KeyTuple
     }),
   );
 
-  for (let keyNo = 4; keyNo >= 1; keyNo -= 1) {
+  for (const keyNo of [1, 2, 3, 4]) {
     changeKey(card, session, keyNo, newKeys[keyNo]!, keyVersion, currentKeys[keyNo]!);
   }
   changeKey(card, session, 0, newKeys[0], keyVersion);
+}
+
+/** Reset the card the way the reference programmer's reset flow does: mirroring off, NDEF emptied, every key back to all zeros at version 0. */
+function resetToFactory(card: Ntag424Card, currentKeys: KeyTuple): void {
+  selectApp(card);
+  const { session } = authenticateEv2First(card, 0, currentKeys[0]);
+  getFileSettings(card, 2, session);
+  changeFileSettings(
+    card,
+    session,
+    2,
+    buildChangeFileSettingsPayload({
+      commMode: "plain",
+      accessRights: { read: ACCESS_FREE, write: ACCESS_FREE, readWrite: ACCESS_FREE, change: 0 },
+      sdm: createDisabledSdm(),
+    }),
+  );
+  writeData(card, 2, 0, new Uint8Array([0x00, 0x00]), "plain", session);
+  for (const keyNo of [1, 2, 3, 4]) {
+    changeKey(card, session, keyNo, ZEROS, 0, currentKeys[keyNo]!);
+  }
+  changeKey(card, session, 0, ZEROS, 0);
 }
 
 /**
@@ -210,7 +246,7 @@ export class ModelCard implements JourneyCard {
     return this.card.isPersonalised() ? ["card.provision", "card.tap"] : ["card.provision"];
   }
 
-  loadKeys(keys: DeliveredKeys): string {
+  async loadKeys(keys: DeliveredKeys): Promise<string> {
     const newKeys: KeyTuple = [
       hexToBytes(keys.k0),
       hexToBytes(keys.k1),
@@ -218,12 +254,14 @@ export class ModelCard implements JourneyCard {
       hexToBytes(keys.k3),
       hexToBytes(keys.k4),
     ];
-    personalise(this.card, this.keys, newKeys, keys.version);
+    const resetFirst = !this.card.isFresh();
+    if (resetFirst) resetToFactory(this.card, this.keys);
+    personalise(this.card, FACTORY_KEYS, newKeys, keys.version, keys.lnurlwBase);
     this.keys = newKeys;
-    return "apdu-write";
+    return resetFirst ? "apdu-reset-then-apdu-write" : "apdu-write";
   }
 
-  tap(): Tap {
+  async tap(): Promise<Tap> {
     if (!this.card.isPersonalised()) {
       throw new Error("model card is not programmed: it has no NDEF file to tap");
     }

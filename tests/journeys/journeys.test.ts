@@ -10,7 +10,7 @@ import { handleRequest } from "../../index.js";
 import { GOLDEN, GOLDEN_SEED } from "./golden.js";
 import { extractUIDAndCounter } from "../../boltCardHelper.js";
 import { buildCardTestEnv, virtualTap } from "../testHelpers.js";
-import { ArithmeticCard, ModelCard, corruptHex, modelCardFor, type DeliveredKeys, type JourneyCard } from "./cards.js";
+import { ArithmeticCard, ModelCard, corruptHex, deliveredKeysFrom, modelCardFor, type DeliveredKeys, type JourneyCard } from "./cards.js";
 import { loadJourneys, workerFetchPort } from "./ports.js";
 import {
   JourneyError,
@@ -204,23 +204,15 @@ describe("what is the card's and what is the journey's", () => {
       json: { UID: uid },
     });
     expect(answer.status).toBe(200);
-    const body = JSON.parse(answer.text) as Record<string, string>;
-    const delivered: DeliveredKeys = {
-      version: Number(body.Version),
-      k0: body.k0!,
-      k1: body.k1!,
-      k2: body.k2!,
-      k3: body.k3!,
-      k4: body.k4!,
-    };
-    const programmed = (keys: DeliveredKeys): { p: string; c: string } => {
+    const delivered = deliveredKeysFrom(JSON.parse(answer.text));
+    const programmed = async (keys: DeliveredKeys): Promise<{ p: string; c: string }> => {
       const card = new ModelCard(uid);
-      card.loadKeys(keys);
+      await card.loadKeys(keys);
       return card.tap();
     };
-    const good = programmed(delivered);
-    const wrongCmac = programmed({ ...delivered, k2: corruptHex(delivered.k2) });
-    const undecryptable = programmed({ ...delivered, k1: corruptHex(delivered.k1) });
+    const good = await programmed(delivered);
+    const wrongCmac = await programmed({ ...delivered, k2: corruptHex(delivered.k2) });
+    const undecryptable = await programmed({ ...delivered, k1: corruptHex(delivered.k1) });
     const accepted = await http.request(`/?p=${good.p}&c=${good.c}`, { method: "GET" });
     const refusedCmac = await http.request(`/?p=${wrongCmac.p}&c=${wrongCmac.c}`, { method: "GET" });
     const refusedUndecryptable = await http.request(`/?p=${undecryptable.p}&c=${undecryptable.c}`, { method: "GET" });
@@ -240,7 +232,7 @@ describe("a step whose capability the executor lacks is reported, never passed",
     const uid = await uidFor(SEED, source.id, "model");
     const card = modelCardFor(uid, SEED);
     expect(card.capabilities).toEqual(["card.provision"]);
-    expect(() => card.tap()).toThrow(/not programmed/);
+    await expect(card.tap()).rejects.toThrow(/not programmed/);
     const transcript = await runJourney(source, SEED, { executor: "model/unprogrammed", card, http: port(env) }, file);
     const text = formatTranscript(transcript);
     expect(transcript.result).toBe("skipped");

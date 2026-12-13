@@ -355,7 +355,7 @@ export async function runJourney(journey: Journey, seed: string, ports: RunPorts
     try {
       const tapName = "tap" in step ? step.tap : "http" in step ? (step.http.tap ?? null) : null;
       if (tapName) {
-        const tap = ports.card.tap();
+        const tap = await ports.card.tap();
         taps.set(tapName, tap);
         vars[tapName] = tap;
         record.tap = { ...tap, reused: false };
@@ -367,14 +367,16 @@ export async function runJourney(journey: Journey, seed: string, ports: RunPorts
       }
 
       if ("provision" in step) {
-        const path = `/api/v1/pull-payments/${String(vars.pullPaymentId)}/boltcards?onExisting=UpdateVersion`;
+        const path =
+          (await ports.card.provisionPath?.()) ??
+          `/api/v1/pull-payments/${String(vars.pullPaymentId)}/boltcards?onExisting=UpdateVersion`;
         record.method = "POST";
         record.path = path;
         const response = await send(path, { method: "POST", json: { UID: ports.card.uid } });
         record.status = response.status;
         if (response.status === 200) {
           const keys: DeliveredKeys = deliveredKeysFrom(response.body);
-          record.how = ports.card.loadKeys(keys);
+          record.how = await ports.card.loadKeys(keys);
           vars.keys = response.body;
         } else {
           record.how = "not-programmed";
