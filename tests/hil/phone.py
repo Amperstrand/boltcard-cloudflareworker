@@ -6,6 +6,7 @@ import base64
 import hashlib
 import http.client
 import json
+import math
 import os
 import re
 import shlex
@@ -25,6 +26,7 @@ from .bench import DEFAULT_BENCH_HOST
 
 CHROME_PACKAGE = "com.android.chrome"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+DEFAULT_LOGCAT_UNMARKED_TAIL_LINES = 500
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 DEFAULT_HOLD_STATE_EXPR = """(async () => {
@@ -662,6 +664,13 @@ def logcat_last_timestamp(logcat_text: str) -> float:
     return newest
 
 
+def format_logcat_since_arg(mark: float) -> str:
+    """Format a `-T` bound for Android `logcat`: epoch `sssss.mmm` when marked, bounded tail otherwise."""
+    if math.isfinite(mark) and mark > 0.0:
+        return f"{mark:.3f}"
+    return str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+
+
 def filter_logcat_after(logcat_text: str, boundary: float) -> str:
     """Lines logged strictly after `boundary` (headerless continuation lines stay with their entry)."""
     if boundary <= 0.0:
@@ -764,15 +773,19 @@ class LocalAdbTransport(PhoneTransport):
             run_env.update(self._env)
         if self.adb_vendor_keys:
             run_env["ADB_VENDOR_KEYS"] = self.adb_vendor_keys
+        run_kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "timeout": timeout,
+            "check": False,
+            "env": run_env,
+        }
+        if binary:
+            run_kwargs["text"] = False
+        else:
+            run_kwargs["encoding"] = "utf-8"
+            run_kwargs["errors"] = "replace"
         try:
-            proc = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=not binary,
-                timeout=timeout,
-                check=False,
-                env=run_env,
-            )
+            proc = subprocess.run(cmd, **run_kwargs)
         except OSError as exc:
             raise PhoneTransportError(f"failed to execute {self.adb_bin}: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
@@ -844,15 +857,19 @@ class SshAdbTransport(PhoneTransport):
         run_env = os.environ.copy()
         if self._env:
             run_env.update(self._env)
+        run_kwargs: dict[str, Any] = {
+            "capture_output": True,
+            "timeout": timeout,
+            "check": False,
+            "env": run_env,
+        }
+        if binary:
+            run_kwargs["text"] = False
+        else:
+            run_kwargs["encoding"] = "utf-8"
+            run_kwargs["errors"] = "replace"
         try:
-            proc = subprocess.run(
-                [*self._ssh_base(), remote_cmd],
-                capture_output=True,
-                text=not binary,
-                timeout=timeout,
-                check=False,
-                env=run_env,
-            )
+            proc = subprocess.run([*self._ssh_base(), remote_cmd], **run_kwargs)
         except OSError as exc:
             raise PhoneTransportError(f"failed to execute {self.ssh_bin}: {exc}") from exc
         except subprocess.TimeoutExpired as exc:
@@ -881,7 +898,8 @@ class SshAdbTransport(PhoneTransport):
                 [*self._ssh_base(), remote_cmd],
                 input=payload,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout + 10.0,
                 check=False,
                 env=run_env,
@@ -1110,6 +1128,7 @@ class Phone:
         return logcat_last_timestamp(out)
 
     def read_logcat_since(self, mark: float, *, timeout: float = 20.0) -> str:
-        """Read the logcat buffer and keep only the lines logged after `mark`."""
-        out = self._adb("shell", "logcat", "-d", "-v", "epoch", timeout=timeout).text
+        """Read logcat bounded at `mark` and keep only the lines logged strictly after `mark`."""
+        since_arg = format_logcat_since_arg(mark)
+        out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-T", since_arg, timeout=timeout).text
         return filter_logcat_after(out, mark)

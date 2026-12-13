@@ -11,6 +11,7 @@ import pytest
 from .fakes import FakeCdpServer, write_executable
 from .phone import (
     CHROME_PACKAGE,
+    DEFAULT_LOGCAT_UNMARKED_TAIL_LINES,
     PNG_MAGIC,
     CdpError,
     CommandResult,
@@ -23,6 +24,7 @@ from .phone import (
     SshAdbTransport,
     cdp_eval_local,
     filter_logcat_after,
+    format_logcat_since_arg,
     logcat_last_timestamp,
     parse_foreground_app,
     parse_nfc_logcat,
@@ -178,6 +180,7 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     assert any("input tap 200 230" in line for line in flat)
     assert any("uiautomator dump /dev/tty" in line for line in flat)
     assert not any("hil-ui.xml" in line for line in flat)
+    assert any("logcat -d -v epoch -T 1765610400.000" in line for line in flat)
     assert not any("logcat" in c and "-c" in c for c in calls)
     assert not any("getprop" in line and "imei" in line for line in flat)
 
@@ -353,3 +356,92 @@ def test_logcat_mark_and_window_keep_only_new_lines() -> None:
     assert report.dispatch_events[0].target_component == "com.other.app/.Main"
     assert filter_logcat_after(dump, 0.0) == dump
     assert filter_logcat_after(dump, 1765610406.0) == ""
+
+
+def test_adb_text_read_decodes_invalid_utf8_with_replacement_and_keeps_binary_exact(tmp_path: Path) -> None:
+    expected_png = PNG_MAGIC + b"\xa3\xff\x00\x80\r\nEXACTPNG"
+    fake_adb = write_executable(
+        tmp_path / "fake-adb-nonutf8",
+        textwrap.dedent(
+            f"""\
+            #!/usr/bin/env python3
+            import sys
+            args = sys.argv[1:]
+            cmd = args[2:] if len(args) >= 2 and args[0] == "-s" else args
+            if cmd[:2] == ["exec-out", "screencap"]:
+                sys.stdout.buffer.write({expected_png!r})
+                sys.exit(0)
+            if cmd and cmd[0] == "shell" and "logcat" in cmd:
+                sys.stdout.buffer.write(
+                    b"1765610400.000 1000 1001 I Old: before \\xa3 mark\\n"
+                    b"1765610405.100 1000 1001 I NfcService: enableReaderMode price=\\xa310 raw=\\xff\\x80\\n"
+                    b"1765610405.250 1000 1002 I ActivityTaskManager: START u0 "
+                    b"{{act=android.nfc.action.NDEF_DISCOVERED cmp=com.example.wallet/.MainActivity}}\\n"
+                )
+                sys.stderr.buffer.write(b"warn \\xa3\\n")
+                sys.exit(0)
+            sys.exit(0)
+            """
+        ),
+    )
+    fake_ssh, _ = _write_fake_ssh(tmp_path, fake_adb)
+
+    for idx, transport in enumerate(
+        (
+            LocalAdbTransport(adb_bin=str(fake_adb)),
+            SshAdbTransport(host="bench-small.example", user="root", ssh_bin=str(fake_ssh)),
+        )
+    ):
+        phone = Phone("SYNTH000001", transport)
+        window = phone.read_logcat_since(1765610400.0)
+        assert "before" not in window
+        assert "price=\ufffd10" in window
+        assert "raw=\ufffd\ufffd" in window
+        report = parse_nfc_logcat(window)
+        assert len(report.dispatch_events) == 1
+        assert report.dispatch_events[0].target_package == "com.example.wallet"
+
+        shot = phone.screenshot(tmp_path / f"shot-{idx}.png")
+        assert shot.read_bytes() == expected_png
+
+
+def test_read_logcat_since_bounds_the_adb_command_by_the_mark() -> None:
+    transport = ScriptedPhoneTransport(
+        lambda _s, _a, _b: CommandResult(
+            returncode=0,
+            stdout=(
+                "1765610400.000 1000 1001 I NfcService: at-mark\n"
+                "1765610405.500 1000 1001 I NfcService: after-mark\n"
+            ),
+            stderr="",
+        )
+    )
+    phone = Phone("SYNTH000001", transport)
+
+    window = phone.read_logcat_since(1765610400.0)
+    assert "at-mark" not in window
+    assert "after-mark" in window
+    assert transport.adb_calls[-1] == (
+        "SYNTH000001",
+        ("shell", "logcat", "-d", "-v", "epoch", "-T", "1765610400.000"),
+    )
+
+    phone.read_logcat_since(1765610405.25)
+    assert transport.adb_calls[-1] == (
+        "SYNTH000001",
+        ("shell", "logcat", "-d", "-v", "epoch", "-T", "1765610405.250"),
+    )
+
+    unmarked = phone.read_logcat_since(0.0)
+    assert "after-mark" in unmarked
+    _, unmarked_args = transport.adb_calls[-1]
+    assert "-T" in unmarked_args
+    t_value = unmarked_args[unmarked_args.index("-T") + 1]
+    assert t_value == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+    assert "-t" not in unmarked_args
+    assert "-c" not in unmarked_args
+    assert format_logcat_since_arg(1765610400.123) == "1765610400.123"
+    assert format_logcat_since_arg(-5.0) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+    assert format_logcat_since_arg(float("nan")) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+    assert format_logcat_since_arg(float("inf")) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+
