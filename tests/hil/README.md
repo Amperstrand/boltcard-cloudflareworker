@@ -47,7 +47,9 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/ -v
 The suite passes in about 15 seconds with every bench tool replaced by a fake. It covers:
 
 - a busy bench lock skips and names the holder; a busy labgrid place skips, names the holder,
-  and gives back the places already taken;
+  and gives back the places already taken; the bench lock is verified to be held with this
+  session's holder JSON before any `labgrid-client acquire` call and until after every
+  `release`;
 - a device that reports a different serial than the labgrid place fails closed and releases
   everything; a place that is not reported as held by this session after `acquire` is given
   back and never used;
@@ -58,7 +60,8 @@ The suite passes in about 15 seconds with every bench tool replaced by a fake. I
   Chrome as an intent, no tap;
 - the logcat window: lines logged before the tap are never counted, and the buffer is never
   cleared;
-- redaction: serials and non-loopback addresses never reach an evidence file.
+- redaction: serials, MAC addresses, and non-loopback IPv4/IPv6 addresses never reach an
+  evidence file (loopback addresses stay readable).
 
 The guard has its own test: without `--local-adb` the harness reaches for `ssh`, which must
 hit the decoy. Remove the decoys and that test fails.
@@ -87,7 +90,18 @@ coordinator under contention. Those need a hardware run:
 - whether the `Start NFC Scan` button and the `Allow` prompt are where the UI dump says;
 - real timing: how long after the tap the Worker logs the request.
 
-## Hardware run (by hand, from the bench host)
+## Hardware run (by hand, from the coordinator host)
+
+Start the run on the **coordinator host** (the host where `labgrid-client places` works and
+where the cross-project bench lock `/tmp/amperstrand-bench.lock` is shared). The defaults run
+`labgrid-client` as a local subprocess and reach `adb`, Chrome DevTools, and the local Worker
+on `--bench-host` over `ssh -o BatchMode=yes`.
+
+Running a hardware session directly on the phone/small host with `--local-adb --local-site` is
+**not supported today**: those switches exist for the fake suite. On the small host,
+`/tmp/amperstrand-bench.lock` is not shared with coordinator-host lanes, `labgrid-client` is
+invoked locally with no SSH wrapper, `--local-adb` zeroes the Chrome open/permission settle
+waits in `test_phone_reader_hold.py`, and `--card-source=relay` always connects over `ssh`.
 
 Prerequisites, checked by the harness before it touches anything: the bench lock is free,
 both labgrid places are free, and the phone reports the serial the places export.
@@ -115,16 +129,16 @@ such a run before any fixture executes.
 |---|---|---|
 | `--hil` | off | enable hardware tests |
 | `--card-source` | `operator` | `operator`, `relay`, or `nucula` |
-| `--bench-host` / `--ssh-user` | `ai-legion-small` / `root` | where `adb` runs, over `ssh -o BatchMode=yes` |
+| `--bench-host` / `--ssh-user` | `ai-legion-small` / `root` | remote phone host where `adb` and the Worker run, over `ssh -o BatchMode=yes` |
 | `--phone-place` / `--camera-place` | `phone-s20` / `f469-specter-film` | labgrid places held for the run |
 | `--hold-seconds` / `--sample-interval` | 60 / 5 | hold window and sampling period |
 | `--start-timeout` / `--tap-timeout` | 10 / 45 | wait for the reader to be held; wait for the tap |
 | `--manual-nfc-tap` | unset | `X,Y` used only when the start button is not found |
 | `--worker-port` | 0 (auto) | loopback port of the local Worker; the dev script picks one |
 | `--cdp-port` | 9222 | loopback port forwarded to Chrome DevTools |
-| `--remote-repo-root` | see `site.DEFAULT_REMOTE_REPO_ROOT` | checkout on the bench host that serves the Worker |
+| `--remote-repo-root` | see `site.DEFAULT_REMOTE_REPO_ROOT` | checkout on `--bench-host` that serves the Worker |
 | `--evidence-dir` | `/tmp/boltcard-hil-runs` | base directory; each run gets its own `run-<stamp>-<pid>` |
-| `--local-site` / `--local-adb` | off | run the Worker or `adb` on this host instead of over `ssh` |
+| `--local-site` / `--local-adb` | off | fake-suite switches to run the Worker or `adb` locally instead of over `ssh` (not supported for hardware runs on the small/phone host) |
 
 Every option except the three switches (`--hil`, `--local-site`, `--local-adb`) has an
 `HIL_*` environment twin (`HIL_BENCH_HOST`, `HIL_HOLD_SECONDS`, ...).
@@ -148,9 +162,9 @@ Evidence is written under the run directory: `verdicts.jsonl`, `samples.jsonl`,
 
 ## Before the first hardware run
 
-- The harness has not run against real hardware. The checkout on the bench host named by
+- The harness has not run against real hardware. The checkout on `--bench-host` named by
   `--remote-repo-root`, its Node.js version, and the presence of `scripts/dev/worker.mjs`
   there are unverified. Check them by hand first.
-- If a run is killed, the Worker stays up on the bench host. Stop it in that checkout with
-  `DEV_ENV=hil-phone npm run dev:stop`, and release any place by hand with
-  `labgrid-client -p <place> release`.
+- If a run is killed, the Worker stays up on `--bench-host`. Stop it in that checkout with
+  `DEV_ENV=hil-phone npm run dev:stop`, and release any place from the coordinator host by
+  hand with `labgrid-client -p <place> release`.
