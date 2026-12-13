@@ -245,6 +245,12 @@ export interface Env {
   // check documented in THREAT-MODEL.md.
   CARD_INFO_REQUIRE_CMAC?: string;
 
+  // REFUSE_WINDOWED_MAC (issue #132, default OFF): truthy makes step 1 of a
+  // withdrawal refuse with 403 a card whose CMAC verifies only with its URL MAC
+  // window (non-empty SDMMACInputOffset). Unset keeps the step-1 answer, which the
+  // k1 = c callback then refuses because it has no window to verify against.
+  REFUSE_WINDOWED_MAC?: string;
+
   // K1_FRESH challenge TTL in seconds (Go default 60, lnurlw_request_timeout_sec).
   K1_FRESH_TTL_SECONDS?: string;
 

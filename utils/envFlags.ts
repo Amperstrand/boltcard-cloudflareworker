@@ -22,3 +22,13 @@ export function isFlagOn(value: string | undefined | null): boolean {
 export function cardInfoRequiresCmac(env: Env): boolean {
   return isFlagOn(env.CARD_INFO_REQUIRE_CMAC);
 }
+
+// REFUSE_WINDOWED_MAC (issue #132, default OFF). Unset keeps the withdraw
+// request answering a card whose CMAC verifies only with its URL MAC window,
+// although the k1 = c callback must then refuse the payment (it has no
+// window). Truthy makes step 1 refuse the same tap with 403, before anything
+// is recorded. No effect under K1_FRESH, where the callback authorizes by
+// challenge. The binding is declared in types/core.ts.
+export function refusesWindowedMac(env: Env): boolean {
+  return isFlagOn(env.REFUSE_WINDOWED_MAC);
+}

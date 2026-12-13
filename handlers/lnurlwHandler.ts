@@ -20,7 +20,7 @@ import type { ClassifyResult } from "../utils/keyLookup.js";
 import { CARD_STATE, PAYMENT_METHOD, VERSION_SCAN_RANGE, MISSING_PARAMS_MSG, TAP_RATE_LIMIT_REQUESTS, TAP_RATE_LIMIT_WINDOW, canWithdraw } from "../utils/constants.js";
 import { checkRateLimit } from "../rateLimiter.js";
 import { detectCardVersion } from "../utils/versionDetection.js";
-import { isFlagOn } from "../utils/envFlags.js";
+import { isFlagOn, refusesWindowedMac } from "../utils/envFlags.js";
 
 async function discoverUnknownCard(uidHex: string, ctr: string, cHex: string, env: Env): Promise<{ version: number; provenance: ClassifyResult } | null> {
   const uidBytes = hexToBytes(uidHex);
@@ -190,6 +190,23 @@ function validateCmac(uidHex: string, ctr: string, cHex: string, config: CardCon
   return { cmac_validated, proxyRelayMode, cashuRelayMode };
 }
 
+// Issue #132. Shown on the card holder's screen by the wallet: it names the
+// card property and its remedy.
+const WINDOWED_MAC_REFUSAL_MSG =
+  "Card MAC covers the URL body (non-empty SDM MAC window) and cannot be verified for withdrawal. Re-program the card with an empty MAC window.";
+
+/**
+ * Whether this tap's CMAC verifies only with its URL MAC window. It asks
+ * exactly what the k1 = c callback asks: the same check, with the callback's
+ * inputs, where no window exists because the callback address carries the
+ * CMAC as `k1` (see buildMacWindowData). The two steps therefore cannot
+ * disagree about a tap.
+ */
+function needsMacWindow(uidHex: string, ctr: string, cHex: string, config: CardConfig, env: Env): boolean {
+  if (typeof config.K2 !== "string" || config.K2.length === 0) return false;
+  return !validateCmacWithPercardFallback(hexToBytes(uidHex), hexToBytes(ctr), cHex, hexToBytes(config.K2), env, null).cmac_validated;
+}
+
 async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, pHex: string, cHex: string, ctr: string, counterValue: number, config: CardConfig, cmac_validated: boolean, proxyRelayMode: boolean, cashuRelayMode: boolean, keyVersion?: number): Promise<Response> {
   if (proxyRelayMode) {
     const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request, true, keyVersion);
@@ -220,13 +237,22 @@ async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, 
   }
 
   if (config.payment_method === PAYMENT_METHOD.CLNREST || config.payment_method === PAYMENT_METHOD.FAKEWALLET) {
+    const k1Fresh = isFlagOn(env.K1_FRESH);
+    // REFUSE_WINDOWED_MAC (issue #132, default OFF). Under k1 = c the callback
+    // verifies this CMAC again without the URL MAC window, so a tap that needs
+    // the window is refused there after the wallet has fetched an invoice.
+    // With the flag on, step 1 refuses it the same way and first.
+    if (!k1Fresh && refusesWindowedMac(env) && needsMacWindow(uidHex, ctr, cHex, config, env)) {
+      logger.warn("Windowed-MAC card refused at step 1", { action: "card_tap", uidHex, counterValue, keyVersion });
+      return errorResponse(WINDOWED_MAC_REFUSAL_MSG, 403);
+    }
     const replay = await checkReplayAndRecordTap(env, uidHex, counterValue, request, true, keyVersion);
     if (!replay.ok) return replay.response!;
     const baseUrl = getRequestOrigin(request);
     // K1_FRESH (audit #13, default OFF): issue a random server-stored
     // challenge for this (uid, counter) instead of k1=c — Go parity.
     let k1Override: string | undefined;
-    if (isFlagOn(env.K1_FRESH)) {
+    if (k1Fresh) {
       try {
         const challenge = await issueK1Challenge(env, uidHex, counterValue, k1FreshTtlSeconds(env));
         k1Override = challenge.k1;
