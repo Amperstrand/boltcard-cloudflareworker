@@ -14,6 +14,9 @@ from pathlib import Path
 import pytest
 
 from .bench import (
+    DEFAULT_CAMERA_PLACE,
+    DEFAULT_LG_USERNAME,
+    DEFAULT_PHONE_PLACE,
     BenchLockBusyError,
     CoordinatorError,
     IdentityMismatchError,
@@ -21,6 +24,8 @@ from .bench import (
     PlaceBusyError,
     acquire_phone_bench,
     bench_lock,
+    format_lock_holder,
+    parse_place_acquired,
     parse_place_proxy_host,
     parse_place_serials,
     parse_who_output,
@@ -34,6 +39,8 @@ def _write_fake_labgrid(
     show_map: dict[str, str] | None = None,
     race_place: str | None = None,
     race_holder: tuple[str, str] = ("otherlane", "bench-host"),
+    post_acquire_holder: tuple[str, str] | None = None,
+    silently_not_acquired: bool = False,
 ) -> tuple[Path, Path, Path]:
     state_file = tmp_path / "lg_state.json"
     log_file = tmp_path / "lg_calls.jsonl"
@@ -45,6 +52,8 @@ def _write_fake_labgrid(
                 "race_place": race_place,
                 "race_holder": list(race_holder),
                 "race_fired": False,
+                "post_acquire_holder": list(post_acquire_holder) if post_acquire_holder else None,
+                "silently_not_acquired": silently_not_acquired,
             }
         ),
         encoding="utf-8",
@@ -54,7 +63,7 @@ def _write_fake_labgrid(
         textwrap.dedent(
             f"""\
             #!/usr/bin/env python3
-            import json, os, sys
+            import getpass, json, os, sys
             from pathlib import Path
 
             state_path = Path({str(state_file)!r})
@@ -93,7 +102,13 @@ def _write_fake_labgrid(
                 if place not in state["show"]:
                     sys.stderr.write(f"labgrid-client: Error: place pattern {{place}} matches nothing\\n")
                     sys.exit(1)
-                print(state["show"][place])
+                text = state["show"][place]
+                if place in holders and not state.get("silently_not_acquired"):
+                    owner = holders[place]
+                    if state.get("post_acquire_holder"):
+                        owner = state["post_acquire_holder"]
+                    text = text.replace("acquired: None", f"acquired: {{owner[1]}}/{{owner[0]}}", 1)
+                print(text)
                 sys.exit(0)
             if cmd == "acquire":
                 if place == state.get("race_place") and not state.get("race_fired"):
@@ -105,7 +120,7 @@ def _write_fake_labgrid(
                 if place in holders:
                     sys.stderr.write(f"place {{place}} is already acquired by {{holders[place][0]}}\\n")
                     sys.exit(1)
-                user = os.environ.get("LG_USERNAME") or "tester"
+                user = os.environ.get("LG_USERNAME") or getpass.getuser()
                 holders[place] = [user, "test-host"]
                 state_path.write_text(json.dumps(state), encoding="utf-8")
                 sys.exit(0)
@@ -164,6 +179,34 @@ def test_parse_helpers() -> None:
     assert parse_place_serials(_show_usb_place("SYNTH000001")) == ["SYNTH000001"]
     assert parse_place_serials(_show_camera_place("SYNTH000001")) == ["SYNTH000001"]
     assert parse_place_proxy_host(_show_camera_place("SYNTH000001")) == "ai-legion-small"
+    assert parse_place_acquired(_show_usb_place("SYNTH000001")) is None
+    held = _show_usb_place("SYNTH000001").replace("acquired: None", "acquired: bench-host/boltcard-hil")
+    assert parse_place_acquired(held) == "bench-host/boltcard-hil"
+    assert format_lock_holder("boltcard-hil", "boltcard-hil").startswith("{")
+    assert DEFAULT_PHONE_PLACE == "phone-s20"
+    assert DEFAULT_CAMERA_PLACE == "f469-specter-film"
+    assert DEFAULT_LG_USERNAME == "boltcard-hil"
+
+
+def test_acquire_that_does_not_hold_the_place_fails_closed(tmp_path: Path) -> None:
+    show_map = {"phone-s20": _show_usb_place("SYNTH000001")}
+
+    fake_lg, _, _ = _write_fake_labgrid(tmp_path, show_map=show_map, silently_not_acquired=True)
+    with pytest.raises(CoordinatorError, match="not reported as acquired"):
+        with LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"}).hold_places(["phone-s20"]):
+            pass
+
+    (tmp_path / "other").mkdir()
+    fake_lg, _, calls_log = _write_fake_labgrid(
+        tmp_path / "other",
+        show_map=show_map,
+        post_acquire_holder=("someone-else", "bench-host"),
+    )
+    with pytest.raises(PlaceBusyError) as exc_info:
+        with LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"}).hold_places(["phone-s20"]):
+            pass
+    assert exc_info.value.holder == "bench-host/someone-else"
+    assert ["-p", "phone-s20", "release"] in _read_calls(calls_log)
 
 
 def test_bench_lock_busy_reports_holder(tmp_path: Path) -> None:

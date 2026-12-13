@@ -1,4 +1,9 @@
-"""Bench exclusivity, labgrid place coordination, and device identity probing."""
+"""Bench exclusivity, labgrid place coordination, and device identity probing.
+
+Acquisition order is the bench doctrine: the cross-project bench flock first,
+then the labgrid places, then the identity probe. Each step unwinds in reverse
+when a later one fails, so a run never leaves a lock or a place behind.
+"""
 
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ from pathlib import Path
 
 DEFAULT_BENCH_LOCK_PATH = Path("/tmp/amperstrand-bench.lock")
 DEFAULT_BENCH_HOST = "ai-legion-small"
+DEFAULT_LG_USERNAME = "boltcard-hil"
 DEFAULT_PHONE_PLACE = "phone-s20"
 DEFAULT_CAMERA_PLACE = "f469-specter-film"
 DEFAULT_ACR_PLACE = "ref-acr1252-small"
@@ -27,6 +33,7 @@ _SERIAL_PATTERNS = (
     re.compile(r"""['"]serial['"]\s*:\s*['"]([A-Za-z0-9._-]+)['"]"""),
 )
 _PROXY_PATTERN = re.compile(r"""['"]proxy['"]\s*:\s*['"]([A-Za-z0-9._-]+)['"]""")
+_ACQUIRED_RE = re.compile(r"^\s*acquired:\s*(.+?)\s*$", re.M)
 
 
 class BenchError(RuntimeError):
@@ -59,7 +66,10 @@ class PlaceBusyError(BenchError):
 
 
 class IdentityMismatchError(BenchError):
-    """Raised when the probed device identity does not match the acquired place."""
+    """Raised when the probed device identity does not match the acquired place.
+
+    The message deliberately names neither serial.
+    """
 
     def __init__(
         self,
@@ -91,9 +101,9 @@ class BenchLease:
     serial: str
 
 
-def default_lg_username(places: Sequence[str]) -> str:
-    joined = "+".join(p for p in places if p) or "none"
-    return f"boltcard-hil~places={joined}"
+def default_lg_username() -> str:
+    """Name other lanes see in `labgrid-client who` while this harness holds a place."""
+    return os.environ.get("LG_USERNAME") or os.environ.get("HIL_LG_USERNAME") or DEFAULT_LG_USERNAME
 
 
 def format_lock_holder(label: str | None = None, lg_username: str | None = None) -> str:
@@ -121,9 +131,7 @@ def read_lock_holder(lock_path: Path) -> str:
         return raw.splitlines()[0][:160]
     if not isinstance(data, dict):
         return raw.splitlines()[0][:160]
-    user = str(data.get("user") or "unknown")
-    host = str(data.get("host") or "unknown")
-    parts = [f"{user}@{host}"]
+    parts = [f"{data.get('user') or 'unknown'}@{data.get('host') or 'unknown'}"]
     if data.get("label"):
         parts.append(f"label={data['label']}")
     if data.get("lg_username"):
@@ -171,7 +179,7 @@ def bench_lock(
 
 
 def parse_who_output(stdout: str) -> dict[str, str]:
-    """Parse `labgrid-client who` stdout into a {place: 'user@host'} map."""
+    """Parse `labgrid-client who` stdout (`User  Host  Place  Changed`) into {place: 'user@host'}."""
     holders: dict[str, str] = {}
     lines = [line.strip() for line in stdout.splitlines() if line.strip()]
     if not lines:
@@ -196,6 +204,15 @@ def parse_place_serials(show_stdout: str) -> list[str]:
     return found
 
 
+def parse_place_acquired(show_stdout: str) -> str | None:
+    """Extract the `acquired:` owner of a place (None while the place is free)."""
+    match = _ACQUIRED_RE.search(show_stdout)
+    if not match:
+        return None
+    value = match.group(1).strip()
+    return None if value in ("", "None") else value
+
+
 def parse_place_proxy_host(show_stdout: str) -> str | None:
     """Extract the exporter proxy host from `labgrid-client -p <place> show`."""
     match = _PROXY_PATTERN.search(show_stdout)
@@ -203,7 +220,7 @@ def parse_place_proxy_host(show_stdout: str) -> str | None:
 
 
 class LabgridClient:
-    """Subprocess wrapper around `labgrid-client`."""
+    """Subprocess wrapper around `labgrid-client` (never the labgrid Python API)."""
 
     def __init__(
         self,
@@ -214,12 +231,12 @@ class LabgridClient:
     ) -> None:
         self.binary = binary
         self.timeout_s = timeout_s
-        self._env = dict(env) if env is not None else None
+        self._env = dict(env) if env is not None else {}
+        self.username = self._env.get("LG_USERNAME") or os.environ.get("LG_USERNAME") or getpass.getuser()
 
     def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
         run_env = os.environ.copy()
-        if self._env is not None:
-            run_env.update(self._env)
+        run_env.update(self._env)
         try:
             return subprocess.run(
                 [self.binary, *args],
@@ -238,12 +255,7 @@ class LabgridClient:
         proc = self._run("places")
         if proc.returncode != 0:
             raise CoordinatorError((proc.stderr or proc.stdout).strip() or "labgrid places failed")
-        names: list[str] = []
-        for line in proc.stdout.splitlines():
-            stripped = line.strip()
-            if stripped:
-                names.append(stripped.split()[0])
-        return names
+        return [line.strip().split()[0] for line in proc.stdout.splitlines() if line.strip()]
 
     def resources(self) -> list[str]:
         proc = self._run("resources")
@@ -258,7 +270,20 @@ class LabgridClient:
         return parse_who_output(proc.stdout)
 
     def place_holder(self, place: str) -> str:
-        return self.who().get(place, "")
+        """Current holder of `place` as 'user@host', or '' while it is free."""
+        try:
+            holder = self.who().get(place, "")
+        except CoordinatorError:
+            holder = ""
+        if holder:
+            return holder
+        acquired = parse_place_acquired(self.show(place))
+        if not acquired:
+            return ""
+        if "/" in acquired:
+            host, _, user = acquired.partition("/")
+            return f"{user}@{host}"
+        return acquired
 
     def show(self, place: str) -> str:
         proc = self._run("-p", place, "show")
@@ -276,6 +301,17 @@ class LabgridClient:
             raise IdentityMismatchError(place, None, None, f"ambiguous serial count: {len(serials)}")
         return serials[0]
 
+    def release(self, place: str) -> bool:
+        proc = self._run("-p", place, "release")
+        return proc.returncode == 0
+
+    def _release_quietly(self, place: str) -> None:
+        """Give back an acquisition this session may hold; never masks the original error."""
+        try:
+            self.release(place)
+        except CoordinatorError:
+            pass
+
     def acquire(self, place: str) -> None:
         holder = self.place_holder(place)
         if holder:
@@ -283,20 +319,27 @@ class LabgridClient:
         proc = self._run("-p", place, "acquire")
         if proc.returncode != 0:
             detail = (proc.stderr or proc.stdout).strip()[:200]
-            try:
-                race_holder = self.place_holder(place)
-            except CoordinatorError:
-                race_holder = ""
-            if race_holder or "already acquired" in detail.lower() or "acquired" in detail.lower():
+            race_holder = self.place_holder(place)
+            if race_holder or "acquire" in detail.lower():
                 raise PlaceBusyError(place, race_holder or "unknown session", detail)
             raise CoordinatorError(f"labgrid acquire '{place}' failed: {detail}")
-
-    def release(self, place: str) -> bool:
-        proc = self._run("-p", place, "release")
-        return proc.returncode == 0
+        try:
+            acquired = parse_place_acquired(self.show(place))
+        except CoordinatorError:
+            self._release_quietly(place)
+            raise
+        if not acquired:
+            self._release_quietly(place)
+            raise CoordinatorError(
+                f"labgrid acquire '{place}' returned 0 but the place is not reported as acquired"
+            )
+        if self.username and self.username not in acquired:
+            self._release_quietly(place)
+            raise PlaceBusyError(place, acquired, "place is reported as acquired by another session")
 
     @contextmanager
     def hold_places(self, places: Sequence[str]) -> Iterator[list[str]]:
+        """Acquire each place in order and release the acquired ones in reverse order."""
         ordered: list[str] = []
         for place in places:
             clean = place.strip()
@@ -324,7 +367,7 @@ def verify_phone_identity(
     places: Sequence[str],
     report_serial_fn: Callable[[str], str],
 ) -> str:
-    """Verify the adb serial reported by the live device matches the acquired place(s)."""
+    """Verify the serial the live device reports equals the serial the acquired place(s) export."""
     place_serials: dict[str, str] = {}
     for place in places:
         serials = parse_place_serials(client.show(place))
@@ -348,7 +391,7 @@ def verify_phone_identity(
         reported = report_serial_fn(expected).strip()
     except Exception as exc:
         raise IdentityMismatchError(
-            primary_place, expected, None, f"device serial probe raised {type(exc).__name__}: {exc}"
+            primary_place, expected, None, f"device serial probe raised {type(exc).__name__}"
         ) from exc
 
     if not reported or reported.lower() == "unknown" or reported != expected:
@@ -369,10 +412,11 @@ def acquire_phone_bench(
     client: LabgridClient | None = None,
     report_serial_fn: Callable[[str], str],
     holder_label: str = "boltcard-phone-hil",
+    lg_username: str | None = None,
 ) -> Iterator[BenchLease]:
     """Acquire flock, then labgrid places, then probe identity; unwind strictly in reverse."""
     clean_places = tuple(p.strip() for p in places if p and p.strip())
-    lg_user = os.environ.get("LG_USERNAME") or default_lg_username(clean_places)
+    lg_user = lg_username or default_lg_username()
     lg_client = client or LabgridClient(env={"LG_USERNAME": lg_user})
 
     with bench_lock(lock_path, holder_label=holder_label, lg_username=lg_user) as active_lock:

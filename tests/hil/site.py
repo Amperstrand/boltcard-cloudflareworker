@@ -18,8 +18,9 @@ from typing import Any
 from .bench import DEFAULT_BENCH_HOST, RESERVED_HOST_PORTS
 from .phone import CommandResult, Phone, PhoneError
 
-DEFAULT_WORKER_PORT = 8895
+DEFAULT_WORKER_PORT: int | None = None
 DEFAULT_DEV_ENV = "hil-phone"
+DEFAULT_REMOTE_REPO_ROOT = "/root/boltcard-rig/boltcard-cloudflareworker"
 _ENV_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
 _WORKER_URL_RE = re.compile(r"^WORKER_URL=(http://127\.0\.0\.1:(\d+))\s*$", re.M)
 _REQUEST_LOG_RE = re.compile(
@@ -265,14 +266,27 @@ class SshSiteRunner(SiteCommandRunner):
         return (status, payload if isinstance(payload, dict) else None)
 
 
+def validate_worker_port(port: int) -> int:
+    """Reject malformed ports and the ports reserved for other lanes' services."""
+    if isinstance(port, bool) or not isinstance(port, int) or port < 1 or port > 65535:
+        raise ValueError(f"invalid Worker port: {port!r}")
+    if port in RESERVED_HOST_PORTS:
+        raise ValueError(f"port {port} is reserved for other lanes/services")
+    return port
+
+
 class LocalWorkerSite:
-    """Start/stop the loopback dev Worker via scripts/dev/worker.mjs and wire adb reverse."""
+    """Start/stop the loopback dev Worker via scripts/dev/worker.mjs and wire adb reverse.
+
+    `port=None` (the default) lets the dev script pick a free port from its own pool and
+    reads it back from the `WORKER_URL=` line, so the harness never assumes a port.
+    """
 
     def __init__(
         self,
         *,
         repo_root: str | Path,
-        port: int = DEFAULT_WORKER_PORT,
+        port: int | None = DEFAULT_WORKER_PORT,
         dev_env: str = DEFAULT_DEV_ENV,
         phone: Phone | None = None,
         runner: SiteCommandRunner | None = None,
@@ -281,10 +295,8 @@ class LocalWorkerSite:
         ready_timeout_s: float = 30.0,
         poll_interval_s: float = 0.25,
     ) -> None:
-        if not isinstance(port, int) or port < 1 or port > 65535:
-            raise ValueError(f"invalid Worker port: {port!r}")
-        if port in RESERVED_HOST_PORTS:
-            raise ValueError(f"port {port} is reserved for other lanes/services")
+        if port is not None:
+            validate_worker_port(port)
         if not _ENV_NAME_RE.match(dev_env):
             raise ValueError(f"invalid DEV_ENV name: {dev_env!r}")
         self.repo_root = str(repo_root)
@@ -302,15 +314,27 @@ class LocalWorkerSite:
 
     @property
     def base_url(self) -> str:
+        if self.port is None:
+            raise SiteError("Worker site has no port yet: start it first or pass an explicit port")
         return f"http://127.0.0.1:{self.port}"
 
     def _worker_env(self) -> dict[str, str]:
-        return {
-            "DEV_ENV": self.dev_env,
-            "PORT": str(self.port),
-            "DEV_PORTS": str(self.port),
-            "DEV_PERSIST": "ephemeral",
-        }
+        env = {"DEV_ENV": self.dev_env, "DEV_PERSIST": "ephemeral"}
+        if self.port is not None:
+            env["PORT"] = str(self.port)
+            env["DEV_PORTS"] = str(self.port)
+        return env
+
+    def _resolve_port(self, start_stdout: str) -> None:
+        match = _WORKER_URL_RE.search(start_stdout)
+        if not match:
+            raise SiteError("dev script finished without printing WORKER_URL=http://127.0.0.1:<port>")
+        resolved = int(match.group(2))
+        if self.port is not None and resolved != self.port:
+            raise SiteError(f"Worker started on port {resolved} instead of the requested {self.port}")
+        if resolved in RESERVED_HOST_PORTS:
+            raise SiteError(f"Worker started on port {resolved}, which is reserved for other lanes/services")
+        self.port = resolved
 
     def start(self) -> str:
         start_res = self.runner.run(
@@ -321,15 +345,11 @@ class LocalWorkerSite:
         )
         if start_res.returncode != 0:
             detail = (start_res.stderr or start_res.text).strip()[:300]
-            raise SiteError(f"local Worker failed to start on port {self.port}: {detail}")
+            raise SiteError(f"local Worker (DEV_ENV={self.dev_env}) failed to start: {detail}")
 
         self._started = True
-        url_match = _WORKER_URL_RE.search(start_res.text)
-        if url_match and int(url_match.group(2)) != self.port:
-            self.stop()
-            raise SiteError(f"Worker started on unexpected port {url_match.group(2)} (wanted {self.port})")
-
         try:
+            self._resolve_port(start_res.text)
             self.wait_until_ready()
             if self.phone is not None:
                 self.phone.setup_reverse(self.port, self.port)

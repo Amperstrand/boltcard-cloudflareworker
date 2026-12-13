@@ -47,7 +47,15 @@ class _FakeStatusHandler(BaseHTTPRequestHandler):
         del format, args
 
 
-def _write_fake_node_worker(tmp_path: Path, *, fail_start: bool = False, log_lines: list[str] | None = None) -> tuple[Path, Path]:
+def _write_fake_node_worker(
+    tmp_path: Path,
+    *,
+    fail_start: bool = False,
+    log_lines: list[str] | None = None,
+    auto_port: int = 8893,
+    print_url: bool = True,
+    ignore_port: bool = False,
+) -> tuple[Path, Path]:
     calls_file = tmp_path / "worker_calls.jsonl"
     log_payload = "\n".join(log_lines or [])
     fake_node = tmp_path / "fake-node"
@@ -74,8 +82,9 @@ def _write_fake_node_worker(tmp_path: Path, *, fail_start: bool = False, log_lin
                 if {fail_start!r}:
                     sys.stderr.write("dev: start failed\\n")
                     sys.exit(1)
-                port = os.environ.get("PORT", "8895")
-                print(f"WORKER_URL=http://127.0.0.1:{{port}}")
+                port = {auto_port!r} if {ignore_port!r} else (os.environ.get("PORT") or {auto_port!r})
+                if {print_url!r}:
+                    print(f"WORKER_URL=http://127.0.0.1:{{port}}")
                 print(json.dumps({{"status": "ok"}}))
                 sys.exit(0)
             if sub == "logs":
@@ -91,6 +100,10 @@ def _write_fake_node_worker(tmp_path: Path, *, fail_start: bool = False, log_lin
     )
     fake_node.chmod(fake_node.stat().st_mode | stat.S_IXUSR)
     return fake_node, calls_file
+
+
+def _read_calls(calls_file: Path) -> list[dict[str, object]]:
+    return [json.loads(line) for line in calls_file.read_text(encoding="utf-8").splitlines()]
 
 
 def test_site_start_reverse_logs_and_stop(tmp_path: Path) -> None:
@@ -180,8 +193,68 @@ def test_site_rejects_reserved_ports_and_bad_env(tmp_path: Path) -> None:
         LocalWorkerSite(repo_root=tmp_path, port=8787)
     with pytest.raises(ValueError, match="reserved"):
         LocalWorkerSite(repo_root=tmp_path, port=8899)
+    with pytest.raises(ValueError, match="invalid Worker port"):
+        LocalWorkerSite(repo_root=tmp_path, port=70000)
     with pytest.raises(ValueError, match="invalid DEV_ENV"):
         LocalWorkerSite(repo_root=tmp_path, port=8895, dev_env="../escape")
+
+
+def test_site_auto_port_lets_dev_script_choose_and_reads_it_back(tmp_path: Path) -> None:
+    port = _free_loopback_port()
+    server = HTTPServer(("127.0.0.1", port), _FakeStatusHandler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    fake_node, calls_file = _write_fake_node_worker(tmp_path, auto_port=port)
+    transport = ScriptedPhoneTransport(lambda _s, _a, _b: CommandResult(0, "", ""))
+    site = LocalWorkerSite(
+        repo_root=tmp_path,
+        dev_env="hil-auto",
+        phone=Phone("SYNTH000001", transport),
+        runner=LocalSiteRunner(),
+        node_bin=str(fake_node),
+    )
+    try:
+        with pytest.raises(SiteError, match="no port yet"):
+            _ = site.base_url
+        with site:
+            assert site.port == port
+            assert site.base_url == f"http://127.0.0.1:{port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    worker_calls = _read_calls(calls_file)
+    assert worker_calls[0]["PORT"] == ""
+    assert worker_calls[0]["DEV_PORTS"] == ""
+    assert worker_calls[0]["DEV_PERSIST"] == "ephemeral"
+    assert worker_calls[0]["DEV_ENV"] == "hil-auto"
+    assert transport.adb_calls[0] == ("SYNTH000001", ("reverse", f"tcp:{port}", f"tcp:{port}"))
+    assert ("SYNTH000001", ("reverse", "--remove", f"tcp:{port}")) in transport.adb_calls
+
+
+def test_site_auto_port_failures_stop_the_worker(tmp_path: Path) -> None:
+    cases: list[tuple[dict[str, object], str]] = [
+        ({"auto_port": 8787}, "reserved"),
+        ({"print_url": False}, "WORKER_URL"),
+    ]
+    for index, (kwargs, message) in enumerate(cases):
+        workdir = tmp_path / f"case-{index}"
+        workdir.mkdir()
+        fake_node, calls_file = _write_fake_node_worker(workdir, **kwargs)  # type: ignore[arg-type]
+        site = LocalWorkerSite(repo_root=workdir, node_bin=str(fake_node))
+        with pytest.raises(SiteError, match=message):
+            site.start()
+        assert [str(c["args"][1]) for c in _read_calls(calls_file)] == ["start", "stop"]
+        assert site.port is None
+
+
+def test_site_explicit_port_mismatch_stops_the_worker(tmp_path: Path) -> None:
+    fake_node, calls_file = _write_fake_node_worker(tmp_path, auto_port=8894, ignore_port=True)
+    site = LocalWorkerSite(repo_root=tmp_path, port=8893, node_bin=str(fake_node))
+    with pytest.raises(SiteError, match="instead of the requested"):
+        site.start()
+    assert [str(c["args"][1]) for c in _read_calls(calls_file)] == ["start", "stop"]
+    assert site.port == 8893
 
 
 def test_site_start_failure_raises_site_error(tmp_path: Path) -> None:

@@ -99,6 +99,7 @@ def _write_fake_ssh_for_relay(
 def _write_fake_lg_with_acr_holder(tmp_path: Path, holder: tuple[str, str] | None) -> Path:
     script = tmp_path / "fake-lg-acr"
     who_line = f"{holder[0]}  {holder[1]}  ref-acr1252-small  2026-12-13 00:00:00" if holder else ""
+    acquired_line = f"  acquired: {holder[1]}/{holder[0]}" if holder else "  acquired: None"
     script.write_text(
         textwrap.dedent(
             f"""\
@@ -108,6 +109,10 @@ def _write_fake_lg_with_acr_holder(tmp_path: Path, holder: tuple[str, str] | Non
                 print("User  Host       Place             Changed")
                 if {who_line!r}:
                     print({who_line!r})
+                sys.exit(0)
+            if "show" in sys.argv[1:]:
+                print("Place 'ref-acr1252-small':")
+                print({acquired_line!r})
                 sys.exit(0)
             sys.exit(1)
             """

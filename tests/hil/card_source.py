@@ -115,7 +115,11 @@ class OperatorCardSource(CardSource):
 
 
 class RelayCardSource(CardSource):
-    """Start/stop the proven `boltcard-relay-bridge` systemd unit on the bench host over SSH."""
+    """Start/stop the proven `boltcard-relay-bridge` systemd unit on the bench host over SSH.
+
+    The bridge takes the labgrid ACR place itself, once per client session, so this class
+    never acquires that place: it only checks, read-only, that nobody else holds it.
+    """
 
     name = "relay"
 
@@ -262,7 +266,10 @@ class RelayCardSource(CardSource):
         return PresentationResult(
             presented=True,
             backend=self.name,
-            detail=f"{status.detail}; present relay phone face to reader phone",
+            detail=(
+                f"{status.detail}; bring the HCE relay phone (boltcard-hce app in relay mode) "
+                "face to face with the reader phone"
+            ),
         )
 
 

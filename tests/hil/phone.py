@@ -215,11 +215,13 @@ _RESUMED_ACTIVITY_RE = re.compile(
 )
 _BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 _DISPATCH_ACTION_RE = re.compile(r"(android\.nfc\.action\.(?:NDEF|TECH|TAG)_DISCOVERED)")
-_COMPONENT_RE = re.compile(r"(?:cmp|component)=([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)")
+_COMPONENT_RE = re.compile(r"(?:cmp|component)=(?:ComponentInfo\{)?([A-Za-z0-9_.]+)/([A-Za-z0-9_.$]+)")
 _PKG_RE = re.compile(r"\bpkg=([A-Za-z0-9_.]+)")
 _DATA_URI_RE = re.compile(r"\bdat=([^\s}]+)")
 _NFC_EXTRA_RE = re.compile(r"(android\.nfc\.extra\.[A-Z0-9_]+|hasExtras)")
-_LOGCAT_TS_RE = re.compile(r"^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3})")
+_LOGCAT_TS_RE = re.compile(r"^(\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d{3}|\d{9,}\.\d{3})")
+_LOGCAT_EPOCH_RE = re.compile(r"^(\d{9,}\.\d{3})\s")
+_UI_HIERARCHY_RE = re.compile(r"(?:<\?xml[^>]*\?>\s*)?<hierarchy\b.*</hierarchy>", re.S)
 _NFC_LOGCAT_FILTER_RE = re.compile(
     r"NDEF_DISCOVERED|TECH_DISCOVERED|TAG_DISCOVERED|android\.nfc\.extra\.|"
     r"NfcDispatcher|NfcService|NfcNci|ReaderMode|enableReaderMode|disableReaderMode|"
@@ -555,12 +557,26 @@ def parse_foreground_app(dumpsys_activities: str) -> str:
     return match.group(1) if match else ""
 
 
-def parse_ui_element_center(ui_xml: str, pattern: str) -> tuple[int, int] | None:
-    xml_start = ui_xml.find("<")
+def extract_ui_hierarchy(ui_output: str) -> str | None:
+    """Isolate the `<hierarchy>...</hierarchy>` document from `uiautomator dump` output."""
+    match = _UI_HIERARCHY_RE.search(ui_output)
+    if match:
+        return match.group(0)
+    xml_start = ui_output.find("<")
     if xml_start < 0:
         return None
+    xml_end = ui_output.rfind(">")
+    if xml_end <= xml_start:
+        return None
+    return ui_output[xml_start : xml_end + 1]
+
+
+def parse_ui_element_center(ui_output: str, pattern: str) -> tuple[int, int] | None:
+    xml_text = extract_ui_hierarchy(ui_output)
+    if not xml_text:
+        return None
     try:
-        root = ET.fromstring(ui_xml[xml_start:])
+        root = ET.fromstring(xml_text)
     except ET.ParseError:
         return None
     regex = re.compile(pattern, re.I)
@@ -634,6 +650,33 @@ def parse_nfc_logcat(logcat_text: str) -> NfcLogcatReport:
         dispatch_events=tuple(dispatch_events),
         reader_mode_lines=tuple(reader_mode_lines),
     )
+
+
+def logcat_last_timestamp(logcat_text: str) -> float:
+    """Newest `logcat -v epoch` timestamp in a dump, or 0.0 when the buffer is empty."""
+    newest = 0.0
+    for line in logcat_text.splitlines():
+        match = _LOGCAT_EPOCH_RE.match(line)
+        if match:
+            newest = max(newest, float(match.group(1)))
+    return newest
+
+
+def filter_logcat_after(logcat_text: str, boundary: float) -> str:
+    """Lines logged strictly after `boundary` (headerless continuation lines stay with their entry)."""
+    if boundary <= 0.0:
+        return logcat_text
+    kept: list[str] = []
+    keep_continuation = False
+    for line in logcat_text.splitlines():
+        match = _LOGCAT_EPOCH_RE.match(line)
+        if match:
+            keep_continuation = float(match.group(1)) > boundary
+        elif not keep_continuation:
+            continue
+        if keep_continuation:
+            kept.append(line)
+    return "\n".join(kept)
 
 
 def parse_page_state(cdp_reply: dict[str, Any]) -> PageState:
@@ -932,7 +975,24 @@ class Phone:
         return res
 
     def probe_serial(self) -> str:
+        """`adb get-serialno`: adb echoes the serial only while that device is attached."""
         return self._adb("get-serialno").text.strip()
+
+    def device_reported_serial(self) -> str:
+        """Serial the device itself reports (`ro.serialno`).
+
+        Devices that hide the property fall back to the attached-serial check: adb
+        echoes `-s <serial>` only while a device with exactly that serial is attached.
+        """
+        res = self._adb("shell", "getprop", "ro.serialno", check=False)
+        if res.returncode != 0:
+            detail = (res.stderr or res.text).strip()[:160]
+            raise PhoneTransportError(f"adb getprop ro.serialno failed (rc={res.returncode}): {detail}")
+        reported = res.text.strip()
+        if reported and reported.lower() != "unknown":
+            return reported
+        attached = self.probe_serial()
+        return attached if attached == self.serial else ""
 
     def screen_state(self) -> ScreenState:
         power_and_win = self._adb(
@@ -1005,11 +1065,7 @@ class Phone:
         self._adb("shell", "input", "tap", str(x), str(y))
 
     def find_ui_element_center(self, pattern: str) -> tuple[int, int] | None:
-        dump = self._adb(
-            "shell",
-            "uiautomator dump /sdcard/hil-ui.xml >/dev/null 2>&1 && cat /sdcard/hil-ui.xml",
-            check=False,
-        ).text
+        dump = self._adb("shell", "uiautomator", "dump", "/dev/tty", check=False).text
         return parse_ui_element_center(dump, pattern)
 
     def screenshot(self, dest: Path) -> Path:
@@ -1048,9 +1104,12 @@ class Phone:
         reply = self.transport.eval_cdp(cdp_port, expression, url_prefix=url_prefix, timeout=timeout)
         return parse_page_state(reply)
 
-    def clear_logcat(self) -> None:
-        self._adb("shell", "logcat", "-c", check=False)
+    def logcat_mark(self) -> float:
+        """Timestamp of the newest log line right now; the log buffer itself is never cleared."""
+        out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-t", "1", check=False).text
+        return logcat_last_timestamp(out)
 
-    def read_nfc_logcat(self, *, timeout: float = 20.0) -> NfcLogcatReport:
-        out = self._adb("shell", "logcat", "-d", "-v", "threadtime", timeout=timeout).text
-        return parse_nfc_logcat(out)
+    def read_logcat_since(self, mark: float, *, timeout: float = 20.0) -> str:
+        """Read the logcat buffer and keep only the lines logged after `mark`."""
+        out = self._adb("shell", "logcat", "-d", "-v", "epoch", timeout=timeout).text
+        return filter_logcat_after(out, mark)

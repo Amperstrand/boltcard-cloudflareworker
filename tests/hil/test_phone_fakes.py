@@ -2,18 +2,13 @@
 
 from __future__ import annotations
 
-import base64
-import hashlib
 import json
-import socket
-import stat
-import struct
 import textwrap
-import threading
 from pathlib import Path
 
 import pytest
 
+from .fakes import FakeCdpServer, write_executable
 from .phone import (
     CHROME_PACKAGE,
     PNG_MAGIC,
@@ -27,6 +22,8 @@ from .phone import (
     ScriptedPhoneTransport,
     SshAdbTransport,
     cdp_eval_local,
+    filter_logcat_after,
+    logcat_last_timestamp,
     parse_foreground_app,
     parse_nfc_logcat,
     parse_screen_state,
@@ -36,8 +33,8 @@ from .phone import (
 
 def _write_fake_adb(tmp_path: Path, *, locked: bool = False) -> tuple[Path, Path]:
     log_file = tmp_path / "adb_calls.jsonl"
-    script = tmp_path / "fake-adb"
-    script.write_text(
+    script = write_executable(
+        tmp_path / "fake-adb",
         textwrap.dedent(
             f"""\
             #!/usr/bin/env python3
@@ -75,32 +72,40 @@ def _write_fake_adb(tmp_path: Path, *, locked: bool = False) -> tuple[Path, Path
                 if "settings get secure nfc_on" in joined:
                     print("1")
                     sys.exit(0)
+                if "getprop ro.serialno" in joined:
+                    print(serial)
+                    sys.exit(0)
                 if "dumpsys activity activities" in joined:
                     print("topResumedActivity=ActivityRecord{{abc u0 com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity t42}}")
                     sys.exit(0)
                 if "uiautomator dump" in joined:
+                    print("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
                     print('<hierarchy><node text="Start NFC Scan" bounds="[100,200][300,260]" /><node text="Allow" bounds="[600,1200][800,1300]" /></hierarchy>')
+                    print("UI hierchary dumped to: /dev/tty")
                     sys.exit(0)
                 if "logcat -d" in joined:
-                    print("12-13 10:00:01.100  1000  1001 I NfcService: enableReaderMode flags=0x8f")
-                    print("12-13 10:00:05.250  1000  1002 I ActivityTaskManager: START u0 {{act=android.nfc.action.NDEF_DISCOVERED dat=https://example.com/?p=AA&c=BB cmp=com.example.wallet/.MainActivity (hasExtras)}}")
-                    print("12-13 10:00:05.251  1000  1002 D NfcDispatcher: extras: android.nfc.extra.TAG android.nfc.extra.NDEF_MESSAGES")
+                    if "-t" in cmd:
+                        print("1765610400.000  1000  1001 I NfcService: enableReaderMode flags=0x8f")
+                        sys.exit(0)
+                    print("1765610399.900  1000  1001 I NfcService: disableReaderMode")
+                    print("1765610400.000  1000  1001 I NfcService: enableReaderMode flags=0x8f")
+                    print("1765610405.000  1000  1001 I NfcService: disableReaderMode")
+                    print("1765610405.250  1000  1002 I ActivityTaskManager: START u0 {{act=android.nfc.action.NDEF_DISCOVERED dat=https://example.com/?p=AA&c=BB cmp=com.example.wallet/.MainActivity (hasExtras)}}")
+                    print("1765610405.251  1000  1002 D NfcDispatcher: extras: android.nfc.extra.TAG android.nfc.extra.NDEF_MESSAGES")
                     sys.exit(0)
                 sys.exit(0)
             sys.stderr.write(f"unexpected adb args: {{args}}\\n")
             sys.exit(1)
             """
         ),
-        encoding="utf-8",
     )
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script, log_file
 
 
 def _write_fake_ssh(tmp_path: Path, fake_adb: Path) -> tuple[Path, Path]:
     log_file = tmp_path / "ssh_calls.jsonl"
-    script = tmp_path / "fake-ssh"
-    script.write_text(
+    script = write_executable(
+        tmp_path / "fake-ssh",
         textwrap.dedent(
             f"""\
             #!/usr/bin/env python3
@@ -123,141 +128,8 @@ def _write_fake_ssh(tmp_path: Path, fake_adb: Path) -> tuple[Path, Path]:
             sys.exit(proc.returncode)
             """
         ),
-        encoding="utf-8",
     )
-    script.chmod(script.stat().st_mode | stat.S_IXUSR)
     return script, log_file
-
-
-class _FakeCdpServer:
-    """Minimal loopback HTTP + RFC 6455 WebSocket server for testing CDP evaluation."""
-
-    def __init__(self, page_url: str, eval_value: object, *, exception_text: str | None = None) -> None:
-        self.page_url = page_url
-        self.eval_value = eval_value
-        self.exception_text = exception_text
-        self.received_expressions: list[str] = []
-        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._sock.bind(("127.0.0.1", 0))
-        self.port = self._sock.getsockname()[1]
-        self._sock.listen(5)
-        self._sock.settimeout(0.1)
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._serve, daemon=True)
-
-    def start(self) -> None:
-        self._thread.start()
-
-    def close(self) -> None:
-        self._stop.set()
-        try:
-            self._sock.close()
-        except OSError:
-            pass
-        self._thread.join(timeout=2.0)
-
-    def _serve(self) -> None:
-        while not self._stop.is_set():
-            try:
-                conn, _ = self._sock.accept()
-            except socket.timeout:
-                continue
-            except OSError:
-                break
-            with conn:
-                conn.settimeout(5.0)
-                raw = b""
-                while b"\r\n\r\n" not in raw:
-                    chunk = conn.recv(4096)
-                    if not chunk:
-                        break
-                    raw += chunk
-                if not raw:
-                    continue
-                head, rest = raw.split(b"\r\n\r\n", 1)
-                lines = head.decode("latin1").splitlines()
-                req_line = lines[0]
-                if req_line.startswith("GET /json "):
-                    payload = json.dumps(
-                        [
-                            {
-                                "type": "page",
-                                "url": self.page_url,
-                                "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/page/1",
-                            }
-                        ]
-                    ).encode("utf-8")
-                    resp = (
-                        f"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                        f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
-                    ).encode("ascii") + payload
-                    conn.sendall(resp)
-                    continue
-
-                if req_line.startswith("GET /devtools/page/1 "):
-                    hdrs = {}
-                    for line in lines[1:]:
-                        if ":" in line:
-                            k, v = line.split(":", 1)
-                            hdrs[k.strip().lower()] = v.strip()
-                    key = hdrs["sec-websocket-key"]
-                    accept = base64.b64encode(
-                        hashlib.sha1((key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")).digest()
-                    ).decode("ascii")
-                    conn.sendall(
-                        (
-                            "HTTP/1.1 101 Switching Protocols\r\n"
-                            "Upgrade: websocket\r\n"
-                            "Connection: Upgrade\r\n"
-                            f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-                        ).encode("ascii")
-                    )
-
-                    def recv_exact(n: int) -> bytes:
-                        nonlocal rest
-                        while len(rest) < n:
-                            chunk = conn.recv(4096)
-                            if not chunk:
-                                raise EOFError
-                            rest += chunk
-                        out = rest[:n]
-                        rest = rest[n:]
-                        return out
-
-                    h2 = recv_exact(2)
-                    masked = bool(h2[1] & 0x80)
-                    plen = h2[1] & 0x7F
-                    if plen == 126:
-                        plen = struct.unpack("!H", recv_exact(2))[0]
-                    elif plen == 127:
-                        plen = struct.unpack("!Q", recv_exact(8))[0]
-                    mask = recv_exact(4) if masked else b""
-                    data = recv_exact(plen)
-                    if masked:
-                        data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-                    req_obj = json.loads(data.decode("utf-8"))
-                    self.received_expressions.append(req_obj["params"]["expression"])
-
-                    if self.exception_text:
-                        reply_body = {
-                            "id": req_obj["id"],
-                            "result": {"exceptionDetails": {"text": self.exception_text}},
-                        }
-                    else:
-                        reply_body = {
-                            "id": req_obj["id"],
-                            "result": {"result": {"type": "string", "value": self.eval_value}},
-                        }
-                    bbody = json.dumps(reply_body).encode("utf-8")
-                    frame = bytearray([0x81])
-                    if len(bbody) < 126:
-                        frame.append(len(bbody))
-                    else:
-                        frame.append(126)
-                        frame.extend(struct.pack("!H", len(bbody)))
-                    frame.extend(bbody)
-                    conn.sendall(bytes(frame))
 
 
 def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
@@ -265,6 +137,7 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     phone = Phone("SYNTH000001", LocalAdbTransport(adb_bin=str(fake_adb)))
 
     assert phone.probe_serial() == "SYNTH000001"
+    assert phone.device_reported_serial() == "SYNTH000001"
     state = phone.require_unlocked()
     assert state.screen_on is True
     assert state.keyguard_showing is False
@@ -276,15 +149,17 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     phone.bring_chrome_to_front()
     phone.tap(200, 230)
     assert phone.find_ui_element_center("Start NFC") == (200, 230)
-    assert phone.find_ui_element_center("Allow") == (700, 1250)
+    assert phone.find_ui_element_center(r"^Allow$") == (700, 1250)
+    assert phone.find_ui_element_center("Hold") is None
 
     shot = phone.screenshot(tmp_path / "shot.png")
     assert shot.read_bytes().startswith(PNG_MAGIC)
 
     phone.setup_cdp_forward(9222)
     phone.setup_reverse(8895)
-    phone.clear_logcat()
-    report = phone.read_nfc_logcat()
+    mark = phone.logcat_mark()
+    assert mark == 1765610400.0
+    report = parse_nfc_logcat(phone.read_logcat_since(mark))
     assert len(report.dispatch_events) == 1
     ev = report.dispatch_events[0]
     assert ev.action == "android.nfc.action.NDEF_DISCOVERED"
@@ -301,6 +176,31 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     assert any("KEYCODE_WAKEUP" in line for line in flat)
     assert any("am start -a android.intent.action.VIEW" in line for line in flat)
     assert any("input tap 200 230" in line for line in flat)
+    assert any("uiautomator dump /dev/tty" in line for line in flat)
+    assert not any("hil-ui.xml" in line for line in flat)
+    assert not any("logcat" in c and "-c" in c for c in calls)
+    assert not any("getprop" in line and "imei" in line for line in flat)
+
+
+def test_device_reported_serial_falls_back_to_attached_check_or_fails_closed() -> None:
+    def make(prop_output: str, *, serial_result: CommandResult | None = None) -> Phone:
+        def handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
+            if tuple(args) == ("shell", "getprop", "ro.serialno"):
+                return CommandResult(returncode=0, stdout=prop_output, stderr="")
+            if tuple(args) == ("get-serialno",):
+                return serial_result or CommandResult(returncode=0, stdout="SYNTH000001", stderr="")
+            return CommandResult(returncode=0, stdout="", stderr="")
+
+        return Phone("SYNTH000001", ScriptedPhoneTransport(handler))
+
+    assert make("SYNTH000001\n").device_reported_serial() == "SYNTH000001"
+    assert make("").device_reported_serial() == "SYNTH000001"
+    assert make("OTHER00009\n").device_reported_serial() == "OTHER00009"
+    detached = CommandResult(returncode=1, stdout="", stderr="device not found")
+    with pytest.raises(PhoneTransportError, match="device not found"):
+        make("", serial_result=detached).device_reported_serial()
+    wrong_attached = CommandResult(returncode=0, stdout="", stderr="")
+    assert make("", serial_result=wrong_attached).device_reported_serial() == ""
 
 
 def test_phone_locked_raises_and_never_sends_pin(tmp_path: Path) -> None:
@@ -344,7 +244,7 @@ def test_phone_over_fake_ssh_and_live_loopback_cdp(tmp_path: Path) -> None:
             "visibleViews": ["login-view"],
         }
     )
-    server = _FakeCdpServer("http://127.0.0.1:8895/login", sample_payload)
+    server = FakeCdpServer("http://127.0.0.1:8895/login", sample_payload)
     server.start()
     try:
         local_reply = cdp_eval_local(server.port, "1+1")
@@ -354,6 +254,7 @@ def test_phone_over_fake_ssh_and_live_loopback_cdp(tmp_path: Path) -> None:
         transport = SshAdbTransport(host="bench-small.example", user="root", ssh_bin=str(fake_ssh))
         phone = Phone("SYNTH000001", transport)
         assert phone.probe_serial() == "SYNTH000001"
+        assert phone.device_reported_serial() == "SYNTH000001"
         page = phone.read_page_state(server.port, url_prefix="http://127.0.0.1:8895")
         assert page.is_reader_held() is True
         assert page.hold_state == "held"
@@ -362,12 +263,14 @@ def test_phone_over_fake_ssh_and_live_loopback_cdp(tmp_path: Path) -> None:
 
         ssh_calls = [json.loads(line) for line in ssh_log.read_text(encoding="utf-8").splitlines()]
         assert any("BatchMode=yes" in c["args"] and "root@bench-small.example" in c["args"] for c in ssh_calls)
+        assert server.received_expressions[0] == "1+1"
+        assert "BoltcardNfc" in server.received_expressions[-1]
     finally:
         server.close()
 
 
 def test_cdp_exception_raises_cdp_error() -> None:
-    server = _FakeCdpServer("http://127.0.0.1:8895/login", None, exception_text="ReferenceError: boom")
+    server = FakeCdpServer("http://127.0.0.1:8895/login", None, exception_text="ReferenceError: boom")
     server.start()
     try:
         with pytest.raises(CdpError, match="ReferenceError"):
@@ -403,6 +306,7 @@ def test_parsers_edge_cases() -> None:
 
     assert parse_foreground_app("mResumedActivity: ActivityRecord{1 u0 com.example.app/.Act t1}") == "com.example.app"
     assert parse_ui_element_center("not xml", "Allow") is None
+    assert parse_ui_element_center("", "Allow") is None
 
     report = parse_nfc_logcat(
         "12-13 10:00:00.000 1 1 I NfcService: enableReaderMode\n"
@@ -411,3 +315,41 @@ def test_parsers_edge_cases() -> None:
     assert len(report.dispatch_events) == 1
     assert report.dispatch_events[0].target_package == "com.other.app"
     assert report.external_dispatches() == list(report.dispatch_events)
+
+    newer = parse_nfc_logcat(
+        "1765610405.250 1000 1002 I ActivityTaskManager: START u0 "
+        "{act=android.nfc.action.NDEF_DISCOVERED dat=https://example.com/ "
+        "cmp=ComponentInfo{com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity} (has extras)}\n"
+    )
+    assert len(newer.dispatch_events) == 1
+    assert newer.dispatch_events[0].target_package == CHROME_PACKAGE
+    assert newer.external_dispatches() == []
+    assert newer.has_any_tag_dispatch() is True
+    assert newer.dispatch_events[0].timestamp == "1765610405.250"
+
+    empty = parse_nfc_logcat("1765610405.250 1000 1002 I WifiService: unrelated\n")
+    assert empty.dispatch_events == ()
+    assert empty.has_any_tag_dispatch() is False
+
+
+def test_logcat_mark_and_window_keep_only_new_lines() -> None:
+    dump = (
+        "1765610399.900 1000 1001 I NfcService: disableReaderMode\n"
+        "1765610400.000 1000 1001 I NfcService: enableReaderMode\n"
+        "1765610405.250 1000 1002 I ActivityTaskManager: START u0 {act=android.nfc.action.NDEF_DISCOVERED\n"
+        "  cmp=com.other.app/.Main}\n"
+        "1765610406.000 1000 1002 D NfcDispatcher: dispatchTag\n"
+    )
+    assert logcat_last_timestamp(dump) == 1765610406.0
+    assert logcat_last_timestamp("") == 0.0
+
+    window = filter_logcat_after(dump, 1765610400.0)
+    assert "1765610399.900" not in window
+    assert "1765610400.000" not in window
+    assert window.splitlines()[0].startswith("1765610405.250")
+    assert "  cmp=com.other.app/.Main}" in window
+    report = parse_nfc_logcat(window)
+    assert len(report.dispatch_events) == 1
+    assert report.dispatch_events[0].target_component == "com.other.app/.Main"
+    assert filter_logcat_after(dump, 0.0) == dump
+    assert filter_logcat_after(dump, 1765610406.0) == ""
