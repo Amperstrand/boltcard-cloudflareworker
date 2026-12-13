@@ -8,6 +8,7 @@ run and test the Worker lives in the [README](../README.md).
 
 | Document | What it holds |
 |---|---|
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Architecture derived from the code: trust boundaries, routing and authentication, card identity, lifecycle, state ownership, financial operations, browser code, simulators, the deploy path and known limitations |
 | [`OPERATOR-GUIDE.md`](OPERATOR-GUIDE.md) | Operator quick start: the day-of-event workflows for the top-up, POS and refund stations |
 | [`LOCAL-DEVELOPMENT.md`](LOCAL-DEVELOPMENT.md) | How to run the Worker on your machine and how to point the Playwright suite at it |
 | [`USER-STORIES.md`](USER-STORIES.md) | The user stories (operator, auditor/accountant, integrator), each with its acceptance criteria and the test that proves it, plus the stories that have no test |
