@@ -26,8 +26,9 @@ proof covers:
 | Browser | `tests/e2e/*.spec.ts` | A real browser against an isolated local Worker | A physical card, a real reader, real Lightning |
 | Fault | `tests/fault/*.fault.ts` | Behaviour under an injected failure, as observed today | That the observed behaviour is the wanted behaviour |
 
-The browser suite simulates cards. The three `tests/e2e/hardware-*.spec.ts` files skip themselves
-unless a USB reader is configured, so no story below cites them.
+The browser suite simulates cards. In the routine local run 15 browser tests skip: 11 in
+`tests/e2e/hardware-*.spec.ts`, which need a USB card reader, and 4 in `tests/e2e/dashboard.spec.ts`,
+which the file skips as dependent on live relays. No story below cites a skipped test.
 
 ## Posture notes that change what a story means
 
@@ -312,7 +313,7 @@ As an auditor, I want the audit export and the shift report refused without an o
 
 ### AU-06 Have audit entries kept and listed newest first
 As an auditor, I want audit entries kept for a set period and listed newest first, so that I can find a recent action quickly.
-- Given recorded audit events, when they are listed, then the newest comes first and each entry carries the retention period.
+- Given recorded audit events, when they are listed, then the newest comes first and each entry was written with a 90-day retention period.
 - Proven by: `tests/auditLog.test.ts` — "returns sorted audit events (newest first)"; `tests/auditLog.test.ts` — "sets TTL on audit entries"
 
 ### AU-07 See that a charge was voided
@@ -420,12 +421,12 @@ Ordered by risk. The first four concern money or the figures that report on it.
 2. **Download the audit trail with default settings.** *As an auditor, I want to export the audit trail without tuning parameters.* Defect E2-D1 below: the default export is empty.
 3. **A report for one shift.** *As an accountant, I want the report for the shift I name.* Defect E2-D2 below: `?shift=` has no effect, so the report is always for every shift.
 4. **Print or save the shift report.** *As an accountant, I want to print the report or save it as a PDF.* Defect E2-D3 below.
-5. **Wipe one card through the single-card route.** *As an operator, I want to wipe one card from its own page.* `tests/wipeResetHandler.test.ts` covers the handler against doubles. No test sends a real request through the router. Lifecycle, medium risk.
-6. **Be locked out after too many wrong PINs.** *As an operator, I want repeated wrong PINs rate-limited.* Unit tests and fault scenarios cover the limiter. No test goes through the real router. Access control, medium risk.
+5. **Complete the wipe of one card.** *As an operator, I want to wipe one card from its own page.* Unit tests send the request through the router with a mock Durable Object (`tests/worker.test.ts`), and a browser test covers a refused wipe. No test completes a wipe against the real Durable Object or in a browser. Lifecycle, medium-low risk.
+6. **Be locked out after too many wrong PINs.** *As an operator, I want repeated wrong PINs rate-limited.* Only `tests/operatorLoginHandler.test.ts` checks the limiter, against a double. No integration or browser test sends repeated wrong PINs through the real router. Access control, medium risk.
 7. **Edit the till menu in the browser.** *As an operator, I want to edit the menu on its page.* The API is covered (OP-22); the editor page itself has no browser test. Low risk: the menu does not move money.
 8. **See one card's tap statistics.** *As an operator, I want per-card analytics.* `tests/analyticsHandler.test.ts` covers the handler against doubles. Low risk.
 9. **Pin the host through the real router.** IN-13 is proven at unit level only. The flag is off by default. Low risk.
-10. **Use a physical card.** The hardware browser tests need a USB reader and skip otherwise. Their stories are not proven in the routine gate.
+10. **Use a physical card.** 11 tests in the hardware browser specs need a USB card reader and skip without one. The stories those would prove are not proven in the routine gate.
 
 ## Defects found while writing this document
 
@@ -433,7 +434,7 @@ No Worker source was changed. Each defect is pinned by a test that passes today 
 
 ### E2-D1 The default audit export is empty
 - **What happens.** `GET /operator/audit/export` without a `limit` answers 200 with an empty export. The same is true for any `limit` above 1000.
-- **Why.** The handler defaults to 5000 and accepts up to 10000 (`handlers/reportsHandler.ts`). The KV `list()` call accepts at most 1000 keys per page and refuses the rest with `400 Invalid key_count_limit`. The helper catches that error, logs a warning and returns no events. The KV limit is the same in production: the Cloudflare documentation for `list()` says the default of 1,000 keys "is the maximum".
+- **Why.** The handler defaults to 5000 and accepts up to 10000 (`handlers/reportsHandler.ts`). The KV `list()` call accepts at most 1000 keys per page and refuses the rest with `400 Invalid key_count_limit`. The helper catches that error, logs a warning and returns no events. The KV limit is the same in production: the Cloudflare documentation for `list()` says the default of 1,000 keys "is the maximum". That was not observed on production; it was read from <https://developers.cloudflare.com/kv/api/list-keys/>.
 - **Second part.** With a valid limit, the handler returns one page and does not follow the cursor. A KV list comes back oldest first, so once there are more events than the page, the newest are left out and nothing in the response says so.
 - **Why it matters.** An auditor who downloads with the default settings gets an empty file that looks like "nothing happened". The stored audit entries are not lost; only the export is affected.
 - **Evidence.** `tests/integration/audit-and-shift-reports.test.ts` — "characterization (E2-D1): the audit export's default limit is above the KV list maximum - 200 with an empty export - and a valid limit returns one page without paging". The Worker's own warning for 1001, 5000 and 10000 is in that run's log.
@@ -464,9 +465,10 @@ grep -cE '^### (CH|OP|AU|IN)-[0-9]+ ' docs/USER-STORIES.md   # stories
 grep -c '^- Proven by:' docs/USER-STORIES.md                   # stories with a citation
 ```
 
-Check that every cited file exists and declares a test with exactly the cited title, that a cited
-browser spec is in the `testMatch` list of `playwright.config.ts` (a spec missing there never
-runs), and that a cited `describe` block exists:
+Check every citation in the document, in a *Proven by* line or in prose: that the cited file exists
+and declares a test with exactly the cited title, that a cited browser spec is in the `testMatch`
+list of `playwright.config.ts` (a spec missing there never runs), and that a cited `describe` block
+exists:
 
 ```sh
 python3 - <<'PY'
@@ -476,8 +478,10 @@ cite = re.compile(r'`([^`]+)` — "([^"]+)"(?: \(in "([^"]+)"\))?')
 title = re.compile(r"""^\s*(?:it|test)(?:\.\w+)*\(\s*(['"`])(.*)\1""")
 fault = re.compile(r'^\s*title:\s*(["\'])(.*)\1')
 spec = set(re.findall(r'"([a-z0-9-]+\.spec\.ts)"', open("playwright.config.ts").read()))
+fenced = False                                   # skip code blocks: the `cite` line above would match itself
 for line in open(doc, encoding="utf-8"):
-    if not line.startswith("- Proven by: "): continue
+    if line.lstrip().startswith("```"): fenced = not fenced; continue
+    if fenced: continue
     for path, want, where in cite.findall(line):
         n += 1
         if not os.path.isfile(path): bad.append(path); continue
