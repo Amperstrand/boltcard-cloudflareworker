@@ -39,6 +39,7 @@ export default defineConfig({
     "card-tap-url.spec.ts",
     "card-audit-method.spec.ts",
     "journeys.spec.ts",
+    "link-attributes.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,

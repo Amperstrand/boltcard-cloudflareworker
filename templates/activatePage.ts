@@ -1,4 +1,4 @@
-import { rawHtml, safe, jsString, staticScript } from "../utils/rawTemplate.js";
+import { rawHtml, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
 
 export function renderActivatePage({ apiUrl, programDeepLink, resetDeepLink, programUrl, resetUrl }: { apiUrl: string; programDeepLink: string; resetDeepLink: string; programUrl: string; resetUrl: string }): string {
@@ -13,9 +13,9 @@ export function renderActivatePage({ apiUrl, programDeepLink, resetDeepLink, pro
     ].join('\n'),
     content: rawHtml`
         <div id="activate-config" class="hidden"
-          data-api-url="${safe(jsString(apiUrl))}"
-          data-program-url="${safe(jsString(programUrl))}"
-          data-reset-url="${safe(jsString(resetUrl))}"></div>
+          data-api-url="${apiUrl}"
+          data-program-url="${programUrl}"
+          data-reset-url="${resetUrl}"></div>
         <div class="max-w-4xl w-full bg-gray-800 border border-gray-700 shadow-xl rounded-lg p-6 md:p-8">
           
           <div class="flex items-center justify-between border-b border-gray-700 pb-4 mb-6">

@@ -1,4 +1,4 @@
-import { rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
+import { rawHtml, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
 
 export function renderWipePage({ baseUrl, resetApiUrl }: { baseUrl: string; resetApiUrl: string }): string {
@@ -13,7 +13,7 @@ export function renderWipePage({ baseUrl, resetApiUrl }: { baseUrl: string; rese
       '.hidden { display: none !important; }',
     ].join('\n'),
     content: rawHtml`
-        <div id="wipe-root" data-base-url="${safe(baseUrl)}" data-reset-api-url="${safe(resetApiUrl)}">
+        <div id="wipe-root" data-base-url="${baseUrl}" data-reset-api-url="${resetApiUrl}">
         <div class="max-w-4xl w-full space-y-8">
           
           <div class="flex items-center justify-between border-b border-gray-700 pb-4">
