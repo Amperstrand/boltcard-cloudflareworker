@@ -7299,7 +7299,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
 
   async function directCharge(p, c) {
     var amount = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(chargeAmount), 10);
-    var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
+    var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, price: c.price }; }) : null;
     try {
       var idempotencyKey = currentIdempotencyKey();
       var payload = { p: p, c: c, amount: amount, terminalId: terminalId };
@@ -7363,7 +7363,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
        }
   }
 })();`;
-export const POS_JS_HASH = "4f8d62e919a6";
+export const POS_JS_HASH = "c601e28bd8bd";
 
 export const TOPUP_JS = `// topup.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner), tap-input.js (BoltcardTapInput)

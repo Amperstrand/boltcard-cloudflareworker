@@ -560,7 +560,7 @@
 
   async function directCharge(p, c) {
     var amount = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(chargeAmount), 10);
-    var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
+    var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, price: c.price }; }) : null;
     try {
       var idempotencyKey = currentIdempotencyKey();
       var payload = { p: p, c: c, amount: amount, terminalId: terminalId };

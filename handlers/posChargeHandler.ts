@@ -17,7 +17,8 @@ export async function handlePosCharge(request: Request, env: Env, session: Sessi
 
     const noteParts: string[] = ["pos", shiftId, terminalId];
     if (data.items && data.items.length > 0) {
-      noteParts.push(data.items.map((i) => `${i.name || "item"}:${i.qty || 1}`).join(","));
+      // "<name>:<qty>@<unit price>": a line that carries no price has no "@" part.
+      noteParts.push(data.items.map((i) => `${i.name || "item"}:${i.qty || 1}${typeof i.price === "number" ? `@${i.price}` : ""}`).join(","));
     }
     const note = noteParts.join(":");
 
