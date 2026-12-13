@@ -270,7 +270,10 @@ FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
    unreadable 500) is recorded `unknown` with `transmitted = 1` since unit C5 (D-032;
    previously `failed` under C3c/C3f): only a non-2xx carrying the node's own JSON-RPC
    error object (finite numeric `code` and string `message`) counts as the node's refusal
-   (`failed`). Likewise, `fetch()` sets `redirect: "manual"` and any 3xx redirect is
+   (`failed`). Remaining corner: an intermediary that answers with the same shape as the
+   node's error, a numeric `code` and a string `message` (for example a flattened JSON-RPC
+   error or a gateway that serialises its own status), is recorded `failed`, because the
+   Worker has nothing else to go on. Likewise, `fetch()` sets `redirect: "manual"` and any 3xx redirect is
    recorded `unknown` with `transmitted = 1` (D-031), and `FETCH_TIMEOUT_MS` spans both
    headers and body read (D-033). Wallet replies stay unchanged (`500 "Payment request
    failed"` on a redirect or unreadable body; the upstream status when a JSON body was

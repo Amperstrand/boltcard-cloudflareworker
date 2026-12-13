@@ -1,15 +1,17 @@
 # Percard K1 fallback for anonymous taps — opt-in and tradeoffs
 
-**Status:** implemented, deployed on boltcardpoc.psbt.me. Enable with `ENABLE_PERCARD_FALLBACK=1`.
+**Status:** retired in production on 2026-08-26 (`ENABLE_PERCARD_FALLBACK` is absent from `wrangler.toml`; off by default). The code remains behind the opt-in `ENABLE_PERCARD_FALLBACK` binding (`"1"` or `"true"`).
 
-## Coverage map (as of 7c1acb1)
+## Coverage map
 
 | Path | Site | Percard handling |
 |---|---|---|
 | Tap / LNURL-withdraw | `lnurlwHandler` → `validateCmacWithPercardFallback` | gated on flag |
-| Top-up / POS / refund / lock | `validateCardTap` → `validateCmacWithPercardFallback` | gated on flag |
-| Shared card-auth pipeline | `resolveCardIdentity` (cardAuth.ts) → same helper | gated on flag |
-| Login + identify-issuer | `matchCardIssuer` (cardMatching.ts) | **always on** (diagnostic-only) |
+| Top-up / POS / refund / void / balance check | `validateCardTap` → `validateCmacWithPercardFallback` | gated on flag |
+| Shared card-auth pipeline (callback, LNURL-pay, 2FA, identity, credential, Nostr, card lock/reactivate) | `resolveCardIdentity` (`utils/cardAuth.ts`) → `validateCmacWithPercardFallback` | gated on flag |
+| Login + identify-issuer | `matchCardIssuer` (`utils/cardMatching.ts`) | **always on** (diagnostic-only) |
+| Operator card identification (`POST /api/identify-card`) | `identifyLegacyCard` (`handlers/identifyCardHandler.ts`) | **always on** (diagnostic-only; reports `legacy_family` metadata without raw keys) |
+| Key recovery lookup (`/api/keys`) | `handleGetKeys` (`handlers/getKeysHandler.ts`) | **always on** (operator recovery; derives `K3`/`K4` from matching bundled issuer) |
 | KEYS_DELIVERED version probe | `validateCardTap` | deterministic-only by design (percard cards never enter that state) |
 
 ## The problem
@@ -33,12 +35,12 @@ Two layers, both gated on the flag:
    tries the configured K1s (env/deterministic — unchanged path). On
    failure it retries `decryptP` with those K1s **plus the unique percard
    K1s** from `generatedKeyData` (`getUniquePerCardK1s()`).
-2. **Authentication** — `validateCmac` (lnurlwHandler.ts) validates the
-   CMAC against the config K2 (sourced from the card's DO row, which for
-   previously-deterministic cards holds the deterministic-era K2). On
-   failure it retries against the percard row's K2
-   (`getPerCardKeys(uid)`), skipping the retry when it equals the config
-   K2 (already tried).
+2. **Authentication** — `validateCmacWithPercardFallback` (`boltCardHelper.ts`,
+   called by `lnurlwHandler.ts`, `validateCardTap.ts`, and `cardAuth.ts`)
+   validates the CMAC against the config K2 (sourced from the card's DO row,
+   which for previously-deterministic cards holds the deterministic-era K2). On
+   failure, when the flag is enabled, it retries against the percard row's K2
+   (`getPerCardKeys(uid)`).
 
 Correctness rests on two invariants:
 
@@ -55,7 +57,7 @@ Correctness rests on two invariants:
 
 | Dimension | Effect |
 |---|---|
-| Latency | Only on the fallback path: unique-K1 count (~10 for the current CSV with batch-shared K1s, ~100 worst case) × one AES-128 block ≈ well under 1 ms of CPU. Successful deterministic taps: zero change. |
+| Latency | Only on the fallback path: unique-K1 count (1 across the bundled 104-row `keys/_percard_k.psbt.me.csv`, where every row derives from bundled `boltpoc-3` at version 1; up to 104 worst case if every row had a distinct K1) × one AES-128 block ≈ well under 1 ms of CPU. Successful deterministic taps: zero change. |
 | Security | No secret exposure — percard keys are already git-tracked in `generatedKeyData.js`. The K2 retry only accepts a CMAC *under that row's own key*; it cannot forge validation for any other key. No new oracle: an attacker learns only "this p decoded", which the 200/400 response already reveals. Brute-forcing is over our own published keys, not user keys. |
 | False positives | A random `p=` matching requires a 16-byte block decrypting to `0xC7` + a plausible UID (≥2⁻²⁴ by structure) and then must still pass the row-K2 CMAC (2⁻⁶⁴) to do anything. Identification-only false positives are discarded at CMAC. |
 | Unknown-UID taps | A percard-K1 card whose UID row was removed still fails at CMAC — same 4xx family as today, slightly later. |
