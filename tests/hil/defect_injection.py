@@ -72,6 +72,40 @@ MUTATIONS = [
      "    with lg_client.hold_places(clean_places) as acquired:\n"
      "        with bench_lock(lock_path, holder_label=holder_label, lg_username=lg_user) as active_lock:\n",
      ["test_bench_fakes.py"]),
+    ("M16 board console opened with data-terminal-ready asserted", "card_source_nucula.py",
+     "    port.dtr = False\n", "    port.dtr = True\n", ["test_nucula_fakes.py"]),
+    ("M17 board identity never checked", "card_source_nucula.py",
+     '        raise BoardIdentityMismatchError("identity mismatch")', "        return", ["test_nucula_fakes.py"]),
+    ("M18 console held by another process not reported", "card_source_nucula.py",
+     "    holders = _remote_console_holders(port_path)\n    if holders:\n",
+     "    holders = _remote_console_holders(port_path)\n    if False and holders:\n",
+     ["test_nucula_fakes.py"]),
+    ("M19 board settle skipped", "card_source_nucula.py",
+     "            elif time.monotonic() - opened_at < settle_s:\n", "            elif False:\n",
+     [f"test_nucula_fakes.py::test_the_remote_program_holds_every_command_until_the_board_settled"]),
+    ("M20 card data not redacted in evidence", "evidence.py",
+     "    out = _CARD_PARAM_RE.sub(_replace_card_param, text)\n", "    out = text\n",
+     ["test_evidence_fakes.py", "test_nucula_fakes.py", H]),
+    ("M21 card APDU allow-list disabled", "card_source_acr.py",
+     '    raise RefusedApduError("refused an APDU that is not on the read-only allow-list")', "    return",
+     ["test_acr_fakes.py"]),
+    ("M22 board presents something other than the card's stored message", "card_source_nucula.py",
+     '            return f"nfc ndef {message_hex}"', '            return "nfc ndef " + message_hex[:-2]',
+     ["test_nucula_fakes.py", H]),
+    ("M23 presentation confirmed without the board's answer", "card_source_nucula.py",
+     '        answer = next((text for text in lines if text.startswith("presenting ")), None)',
+     '        answer = "presenting"', ["test_nucula_fakes.py"]),
+    ("M24 board place never held", "card_source_nucula.py",
+     "            self._stack.enter_context(self.labgrid_client.hold_places([self.settings.place]))\n", "            pass\n",
+     ["test_nucula_fakes.py", H]),
+    ("M25 board console never closed", "card_source_nucula.py",
+     "                self.console.close()\n", "                pass\n", ["test_nucula_fakes.py", H]),
+    ("M26 ACR place held by another lane ignored", "card_source_acr.py",
+     '            if holder:\n                raise PlaceBusyError(self.acr_place, holder, "required to read the real card")',
+     '            if False:\n                raise PlaceBusyError(self.acr_place, holder, "required to read the real card")',
+     ["test_acr_fakes.py"]),
+    ("M27 full card identifiers kept inside the checkout", "card_source_acr.py",
+     "        if checkout_path(self.identifiers_file):", "        if False:", ["test_acr_fakes.py"]),
 ]
 
 
@@ -84,7 +118,10 @@ def run(label: str, mutation: tuple | None) -> int:
         shutil.rmtree(work)
     (work / "tests").mkdir(parents=True)
     shutil.copytree(HIL_DIR, work / "tests" / "hil", ignore=shutil.ignore_patterns("__pycache__"))
-    tests = ["test_bench_fakes.py", "test_phone_fakes.py", "test_site_fakes.py", "test_card_source_fakes.py", H]
+    tests = [
+        "test_bench_fakes.py", "test_phone_fakes.py", "test_site_fakes.py", "test_card_source_fakes.py",
+        "test_acr_fakes.py", "test_nucula_fakes.py", "test_evidence_fakes.py", H,
+    ]
     if mutation is not None:
         name, filename, old, new, tests = mutation
         target = work / "tests" / "hil" / filename
