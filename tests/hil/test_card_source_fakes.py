@@ -1,4 +1,4 @@
-"""Fake-based unit tests for card_source backends (operator, relay over fake ssh, nucula)."""
+"""Fake-based unit tests for card_source backends (operator, relay over fake ssh, the factory)."""
 
 from __future__ import annotations
 
@@ -13,14 +13,12 @@ from .bench import LabgridClient, PlaceBusyError
 from .card_source import (
     DEFAULT_RELAY_PORT,
     DEFAULT_RELAY_UNIT,
-    NUCULA_UNAVAILABLE_REASON,
     CardSourceError,
-    NuculaCardSource,
-    NuculaUnavailableError,
     OperatorCardSource,
     RelayCardSource,
     create_card_source,
 )
+from .card_source_nucula import NuculaCardSource
 
 
 def _write_fake_ssh_for_relay(
@@ -220,23 +218,12 @@ def test_relay_checks_acr_place_and_refuses_when_held_by_other_lane(tmp_path: Pa
     assert not log_file.exists()
 
 
-def test_nucula_card_source_refuses_with_reason() -> None:
+def test_nucula_card_source_is_built_with_a_console_not_refused() -> None:
+    """The board backend exists now; its behaviour is covered by test_nucula_fakes.py."""
     src = create_card_source("nucula")
     assert isinstance(src, NuculaCardSource)
-    health = src.health()
-    assert health.ok is False
-    assert health.backend == "nucula"
-    assert "no NFC listen" in health.detail
-
-    with pytest.raises(NuculaUnavailableError, match="no NFC listen"):
-        src.start()
-    with pytest.raises(NuculaUnavailableError, match="no NFC listen"):
-        with src:
-            pass
-    with pytest.raises(NuculaUnavailableError, match="no NFC listen"):
-        src.present_card()
-    assert src.stop() is None
-    assert "listen" in NUCULA_UNAVAILABLE_REASON
+    assert src.name == "nucula"
+    assert src.health().ok is False
 
 
 def test_unknown_card_source_raises_value_error() -> None:

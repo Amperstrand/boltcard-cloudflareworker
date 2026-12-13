@@ -417,7 +417,8 @@ def run_phone_reader_hold_session(
 
         before_worker_log = site.read_request_log()
         logcat_mark = phone.logcat_mark()
-        card_source.present_card(timeout_s=config.tap_timeout_s)
+        presentation = card_source.present_card(timeout_s=config.tap_timeout_s)
+        notes["card_presentation"] = presentation.detail
 
         tap_start = monotonic_fn()
         after_worker_log = before_worker_log
@@ -455,6 +456,8 @@ def run_phone_reader_hold_session(
         _best_effort_screenshot(phone, evidence, "03-after-tap.png", screenshots)
         logcat_path = evidence.write_logcat(logcat_report.raw_lines)
         worker_log_path = evidence.write_worker_log(after_worker_log)
+
+        trace_name = trace_path.name if (trace_path := getattr(card_source, "trace_path", None)) else ""
 
         verdict_tap = evaluate_tap_to_origin(page_after_tap, new_card_reqs, expected_origin=site.base_url)
         verdict_leak = evaluate_tag_leak(
@@ -497,6 +500,7 @@ def run_phone_reader_hold_session(
                     "logcat": logcat_path.name,
                     "worker_log": worker_log_path.name,
                     "screenshots": [p.name for p in screenshots],
+                    "card_source_trace": trace_name,
                 },
             }
         )

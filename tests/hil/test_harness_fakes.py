@@ -17,18 +17,25 @@ from typing import Any
 
 import pytest
 
+from .bench import DEFAULT_ACR_PLACE
 from .card_source import OperatorCardSource
+from .card_source_acr import remote_acr_script
+from .card_source_nucula import remote_console_script
 from .evidence import EvidenceRun, redact_text
 from .fakes import (
+    FAKE_BOARD_PLACE,
     FakeCdpServer,
     StatusServer,
     guarded_env,
+    labgrid_show_board,
     labgrid_show_camera,
     labgrid_show_phone,
     read_jsonl,
     write_fake_adb,
+    write_fake_bench,
     write_fake_labgrid,
     write_fake_node,
+    write_fake_ssh_bench,
     write_guard_dir,
 )
 from .phone import (
@@ -505,9 +512,23 @@ def _repo_root() -> Path:
 
 
 class _FakeStack:
-    """Fake labgrid-client, adb and node plus a decoy-only PATH directory."""
+    """Fake labgrid-client, adb and node plus a decoy-only PATH directory.
 
-    def __init__(self, root: Path, *, auto_port: int, camera_holder: tuple[str, str] | None = None, reported_serial: str = "") -> None:
+    `board`/`card` configure the fake bench (board console and card reader) and add a fake
+    `ssh` that runs the harness's real remote programs against it; `holders` are taken before the run.
+    """
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        auto_port: int,
+        camera_holder: tuple[str, str] | None = None,
+        reported_serial: str = "",
+        board: dict[str, Any] | None = None,
+        card: dict[str, Any] | None = None,
+        holders: dict[str, list[str]] | None = None,
+    ) -> None:
         self.root = root
         root.mkdir(parents=True, exist_ok=True)
         self.bin_dir = root / "bin"
@@ -515,14 +536,33 @@ class _FakeStack:
         self.guard_dir = write_guard_dir(root / "guard", root / "guard-hits.jsonl")
         self.lg_state = root / "lg_state.json"
         self.serial = "SYNTHPHONE01"
-        holders = {CAMERA_PLACE: list(camera_holder)} if camera_holder else {}
+        taken = dict(holders or {})
+        if camera_holder:
+            taken[CAMERA_PLACE] = list(camera_holder)
         self.labgrid = write_fake_labgrid(
             self.bin_dir / "fake-labgrid",
             state_path=self.lg_state,
             log_path=root / "labgrid_calls.jsonl",
-            show_map={PHONE_PLACE: labgrid_show_phone(self.serial), CAMERA_PLACE: labgrid_show_camera(self.serial)},
-            holders=holders,
+            show_map={
+                PHONE_PLACE: labgrid_show_phone(self.serial),
+                CAMERA_PLACE: labgrid_show_camera(self.serial),
+                FAKE_BOARD_PLACE: labgrid_show_board(),
+                DEFAULT_ACR_PLACE: f"Place '{DEFAULT_ACR_PLACE}':\n  acquired: None\n",
+            },
+            holders=taken,
         )
+        self.board = root / "board"
+        self.board.mkdir()
+        self.by_id_dir = self.board / "by-id"
+        fixture = write_fake_bench(self.board, by_id_dir=self.by_id_dir, board=board, card=card)
+        self.ssh = write_fake_ssh_bench(
+            self.bin_dir / "fake-ssh",
+            fixture=fixture,
+            log_path=root / "ssh_calls.jsonl",
+            scripts=[remote_console_script(), remote_acr_script()],
+        )
+        self.ssh_calls = root / "ssh_calls.jsonl"
+        self.bench_state = self.board / "fake_bench_state.json"
         self.adb_log = root / "adb_calls.jsonl"
         self.adb = write_fake_adb(
             self.bin_dir / "fake-adb",
@@ -668,25 +708,38 @@ def test_identity_mismatch_fails_closed_and_releases_places(tmp_path: Path) -> N
     assert any("getprop" in call for call in adb_calls)
 
 
-def test_nucula_card_source_fails_and_releases_places(tmp_path: Path) -> None:
-    stack = _FakeStack(tmp_path, auto_port=1)
+def _board_cli(stack: _FakeStack) -> list[str]:
+    """The board as the card source, against the fake bench."""
+    return [
+        "--card-source",
+        "nucula",
+        f"--ssh-bin={stack.ssh}",
+        f"--board-by-id-dir={stack.by_id_dir}",
+        "--board-boot-seconds=0",
+    ]
+
+
+def test_nucula_card_source_without_a_board_stops_the_run_and_releases_places(tmp_path: Path) -> None:
+    stack = _FakeStack(tmp_path, auto_port=1, board={"attached": False})
     with StatusServer() as status:
         proc = _run_hil_module(
             stack,
             "--hil",
-            "--card-source",
-            "nucula",
             "--worker-port",
             str(status.port),
             "--bench-lock=" + str(tmp_path / "lock"),
+            *_board_cli(stack),
             *_local_cli(stack),
         )
     assert proc.returncode != 0
-    assert "no NFC listen" in proc.stdout
+    assert "3 errors" in proc.stdout
+    assert "board stopped the run: no Nucula board is attached" in proc.stdout
     assert stack.holders() == {}
     node_subs = [entry["args"][1] for entry in read_jsonl(stack.node_calls)]
     assert node_subs == ["start", "stop"]
     assert stack.guard_hits() == []
+    assert len(read_jsonl(stack.ssh_calls)) == 1, "the pre-flight ran once and sent no command"
+    assert not stack.bench_state.exists(), "nothing was opened"
 
 
 def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:

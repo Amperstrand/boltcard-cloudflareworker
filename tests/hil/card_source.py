@@ -1,4 +1,8 @@
-"""Card-source backends: operator tap, boltcard-relay-bridge over SSH, and nucula refusal."""
+"""Card-source backends: operator tap, boltcard-relay-bridge over SSH, and the Nucula board.
+
+The board backend lives in ``card_source_nucula.py``; ``create_card_source`` builds it with its
+console, evidence and (for the real card) reader.
+"""
 
 from __future__ import annotations
 
@@ -11,25 +15,21 @@ from abc import ABC, abstractmethod
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
+from typing import TYPE_CHECKING, Any
+
 from .bench import DEFAULT_ACR_PLACE, DEFAULT_BENCH_HOST, LabgridClient, PlaceBusyError
 from .phone import CommandResult
+
+if TYPE_CHECKING:
+    from .card_source_nucula import BoardConsole, NuculaSettings
+    from .evidence import EvidenceRun
 
 DEFAULT_RELAY_UNIT = "boltcard-relay-bridge"
 DEFAULT_RELAY_SCRIPT = "/root/bench/relay_bridge.py"
 DEFAULT_RELAY_PORT = 8799
 
-NUCULA_UNAVAILABLE_REASON = (
-    "nucula card source is not available: the Nucula board firmware has no NFC listen "
-    "(card-emulation) mode (reader-only today); use 'operator' or 'relay' instead"
-)
-
-
 class CardSourceError(RuntimeError):
     """Base error for card-source lifecycle or health failures."""
-
-
-class NuculaUnavailableError(CardSourceError):
-    """Raised when the unsupported nucula card-emulation backend is requested."""
 
 
 @dataclass(frozen=True)
@@ -273,30 +273,6 @@ class RelayCardSource(CardSource):
         )
 
 
-class NuculaCardSource(CardSource):
-    """Explicit refusal backend for the Nucula board (no listen / card-emulation mode)."""
-
-    name = "nucula"
-
-    def start(self) -> None:
-        raise NuculaUnavailableError(NUCULA_UNAVAILABLE_REASON)
-
-    def stop(self) -> None:
-        return None
-
-    def health(self) -> CardSourceHealth:
-        return CardSourceHealth(
-            ok=False,
-            backend=self.name,
-            active=False,
-            detail=NUCULA_UNAVAILABLE_REASON,
-        )
-
-    def present_card(self, timeout_s: float = 45.0) -> PresentationResult:
-        del timeout_s
-        raise NuculaUnavailableError(NUCULA_UNAVAILABLE_REASON)
-
-
 def create_card_source(
     backend: str,
     *,
@@ -306,6 +282,10 @@ def create_card_source(
     acr_place: str = DEFAULT_ACR_PLACE,
     labgrid_client: LabgridClient | None = None,
     on_prompt: Callable[[str], None] | None = None,
+    python_bin: str = "python3",
+    nucula_settings: NuculaSettings | None = None,
+    nucula_evidence: EvidenceRun | None = None,
+    card_reader: Any = None,
 ) -> CardSource:
     normalized = backend.strip().lower()
     if normalized == "operator":
@@ -319,5 +299,14 @@ def create_card_source(
             labgrid_client=labgrid_client,
         )
     if normalized == "nucula":
-        return NuculaCardSource()
+        from .card_source_nucula import NuculaCardSource, NuculaSettings, nucula_console
+
+        settings = nucula_settings or NuculaSettings()
+        console = nucula_console(host=host, user=user, ssh_bin=ssh_bin, python_bin=python_bin, settings=settings)
+        return NuculaCardSource(
+            console=console,
+            labgrid_client=labgrid_client,
+            evidence=nucula_evidence,
+            card_reader=card_reader,
+        )
     raise ValueError(f"unknown card source backend: {backend!r} (expected operator, relay, or nucula)")

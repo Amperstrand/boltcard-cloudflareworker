@@ -1,0 +1,494 @@
+"""Read-only reader of the real card through the bench's ACR1252: reads only, never writes.
+
+The reader sits on the bench host and pyscard runs there. The program sent over ssh is
+assembled from functions of this module, so what runs on the bench host is the code under test.
+
+The contactless slot is found by its name (``ACR1252`` and ``PICC`` must occur in it), never
+by position. The card's identifier is the UID in its GET VERSION answer. The stored message
+is read over ISO-DEP: SELECT the NDEF application, the capability container and the NDEF file,
+then READ BINARY in 16-byte chunks. That is the read path of the proven boltwipe driver
+(design taken, no text) and of this repository's pcscd bridge. Two other forms were tried by
+hand on this reader and rejected: the direct passthrough with a reader-to-tag prefix and the
+block read by page. Neither is sent here.
+
+Every APDU passes a read-only allow-list before it is transmitted, so a later change cannot
+turn this reader into a writer. Nothing here authenticates: only a failed authentication feeds
+the card's lockout counter, and no key is ever sent.
+
+Full card identifiers never reach evidence. They are masked by this module; a run that wants
+them kept can name a protected file outside the checkout.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import inspect
+import json
+import os
+import re
+import shlex
+import subprocess
+import textwrap
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from .bench import DEFAULT_ACR_PLACE, DEFAULT_BENCH_HOST, LabgridClient, PlaceBusyError
+
+READER_NAME_PARTS = ("ACR1252", "PICC")
+DEFAULT_IDENTIFIERS_MODE = 0o600
+MAX_MESSAGE_BYTES = 4096
+CHUNK_BYTES = 16
+MAX_UID_HEX = 32
+_HEX_RE = re.compile(r"\A(?:[0-9A-Fa-f]{2})+\Z")
+
+NDEF_APPLICATION = (0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01)
+CC_FILE_ID = (0xE1, 0x03)
+NDEF_FILE_ID = (0xE1, 0x04)
+SW_OK = (0x90, 0x00)
+SELECT_APPLICATION = (0x00, 0xA4, 0x04, 0x00, 0x07) + NDEF_APPLICATION + (0x00,)
+SELECT_CC = (0x00, 0xA4, 0x00, 0x00, 0x02) + CC_FILE_ID + (0x00,)
+SELECT_NDEF = (0x00, 0xA4, 0x00, 0x00, 0x02) + NDEF_FILE_ID + (0x00,)
+GET_VERSION = (0x90, 0x60, 0x00, 0x00, 0x00)
+MORE_DATA = (0x90, 0xAF, 0x00, 0x00, 0x00)
+READ_BINARY = (0x00, 0xB0)
+# NFC Forum URI record identifier codes 0..4; codes above 4 are decoded without their prefix.
+URI_PREFIXES = ("", "http://www.", "https://www.", "http://", "https://")
+
+CHECKOUT_ROOT = Path(__file__).resolve().parents[2]
+
+
+class AcrReadError(RuntimeError):
+    """Base error of the card reader; ``reason`` is its stable code."""
+
+    reason = "acr_error"
+
+
+class ReaderNotFoundError(AcrReadError):
+    reason = "reader_not_found"
+
+
+class ReaderAmbiguousError(AcrReadError):
+    reason = "reader_ambiguous"
+
+
+class NoCardError(AcrReadError):
+    reason = "no_card"
+
+
+class CardReadError(AcrReadError):
+    reason = "card_read_failed"
+
+
+class RefusedApduError(AcrReadError):
+    reason = "refused_apdu"
+
+
+class AcrUnavailableError(AcrReadError):
+    reason = "no_pyscard"
+
+
+_ERROR_CLASSES = {
+    cls.reason: cls
+    for cls in (ReaderNotFoundError, ReaderAmbiguousError, NoCardError, CardReadError, RefusedApduError, AcrUnavailableError)
+}
+
+
+def find_contactless_reader(names, must_contain):
+    """The contactless slot among the reader names: by name, never by position."""
+    matches = [name for name in names if all(part in name for part in must_contain)]
+    if not matches:
+        raise ReaderNotFoundError("no contactless reader by name among %d reader(s)" % len(names))
+    if len(matches) > 1:
+        raise ReaderAmbiguousError("%d readers carry the contactless name" % len(matches))
+    return matches[0]
+
+
+def guard_read_only(apdu):
+    """Refuse any APDU that is not one of the read commands this module sends."""
+    a = tuple(int(byte) & 0xFF for byte in apdu)
+    if a in (SELECT_APPLICATION, SELECT_CC, SELECT_NDEF, GET_VERSION, MORE_DATA):
+        return
+    if len(a) == 5 and a[:2] == READ_BINARY and 1 <= a[4] <= CHUNK_BYTES:
+        return
+    raise RefusedApduError("refused an APDU that is not on the read-only allow-list")
+
+
+def _exchange(conn, apdu):
+    guard_read_only(apdu)
+    data, sw1, sw2 = conn.transmit(list(apdu))
+    return bytes(int(byte) & 0xFF for byte in data), (int(sw1) & 0xFF, int(sw2) & 0xFF)
+
+
+def read_identifier(conn):
+    """UID from the card's GET VERSION answer: three frames, the UID in the last; None if the card does not."""
+    frames = []
+    for apdu, want in ((GET_VERSION, (0x91, 0xAF)), (MORE_DATA, (0x91, 0xAF)), (MORE_DATA, (0x91, 0x00))):
+        data, sw = _exchange(conn, apdu)
+        if sw != want:
+            return None
+        frames.append(data)
+    return frames[2][:7].hex() if len(frames[2]) >= 7 else None
+
+
+def read_stored_message(conn):
+    """The NDEF message stored on the card: NDEF application, capability container, NDEF file, READ BINARY."""
+    for apdu, label in ((SELECT_APPLICATION, "NDEF application"), (SELECT_CC, "capability container"), (SELECT_NDEF, "NDEF file")):
+        _, sw = _exchange(conn, apdu)
+        if sw != SW_OK:
+            raise CardReadError("the card did not select its %s (SW %02X%02X)" % (label, sw[0], sw[1]))
+    header, sw = _exchange(conn, READ_BINARY + (0x00, 0x00, 0x02))
+    if sw != SW_OK or len(header) != 2:
+        raise CardReadError("the card did not return the length of its NDEF message")
+    length = (header[0] << 8) | header[1]
+    if length == 0:
+        raise CardReadError("the NDEF message on the card is empty")
+    if length > MAX_MESSAGE_BYTES:
+        raise CardReadError("the NDEF message on the card is longer than %d bytes" % MAX_MESSAGE_BYTES)
+    message = bytearray()
+    while len(message) < length:
+        want = min(CHUNK_BYTES, length - len(message))
+        offset = 2 + len(message)
+        data, sw = _exchange(conn, READ_BINARY + ((offset >> 8) & 0xFF, offset & 0xFF, want))
+        if sw != SW_OK or len(data) != want:
+            raise CardReadError("READ BINARY failed at offset %d (SW %02X%02X, %d of %d bytes)" % (offset, sw[0], sw[1], len(data), want))
+        message += data
+    return bytes(message)
+
+
+def parse_ndef_uri(raw):
+    """URI of the first URI record of an NDEF message, or None when there is none or it is cut short."""
+    data = bytes(raw)
+    offset = 0
+    while offset + 2 <= len(data):
+        header = data[offset]
+        type_length = data[offset + 1]
+        if header & 0x10:
+            if offset + 3 > len(data):
+                return None
+            payload_length = data[offset + 2]
+            offset += 3
+        else:
+            if offset + 6 > len(data):
+                return None
+            payload_length = int.from_bytes(data[offset + 2:offset + 6], "big")
+            offset += 6
+        id_length = 0
+        if header & 0x08:
+            if offset >= len(data):
+                return None
+            id_length = data[offset]
+            offset += 1
+        end = offset + type_length + id_length + payload_length
+        if end > len(data):
+            return None
+        type_name = data[offset:offset + type_length]
+        payload = data[offset + type_length + id_length:end]
+        offset = end
+        if (header & 0x07) == 0x01 and type_name == b"U" and payload:
+            code = payload[0]
+            prefix = URI_PREFIXES[code] if code < len(URI_PREFIXES) else ""
+            return prefix + payload[1:].decode("utf-8", "replace")
+        if header & 0x40:
+            break
+    return None
+
+
+def mask_identifier(uid_hex):
+    """First and last bytes of a UID for evidence, the middle left out."""
+    clean = re.sub(r"[^0-9A-Fa-f]", "", uid_hex)
+    if len(clean) < 8:
+        return ".."
+    return clean[:4] + ".." + clean[-2:]
+
+
+def describe_url(url):
+    """An address for evidence: origin and path kept, every query value replaced by its length and a fingerprint."""
+    base, sep, query = url.partition("?")
+    if not sep:
+        return base
+    parts = []
+    for pair in query.split("&"):
+        name, eq, value = pair.partition("=")
+        if not eq:
+            parts.append(name)
+        else:
+            digest = hashlib.sha256(value.encode("utf-8")).hexdigest()[:8]
+            parts.append(name + "(len=" + str(len(value)) + ", sha256=" + digest + ")")
+    return base + "?" + "&".join(parts)
+
+
+def _remote_acr_main():
+    """Runs on the bench host: find the contactless slot, report the card, read its stored message when asked."""
+    try:
+        req = json.loads(sys.stdin.readline() or "{}")
+    except ValueError:
+        req = {}
+    if not isinstance(req, dict):
+        req = {}
+    must_contain = list(req.get("must_contain") or READER_NAME_PARTS)
+    try:
+        from smartcard.Exceptions import CardConnectionException
+        from smartcard.System import readers
+    except Exception as exc:
+        print(json.dumps({"ok": False, "reason": AcrUnavailableError.reason, "detail": type(exc).__name__}))
+        return
+    try:
+        name = find_contactless_reader([str(reader) for reader in readers()], must_contain)
+        reader = next(reader for reader in readers() if str(reader) == name)
+        conn = reader.createConnection()
+        try:
+            conn.connect()
+        except CardConnectionException:
+            print(json.dumps({"ok": False, "reason": NoCardError.reason, "reader": name}))
+            return
+        try:
+            result = {"ok": True, "reader": name, "uid_hex": read_identifier(conn) or ""}
+            if req.get("message"):
+                try:
+                    result["message_hex"] = read_stored_message(conn).hex()
+                except AcrReadError as exc:
+                    result["message_error"] = str(exc)
+            print(json.dumps(result))
+        finally:
+            conn.disconnect()
+    except AcrReadError as exc:
+        print(json.dumps({"ok": False, "reason": exc.reason, "detail": str(exc)}))
+    except Exception as exc:
+        print(json.dumps({"ok": False, "reason": "acr_error", "detail": type(exc).__name__}))
+
+
+_REMOTE_HEADER = (
+    "import hashlib, json, re, sys\n\n\n"
+    + "\n".join(
+        f"{name} = {globals()[name]!r}"
+        for name in (
+            "NDEF_APPLICATION",
+            "CC_FILE_ID",
+            "NDEF_FILE_ID",
+            "SW_OK",
+            "SELECT_APPLICATION",
+            "SELECT_CC",
+            "SELECT_NDEF",
+            "GET_VERSION",
+            "MORE_DATA",
+            "READ_BINARY",
+            "URI_PREFIXES",
+            "MAX_MESSAGE_BYTES",
+            "CHUNK_BYTES",
+            "READER_NAME_PARTS",
+        )
+    )
+    + "\n\n\n"
+)
+_SHIPPED = (
+    AcrReadError,
+    ReaderNotFoundError,
+    ReaderAmbiguousError,
+    NoCardError,
+    CardReadError,
+    RefusedApduError,
+    AcrUnavailableError,
+    find_contactless_reader,
+    guard_read_only,
+    _exchange,
+    read_identifier,
+    read_stored_message,
+    parse_ndef_uri,
+    _remote_acr_main,
+)
+
+
+def remote_acr_script() -> str:
+    """The reader program for the bench host, assembled from this module's own functions."""
+    parts = [_REMOTE_HEADER]
+    for member in _SHIPPED:
+        parts.append(textwrap.dedent(inspect.getsource(member)).rstrip() + "\n\n")
+    parts.append("_remote_acr_main()\n")
+    return "".join(parts)
+
+
+@dataclass(frozen=True)
+class CardRead:
+    """One read of the real card: masked for evidence, the stored message kept for the board."""
+
+    reader: str
+    uid_hex: str
+    message_hex: str = ""
+    message_error: str = ""
+
+    @property
+    def masked_uid(self) -> str:
+        return mask_identifier(self.uid_hex) if self.uid_hex else "not read"
+
+    @property
+    def message_bytes(self) -> int:
+        return len(self.message_hex) // 2
+
+    @property
+    def report(self) -> str:
+        text = f"card on {self.reader}: identifier {self.masked_uid}"
+        if self.message_hex:
+            uri = parse_ndef_uri(bytes.fromhex(self.message_hex))
+            text += f"; stored message {self.message_bytes} bytes"
+            text += f" ({describe_url(uri)})" if uri else " (no URI record)"
+        elif self.message_error:
+            text += f"; stored message not read ({self.message_error})"
+        return text
+
+
+def acr_error_from(event: Mapping[str, Any]) -> AcrReadError:
+    """The error class a reader failure maps to, with its sentence."""
+    reason = str(event.get("reason") or "acr_error")
+    detail = str(event.get("detail") or "")
+    messages = {
+        ReaderNotFoundError.reason: "no ACR1252 contactless reader on the bench host (reader name containing "
+        + " and ".join(READER_NAME_PARTS)
+        + ")",
+        ReaderAmbiguousError.reason: "two contactless readers match; pass --acr-reader-match to name one",
+        NoCardError.reason: "no card on the ACR1252 contactless field",
+        AcrUnavailableError.reason: "pyscard is not installed on the bench host",
+    }
+    if reason in messages:
+        suffix = f" ({detail})" if detail else ""
+        return _ERROR_CLASSES[reason](messages[reason] + suffix)
+    return _ERROR_CLASSES.get(reason, AcrReadError)(detail or reason)
+
+
+def checkout_path(path: str | Path) -> bool:
+    """True when a path lies inside this checkout (full identifiers are never written there)."""
+    try:
+        resolved = Path(path).resolve()
+    except OSError:
+        return True
+    return resolved == CHECKOUT_ROOT or CHECKOUT_ROOT in resolved.parents
+
+
+class AcrCardReader:
+    """Coordinator side: runs the read program on the bench host and keeps identifiers out of evidence.
+
+    The ACR labgrid place is only ever looked at, read-only: the reader is shared and this
+    class never acquires it. A holder of the place stops the run, naming the holder.
+    """
+
+    def __init__(
+        self,
+        *,
+        host: str | None = None,
+        user: str | None = None,
+        ssh_bin: str = "ssh",
+        python_bin: str = "python3",
+        labgrid_client: LabgridClient | None = None,
+        acr_place: str = DEFAULT_ACR_PLACE,
+        must_contain: Sequence[str] = READER_NAME_PARTS,
+        identifiers_file: str | Path | None = None,
+        timeout_s: float = 30.0,
+        env: Mapping[str, str] | None = None,
+    ) -> None:
+        self.host = host or os.environ.get("HIL_BENCH_HOST") or DEFAULT_BENCH_HOST
+        self.user = user or os.environ.get("HIL_SSH_USER") or "root"
+        self.ssh_bin = ssh_bin
+        self.python_bin = python_bin
+        self.labgrid_client = labgrid_client
+        self.acr_place = acr_place
+        self.must_contain = tuple(must_contain) or READER_NAME_PARTS
+        self.identifiers_file = Path(identifiers_file) if identifiers_file else None
+        self.timeout_s = timeout_s
+        self._env = dict(env) if env is not None else None
+        self.last_read: CardRead | None = None
+
+    @property
+    def target(self) -> str:
+        return f"{self.user}@{self.host}"
+
+    def _argv(self) -> list[str]:
+        remote = shlex.join([self.python_bin, "-c", remote_acr_script()])
+        return [self.ssh_bin, "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", self.target, remote]
+
+    def check_available(self) -> None:
+        """Read-only: the reader's place must be free; a holder of it stops the run."""
+        if self.labgrid_client is not None and self.acr_place:
+            holder = self.labgrid_client.place_holder(self.acr_place)
+            if holder:
+                raise PlaceBusyError(self.acr_place, holder, "required to read the real card")
+
+    def read(self, *, message: bool = False) -> CardRead:
+        """One read of the card on the reader: the identifier, and the stored message when asked."""
+        self.check_available()
+        request = {"must_contain": list(self.must_contain), "message": bool(message)}
+        run_env = os.environ.copy()
+        if self._env:
+            run_env.update(self._env)
+        try:
+            proc = subprocess.run(
+                self._argv(),
+                input=json.dumps(request) + "\n",
+                capture_output=True,
+                text=True,
+                timeout=self.timeout_s,
+                check=False,
+                env=run_env,
+            )
+        except OSError as exc:
+            raise AcrReadError(f"cannot start {self.ssh_bin} ({type(exc).__name__})") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise AcrReadError(f"the reader program on {self.target} did not answer within {self.timeout_s:.0f}s") from exc
+        event = _last_json(proc.stdout)
+        if event is None:
+            raise AcrReadError(f"no answer from the reader program on the bench host (ssh exit {proc.returncode})")
+        if not event.get("ok"):
+            raise acr_error_from(event)
+        read = CardRead(
+            reader=str(event.get("reader") or ""),
+            uid_hex=str(event.get("uid_hex") or "").lower(),
+            message_hex=str(event.get("message_hex") or "").lower(),
+            message_error=str(event.get("message_error") or ""),
+        )
+        if (
+            len(read.uid_hex) > MAX_UID_HEX
+            or (read.uid_hex and not _HEX_RE.match(read.uid_hex))
+            or (read.message_hex and not _HEX_RE.match(read.message_hex))
+        ):
+
+            raise AcrReadError("the reader program returned something that is not a card identifier and message")
+        if message and not read.message_hex:
+            raise CardReadError(f"the card's stored message was not read ({read.message_error or 'empty answer'})")
+        self.last_read = read
+        self._record_identifier(read)
+        return read
+
+    def read_stored_message_hex(self) -> str:
+        """The stored message as hex for ``nfc ndef``; the card is read again for every presentation."""
+        return self.read(message=True).message_hex
+
+    def _record_identifier(self, read: CardRead) -> None:
+        """Append the full identifier to the protected file a run named, never inside the checkout."""
+        if self.identifiers_file is None or not read.uid_hex:
+            return
+        if checkout_path(self.identifiers_file):
+            raise AcrReadError("the card identifiers file must lie outside the checkout")
+        self.identifiers_file.parent.mkdir(parents=True, exist_ok=True)
+        stamp = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        fd = os.open(self.identifiers_file, os.O_APPEND | os.O_CREAT | os.O_WRONLY, DEFAULT_IDENTIFIERS_MODE)
+        try:
+            os.write(fd, f"{stamp}  {read.uid_hex}  {read.masked_uid}\n".encode("utf-8"))
+        finally:
+            os.close(fd)
+
+
+def _last_json(text: str) -> dict[str, Any] | None:
+    """The last JSON object printed by the reader program (pyscard may print before it)."""
+    found: dict[str, Any] | None = None
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("{"):
+            continue
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            found = event
+    return found

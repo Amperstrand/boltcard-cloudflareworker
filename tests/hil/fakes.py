@@ -112,6 +112,347 @@ def labgrid_show_camera(serial: str) -> str:
     )
 
 
+FAKE_BOARD_SERIAL = "02:11:22:33:44:55"
+FAKE_BOARD_PLACE = "ccid-nucula"
+FAKE_CARD_UID = "04aabbccddee80"
+FAKE_BENCH_CARD_BODY = "bench.example/login?p=00112233445566778899aabbccddeeff&c=0011223344556677"
+
+DEFAULT_FAKE_BOARD = {
+    "serial": FAKE_BOARD_SERIAL,
+    "attached": True,
+    "extra_serials": [],
+    "firmware": "current",
+    "mac": "02:11:22:33:44:66",
+}
+
+DEFAULT_FAKE_CARD = {
+    "readers": ["ACS ACR1252 1S CL Reader SAM 00", "ACS ACR1252 1S CL Reader PICC 00"],
+    "present": True,
+    "t4t": True,
+    "pyscard": True,
+    "version_frames": ["04050201010502", "00040501010003", FAKE_CARD_UID],
+}
+
+
+def uri_record_hex(body: str, *, code: int = 0x04) -> str:
+    """One short NDEF URI record as hex (the pcscd bridge's `_build_ndef_url_record` without the 2-byte length)."""
+    payload = bytes([code]) + body.encode("utf-8")
+    return (bytes([0xD1, 0x01, len(payload), 0x55]) + payload).hex()
+
+
+DEFAULT_FAKE_CARD["message_hex"] = uri_record_hex(FAKE_BENCH_CARD_BODY, code=0x04)
+
+
+def labgrid_show_board() -> str:
+    """`labgrid-client -p ccid-nucula show` output as the bench prints it (no USB serial in it)."""
+    return (
+        f"Place '{FAKE_BOARD_PLACE}':\n"
+        "  acquired: None\n"
+        "  Matching resource 'NetworkService' (fake-small/ccid-nucula/NetworkService/NetworkService):\n"
+        "    {'avail': True, 'cls': 'NetworkService', 'params': {'address': 'board-console', 'port': 3232}}\n"
+    )
+
+
+def write_fake_bench(
+    root: Path,
+    *,
+    by_id_dir: Path,
+    board: Mapping[str, Any] | None = None,
+    card: Mapping[str, Any] | None = None,
+) -> Path:
+    """A fake board console (pyserial) and a fake smartcard stack, configured by JSON next to the fixture.
+
+    `by_id_dir` is filled with the board's by-id port name (found by USB identity, never by number).
+    The fake keeps what it was asked to do in `fake_bench_state.json`: opens, closes, the state of
+    data-terminal-ready and request-to-send at each open, the commands, and every APDU sent.
+    """
+    config = {
+        "board": {**DEFAULT_FAKE_BOARD, "by_id_dir": str(by_id_dir), **(board or {})},
+        "card": {**DEFAULT_FAKE_CARD, **(card or {})},
+    }
+    root.mkdir(parents=True, exist_ok=True)
+    by_id_dir.mkdir(parents=True, exist_ok=True)
+    for stale in by_id_dir.iterdir():
+        stale.unlink()
+    names = [config["board"]["serial"], *config["board"]["extra_serials"]] if config["board"]["attached"] else [
+        *config["board"]["extra_serials"]
+    ]
+    for serial in names:
+        (by_id_dir / f"usb-Espressif_USB_JTAG_serial_debug_unit_{serial}-if00").touch()
+    (root / "fake_bench_config.json").write_text(json.dumps(config), encoding="utf-8")
+    return write_executable(root / "hil_fake_bench.py", _FAKE_BENCH_FIXTURE)
+
+
+def write_fake_ssh_bench(path: Path, *, fixture: Path, log_path: Path, scripts: Sequence[str]) -> Path:
+    """A fake `ssh` that runs exactly the given remote programs (compared by SHA-256), each with the fixture.
+
+    Any other remote command, or a program that differs by one byte from the ones the fake was
+    written for, exits 98: a change to the remote program must update its fake.
+    """
+    known = [hashlib.sha256(script.encode("utf-8")).hexdigest() for script in scripts]
+    return write_executable(
+        path,
+        script_source(
+            _FAKE_SSH_BENCH_BODY,
+            log=str(log_path),
+            known=json.dumps(known),
+            fixture=str(fixture),
+        ),
+    )
+
+
+_FAKE_SSH_BENCH_BODY = """
+import hashlib, importlib.util, json, shlex, sys
+from pathlib import Path
+
+args = sys.argv[1:]
+parts = shlex.split(args[-1]) if args else []
+with Path(__LOG__).open("a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"args": args[:-1], "remote_argv": parts[:2], "script_bytes": len(parts[2]) if len(parts) > 2 else 0}) + "\\n")
+known = json.loads(__KNOWN__)
+if len(parts) != 3 or parts[1] != "-c" or hashlib.sha256(parts[2].encode("utf-8")).hexdigest() not in known:
+    sys.stderr.write("fake ssh: unexpected remote command\\n")
+    sys.exit(98)
+spec = importlib.util.spec_from_file_location("hil_fake_bench", __FIXTURE__)
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+exec(compile(parts[2], "<remote>", "exec"), dict(globals()))
+"""
+
+
+_FAKE_BENCH_FIXTURE = '''
+"""Loaded by the fake ssh: a fake pyserial board console and a fake pyscard stack."""
+import json, sys, threading, types
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+CONFIG = json.loads((HERE / "fake_bench_config.json").read_text(encoding="utf-8"))
+STATE_PATH = HERE / "fake_bench_state.json"
+LOCK = threading.Lock()
+BOARD = CONFIG["board"]
+CARD = CONFIG["card"]
+
+
+def load():
+    with LOCK:
+        if not STATE_PATH.exists():
+            return {"opens": 0, "closes": 0, "commands": [], "card_apdus": [], "connections": 0}
+        return json.loads(STATE_PATH.read_text(encoding="utf-8"))
+
+
+def save(state):
+    with LOCK:
+        STATE_PATH.write_text(json.dumps(state), encoding="utf-8")
+
+
+def board_answer(line):
+    """The console's answer to one command, by firmware variant."""
+    mode = BOARD["firmware"]
+    words = line.split(" ", 1)
+    verb = words[0]
+    arg = words[1] if len(words) > 1 else ""
+    if mode == "silent":
+        return ""
+    if verb == "nfc" and not arg:
+        return "nfc: off" if mode == "no-frontend" else "nfc: idle"
+    if verb == "nfc" and arg == "stop":
+        return "nfc stopped"
+    if verb == "nfc" and arg.startswith("url "):
+        if mode == "old":
+            return "usage: nfc [request <amount>|stop]"
+        url = arg[4:]
+        if not url.startswith("https://"):
+            return "error: only https:// URLs are allowed"
+        return "presenting URL via NFC (%d bytes, 120s): %s" % (len(url) - 1, url)
+    if verb == "nfc" and arg.startswith("ndef "):
+        if mode == "old":
+            return "usage: nfc [request <amount>|stop]"
+        return "presenting NDEF via NFC (%d bytes, 1 record, 120s)" % (len(arg[5:]) // 2)
+    return ""
+
+
+BOOT_LINES = (
+    "rst:0x15 (USB_UART_CHIP_RESET),boot:0xd (SPI_FAST_FLASH_BOOT)",
+    "I (24) boot: ESP-IDF v5.5.5 2nd stage bootloader",
+    "I (31) load:0x3fff0030,len 4848",
+    "W (261) wifi:wifi driver task started",
+    "I (295) wifi:station MAC: " + BOARD["mac"],
+    "I (15337) display:display disconnected: OLED power off",
+)
+
+
+class SerialException(Exception):
+    pass
+
+
+class Serial:
+    """What pyserial shows of the board: one open resets it, every command is echoed."""
+
+    def __init__(self):
+        self.port = None
+        self.baudrate = 9600
+        self.timeout = None
+        self.is_open = False
+        self._dtr = True
+        self._rts = True
+        self._rx = bytearray()
+        self._tx = bytearray()
+
+    @property
+    def dtr(self):
+        return self._dtr
+
+    @dtr.setter
+    def dtr(self, value):
+        self._dtr = bool(value)
+
+    @property
+    def rts(self):
+        return self._rts
+
+    @rts.setter
+    def rts(self, value):
+        self._rts = bool(value)
+
+    def open(self):
+        if self.is_open:
+            raise SerialException("Port is already open")
+        self.is_open = True
+        state = load()
+        state["opens"] += 1
+        state["dtr_at_open"] = self._dtr
+        state["rts_at_open"] = self._rts
+        state["port_is_by_id"] = str(self.port).startswith(BOARD["by_id_dir"])
+        state["baud_at_open"] = self.baudrate
+        save(state)
+        for line in BOOT_LINES:
+            self._rx += (line + "\\n").encode()
+        if BOARD["firmware"] != "silent":
+            self._rx += b"nucula> "
+
+    def close(self):
+        if self.is_open:
+            self.is_open = False
+            state = load()
+            state["closes"] += 1
+            save(state)
+
+    @property
+    def in_waiting(self):
+        return len(self._rx)
+
+    def read(self, size=1):
+        out = bytes(self._rx[:size])
+        del self._rx[:size]
+        return out
+
+    def write(self, data):
+        if not self.is_open:
+            raise SerialException("Port is closed")
+        self._tx += bytes(data)
+        while b"\\n" in self._tx:
+            raw, _, rest = bytes(self._tx).partition(b"\\n")
+            self._tx = bytearray(rest)
+            line = raw.decode("utf-8", "replace").strip("\\r")
+            words = line.split(" ", 2)
+            state = load()
+            state["commands"].append(" ".join(words[:2]) + (" ..." if len(words) > 2 else ""))
+            save(state)
+            self._rx += (line + "\\r\\n").encode()
+            answer = board_answer(line)
+            if answer:
+                self._rx += (answer + "\\r\\n").encode()
+            self._rx += b"nucula> "
+        return len(data)
+
+    def flush(self):
+        return None
+
+
+class CardConnectionException(Exception):
+    pass
+
+
+class Connection:
+    frames = 0
+
+    def connect(self):
+        state = load()
+        state["connections"] += 1
+        save(state)
+        if not CARD["present"]:
+            raise CardConnectionException("No card present")
+
+    def disconnect(self):
+        return None
+
+    def transmit(self, apdu):
+        state = load()
+        state["card_apdus"].append([int(byte) for byte in apdu])
+        save(state)
+        return self.respond(apdu)
+
+    def respond(self, apdu):
+        a = [int(byte) for byte in apdu]
+        ok = (0x90, 0x00) if CARD["t4t"] else (0x6A, 0x82)
+        if a == [0x90, 0x60, 0, 0, 0]:
+            Connection.frames = 0
+            return list(bytes.fromhex(CARD["version_frames"][0])), 0x91, 0xAF
+        if a == [0x90, 0xAF, 0, 0, 0]:
+            Connection.frames += 1
+            frame = CARD["version_frames"][Connection.frames]
+            return list(bytes.fromhex(frame)), 0x91, 0x00 if Connection.frames == 2 else 0xAF
+        if len(a) > 1 and a[1] == 0xA4:
+            return [], ok[0], ok[1]
+        if a[:2] == [0x00, 0xB0]:
+            content = bytes.fromhex(CARD["message_hex"])
+            if CARD.get("nlen", True):
+                content = len(content).to_bytes(2, "big") + content
+            offset = (a[2] << 8) | a[3]
+            return list(content[offset:offset + a[4]]), 0x90, 0x00
+        return [], 0x6F, 0x00
+
+
+class Reader:
+    def __init__(self, name):
+        self.name = name
+
+    def __str__(self):
+        return self.name
+
+    def createConnection(self):
+        return Connection()
+
+
+def readers():
+    return [Reader(name) for name in CARD["readers"]]
+
+
+def install_smartcard():
+    exceptions = types.ModuleType("smartcard.Exceptions")
+    exceptions.CardConnectionException = CardConnectionException
+    exceptions.NoReadersException = type("NoReadersException", (Exception,), {})
+    exceptions.SmartcardException = type("SmartcardException", (Exception,), {})
+    system = types.ModuleType("smartcard.System")
+    system.readers = readers
+    package = types.ModuleType("smartcard")
+    package.__path__ = []
+    package.System = system
+    package.Exceptions = exceptions
+    sys.modules["smartcard"] = package
+    sys.modules["smartcard.System"] = system
+    sys.modules["smartcard.Exceptions"] = exceptions
+
+
+serial = types.ModuleType("serial")
+serial.Serial = Serial
+serial.SerialException = SerialException
+sys.modules["serial"] = serial
+if CARD.get("pyscard", True):
+    install_smartcard()
+'''
+
+
 _FAKE_LABGRID_BODY = """
 import json, os, sys
 from pathlib import Path
