@@ -308,6 +308,7 @@ test.describe(`Reconciliation Page (${provider.name} provider)`, () => {
     payload = { summaries: [], venueTotals, truncated: false, totalShifts: 0, shiftsOmitted: 0 };
     await page.locator("#refresh-btn").click();
     await expect(page.locator("#listing-note")).toBeHidden();
+    await expect(page.locator("#listing-note")).toHaveText("");
     await expect(warning).toBeHidden();
   });
 });

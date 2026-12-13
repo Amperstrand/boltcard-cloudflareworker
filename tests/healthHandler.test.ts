@@ -3,6 +3,7 @@ import { handleHealthData } from "../handlers/healthHandler.js";
 import { logger } from "../utils/logger.js";
 import type { Env, SessionPayload } from "../types/core.js";
 import { createMockKV } from "./testHelpers.js";
+import { aggregateVenueTotals, type VenueTotals } from "../utils/shiftSummary.js";
 
 const HOUR = 60 * 60 * 1000;
 
@@ -114,9 +115,11 @@ describe("handleHealthData", () => {
 
   it("keeps answering, with zero financial totals, when the shift records cannot be read", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
-    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     const env = seededEnv();
     const kv = env.UID_CONFIG;
+    const record = { shiftId: "health-shift-read", action: "topup", amount: 100, ts: Date.now() };
+    await kv.put("shift_op:health-shift-read:000000000001000-0", JSON.stringify(record), { metadata: record });
     const originalList = kv.list.bind(kv);
     kv.list = (async (options?: KVNamespaceListOptions) => {
       if (options?.prefix === "shift_op:") throw new Error("store down");
@@ -126,8 +129,9 @@ describe("handleHealthData", () => {
     const resp = await handleHealthData(authedRequest(), env);
 
     expect(resp.status).toBe(200);
-    const data = (await resp.json()) as { financials: { topupTotal: number } };
-    expect(data.financials.topupTotal).toBe(0);
+    const data = (await resp.json()) as { financials: VenueTotals };
+    expect(warn).toHaveBeenCalledWith("Failed to aggregate financial totals", { error: "store down" });
+    expect(data.financials).toEqual(aggregateVenueTotals([]));
   });
 
   it("reports a working Durable Object as healthy when its binding answers", async () => {

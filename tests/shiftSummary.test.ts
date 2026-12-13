@@ -40,6 +40,10 @@ function createMetadataKV(): KVNamespace {
   } as unknown as KVNamespace;
 }
 
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
 describe("a listing that carries each record's metadata", () => {
   it("counts a keyed operation once from the metadata alone: no record value is read", async () => {
     const kv = createMetadataKV();
@@ -59,6 +63,33 @@ describe("a listing that carries each record's metadata", () => {
     expect(valueReads).toEqual([]);
     expect(listing.totals).toMatchObject({ topupCount: 1, topupTotal: 500, chargeCount: 1, chargeTotal: 300 });
     expect(listing.totalShifts).toBe(2);
+  });
+
+  it("counts one operation once when a record for it sits under two shifts, from the metadata alone", async () => {
+    const kv = createMetadataKV();
+    const env = makeEnv(kv);
+    await updateShiftSummary(env, "shift-a", "topup", 500, { dedupeKey: "uid-1:topup:key-1" });
+    // The stale-read case: the same record written under a second shift before
+    // the first mark was visible there.
+    const written = await kv.list({ prefix: "shift_op:shift-a:" });
+    const recordName = written.keys[0]!.name.slice("shift_op:shift-a:".length);
+    await kv.put(`shift_op:shift-b:${recordName}`, "value is never read", {
+      metadata: { shiftId: "shift-b", action: "topup", amount: 500, ts: 2 },
+    });
+    const valueReads: string[] = [];
+    const originalGet = kv.get.bind(kv);
+    kv.get = (async (key: string) => {
+      if (key.startsWith("shift_op:")) valueReads.push(key);
+      return originalGet(key);
+    }) as KVNamespace["get"];
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(valueReads).toEqual([]);
+    expect(listing.totals.topupCount).toBe(1);
+    expect(listing.totals.topupTotal).toBe(500);
+    // The second shift has nothing left to list.
+    expect(listing.summaries.map((s) => s.shiftId)).toEqual(["shift-a"]);
   });
 });
 
@@ -489,6 +520,19 @@ describe("shift summary listing bound", () => {
     expect(warn).toHaveBeenCalledWith("Failed to update shift summary", expect.objectContaining({ error: "kv put failed" }));
     expect((await getShiftSummaryWithStatus(env, "shift-a")).summary?.topupTotal).toBe(500);
     expect((await listShiftSummariesWithStatus(env)).totals.topupCount).toBe(1);
+  });
+
+  it("two records of shifts whose ids carry the mark's letters are two operations", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    const record = JSON.stringify({ shiftId: "a", action: "topup", amount: 100, ts: 1 });
+    await kv.put("shift_op:shift-idem-a:idem-x:1", record);
+    await kv.put("shift_op:shift-idem-b:idem-x:1", record);
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(listing.totals.topupCount).toBe(2);
+    expect(listing.totals.topupTotal).toBe(200);
   });
 
   it("a malformed legacy index is reported and does not hide the records beside it", async () => {

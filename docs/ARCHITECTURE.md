@@ -321,7 +321,9 @@ once (D-039). The venue totals cover every shift found; the per-shift table list
 `shiftsOmitted`). A record listing that stops at its bound (100 pages) reports `truncated: true` (D-023) and
 the shift report repeats it in the `X-Shift-Report-Truncated` header and a banner on the page. A card's
 balance is read from the Durable Object, never from a summary. A store read that fails fails the report
-(500): the report readers throw, and only the health page's reader answers empty. The pages are
+(500): the report readers throw. `/operator/health/data` catches the failure and answers with zero
+financial totals, and `listShiftSummaries()` / `getShiftSummary()` (hints, the ledger model harness and
+tests) answer empty. The pages are
 `/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
 (`routes/operator.ts`).
 
