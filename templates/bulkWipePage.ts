@@ -13,7 +13,7 @@ export function renderBulkWipePage({ baseUrl, keyOptionsHtml }: { baseUrl: strin
       '.hidden { display: none !important; }',
     ].join('\n'),
     content: rawHtml`
-        <div id="bulk-wipe-root" data-base-url="${safe(baseUrl)}">
+        <div id="bulk-wipe-root" data-base-url="${baseUrl}">
         <div class="max-w-4xl w-full space-y-8">
 
           <div class="flex items-center justify-between border-b border-gray-700 pb-4">
