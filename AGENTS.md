@@ -8,12 +8,12 @@
 - **Auth middleware**: `withOperatorAuth` from `middleware/withOperatorAuth.ts` — wraps handlers with CSRF validation + session cookie injection
 - **Storage**: KV for UID config; Durable Objects (SQLite-backed) for replay protection + balance + card state
 - **DO facade**: `card/doFacade.ts` — shared transport helpers (getCardStub, doPost, doStateTransition, etc.) used by all `card/*.ts` domain modules
-- **Card domain modules**: `card/taps.ts`, `card/balance.ts`, `card/lifecycle.ts`, `card/config.ts`, `card/analytics.ts`, `card/export.ts` — barrel re-exported via `replayProtection.ts` for backward compatibility
+- **Card domain modules**: `card/taps.ts`, `card/balance.ts`, `card/lifecycle.ts`, `card/config.ts`, `card/analytics.ts`, `card/export.ts`, `card/k1Challenges.ts` — barrel re-exported via `replayProtection.ts` for backward compatibility
 - **Handler factory**: `withCardTap()` from `utils/cardHandler.ts` — eliminates boilerplate (method check, body parse, card validation, try/catch) across financial handlers
 - **Static assets**: Compiled Tailwind CSS served from Worker (`static/tailwind-css.ts`); JS served via `static/js/exports.ts` + `registry.ts` with SHA-256 ETags
 - **Cashu integration**: Optional payment method (`payment_method: "cashu"`) that proxies card taps to lnforward for Cashu/Lightning settlement — see [Cashu Payment Method](#cashu-payment-method) section below
 - **DO concurrency**: Each card maps to a unique Durable Object instance (keyed by UID). DOs are **single-threaded** — requests to the same card are processed sequentially. There are NO race conditions within a single card DO. Do not flag "concurrent callback" issues — they cannot happen in production.
-- **Crypto**: `aes-js` for AES-ECB/CMAC, `@noble/secp256k1` + `@scure/base` + `@noble/hashes` for bolt11
+- **Crypto**: `@ntag424/crypto` (re-exported via `cryptoutils.ts`) for Worker AES-ECB/CMAC; `aes-js` (`devDependencies`, vendored as `static/js/vendor-aes-js.js`) for the browser virtual card simulator and tests; `@noble/secp256k1` + `@scure/base` + `@noble/hashes` for bolt11
 - **Key derivation**: deterministic from UID + ISSUER_KEY via `keygenerator.ts`
 
 ## Payment Methods
@@ -90,7 +90,7 @@ Cashu mints can hold BTC (sat), USD, EUR, etc. Configure lnforward routes with t
      └── active_version set on activation
 ```
 
-- `getUidConfig()` falls back to deterministic key generation if no DO config exists — cards always resolve
+- `getUidConfig()` falls back to deterministic key generation only when no DO config row exists (`doStrictGet` returns `null`); a DO `/get-config` read error throws so callers fail closed (503) rather than silently falling back to fakewallet
 - `new`/`legacy` state: no DO row, first tap triggers auto-discovery via CMAC scan
 - `pending`: keys fetched but card never tapped — upgraded to `discovered` on first tap
 - `discovered`: card tapped with known issuer key, not user-provisioned — treated like `active`
@@ -175,15 +175,16 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 
 | Method | Path | Handler | Purpose |
 |--------|------|---------|---------|
-| GET | `/` | `handleLnurlw()` | Card tap entry point (LNURL-withdraw) |
-| GET | `/status` | `handleStatus()` | Health check + KV connectivity |
-| ALL | `/boltcards/api/v1/lnurl/cb*` | `handleLnurlpPayment()` | LNURL-pay payment callback |
+| GET | `/` | `handleLnurlw()` / `handleIdentityPage()` / `handleLoginPage()` | Card tap entry point (LNURL-withdraw when `p` & `c` non-HTML, identity page when `p` & `c` HTML, login page otherwise) |
+| GET | `/status` | `handleStatus()` | Health check + KV and DO connectivity |
+| ALL | `/boltcards/api/v1/lnurl/cb*` | `handleLnurlpPayment()` | LNURL-withdraw payment callback |
 | GET | `/lnurlp/cb` | `handleLnurlPayCallback()` | LNURL-pay callback (POS cards) |
 | GET | `/2fa` | `handleTwoFactor()` | TOTP + HOTP one-time passwords |
 | GET | `/login` | `handleLoginPage()` | Login page |
 | POST | `/login` | `handleLoginVerify()` | Login verification |
 | GET | `/pos` | redirect → `/operator/pos` | Fakewallet POS payment |
 | GET | `/debug` | `handleDebugPage()` | Tabbed debug console (Console, Identify, Wipe, 2FA, Identity, POS, Virtual Card) |
+| GET | `/test-error` | `handleTestErrorPage()` | Operator test error page |
 | GET | `/identity` | `handleIdentityPage()` | Identity/access control demo |
 | GET | `/credential` | `handleCredentialPage()` | Verifiable Credential demo (NFC tap → issue VC-JWT) |
 | GET | `/verify` | `handleVerifyPage()` | Standalone VC verifier (paste JWT/DI/SD-JWT, no NFC needed) |
@@ -191,11 +192,13 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 | GET | `/card/info` | `handleCardInfo()` | Card status API (JSON) — returns unified history, analytics, payment method |
 | GET | `/virtual` | `handleVirtualCardPage()` | Virtual card simulator (create, view keys, simulate taps, auto-test lifecycle) |
 | GET | `/decode` | `handleDecodePage()` | BOLT11 invoice decoder page |
+| GET | `/nfc-uid` | inline | Minimal Web NFC UID reader page |
 | POST | `/api/card/lock` | `handleCardLock()` | Cardholder self-service card lock (CMAC auth) |
 | POST | `/api/card/reactivate` | `handleCardReactivate()` | Cardholder self-service re-provision (NFC tap, version advance) |
 | GET | `/api/fake-invoice` | `handleFakeInvoice()` | Generate fake bolt11/SPAYD/UPI/payto for fakewallet |
 | GET | `/api/verify-identity` | `handleIdentityVerify()` | Identity verification API |
 | POST | `/api/identity/profile` | `handleIdentityProfileUpdate()` | Identity profile update |
+| GET | `/api/vc/keys` | `handleVirtualCardKeys()` | Virtual card key generation (`withKeyEndpointAuth`) |
 | GET | `/api/credential` | `handleCredentialIssue()` | Issue VC-JWT (card CMAC auth, `?alg=ES256\|EdDSA`) |
 | GET | `/api/credential/issuer` | `handleCredentialIssuer()` | VC issuer did:key identifier |
 | POST | `/api/verify-credential` | `handleCredentialVerify()` | Verify a VC-JWT signature + expiry |
@@ -209,11 +212,14 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 | GET | `/api/receipt/:txnId` | `handleReceipt()` | Transaction receipt |
 | GET | `/api/keys` | `handleGetKeys()` | Key listing (GET) |
 | POST | `/api/keys` | `handleGetKeys()` | Key listing (POST) |
-| GET | `/api/bulk-wipe-keys` | `handleBulkWipeKeys()` | Bulk wipe key candidates |
+| GET | `/api/bulk-wipe-keys` | `handleBulkWipeKeys()` | Bulk wipe key candidates (GET) |
+| POST | `/api/bulk-wipe-keys` | `handleBulkWipeKeys()` | Bulk wipe key candidates (POST) |
 | GET | `/api/debug/virtual-card-keys` | `handleVirtualCardKeys()` | Virtual card key generation (operator auth) |
 | POST | `/api/client-error` | `handleClientError()` | Client-side error reporting |
+| POST | `/api/client-log` | `handleClientLog()` | Client-side log reporting |
+| OPTIONS | `/api/client-log` | `handleClientLogOptions()` | CORS preflight for client log reporting |
 | GET | `/api/decode` | `handleDecodeApi()` | BOLT11 invoice decode (JSON) |
-| ALL | `/api/v1/pull-payments/:pullPaymentId/boltcards` | `fetchBoltCardKeys()` | Pull-payment boltcard keys |
+| ALL | `/api/v1/pull-payments/:pullPaymentId/boltcards` | `fetchBoltCardKeys()` | Pull-payment boltcard keys (`withKeyEndpointAuth`) |
 | GET | `/operator/login` | `handleOperatorLoginPage()` | Operator PIN login page |
 | POST | `/operator/login` | `handleOperatorLogin()` | Operator PIN verify |
 | POST | `/operator/logout` | `handleOperatorLogout()` | Operator session logout |
@@ -222,6 +228,12 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 | GET | `/operator/cards/data` | `handleCardAuditData()` | Card registry data (JSON) |
 | POST | `/operator/cards/batch` | `handleCardBatchAction()` | Batch card operations (terminate/wipe/activate/reprovision) |
 | POST | `/operator/cards/repair` | `handleIndexRepair()` | Card index repair (sync KV with DO state) |
+| GET | `/operator/cards/:uid/export` | `handleCardExport()` | Export card DO state (JSON) |
+| POST | `/operator/cards/:uid/restore` | `handleCardRestore()` | Restore card DO state from export |
+| GET | `/operator/health` | `handleHealthPage()` | Operator health dashboard page |
+| GET | `/operator/health/data` | `handleHealthData()` | Operator health dashboard data (JSON) |
+| GET | `/operator/audit/export` | `handleAuditExport()` | Operator audit log export |
+| GET | `/operator/shift/report` | `handleShiftReportPage()` | Operator shift report page |
 | GET | `/operator/pos` | `handlePosPage()` | POS terminal |
 | POST | `/operator/pos/charge` | `handlePosCharge()` | POS charge submit |
 | GET | `/operator/pos/menu` | `handleMenuEditorPage()` | Menu editor page |
@@ -243,12 +255,21 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 | GET | `/experimental/bulkwipe` | `handleBulkWipePage()` | Batch card operations |
 | GET | `/experimental/analytics` | `handleAnalyticsPage()` | Per-card analytics |
 | GET | `/experimental/analytics/data` | `handleAnalyticsData()` | Analytics data (JSON) |
-| GET | `/wipe` | inline | Short → `/experimental/wipe` |
+| GET | `/wipe` | inline | Short → `/experimental/wipe` (or reset when `?uid=`) |
 | GET | `/nfc` | redirect → `/debug#console` | Short URL redirect |
 | GET | `/activate` | redirect → `/experimental/activate` | Short URL redirect |
 | GET | `/activate/form` | redirect → `/experimental/activate/form` | Short URL redirect |
+| POST | `/activate/form` | `handleActivateCardSubmit()` | Short URL card activation submit |
 | GET | `/bulkwipe` | redirect → `/experimental/bulkwipe` | Short URL redirect |
 | GET | `/analytics` | redirect → `/experimental/analytics` | Short URL redirect |
+| GET | `/analytics/data` | `handleAnalyticsData()` | Short URL per-card analytics data (JSON) |
+| GET | `/static/js/:file` | `serveStaticJs()` | Bundled static JS assets with SHA-256 ETag |
+| HEAD | `/static/js/:file` | `serveStaticJs()` | Static JS asset headers/ETag |
+| GET | `/sw.js` | `SW_JS` | PWA service worker |
+| GET | `/static/manifest.webmanifest` | `MANIFEST_JSON` | PWA web app manifest |
+| GET | `/static/icons/bolt.svg` | `BOLT_ICON_SVG` | PWA SVG icon |
+| GET | `/static/css/tailwind.css` | `TAILWIND_CSS` | Compiled Tailwind stylesheet |
+| GET | `/sw-clear` | inline | Service worker cache-clear helper page |
 | GET | `/favicon.ico` | 204 | Empty favicon |
 
 ## Conventions
@@ -256,12 +277,12 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - `errorResponse()` from `utils/responses.ts` for all error paths
 - `redirect()` from `utils/responses.ts` for all HTTP redirects
 - `renderTailwindPage()` + `rawHtml` tagged template for all HTML pages (auto-escapes interpolations; use `safe()` for known-safe HTML, `jsString()` for JS contexts)
-- `replayProtection.ts` is a barrel re-export over `card/` domain modules (`card/taps.ts`, `card/balance.ts`, `card/lifecycle.ts`, `card/config.ts`, `card/analytics.ts`, `card/export.ts`); transport helpers live in `card/doFacade.ts`
+- `replayProtection.ts` is a barrel re-export over `card/` domain modules (`card/taps.ts`, `card/balance.ts`, `card/lifecycle.ts`, `card/config.ts`, `card/analytics.ts`, `card/export.ts`, `card/k1Challenges.ts`); transport helpers live in `card/doFacade.ts`
 - `withCardTap()` from `utils/cardHandler.ts` — handler factory for card-tap endpoints: handles method check, body parsing, card validation, try/catch; `handleOpFailure()` and `logSuccess()` for consistent error/audit patterns
 - `validateCardTap()` from `utils/validateCardTap.ts` for card-tap validation (used by `withCardTap()` internally)
-- **Cache busting**: `staticScript("file.js")` from `utils/rawTemplate.ts` — all templates use it; enforced by `lint:static-script` CI check
-- **E2E coverage is not optional**: every user-visible feature (new page, new UI section, new endpoint driving UI) ships with Playwright coverage in `tests/e2e/` — auth protection + API shape + UI render parity with the API — and the spec file must be added to `testMatch` in `playwright.config.ts` (it is an allowlist; unlisted specs silently never run)
-- **Static assets**: there is NO `[assets]` binding (removed in `4845682`). The Worker serves every script from the bundle (`routes/static.ts`, `static/js/exports.ts`), the stylesheet from `static/tailwind-css.ts`, and the icon and manifest from `static/pwa-assets.ts`. `public/` is an unserved mirror: `tests/security/publicMirrorParity.test.ts` requires it to equal what the Worker serves, so never edit one copy alone
+- **Cache busting**: `staticScript("file.js")` from `utils/rawTemplate.ts` (and `getStaticScriptCacheKey()` / `TAILWIND_CSS_HASH` for non-deferred shell assets in `templates/pageShell.ts`) — enforced by `lint:static-script` CI check
+- **E2E coverage is not optional**: every user-visible feature (new page, new UI section, new endpoint driving UI) ships with Playwright coverage in `tests/e2e/` — auth protection + API shape + UI render parity with the API — and the spec file must be added to `testMatch` in `playwright.config.ts` (it is an allowlist; unlisted specs silently never run, enforced by `lint:testmatch`)
+- **Static assets**: there is NO `[assets]` binding (removed in `4845682`). The Worker serves every script from the bundle (`routes/static.ts`, `static/js/exports.ts`, `static/js/registry.ts`), the stylesheet from `static/tailwind-css.ts`, and the service worker, icon and manifest from `static/pwa-assets.ts`. The unserved `public/static/js/`, `public/static/icons/`, and `public/static/manifest.webmanifest` mirror files and `tests/security/publicMirrorParity.test.ts` have been removed; only `public/static/css/tailwind.css` remains on disk as the intermediate output of `npm run build:css` (`scripts/sync-tailwind-css.mjs`, verified against `static/tailwind-css.ts` by `tests/buildProvenance.test.ts`)
 - `replayProtection.ts` uses generic DO facade helpers (`doCounterPost`, `doRequiredPost`, `doOptionalGet`, `doOptionalPost`, `doSafeGet`, `doOptionalVoidPost`) — avoids repetitive getStub→doPost→parseJSON
 - All NFC pages auto-start scanning on page load; `/operator/pos` auto-starts after amount is entered (debounced 1s)
 - CSRF: double-submit cookie (`op_csrf`) on operator pages; `withOperatorAuth` validates on mutating methods; test bypass via `__TEST_OPERATOR_SESSION`
@@ -273,7 +294,7 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
   - **LNURL-pay callback** (`lnurlPayHandler`): wallets retry callbacks on network errors. Double-spend prevented by atomic bolt11 claim in DO (`claimTap`), not by counter enforcement.
   - **Witnessed semantics (2026-08-25, production, percard-burned card)**: step-1 replay → 3× identical tap → 3× `200 withdrawRequest` (idempotent as designed). Callback claim is **first-callback-wins even when the first attempt fails** — a replay after an "Insufficient balance" rejection still gets `"Tap already claimed"`. The bolt11 claim commits before balance checks; double-spend via replay is impossible. Ordering is load-bearing — do not move the claim after balance validation.
   - **`REPLAY_ENFORCE` (audit #10, default OFF)**: env flag (`utils/envFlags.ts` `isFlagOn` spellings) — when set, each of the 3 sites rejects `!replayResult.accepted` with 409 (SPEC.md:39 / Go reference behavior). The owner flips the binding; code ships default-off (#87 flag pattern).
-- **Percard key handling** (see docs/percard-fallback.md): identification (`extractUIDAndCounter` K1 retry) and authentication (`validateCmacWithPercardFallback` K2 retry in `lnurlwHandler`, `validateCardTap`, `resolveCardIdentity`) are gated on `ENABLE_PERCARD_FALLBACK`. Diagnostic paths (`matchCardIssuer` → login, identify-issuer) are percard-aware **unconditionally** — deliberate: they expose nothing a successful tap doesn't already. The KEYS_DELIVERED version-detection probe in `validateCardTap` stays deterministic-only — percard cards never enter that state (it is set by pull-payment programming, which derives deterministic keys).
+- **Percard key handling** (see docs/percard-fallback.md): identification (`extractUIDAndCounter` K1 retry) and authentication (`validateCmacWithPercardFallback` K2 retry in `lnurlwHandler`, `validateCardTap`, `resolveCardIdentity`) are gated on `ENABLE_PERCARD_FALLBACK` (retired in production 2026-08-26; default OFF). Diagnostic/recovery paths (`matchCardIssuer` → login, identify-issuer; `identifyLegacyCard` → `POST /api/identify-card`; `handleGetKeys` → `/api/keys`) are percard-aware **unconditionally** — deliberate: `identify-card` reports `legacy_family` metadata without raw keys and `/login` requires valid CMAC. The KEYS_DELIVERED version-detection probe in `validateCardTap` stays deterministic-only — percard cards never enter that state (it is set by pull-payment programming, which derives deterministic keys).
   - **To re-enable enforcement**: set the `REPLAY_ENFORCE` env flag (single binding flip — `reject when !replayResult.accepted` is implemented behind it at each site). Payment-level protection (bolt11 claim) remains regardless.
 - **Who may forget a withdrawal claim** (C3e, 2026-12): nobody. Terminate, every activation (step 1, the operator taps, batch `activate`), the programming flow and the operator activation form keep the claims and the counter marks, and Durable Object `/reset` is retired (`404`). A claim is filed under the key version that authenticated the tap (`tap_claims`); each key version has its own counter mark (`counter_marks`); `replay_state.last_counter` stays the global mark. The callback checks the claim first, before the counter. Full rule: `docs/engineering-campaign/evidence/C/CLAIMS-LIFECYCLE.md`, "C3e design".
 - **Lifecycle gates**: Step 1 and the callback refuse any state that is not on the `canWithdraw()` allow-list (`403`), and the Durable Object's `/credit` and `/debit` enforce the same allow-list where the balance is written.
@@ -294,22 +315,22 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - DO `handleDiscover` upgrades `pending`, `new`, and `legacy` states to `discovered`; `new`/`legacy` with no DO row take the INSERT path instead
 - DO `/set-k2` endpoint for targeted K2-only update (preserves existing `payment_method` and `config_json`); called via `setCardK2()` during card discovery
 - DO `/import-state` rejects `card_config.config_json` whose parsed object contains reserved keys (`K2`, `payment_method`, `pull_payment_id`) with `400 {error, reserved_keys}` BEFORE its table DELETEs — state untouched on refuse; unparseable config_json still imports verbatim (ops#43: import was the only path that could plant reserved keys where the get-config extras spread would override the typed columns, falsy included, unrecoverable via set-k2)
-- `indexCard()`, `deindexCard()`, `getIndexedCard()`, `listIndexedCards()`, `repairCardIndex()` from `utils/cardIndex.ts` for KV-backed card registry (prefix `card_idx:`, TTL 90 days — `CARD_INDEX_TTL`)
+- `indexCard()`, `_deindexCard()`, `_getIndexedCard()`, `listIndexedCards()`, `repairCardIndex()` from `utils/cardIndex.ts` for KV-backed card registry (prefix `card_idx:`, TTL 90 days — `CARD_INDEX_TTL`)
 - `replayProtection.ts` calls `await indexCard()` on all 6 state transitions: `markPending`, `discoverCard`, `deliverKeys`, `activateCard`, `terminateCard`, `requestWipe`
 - `recordAuditEvent()` from `utils/auditLog.ts` for persistent operator action log (prefix `audit_log:`, TTL 90 days). Called from topup, refund, POS charge, void, batch operations. Also updates shift summaries via `updateShiftSummary()`.
 - `updateShiftSummary()` / `getShiftSummary()` / `listShiftSummaries()` / `listShiftSummariesWithStatus()` from `utils/shiftSummary.ts` for KV-backed per-shift financial totals (TTL 90 days). Every audited operation APPENDS one record under `shift_op:<shiftId>:<timestamp>-<uuid>` and the totals are derived on read (legacy `shift:` keys are merged). The listing stops at 100 pages; the reconciliation data answers `truncated: true` when it did. A cross-check only: never a source of truth for balances.
 - `voidTransaction()` from `replayProtection.ts` for voiding POS charges (credits back debit amount, marks original `voided_at`).
 - `getCardProgrammingEndpoint()` from `handlers/loginActions.ts` for card config → pull payment → programming endpoint lookup (shared by 4 call sites)
 - `safeGetBalance()` exported from `replayProtection.ts` — graceful balance fetch fallback (used by `loginHandler.ts` and `cardDashboardHandler.ts`)
-- `durableObjects/CardReplayDO.ts` is a thin Durable Object shell/dispatcher; SQL schema and route handlers live under `durableObjects/cardReplay/` grouped by responsibility (schema, tap/replay, card state, config, balance/transactions)
+- `durableObjects/CardReplayStore.ts` is a thin Durable Object shell/dispatcher; SQL schema and route handlers live under `durableObjects/cardReplay/` grouped by responsibility (schema, tap/replay, card state, config, balance/transactions)
 - All DO callers must wrap in try/catch with specific error messages (see #10 audit)
 - `processWithdrawalPayment` uses `normalizedUid` local variable — never mutate parameters
-- `handleVirtualCardKeys()` from `handlers/virtualCardHandler.ts` generates deterministic card keys for the virtual card simulator (operator auth required)
-- Virtual card simulator: `static/js/virtual-card-widget.js` (700 lines) + `static/js/virtual-card-sim.js` (360 lines, loaded on every page); provides real AES-ECB/CMAC tap simulation, localStorage persistence, mock NDEFReader, floating tap button; `/virtual` page for management; `?embed=1` mode for iframe embedding; `_vcTap()`/`_vcGetKeys()` hooks for E2E tests; `aes-js@3.1.2` **vendored same-origin** as `/static/js/vendor-aes-js.js` via `staticScript()` (required by virtual card simulator on all pages); `qrcodejs` likewise (`vendor-qrcodejs.js`) — no third-party CDN, CSP is `script-src 'self'` (see static/js/VENDOR-README.md); `performVirtualTap()` checks page-specific hooks (`_vcTapCredential`, `_vcTapPair`) before falling back to URL navigation; `_nfcPageHandler = true` set by credential.js, nostr-pairing.js, two-factor.js to prevent nfc-gate.js from creating a competing reader that navigates on tap
-- `handleClientError()` from `handlers/clientErrorHandler.ts` accepts client-side error reports with rate limiting (prefix `client_error:`, 20 req/hour per IP)
+- `handleVirtualCardKeys()` from `handlers/virtualCardHandler.ts` generates deterministic card keys for the virtual card simulator (`/api/debug/virtual-card-keys` requires operator auth; `/api/vc/keys` is behind `withKeyEndpointAuth`)
+- Virtual card simulator: `static/js/virtual-card-widget.js` (roughly 700 lines) + `static/js/virtual-card-sim.js` (roughly 390 lines, loaded on every page); provides real AES-ECB/CMAC tap simulation, localStorage persistence, mock NDEFReader, floating tap button; `/virtual` page for management; `?embed=1` mode for iframe embedding; `_vcTap()`/`_vcGetKeys()` hooks for E2E tests; `aes-js@3.1.2` **vendored same-origin** as `/static/js/vendor-aes-js.js` via `staticScript()` (required by virtual card simulator on all pages); `qrcodejs` likewise (`vendor-qrcodejs.js`) — no third-party CDN, CSP is `script-src 'self'` (see static/js/VENDOR-README.md); `performVirtualTap()` checks page-specific hooks (`_vcTapCredential`, `_vcTapPair`) before falling back to URL navigation; `_nfcPageHandler = true` set by credential.js, nostr-pairing.js, two-factor.js to prevent nfc-gate.js from creating a competing reader that navigates on tap
+- `handleClientError()` from `handlers/clientErrorHandler.ts` accepts client-side error reports with rate limiting (`checkRateLimit`, 30 requests per 60-second window per client IP, via the `RATE_LIMITS` KV namespace; no limit when that binding is absent)
 - Verifiable Credentials: centralized issuer model with three proof formats — `issueVcJwt()` (ES256 P-256 / EdDSA Ed25519), `issueDataIntegrityProof()` (JCS + Ed25519, cryptosuite `jcs-eddsa-2025`), `issueSdJwt()` (RFC 9901 selective disclosure) — all from `utils/vc.ts`; issuer keys auto-generated, stored in KV (`vc_issuer_keys`); did:key encoding for both curves; `buildCredentialProfile()` extracts deterministic claims from UID; `/credential` page with NFC tap → issue → display + verify + algorithm toggle; VC-JWT embedded in LNURL withdraw responses (best-effort); `verifyVcJwt()` auto-detects alg from JWT header; `verifySdJwt()` validates disclosure hashes; `verifyDataIntegrityProof()` checks JCS canonicalized signature; `VcAlgorithm` type (`"ES256" | "EdDSA"`); `_resetCachedIssuerKeys()` for test-only cache clearing
 - VC attestation model: the deployed service acts as a **centralized VC issuer** — it holds the signing keys and makes attestations about cards/cardholders. Two attestation types: **service-initiated** (card enrolled, balance, tap history, card state — automatically included in every VC) and **user-requested** (external claims the cardholder asks the service to attest — e.g., NIP-05 verified identity, age verification, event ticket). VCs are short-lived (1 hour TTL), holder-bound to card UID, and presented via NFC tap (CMAC proves card possession). Third-party verifiers can validate VCs against the service's did:key without contacting the service.
-- Nostr identity pairing: cardholder links their bolt card to a Nostr npub via NIP-07 browser extension (`window.nostr.getPublicKey()`). Tap card → server links UID → npub in KV (`card_nostr:<uid>` → `{ npub, paired_at }`). Future VC credentials include `nostrNpub` in credentialSubject across all three proof formats (JWT, Data Integrity, SD-JWT). Unpair via `DELETE card_nostr:<uid>`. `getNostrNpub()` from `handlers/nostrPairingHandler.ts` — used by `credentialHandler.ts` to enrich VCs with Nostr identity. `pairNostrBodySchema` / `unpairNostrBodySchema` from `utils/schemas.ts`. `/pair-nostr` page with NIP-07 login + NFC tap. `_vcTapPair()` hook for virtual card testing.
+- Nostr identity pairing: cardholder links their bolt card to a Nostr npub via NIP-07 browser extension (`window.nostr.getPublicKey()`). Tap card → server links UID → npub in KV (`card_nostr:<uid>` → `{ npub, paired_at }`). VCs issued for a paired card include `nostrNpub` in credentialSubject across all three proof formats (JWT, Data Integrity, SD-JWT). Unpair via `DELETE card_nostr:<uid>`. `getNostrNpub()` from `handlers/nostrPairingHandler.ts` — used by `credentialHandler.ts` to enrich VCs with Nostr identity. `pairNostrBodySchema` / `unpairNostrBodySchema` from `utils/schemas.ts`. `/pair-nostr` page with NIP-07 login + NFC tap. `_vcTapPair()` hook for virtual card testing.
 - Tests use `makeReplayNamespace()` (in-memory DO mock) from `tests/replayNamespace.ts`
 - Commit style: semantic (`feat:`, `fix:`, `refactor:`, `test:`, `chore:`, `docs:`)
 - Never commit without explicit user request
@@ -331,12 +352,12 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - Uses `exports.default.fetch()` from `cloudflare:workers` — runs full router → handlers → DO → KV pipeline in-process via miniflare
 - Zero network egress — all storage is in-memory KV + real SQLite DO
 - Helpers: `tests/integration/helpers.ts` — `apiFetch()`, `operatorLogin()`, `provisionCard()`, `topUp()`, `posCharge()`, `cardTap()`, `virtualTap()`, `fakeInvoice()`, etc.
-- Suites: `lifecycle.test.ts`, `adversarial.test.ts`, `load.test.ts`, `csrf.test.ts`, `nfc-flow.test.ts`
+- Suites: the files in `tests/integration/`, among them `lifecycle.test.ts`, `adversarial.test.ts`, `load.test.ts`, `csrf.test.ts`, `nfc-flow.test.ts`
 
 ### Tier 2c: Playwright E2E Tests
-- **Local runs (the default for development): `npm run test:e2e:local`** — starts an isolated local Worker on a free loopback port, runs the suite against it and stops it
-- Never run the bare `npx playwright test` on a developer machine without an explicit loopback `PLAYWRIGHT_BASE_URL`: the default target is production
-- Config: `playwright.config.ts` — the default base URL is the production Worker (`https://boltcardpoc.psbt.me`)
+- **Local runs (the default for development): `npm run test:e2e:local`** — starts an isolated local Worker on a loopback port from the `DEV_PORTS` pool (default 8890-8898), runs the suite against it and stops it
+- A bare `npx playwright test` does not run: `playwright.config.ts` fails closed when `PLAYWRIGHT_BASE_URL` is unset, malformed, or names a non-loopback host without `PLAYWRIGHT_ALLOW_REMOTE=1` (`scripts/dev/playwright-target.mjs`). There is no default target (it used to fall back to the production Worker)
+- Against a Worker you started yourself: `PLAYWRIGHT_BASE_URL=http://127.0.0.1:<port> npx playwright test`
 - **globalSetup**: `tests/e2e/auth.setup.ts` — logs in as operator once via `globalSetup`, saves `storageState` to `test-results/.auth/operator.json`. All tests inherit the operator session — avoids hitting the login rate limit (5 req/15min per IP). Auth protection tests override with `test.use({ storageState: { cookies: [], origins: [] } })`.
 - Provider architecture in `tests/e2e/providers/`:
   - `provider.ts` — `CardProvider` interface: `setup()`, `tap()`, `getCardInfo()`
@@ -344,7 +365,7 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
   - `usb-provider.ts` — pcscd bridge HTTP API for Omnikey reader
   - `index.ts` — Factory: `TEST_PROVIDER=virtual` (default) or `TEST_PROVIDER=usb`
 - Shared helpers in `tests/e2e/helpers.ts`: `operatorLogin()`, `makeApiHelpers()`
-- Playwright test suites:
+- Playwright test suites (the allowlist is `testMatch` in `playwright.config.ts`; among them):
   - `financial-flows.spec.ts` — Top-up, POS charge, refund, void, reconciliation (uses provider)
   - `virtual-card.spec.ts` — Virtual card simulator UI, auto-test lifecycle
   - `operator-ui.spec.ts` — Login flow, page rendering, auth protection
@@ -383,10 +404,10 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - Ledger model: `bash tests/ledger/run-ledger-model.sh` (`LEDGER_STRICT=1 ... -t FINDING` runs the finding reproductions; `LEDGER_SEED`, `LEDGER_NUM_RUNS`, `LEDGER_STRESS=1`)
 - Adapter contracts: `npx vitest run tests/adapters` (in-process fakes). Real node, opt-in, local only: `tests/regtest/run-clnrest-contract.sh` (Docker, regtest)
 - Virtual reader: `tools/vpcsc/up.sh`, `tools/vpcsc/roundtrip.py`, `tools/vpcsc/down.sh`. Hardware discovery: `bash tools/hw/discover.sh`
-- Run Playwright: `npx playwright test` (headless), `HEADED=1 npx playwright test` (visible)
-- Run with USB reader: `TEST_PROVIDER=usb HEADED=1 npx playwright test`
+- Run Playwright against a running local Worker: `PLAYWRIGHT_BASE_URL=http://127.0.0.1:<port> npx playwright test` (headless), `HEADED=1` for a visible browser
+- Run with USB reader: `TEST_PROVIDER=usb HEADED=1 npx playwright test` (same `PLAYWRIGHT_BASE_URL` requirement)
 - Deploy: `npm run deploy` (all tests → build_keys → wrangler deploy → live smoke test)
-- Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement)
+- Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement + build-info + Playwright `testMatch` audit)
   - `npm run lint:innerhtml` — zero innerHTML tolerance, enforced by `scripts/check-innerhtml.js`
   - `npm run lint:static-script` — all `/static/js/` script tags must use `staticScript()`, enforced by `scripts/check-static-script.js`; also verifies registry completeness (every `staticScript()` ref exists in `registry.ts` and `sync-js-exports.mjs`)
 - Sync JS exports: `node scripts/sync-js-exports.mjs` (auto-regenerates `static/js/exports.ts` with SHA-256 hashes)
@@ -394,7 +415,7 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 ### Totals
 - Counts per layer, what each proves and cannot prove: `docs/engineering-campaign/TEST-MATRIX.md` (measured from the integration gate; do not copy numbers here)
 - TypeScript: `tsc --noEmit` passes with `strict: true`, 0 errors (source + tests)
-- Source `: any` count: 0; source `as any` count: 0; `// @ts-nocheck` only in `tests/do/cardReplayDO.real.test.ts` and `tests/testHelpers.ts`
+- Source `: any` count: 0; source `as any` count: 0; no `// @ts-nocheck` in the repository
 
 ## Engineering campaign patterns (2026-12)
 
@@ -427,8 +448,8 @@ suite and the browser suite against a local Worker. A change is known-good only 
   matters (`tests/fault`, `FAULT_STRICT=1`).
 - Critical cryptography is checked against outside oracles (NXP vectors, published invoices, three outside BOLT 11
   decoders), never only against the code's own output.
-- A change to an operator page keeps `static/js` and `public/static/js` identical (the parity test fails otherwise)
-  and adds its browser case to `testMatch`.
+- A change to an operator page adds its browser case to `testMatch` (each script has one copy, in `static/js/`; the
+  unserved `public/static/js` mirror and its parity test are gone).
 - A test that executes shell text (a CI step, a script) must make a real network call impossible (stubs plus a
   network guard), and its self-test must fail with the guard removed.
 - Independent review before merge for anything on authentication, balances, settlement, lifecycle, migrations or
@@ -447,7 +468,7 @@ helpers (`withCardTap`, `doRequiredPost`, `canWithdraw`). A new dependency needs
 |------|----------|-------|
 | Dead exports cleanup | Done | Prefixed with `_`: `_deindexCard`, `_getIndexedCard`, `_listAuditEvents`, `_mergeHistory` |
 | MAX_BALANCE dedup | Done | Imported from `utils/constants.ts` in `durableObjects/cardReplay/balanceHandlers.ts` |
-| Missing handler tests | Medium | `debugHandler.ts`, `statusHandler.ts`, `posHandler.ts` lack dedicated test files (partially covered by `smoke.test.ts`, `pos.test.ts`, `e2e/pages.test.ts`) |
+| Missing handler tests | Medium | `posHandler.ts` has no dedicated test file (exercised through `handleRequest()` in `pos.test.ts` and by browser specs); `debugHandler.ts` and `statusHandler.ts` are covered by `tests/statusAndDebugHandler.test.ts` |
 | Deduplicate `VERSION_SCAN_RANGE` | Done | Already imported from `utils/constants.ts` in all consumers |
 | Extract `MAX_CANDIDATES` to constants | Done | Already `MAX_ISSUER_CANDIDATES` in `utils/constants.ts` |
 | Extract KV list limits to constants | Done | `KV_LIST_LIMIT`, `CARD_AUDIT_DEFAULT_LIMIT`, `CARD_AUDIT_MAX_LIMIT`, `AUDIT_LIST_DEFAULT_LIMIT` in `utils/constants.ts` |
@@ -457,14 +478,14 @@ helpers (`withCardTap`, `doRequiredPost`, `canWithdraw`). A new dependency needs
 | Card state predicates extracted | Done | `isCardUsable`, `isCardTerminated`, etc. in `utils/constants.ts` |
 | `parsePositiveInt()` extracted | Done | Shared positive int validator in `utils/validation.ts` |
 | `resolveCardIdentity()` shared pipeline | Done | `utils/cardAuth.ts` — decrypt→state→config→CMAC across 5 handlers |
-| TypeScript type tightening | Done | Source `: any` 318→0; source `as any` count: 0; `// @ts-nocheck` only in `tests/do/cardReplayDO.real.test.ts` and `tests/testHelpers.ts`; `types/core.ts` centralizes shared types; `catch(e: unknown)` + `getErrorMessage()` throughout |
+| TypeScript type tightening | Done | Source `: any` 318→0; source `as any` count: 0; no `// @ts-nocheck` in the repository; `types/core.ts` centralizes shared types; `catch(e: unknown)` + `getErrorMessage()` throughout |
 | Shared `Env` type | Done | `types/core.ts` → `worker-configuration.d.ts` — eliminated 9 duplicate `EnvLike` interfaces |
-| Inline JS → static files | Done | 29 static JS files in `static/js/` (also copied to `public/static/js/` for Wrangler `[assets]`), zero inline `<script>` blocks, `serveStaticJs()` in `static/js/registry.ts` (test fallback) |
+| Inline JS → static files | Done | 35 static JS files in `static/js/` (the only copy), zero inline `<script>` blocks in templates, `serveStaticJs()` in `static/js/registry.ts` |
 | Dead code cleanup | Done | Deleted `templates/browserNfc.ts` (all 9 exports unused after static JS extraction) |
 | Router cleanup | Done | `index.ts` 352→108 lines: split into `routes/public.ts`, `routes/operator.ts`, `routes/api.ts`, `routes/admin.ts`, `routes/static.ts`; `withOperatorAuth` extracted to `middleware/withOperatorAuth.ts` |
 | replayProtection DRY | Done | 321→7 files: split into `card/doFacade.ts` + `card/taps.ts`, `card/balance.ts`, `card/lifecycle.ts`, `card/config.ts`, `card/analytics.ts`, `card/export.ts`; barrel re-export in `replayProtection.ts` |
 | Handler factory | Done | `withCardTap()` + `handleOpFailure()` + `logSuccess()` in `utils/cardHandler.ts`; topup/POS/refund handlers refactored to use factory |
-| Static assets migration | Done | Wrangler `[assets]` binding serves from `public/`; Worker routes kept as test fallback |
+| Static assets migration | Done | There is no Wrangler `[assets]` binding: the routes in `routes/static.ts` serve every asset from the Worker bundle |
 | Virtual card simulator | Done | `/virtual` page with visual card, keys, tap simulator, auto-test; `virtual-card-sim.js` on every page with floating button + NFC fallback |
 | Test `: any` reduction | Done | 67 `: any` annotations replaced with proper types across 17 test files |
 | CardReplayDO split | Done | 933-line god object split into dispatcher + `durableObjects/cardReplay/` modules while preserving all DO route contracts |
@@ -476,21 +497,21 @@ helpers (`withCardTap`, `doRequiredPost`, `canWithdraw`). A new dependency needs
 | Real Lightning via Cashu | Done | `payment_method: "cashu"` proxies to lnforward; Cashu mint handles Lightning settlement |
 | Multi-venue / multi-tenant | Medium | Namespace cards per venue, operator-scoped access |
 | Cardholder PWA | Medium | Rich dashboard with push notifications, spending history, QR top-up |
-| GitHub #5: verifiable credentials | Phase 1-3 Done | VC-JWT (ES256 + EdDSA), Data Integrity proofs (JCS + Ed25519), SD-JWT selective disclosure (RFC 9901); centralized issuer model; LNURL VC embedding; Nostr pairing planned |
+| GitHub #5: verifiable credentials | Phase 1-3 Done | VC-JWT (ES256 + EdDSA), Data Integrity proofs (JCS + Ed25519), SD-JWT selective disclosure (RFC 9901); centralized issuer model; LNURL VC embedding; Nostr pairing done (`/pair-nostr`, `handlers/nostrPairingHandler.ts`) |
 | GitHub #3: SSH 2FA via NTAG424 | Low | NFC-based SSH authentication |
-| USB reader keyboard-wedge input | Medium | `pos.js` UI toggle exists but no keyboard event listener for USB reader input |
+| USB reader keyboard-wedge input | Done | `static/js/tap-input.js` captures keyboard-wedge input for POS and Top-Up; browser coverage in `tests/e2e/pos-keyboard-wedge.spec.ts` |
 
 ## Test-Only Exports
 
 The following exports are prefixed with `_` and only used in tests:
-- `cryptoutils.ts`: `_bytesToDecimalString`, `_xorArrays`, `_shiftGo`, `_generateSubkeyGo`, `_computeKs`, `_computeCm`, `_computeAesCmacForVerification`
+- `cryptoutils.ts`: `_computeKs`, `_computeCm`, `_computeAesCmacForVerification` (re-exported from `@ntag424/crypto`; the file defines nothing of its own)
 - `utils/keyLookup.ts`: `_getIssuerKeysForDomain`, `_getPerCardDomains`
 - `utils/currency.ts`: `_parseAmount`
 - `utils/responses.ts`: `_buildErrorPayload`
 
 ## Security
 
-- **TypeScript strict mode**: `strict: true` enforced; source `: any` = 0; source `as any` = 0; `@ts-ignore`/`@ts-expect-error` = 0. Maximum compile-time type safety achieved.
+- **TypeScript strict mode**: `strict: true` enforced; source `: any` = 0; source `as any` = 0; `@ts-ignore`/`@ts-expect-error` = 0 in source (two `@ts-expect-error` comments in tests cover better-sqlite3's missing type declarations: `tests/cardReplayDO.test.ts`, `tests/claimSchema.test.ts`). Maximum compile-time type safety achieved.
 - Security headers applied to all responses via `withSecurityHeaders()` in `index.ts`: `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy`
 - All error responses sanitized — internal error details logged server-side, generic `"Internal error"` returned to client
 - `POST /login` privileged actions (top-up, terminate, request-wipe) require operator session auth
@@ -505,7 +526,7 @@ The following exports are prefixed with `_` and only used in tests:
 
 - **Handlers**: All async handler functions wrap DO calls in try/catch, log via `logger.error()`, and return `errorResponse("Internal error", 500)` or a specific error
 - **Fire-and-forget**: `recordTapRead()` uses `.catch()` with `logger.warn()` — tap recording never blocks the response
-- **Graceful degradation**: `safeGetBalance()` returns `{balance: 0}` on failure; `getUidConfig()` falls back to deterministic keys; `history.ts` returns empty arrays
+- **Graceful degradation**: `safeGetBalance()` returns `{balance: 0}` on failure; `getUidConfig()` falls back to deterministic keys only when the card has no DO config row (a DO read error throws instead, see "Card Lifecycle States"); `history.ts` returns empty arrays
 - **Never expose**: Raw `err.message`, DO internals, CLN REST response bodies, or KV error details to clients
 
 ## Cursor Cloud specific instructions
@@ -520,7 +541,7 @@ After `pnpm install --frozen-lockfile` (there is no `package-lock.json`), run `n
 
 ### Lint gotcha
 
-`npm run lint` includes `lint:build-info`, which requires `utils/buildInfo.ts`’s `BUILD_REVISION` to match `git rev-parse --short HEAD`. If it fails, run `node scripts/sync-js-exports.mjs` (do **not** add this to the VM update script).
+`npm run lint` includes `lint:build-info`, which fails when a hash or body in `static/js/exports.ts` no longer matches the file in `static/js/`, or when `utils/buildInfo.ts` hardcodes a commit SHA (it must read the build-time `__BUILD_REVISION__`; the deploy script injects it). If it fails on an asset, run `node scripts/sync-js-exports.mjs` (do **not** add this to the VM update script).
 
 ### Local dev server
 
@@ -534,7 +555,7 @@ First run in a new environment: if a skills prompt appears, answer `n` once, or 
 
 - Default URL: `http://127.0.0.1:8787`
 - Health: `GET /status` → JSON with `kv_status: working`
-- Operator demo PIN: `1234` (see `wrangler.toml` / README)
+- Operator demo PIN: `1234` — the development fallback in `middleware/operatorAuth.ts` when `OPERATOR_PIN` is unset (production must set `OPERATOR_PIN`)
 
 ### Verify without a physical NFC card
 
@@ -548,7 +569,7 @@ Integration tests (`npm run test:integration`) exercise the same flows in-proces
 ### Optional (out of scope for default cloud setup)
 
 - `npm run deploy` / `npm run live:smoke` — need Cloudflare credentials and remote bindings
-- Playwright (`npx playwright test`) — hits the public demo host by default
+- Playwright (`npx playwright test`) — refuses to run without an explicit `PLAYWRIGHT_BASE_URL` (loopback unless `PLAYWRIGHT_ALLOW_REMOTE=1`); use `npm run test:e2e:local`
 - Physical NTAG424 or PCSCD bridge (`scripts/pcscd-bridge.py`) — hardware only
 
 Standard commands: **lint** `npm run lint`, **typecheck** `npm run typecheck`, **tests** `npm run test:all` — see [Test Baseline](#test-baseline--3-tier-architecture) above.
