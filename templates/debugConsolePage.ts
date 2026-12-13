@@ -1,4 +1,4 @@
-import { rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
+import { rawHtml, safe, jsString, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
 import { renderVirtualCardContent } from "./virtualCardPage.js";
 
@@ -18,7 +18,7 @@ export function renderDebugConsolePage({ host, baseUrl }: { host: string; baseUr
   ).join("");
 
   const content: string = rawHtml`
-    <div id="debug-root" data-base-url="${baseUrl}" data-host="${host}" class="min-h-screen bg-gray-950 text-gray-100 flex flex-col">
+    <div id="debug-root" data-base-url="${jsString(baseUrl)}" data-host="${jsString(host)}" class="min-h-screen bg-gray-950 text-gray-100 flex flex-col">
       <!-- Tab Bar -->
       <nav class="sticky top-0 z-50 bg-gray-900/95 backdrop-blur-sm border-b border-gray-800 px-3 py-2 shadow-lg">
         <div class="max-w-6xl mx-auto flex items-center gap-1 overflow-x-auto">
