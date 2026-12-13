@@ -626,29 +626,59 @@
     });
   }
 
+  function parseJsonResponse(resp) {
+    return resp.text().then(function(text) {
+      var data = {};
+      if (text) {
+        try { data = JSON.parse(text); } catch (e) { data = {}; }
+      }
+      return { ok: resp.ok, status: resp.status, data: data };
+    });
+  }
+
+  function recoverFailedWipeConfirmation(errorMsg, statusText) {
+    hideAllViews();
+    document.getElementById('login-view').classList.remove('hidden');
+    showPersistentError(errorMsg);
+    var statusEl = document.getElementById('scan-status');
+    if (statusEl && statusText) {
+      statusEl.textContent = statusText;
+    }
+    scanner.scan().then(function() {
+      var errorBox = document.getElementById('error-box');
+      if (statusEl && statusText && errorBox && !errorBox.classList.contains('hidden')) {
+        statusEl.textContent = statusText;
+      }
+    });
+  }
+
   function autoConfirmWipe(result) {
     clearErrors();
-    hideAllViews();
+    var statusEl = document.getElementById('scan-status');
+    if (statusEl) statusEl.textContent = 'Confirming card wipe...';
     showNdef('No NDEF record found. UID: ' + result.uidHex.toUpperCase());
-    fetch(API_HOST + '/login', {
+    return fetch(API_HOST + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: result.uidHex, action: 'terminate' }),
-    }).then(function(resp) { return resp.json(); })
-    .then(function(data) {
-      if (data.success) {
+    }).then(parseJsonResponse)
+    .then(function(res) {
+      if (res.ok && res.data.success) {
         showTerminatedCard({
           uidHex: result.uidHex,
-          keyVersion: data.keyVersion || (result.keyVersion + 1),
+          keyVersion: res.data.keyVersion || (result.keyVersion + 1),
           cardState: 'terminated',
-          programmingEndpoint: data.programmingEndpoint,
+          programmingEndpoint: res.data.programmingEndpoint,
         });
       } else {
-        showPersistentError('Failed to confirm wipe: ' + (data.error || 'unknown'));
+        recoverFailedWipeConfirmation(
+          'Failed to confirm wipe: ' + (res.data.error || ('HTTP ' + res.status)),
+          'Failed. Tap card to retry.'
+        );
       }
     }).catch(function(e) {
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:confirm-wipe');
-      showPersistentError('Wipe confirmation error: ' + e.message);
+      recoverFailedWipeConfirmation('Wipe confirmation error: ' + e.message, 'Error. Tap to retry.');
     });
   }
 
