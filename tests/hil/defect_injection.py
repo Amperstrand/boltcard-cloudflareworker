@@ -66,6 +66,12 @@ MUTATIONS = [
      "    if rootdir == REPO_ROOT or REPO_ROOT in rootdir.parents:\n        return\n",
      "    if True:\n        return\n",
      [f"{H}::test_path_option_as_separate_argument_is_refused_before_touching_the_bench"]),
+    ("M15 labgrid places acquired before bench lock", "bench.py",
+     "    with bench_lock(lock_path, holder_label=holder_label, lg_username=lg_user) as active_lock:\n"
+     "        with lg_client.hold_places(clean_places) as acquired:\n",
+     "    with lg_client.hold_places(clean_places) as acquired:\n"
+     "        with bench_lock(lock_path, holder_label=holder_label, lg_username=lg_user) as active_lock:\n",
+     ["test_bench_fakes.py"]),
 ]
 
 

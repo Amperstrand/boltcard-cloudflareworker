@@ -10,6 +10,7 @@ import sys
 import textwrap
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -41,6 +42,7 @@ def _write_fake_labgrid(
     race_holder: tuple[str, str] = ("otherlane", "bench-host"),
     post_acquire_holder: tuple[str, str] | None = None,
     silently_not_acquired: bool = False,
+    lock_file: Path | None = None,
 ) -> tuple[Path, Path, Path]:
     state_file = tmp_path / "lg_state.json"
     log_file = tmp_path / "lg_calls.jsonl"
@@ -63,14 +65,13 @@ def _write_fake_labgrid(
         textwrap.dedent(
             f"""\
             #!/usr/bin/env python3
-            import getpass, json, os, sys
+            import fcntl, getpass, json, os, sys
             from pathlib import Path
 
             state_path = Path({str(state_file)!r})
             log_path = Path({str(log_file)!r})
+            lock_path = Path({str(lock_file)!r}) if {lock_file is not None!r} else None
             args = sys.argv[1:]
-            with log_path.open("a", encoding="utf-8") as fh:
-                fh.write(json.dumps({{"args": args, "lg_user": os.environ.get("LG_USERNAME", "")}}) + "\\n")
 
             state = json.loads(state_path.read_text(encoding="utf-8"))
             place = None
@@ -84,6 +85,26 @@ def _write_fake_labgrid(
                     rest.append(args[i])
                     i += 1
             cmd = rest[0] if rest else ""
+
+            entry = {{"args": args, "lg_user": os.environ.get("LG_USERNAME", "")}}
+            if lock_path is not None and cmd in ("acquire", "release"):
+                entry["lock_content"] = lock_path.read_text(encoding="utf-8") if lock_path.exists() else ""
+                lock_held = False
+                if lock_path.exists():
+                    probe_fd = os.open(str(lock_path), os.O_RDONLY)
+                    try:
+                        try:
+                            fcntl.flock(probe_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            lock_held = True
+                        else:
+                            fcntl.flock(probe_fd, fcntl.LOCK_UN)
+                    finally:
+                        os.close(probe_fd)
+                entry["lock_held"] = lock_held
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(entry) + "\\n")
+
             holders = state["holders"]
 
             if cmd == "who":
@@ -138,10 +159,14 @@ def _write_fake_labgrid(
     return script, state_file, log_file
 
 
-def _read_calls(log_file: Path) -> list[list[str]]:
+def _read_call_entries(log_file: Path) -> list[dict[str, Any]]:
     if not log_file.exists():
         return []
-    return [json.loads(line)["args"] for line in log_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _read_calls(log_file: Path) -> list[list[str]]:
+    return [entry["args"] for entry in _read_call_entries(log_file)]
 
 
 def _show_usb_place(serial: str) -> str:
@@ -384,6 +409,50 @@ def test_acquire_phone_bench_happy_path_and_cleanup(tmp_path: Path) -> None:
         }
 
     assert json.loads(state_file.read_text(encoding="utf-8"))["holders"] == {}
+
+
+def test_acquire_phone_bench_takes_lock_before_labgrid_places(tmp_path: Path) -> None:
+    lock_file = tmp_path / "bench.lock"
+    fake_lg, _, log_file = _write_fake_labgrid(
+        tmp_path,
+        show_map={
+            "phone-s20": _show_usb_place("SYNTH000001"),
+            "f469-specter-film": _show_camera_place("SYNTH000001"),
+        },
+        lock_file=lock_file,
+    )
+    client = LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"})
+
+    with acquire_phone_bench(
+        places=("phone-s20", "f469-specter-film"),
+        lock_path=lock_file,
+        client=client,
+        report_serial_fn=lambda expected: expected,
+    ):
+        pass
+
+    entries = _read_call_entries(log_file)
+    acquire_entries = [entry for entry in entries if "acquire" in entry["args"]]
+    assert [entry["args"] for entry in acquire_entries] == [
+        ["-p", "phone-s20", "acquire"],
+        ["-p", "f469-specter-film", "acquire"],
+    ]
+    for entry in acquire_entries:
+        raw_lock = entry["lock_content"]
+        assert raw_lock, f"bench lock file was missing or empty during {entry['args']}"
+        holder = json.loads(raw_lock)
+        assert holder["label"] == "boltcard-phone-hil"
+        assert holder["pid"] == os.getpid()
+        assert holder["lg_username"] == "boltcard-hil"
+        assert entry["lock_held"] is True
+
+    release_entries = [entry for entry in entries if "release" in entry["args"]]
+    assert [entry["args"] for entry in release_entries] == [
+        ["-p", "f469-specter-film", "release"],
+        ["-p", "phone-s20", "release"],
+    ]
+    for entry in release_entries:
+        assert entry["lock_held"] is True
 
 
 def test_missing_binary_raises_coordinator_error(tmp_path: Path) -> None:
