@@ -34,6 +34,9 @@ import {
   CREDENTIAL_JS, CREDENTIAL_JS_HASH,
   NOSTR_PAIRING_JS, NOSTR_PAIRING_JS_HASH,
   VERIFY_JS, VERIFY_JS_HASH,
+  SHIFT_REPORT_JS, SHIFT_REPORT_JS_HASH,
+  NFC_UID_JS, NFC_UID_JS_HASH,
+  TEST_ERROR_JS, TEST_ERROR_JS_HASH,
 } from "./exports.js";
 import { errorResponse } from "../../utils/responses.js";
 
@@ -78,6 +81,9 @@ const STATIC_JS_FILES: Record<string, StaticFileEntry> = {
   "credential.js": { content: CREDENTIAL_JS, hash: CREDENTIAL_JS_HASH },
   "nostr-pairing.js": { content: NOSTR_PAIRING_JS, hash: NOSTR_PAIRING_JS_HASH },
   "verify.js": { content: VERIFY_JS, hash: VERIFY_JS_HASH },
+  "shift-report.js": { content: SHIFT_REPORT_JS, hash: SHIFT_REPORT_JS_HASH },
+  "nfc-uid.js": { content: NFC_UID_JS, hash: NFC_UID_JS_HASH },
+  "test-error.js": { content: TEST_ERROR_JS, hash: TEST_ERROR_JS_HASH },
 };
 
 export function getStaticJsHash(file: string): string | undefined {

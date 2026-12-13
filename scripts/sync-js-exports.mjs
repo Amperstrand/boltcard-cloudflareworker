@@ -42,6 +42,9 @@ export const FILE_ORDER = [
   "credential.js",
   "nostr-pairing.js",
   "verify.js",
+  "shift-report.js",
+  "nfc-uid.js",
+  "test-error.js",
 ];
 
 export function jsName(filename) {

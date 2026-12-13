@@ -62,14 +62,15 @@ describe("Audit trail export and shift report", () => {
       await operatorLogin();
     });
 
-    it("exports a card's recorded financial actions as JSON (limit within the KV list maximum)", async () => {
+    it("exports a card's recorded financial actions as JSON without a limit", async () => {
       const uid = await exercisedCard();
 
-      const exportResp = await apiFetch(`/operator/audit/export?format=json&limit=${KV_PAGE_MAX}`);
+      const exportResp = await apiFetch("/operator/audit/export?format=json");
       expect(exportResp.status).toBe(200);
       expect(exportResp.headers.get("Content-Type")).toContain("application/json");
       expect(exportResp.headers.get("Content-Disposition")).toMatch(/attachment; filename="audit-export-\d+\.json"/);
       expect(exportResp.headers.get("Cache-Control")).toContain("no-store");
+      expect(exportResp.headers.get("X-Audit-Export-Truncated")).toBe("false");
 
       const events = (await exportResp.json()) as AuditExportEvent[];
       const forCard = events.filter((ev) => ev.uid === uid);
@@ -89,10 +90,11 @@ describe("Audit trail export and shift report", () => {
     it("exports a card's recorded financial actions as CSV with the expected columns", async () => {
       const uid = await exercisedCard();
 
-      const exportResp = await apiFetch(`/operator/audit/export?format=csv&limit=${KV_PAGE_MAX}`);
+      const exportResp = await apiFetch("/operator/audit/export?format=csv");
       expect(exportResp.status).toBe(200);
       expect(exportResp.headers.get("Content-Type")).toContain("text/csv");
       expect(exportResp.headers.get("Content-Disposition")).toMatch(/attachment; filename="audit-export-\d+\.csv"/);
+      expect(exportResp.headers.get("X-Audit-Export-Truncated")).toBe("false");
 
       const csv = await exportResp.text();
       const lines = csv.split("\n");
@@ -100,7 +102,6 @@ describe("Audit trail export and shift report", () => {
 
       const cardRows = lines.slice(1).filter((line) => line.includes(`,${uid},`));
       expect(cardRows.length).toBeGreaterThanOrEqual(3);
-      // The first six columns of a row; the seventh (details) is JSON with commas.
       const head = (row: string): string[] => {
         const m = row.match(/^([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),/);
         return m ? m.slice(1) : [];
@@ -112,35 +113,57 @@ describe("Audit trail export and shift report", () => {
       expect(byAction.get("pos_charge")).toEqual(["pos_charge", uid, expect.any(String), "2500"]);
       expect(byAction.get("refund")).toEqual(["refund", uid, expect.any(String), "1000"]);
     });
-    it("characterization (E2-D1): the audit export's default limit is above the KV list maximum - 200 with an empty export - and a valid limit returns one page without paging", async () => {
-      await exercisedCard();
 
-      // Facet 1: every limit the handler accepts above the KV maximum is refused
-      // by KV; the helper swallows the error and the export is an empty 200.
-      for (const limit of [null, "1001", "10000"]) {
-        const resp = await apiFetch(`/operator/audit/export?format=json${limit ? `&limit=${limit}` : ""}`);
-        expect(resp.status).toBe(200);
-        expect(await resp.json()).toEqual([]);
-      }
-
-      // Facet 2: the handler never follows the KV cursor. A list comes back oldest
-      // first, so one page holds the oldest events and the newest are left out.
-      // Six probe events newer than everything else; a page that cuts inside them.
-      const before = (await env.UID_CONFIG.list({ prefix: "audit_log:" })).keys.length;
-      const seeded = await seedProbeEvents(6);
+    it("exports all audit events across multiple KV pages newest first without a limit, even when insertion order differs from key order", async () => {
+      const probeCount = KV_PAGE_MAX + 25;
+      const { keys: seeded, tag } = await seedMultiPageOutOfOrderProbeEvents(probeCount);
       try {
-        const page = before + 3;
-        const resp = await apiFetch(`/operator/audit/export?format=json&limit=${page}`);
+        const resp = await apiFetch("/operator/audit/export?format=json");
         expect(resp.status).toBe(200);
+        expect(resp.headers.get("X-Audit-Export-Truncated")).toBe("false");
+        expect(Number(resp.headers.get("X-Audit-Export-Pages"))).toBeGreaterThanOrEqual(2);
+
         const events = (await resp.json()) as AuditExportEvent[];
-        expect(events).toHaveLength(page);
-        const seqs = events
-          .filter((ev) => typeof ev.details?.probe === "string")
-          .map((ev) => ev.details!.seq as number);
-        expect(Math.min(...seqs)).toBe(0);
-        expect(Math.max(...seqs)).toBe(2);
+        expect(events.length).toBeGreaterThanOrEqual(probeCount);
+        for (let i = 1; i < events.length; i++) {
+          expect(events[i - 1]!.timestamp).toBeGreaterThanOrEqual(events[i]!.timestamp);
+        }
+
+        const probeEvents = events.filter((ev) => ev.details?.probe === tag);
+        expect(probeEvents).toHaveLength(probeCount);
+        const seqs = probeEvents.map((ev) => ev.details!.seq as number);
+        expect(seqs[0]).toBe(probeCount - 1);
+        expect(seqs[seqs.length - 1]).toBe(0);
+        expect(new Set(seqs).size).toBe(probeCount);
+
+        const top5Resp = await apiFetch("/operator/audit/export?format=json&limit=5");
+        expect(top5Resp.status).toBe(200);
+        const top5 = (await top5Resp.json()) as AuditExportEvent[];
+        expect(top5).toHaveLength(5);
+        expect(top5.map((ev) => ev.details?.seq)).toEqual([
+          probeCount - 1,
+          probeCount - 2,
+          probeCount - 3,
+          probeCount - 4,
+          probeCount - 5,
+        ]);
+
+        const abovePageMaxResp = await apiFetch(`/operator/audit/export?format=json&limit=${KV_PAGE_MAX + 1}`);
+        expect(abovePageMaxResp.status).toBe(200);
+        const abovePageMax = (await abovePageMaxResp.json()) as AuditExportEvent[];
+        expect(abovePageMax).toHaveLength(KV_PAGE_MAX + 1);
+        expect(abovePageMax[0]!.details?.seq).toBe(probeCount - 1);
       } finally {
         await deleteKeys(seeded);
+      }
+    }, 60_000);
+
+    it("rejects invalid limit parameters on audit export with 400", async () => {
+      for (const bad of ["0", "-5", "abc", "1.5"]) {
+        const resp = await apiFetch(`/operator/audit/export?format=json&limit=${encodeURIComponent(bad)}`);
+        expect(resp.status).toBe(400);
+        const body = (await resp.json()) as { reason?: string };
+        expect(body.reason).toBeTruthy();
       }
     });
   });
@@ -164,8 +187,29 @@ describe("Audit trail export and shift report", () => {
       const reconResp = await apiFetch("/operator/reconciliation/data");
       expect(reconResp.status).toBe(200);
       const recon = (await reconResp.json()) as {
-        summaries: Array<{ shiftId: string }>;
-        venueTotals: { topupTotal: number; chargeTotal: number };
+        summaries: Array<{
+          shiftId: string;
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+        }>;
+        venueTotals: {
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+          outstandingBalance: number;
+          netCashIn: number;
+        };
       };
       expect(recon.summaries.length).toBeGreaterThanOrEqual(1);
 
@@ -176,23 +220,132 @@ describe("Audit trail export and shift report", () => {
 
       const html = await reportResp.text();
       expect(html).toContain("<h1>Shift Report</h1>");
-      expect(html).toContain(recon.venueTotals.topupTotal.toLocaleString());
-      expect(html).toContain(recon.venueTotals.chargeTotal.toLocaleString());
-      expect(html).toContain(recon.summaries[0]!.shiftId.slice(0, 8));
+
+      const cards = parseTotalCards(html);
+      expect(cards.get("Top-ups")).toEqual({
+        value: recon.venueTotals.topupTotal.toLocaleString(),
+        count: String(recon.venueTotals.topupCount),
+      });
+      expect(cards.get("Charges")).toEqual({
+        value: recon.venueTotals.chargeTotal.toLocaleString(),
+        count: String(recon.venueTotals.chargeCount),
+      });
+      expect(cards.get("Refunds")).toEqual({
+        value: recon.venueTotals.refundTotal.toLocaleString(),
+        count: String(recon.venueTotals.refundCount),
+      });
+      expect(cards.get("Voids")).toEqual({
+        value: recon.venueTotals.voidTotal.toLocaleString(),
+        count: String(recon.venueTotals.voidCount),
+      });
+      expect(cards.get("Outstanding Balance")).toEqual({
+        value: recon.venueTotals.outstandingBalance.toLocaleString(),
+        count: null,
+      });
+      expect(cards.get("Net Cash In")).toEqual({
+        value: recon.venueTotals.netCashIn.toLocaleString(),
+        count: null,
+      });
+
+      const tbody = extractTableBody(html);
+      expect(countTableRows(tbody)).toBe(recon.summaries.length);
+      for (const s of recon.summaries) {
+        expect(tbody).toContain(s.shiftId.slice(0, 8));
+      }
     });
 
-    it("characterization (E2-D2): the shift report ignores ?shift= - every shift's row is rendered for an unknown shift id", async () => {
-      const withoutParam = await (await apiFetch("/operator/shift/report")).text();
-      const withUnknown = await (await apiFetch("/operator/shift/report?shift=e2-no-such-shift")).text();
-      const rows = (html: string): number => (html.match(/<tr class="border-b border-gray-700">/g) || []).length;
+    it("filters the shift report to a requested ?shift= id and returns 404 with a reason for an unknown shift", async () => {
+      const reconBefore = (await (await apiFetch("/operator/reconciliation/data")).json()) as {
+        summaries: Array<{
+          shiftId: string;
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+        }>;
+      };
+      const existingShiftIds = new Set(reconBefore.summaries.map((s) => s.shiftId));
+      expect(reconBefore.summaries.length).toBeGreaterThanOrEqual(1);
+      const shiftA = reconBefore.summaries[0]!;
 
-      expect(withUnknown).toContain("<h1>Shift Report</h1>");
-      expect(rows(withUnknown)).toBeGreaterThan(0);
-      expect(rows(withUnknown)).toBe(rows(withoutParam));
+      await operatorLogin();
+      const uidB = laneUid();
+      const { k1, k2 } = await provisionCard(uidB);
+      expect((await cardTap(uidB, k1, k2, nextCounter())).status).toBe(200);
+      expect((await topUp(uidB, 11000, k1, k2, nextCounter())).status).toBe(200);
+      expect((await posCharge(uidB, 3300, k1, k2, nextCounter())).status).toBe(200);
+      expect((await refund(uidB, 700, k1, k2, nextCounter())).status).toBe(200);
+
+      const reconAfter = (await (await apiFetch("/operator/reconciliation/data")).json()) as {
+        summaries: Array<{
+          shiftId: string;
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+        }>;
+      };
+      const shiftB = reconAfter.summaries.find((s) => !existingShiftIds.has(s.shiftId));
+      expect(shiftB).toBeDefined();
+      expect(shiftB!.shiftId).not.toBe(shiftA.shiftId);
+
+      const unknownResp = await apiFetch("/operator/shift/report?shift=e2-no-such-shift");
+      expect(unknownResp.status).toBe(404);
+      const unknownBody = (await unknownResp.json()) as { status?: string; reason?: string };
+      expect(unknownBody.status).toBe("ERROR");
+      expect(unknownBody.reason).toBeTruthy();
+
+      const emptyShiftResp = await apiFetch("/operator/shift/report?shift=");
+      expect(emptyShiftResp.status).toBe(404);
+      const emptyShiftBody = (await emptyShiftResp.json()) as { status?: string; reason?: string };
+      expect(emptyShiftBody.reason).toBeTruthy();
+
+      const shiftBResp = await apiFetch(`/operator/shift/report?shift=${encodeURIComponent(shiftB!.shiftId)}`);
+      expect(shiftBResp.status).toBe(200);
+      const shiftBHtml = await shiftBResp.text();
+      const shiftBTbody = extractTableBody(shiftBHtml);
+      expect(countTableRows(shiftBTbody)).toBe(1);
+      expect(shiftBTbody).toContain(shiftB!.shiftId.slice(0, 8));
+      expect(shiftBTbody).not.toContain(shiftA.shiftId.slice(0, 8));
+
+      const shiftBCards = parseTotalCards(shiftBHtml);
+      expect(shiftBCards.get("Top-ups")).toEqual({ value: (11000).toLocaleString(), count: "1" });
+      expect(shiftBCards.get("Charges")).toEqual({ value: (3300).toLocaleString(), count: "1" });
+      expect(shiftBCards.get("Refunds")).toEqual({ value: (700).toLocaleString(), count: "1" });
+      expect(shiftBCards.get("Voids")).toEqual({ value: "0", count: "0" });
+      expect(shiftBCards.get("Outstanding Balance")).toEqual({ value: (7000).toLocaleString(), count: null });
+      expect(shiftBCards.get("Net Cash In")).toEqual({ value: (10300).toLocaleString(), count: null });
+
+      const shiftAResp = await apiFetch(`/operator/shift/report?shift=${encodeURIComponent(shiftA.shiftId)}`);
+      expect(shiftAResp.status).toBe(200);
+      const shiftAHtml = await shiftAResp.text();
+      const shiftATbody = extractTableBody(shiftAHtml);
+      expect(countTableRows(shiftATbody)).toBe(1);
+      expect(shiftATbody).toContain(shiftA.shiftId.slice(0, 8));
+      expect(shiftATbody).not.toContain(shiftB!.shiftId.slice(0, 8));
+
+      const shiftACards = parseTotalCards(shiftAHtml);
+      expect(shiftACards.get("Top-ups")).toEqual({
+        value: shiftA.topupTotal.toLocaleString(),
+        count: String(shiftA.topupCount),
+      });
+      expect(shiftACards.get("Charges")).toEqual({
+        value: shiftA.chargeTotal.toLocaleString(),
+        count: String(shiftA.chargeCount),
+      });
     });
 
-    it("characterization (E2-D3): the shift report's print button is an inline onclick handler, which the response's script-src 'self' policy does not permit", async () => {
+    it("serves the print button without inline handlers using a content-hashed static script permitted by script-src 'self'", async () => {
       const resp = await apiFetch("/operator/shift/report");
+      expect(resp.status).toBe(200);
       const csp = resp.headers.get("Content-Security-Policy") || "";
       const scriptSrc = csp
         .split(";")
@@ -201,40 +354,88 @@ describe("Audit trail export and shift report", () => {
       const html = await resp.text();
 
       expect(scriptSrc).toBe("script-src 'self'");
-      expect(html).toContain(`onclick="window.print()"`);
+      expect(html).not.toMatch(/\bonclick\s*=/i);
+      expect(html).not.toMatch(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
+      expect(html).toContain('id="print-report-btn"');
+
+      const scriptMatch = html.match(/src="(\/static\/js\/shift-report\.js\?v=[^"]+)"/);
+      expect(scriptMatch).toBeTruthy();
+      const jsResp = await apiFetch(scriptMatch![1]!);
+      expect(jsResp.status).toBe(200);
+      expect(await jsResp.text()).toContain("window.print");
     });
   });
 });
 
-// Year 2065: sorts after every real audit event, which is keyed by its timestamp.
 const PROBE_TS_BASE = 3_000_000_000_000;
 
-async function seedProbeEvents(count: number): Promise<string[]> {
+async function seedMultiPageOutOfOrderProbeEvents(count: number): Promise<{ keys: string[]; tag: string }> {
   const tag = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-  const keys: string[] = [];
-  for (let i = 0; i < count; i += 100) {
-    const batch: Promise<void>[] = [];
-    for (let j = i; j < Math.min(i + 100, count); j++) {
-      const ts = PROBE_TS_BASE + j;
-      const key = `audit_log:${ts}-${tag}${j.toString(16).padStart(4, "0")}`;
-      const entry: AuditExportEvent = {
-        id: `${ts}-${tag}`,
-        timestamp: ts,
-        action: "e2_probe",
-        uid: null,
-        operator: null,
-        details: { probe: tag, seq: j },
-      };
-      batch.push(env.UID_CONFIG.put(key, JSON.stringify(entry), { expirationTtl: 120 }));
-      keys.push(key);
+  const items: Array<{ key: string; entry: AuditExportEvent }> = [];
+  for (let seq = 0; seq < count; seq++) {
+    const ts = PROBE_TS_BASE + seq;
+    let bucket: string;
+    if (seq === count - 1) {
+      bucket = "9999999999999";
+    } else if (seq % 2 === 0) {
+      bucket = String(count - 1 - seq).padStart(13, "0");
+    } else {
+      bucket = String(PROBE_TS_BASE + (count - 1 - seq));
     }
-    await Promise.all(batch);
+    const key = `audit_log:${bucket}-${tag}-${seq.toString(16).padStart(4, "0")}`;
+    const entry: AuditExportEvent = {
+      id: `${ts}-${tag}-${seq}`,
+      timestamp: ts,
+      action: "e2_probe",
+      uid: null,
+      operator: null,
+      details: { probe: tag, seq },
+    };
+    items.push({ key, entry });
   }
-  return keys;
+
+  const insertionOrder = [
+    ...items.filter((_, idx) => idx % 2 === 1).reverse(),
+    ...items.filter((_, idx) => idx % 2 === 0),
+  ];
+
+  const keys: string[] = [];
+  for (let i = 0; i < insertionOrder.length; i += 100) {
+    const batch = insertionOrder.slice(i, i + 100);
+    await Promise.all(
+      batch.map(({ key, entry }) =>
+        env.UID_CONFIG.put(key, JSON.stringify(entry), { expirationTtl: 120 }),
+      ),
+    );
+    for (const { key } of batch) keys.push(key);
+  }
+  return { keys, tag };
 }
 
 async function deleteKeys(keys: string[]): Promise<void> {
   for (let i = 0; i < keys.length; i += 100) {
     await Promise.all(keys.slice(i, i + 100).map((k) => env.UID_CONFIG.delete(k)));
   }
+}
+
+function parseTotalCards(html: string): Map<string, { value: string; count: string | null }> {
+  const noTable = html.replace(/<table\b[\s\S]*?<\/table>/gi, "");
+  const cards = new Map<string, { value: string; count: string | null }>();
+  for (const chunk of noTable.split('<div class="total-card"').slice(1)) {
+    const label = chunk.match(/<div class="total-label"[^>]*>([^<]+)<\/div>/)?.[1]?.trim();
+    const value = chunk.match(/<div class="total-value[^"]*"[^>]*>([^<]+)<\/div>/)?.[1]?.trim();
+    const count = chunk.match(/(\d+)\s+transactions/)?.[1] ?? null;
+    if (label && value !== undefined) {
+      cards.set(label, { value, count });
+    }
+  }
+  return cards;
+}
+
+function extractTableBody(html: string): string {
+  return html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1] ?? "";
+}
+
+function countTableRows(tbody: string): number {
+  return (tbody.match(/<tr\b/gi) || []).length;
 }
