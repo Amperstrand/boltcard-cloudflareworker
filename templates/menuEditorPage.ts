@@ -1,4 +1,4 @@
-import { rawHtml, safe, jsString, staticScript } from "../utils/rawTemplate.js";
+import { rawHtml, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
 import type { MenuData } from "../handlers/menuHandler.js";
 
@@ -14,8 +14,8 @@ export function renderMenuEditorPage({ host, terminalId, menu }: { host: string;
     styles: "body { background-color: #111827; color: #f3f4f6; }",
     content: rawHtml`
     <div id="menu-editor-config" class="hidden"
-      data-items="${safe(itemsJson)}"
-      data-terminal-id="${safe(jsString(terminalId))}"></div>
+      data-items="${itemsJson}"
+      data-terminal-id="${terminalId}"></div>
 
     <div class="flex items-center justify-between px-4 py-2 border-b border-gray-800">
       <a href="/operator/pos" class="text-sm font-semibold text-emerald-500 tracking-widest hover:text-emerald-400 transition-colors">&larr; POS</a>

@@ -1,4 +1,4 @@
-import { rawHtml, safe, staticScript } from "../utils/rawTemplate.js";
+import { rawHtml, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
 import { buildMaskedUid } from "../utils/validation.js";
 
@@ -144,7 +144,7 @@ export function renderTwoFactorLandingPage(baseUrl: string): string {
       </section>
     </div>
 
-    <div id="twofa-landing-root" data-base-url="${safe(baseUrl)}"></div>
+    <div id="twofa-landing-root" data-base-url="${baseUrl}"></div>
 
     ${staticScript("two-factor.js")}
   `;

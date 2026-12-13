@@ -1,4 +1,4 @@
-import { rawHtml, safe, jsString, staticScript } from "../utils/rawTemplate.js";
+import { rawHtml, staticScript } from "../utils/rawTemplate.js";
 import { renderTailwindPage } from "./pageShell.js";
 
 interface LoginPageOptions {
@@ -19,7 +19,7 @@ export function renderLoginPage({ host, defaultProgrammingEndpoint }: LoginPageO
       '@keyframes pulse-ring { 0% { transform: scale(0.8); opacity: 1; } 80%, 100% { transform: scale(1.4); opacity: 0; } }',
     ].join('\n'),
     content: rawHtml`
-    <div id="login-view" class="max-w-md w-full" data-api-host="${jsString(host)}" data-default-endpoint="${jsString(defaultProgrammingEndpoint)}">
+    <div id="login-view" class="max-w-md w-full" data-api-host="${host}" data-default-endpoint="${defaultProgrammingEndpoint}">
       <div class="text-center mb-8">
         <h1 class="text-3xl font-bold text-emerald-500 tracking-tight mb-2">NFC LOGIN</h1>
         <p class="text-gray-400 text-sm">Tap your NTAG424 card to authenticate</p>
