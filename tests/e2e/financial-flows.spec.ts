@@ -287,7 +287,7 @@ test.describe(`Reconciliation Page (${provider.name} provider)`, () => {
     await expect(page.locator("#as-of")).toContainText("As of");
     // A complete listing shows no warning; the omitted rows are stated where the table is.
     await expect(page.locator("#truncation-warning")).toBeHidden();
-    await expect(page.locator("#listing-note")).toHaveText("Totals cover all 5 shifts; the table lists the 0 most recent.");
+    await expect(page.locator("#listing-note")).toHaveText("Table: the 0 most recent of the 5 shifts found. Totals: every shift found.");
 
     // A listing that stopped at its bound says so: its totals are incomplete, not zero.
     payload = { summaries: [], venueTotals, truncated: true, totalShifts: 5, shiftsOmitted: 5 };
@@ -302,6 +302,12 @@ test.describe(`Reconciliation Page (${provider.name} provider)`, () => {
     // Complete again: the warning goes away.
     payload = { summaries: [], venueTotals, truncated: false, totalShifts: 5, shiftsOmitted: 5 };
     await page.locator("#refresh-btn").click();
+    await expect(warning).toBeHidden();
+
+    // Nothing omitted: no note.
+    payload = { summaries: [], venueTotals, truncated: false, totalShifts: 0, shiftsOmitted: 0 };
+    await page.locator("#refresh-btn").click();
+    await expect(page.locator("#listing-note")).toBeHidden();
     await expect(warning).toBeHidden();
   });
 });

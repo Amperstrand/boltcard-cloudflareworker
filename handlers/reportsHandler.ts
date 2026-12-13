@@ -289,7 +289,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
   <h1>Shift Report</h1>
   <p class="meta">Generated ${now} · Scope: ${escapeHtml(scopeLabel)} · Version ${BUILD_REVISION} · Currency: ${escapeHtml(currency)}</p>
   ${truncated ? `<div id="truncation-warning" role="alert" style="background:#78350f;border:1px solid #f59e0b;color:#fef3c7;padding:0.75rem 1rem;border-radius:0.5rem;margin-bottom:1rem;font-size:0.875rem">Warning: shift records were truncated at the listing limit. Displayed totals are incomplete.</div>` : ""}
-  ${omittedShifts > 0 ? `<div id="listing-note" role="status" style="color:#9ca3af;padding:0.5rem 0;margin-bottom:1rem;font-size:0.8125rem">Totals cover all ${summaries.length + omittedShifts} shifts; the table lists the ${summaries.length} most recent.</div>` : ""}
+  ${omittedShifts > 0 ? `<div id="listing-note" role="status" style="color:#9ca3af;padding:0.5rem 0;margin-bottom:1rem;font-size:0.8125rem">Table: the ${summaries.length.toLocaleString()} most recent of the ${(summaries.length + omittedShifts).toLocaleString()} shifts found. Totals: every shift found.</div>` : ""}
   <button id="print-report-btn" type="button" class="no-print" style="background:#10b981;color:white;border:none;padding:0.5rem 1rem;border-radius:0.5rem;cursor:pointer;margin-bottom:1rem">Print / Save PDF</button>
 
   <div class="totals">

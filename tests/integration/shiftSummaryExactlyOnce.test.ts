@@ -189,6 +189,24 @@ describe("shift summary: an operation with an idempotency key is counted once", 
     expect(newRows).toEqual([]);
   });
 
+  it("a key reused with a different amount is refused (409) and moves no total", async () => {
+    await operatorLogin();
+    const before = await recon();
+    const uid = makeUid();
+    const { k1, k2 } = await provisionCard(uid);
+    const topupKey = `u1-conflict-${crypto.randomUUID()}`;
+
+    expect((await post("/operator/topup/apply", keyedTap(uid, k1, k2, { amount: 400, idempotencyKey: topupKey }))).status).toBe(200);
+    const conflict = await post("/operator/topup/apply", keyedTap(uid, k1, k2, { amount: 500, idempotencyKey: topupKey }));
+
+    expect(conflict.status).toBe(409);
+    const after = await recon();
+    expect(after.venueTotals.topupTotal - before.venueTotals.topupTotal).toBe(400);
+    expect(after.venueTotals.topupCount - before.venueTotals.topupCount).toBe(1);
+    const events = await auditEventsFor(uid);
+    expect(events.filter((e) => e.action === "topup")).toHaveLength(1);
+  });
+
   it("a request without a key keeps its behaviour: two identical top-ups are two operations", async () => {
     await operatorLogin();
     const shiftIdsBefore = new Set((await recon()).summaries.map((s) => s.shiftId));

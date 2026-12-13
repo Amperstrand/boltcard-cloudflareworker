@@ -322,7 +322,8 @@ once (D-039). The venue totals cover every shift found; the per-shift table list
 the shift report repeats it in the `X-Shift-Report-Truncated` header and a banner on the page. A card's
 balance is read from the Durable Object, never from a summary. A store read that fails fails the report
 (500): the report readers throw, and only the health page's reader answers empty. The pages are
-`/operator/reconciliation`, `/operator/audit/export` and `/operator/shift/report` (`routes/operator.ts`).
+`/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
+(`routes/operator.ts`).
 
 ## 9. Browser code
 

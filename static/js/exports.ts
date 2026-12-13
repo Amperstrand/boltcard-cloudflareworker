@@ -7946,11 +7946,14 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
     }
     if (listingNote) {
       var omitted = Number(data.shiftsOmitted) || 0;
+      var listed = (data.summaries || []).length;
+      var found = Number(data.totalShifts) || (listed + omitted);
       if (omitted > 0) {
-        listingNote.textContent = 'Totals cover all ' + formatNum(Number(data.totalShifts) || (data.summaries.length + omitted)) +
-          ' shifts; the table lists the ' + formatNum(data.summaries.length) + ' most recent.';
+        listingNote.textContent = 'Table: the ' + formatNum(listed) + ' most recent of the ' + formatNum(found) +
+          ' shifts found. Totals: every shift found.';
         listingNote.classList.remove('hidden');
       } else {
+        listingNote.textContent = '';
         listingNote.classList.add('hidden');
       }
     }
@@ -8040,7 +8043,7 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
 
   loadData();
 })();`;
-export const RECONCILIATION_JS_HASH = "f1ff48b7b140";
+export const RECONCILIATION_JS_HASH = "8bc0c5cfabc8";
 
 export const VOID_JS = `// void.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

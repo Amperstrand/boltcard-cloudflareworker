@@ -207,12 +207,43 @@ describe("handleShiftReportPage shift filtering", () => {
 
     const all = await handleShiftReportPage(new Request("https://example.com/operator/shift/report"), makeEnv(kv));
     expect(all.status).toBe(500);
+    expect(await all.text()).not.toContain("store down");
 
     const one = await handleShiftReportPage(
       new Request("https://example.com/operator/shift/report?shift=shift-1"),
       makeEnv(kv),
     );
     expect(one.status).toBe(500);
+    expect(await one.text()).not.toContain("store down");
+  });
+
+  it("one named shift says when its own record listing stopped at the page bound", async () => {
+    let calls = 0;
+    const op = { shiftId: "shift-trunc-1", action: "topup" as const, amount: 500, ts: 1000 };
+    const kv: MockKvDouble = {
+      list: async () => {
+        calls += 1;
+        return {
+          keys: [{ name: `shift_op:shift-trunc-1:000000000001000-${calls}`, metadata: op }],
+          list_complete: false,
+          cursor: `c-${calls}`,
+          cacheStatus: null,
+        };
+      },
+      get: async () => null,
+    };
+
+    const resp = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=shift-trunc-1"),
+      makeEnv(kv),
+    );
+
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("X-Shift-Report-Truncated")).toBe("true");
+    const html = await resp.text();
+    expect(html).toContain('id="truncation-warning"');
+    expect(html).toContain("Scope: Shift shift-trunc-1");
+    expect(html).not.toContain('id="listing-note"');
   });
 
   function makeShiftKv(ops: Array<{ shiftId: string; action: "topup" | "pos_charge" | "refund" | "void"; amount: number; ts: number }>): MockKvDouble {
@@ -327,7 +358,7 @@ describe("handleShiftReportPage shift filtering", () => {
     // 205 shifts x 100: the five past the cap are still counted.
     const noTable = html.replace(/<table\b[\s\S]*?<\/table>/gi, "");
     expect(noTable).toContain((20500).toLocaleString());
-    expect(html).toContain("Totals cover all 205 shifts; the table lists the 200 most recent.");
+    expect(html).toContain("Table: the 200 most recent of the 205 shifts found. Totals: every shift found.");
     expect((html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1]?.match(/<tr\b/gi) ?? []).length).toBe(200);
     expect(html).not.toContain('id="truncation-warning"');
   });

@@ -40,9 +40,9 @@ state; the full account of a change is in the pull request.
   retries: a top-up or POS charge that carries an idempotency key is counted once in the shift summary,
   whichever shift answers its retry. The audit log still keeps every answer (D-039, pull request from branch
   `w3/unit1-reports-accounting`).
-- The venue totals cover every shift. Before, the totals were the 200 listed rows added up, so the shifts
-  past the cap dropped out of them with no signal (pull request from branch
-  `w3/unit1-reports-accounting`).
+- The venue totals cover every shift, on `/operator/reconciliation/data`, `/operator/shift/report` and
+  `/operator/health/data`. Before, the totals were the 200 listed rows added up, so the shifts past the cap
+  dropped out of them with no signal (pull request from branch `w3/unit1-reports-accounting`).
 - `/operator/shift/report` says when the shift-record listing stopped at its bound: the
   `X-Shift-Report-Truncated` header and a banner on the page. `/operator/reconciliation` shows a warning
   when `/operator/reconciliation/data` answers `truncated: true` (pull request from branch

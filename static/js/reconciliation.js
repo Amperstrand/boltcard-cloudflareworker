@@ -65,11 +65,14 @@
     }
     if (listingNote) {
       var omitted = Number(data.shiftsOmitted) || 0;
+      var listed = (data.summaries || []).length;
+      var found = Number(data.totalShifts) || (listed + omitted);
       if (omitted > 0) {
-        listingNote.textContent = 'Totals cover all ' + formatNum(Number(data.totalShifts) || (data.summaries.length + omitted)) +
-          ' shifts; the table lists the ' + formatNum(data.summaries.length) + ' most recent.';
+        listingNote.textContent = 'Table: the ' + formatNum(listed) + ' most recent of the ' + formatNum(found) +
+          ' shifts found. Totals: every shift found.';
         listingNote.classList.remove('hidden');
       } else {
+        listingNote.textContent = '';
         listingNote.classList.add('hidden');
       }
     }

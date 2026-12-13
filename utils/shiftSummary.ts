@@ -97,9 +97,11 @@ function isShiftOpRecord(value: unknown): value is ShiftOpRecord {
 
 /** The operation a record name was written for, when it was written under an idempotency key. */
 function opIdOf(keyName: string): string | undefined {
-  // The mark is looked for after the last separator: a shift id may contain the letters.
-  const at = keyName.lastIndexOf(":" + IDEMPOTENT_RECORD_MARK);
-  return at === -1 ? undefined : keyName.slice(at + 1 + IDEMPOTENT_RECORD_MARK.length);
+  // Only the last separator counts: a shift id may contain the letters.
+  const lastSeparator = keyName.lastIndexOf(":");
+  if (lastSeparator === -1) return undefined;
+  const lastPart = keyName.slice(lastSeparator + 1);
+  return lastPart.startsWith(IDEMPOTENT_RECORD_MARK) ? lastPart.slice(IDEMPOTENT_RECORD_MARK.length) : undefined;
 }
 
 function parseLegacySummary(raw: string | null): ShiftSummary | null {

@@ -1,8 +1,7 @@
-import { jsonResponse, errorResponse } from "../utils/responses.js";
+import { jsonResponse } from "../utils/responses.js";
 import type { SessionPayload } from "../types/core.js";
 import type { Env } from "../types/core.js";
 import { debitCard } from "../card/balance.js";
-import { recordAuditEvent } from "../utils/auditLog.js";
 import { posChargeBodySchema, type PosChargeBody } from "../utils/schemas.js";
 import { withCardTap, validateAmount, handleOpFailure, logSuccess } from "../utils/cardHandler.js";
 import { logger } from "../utils/logger.js";

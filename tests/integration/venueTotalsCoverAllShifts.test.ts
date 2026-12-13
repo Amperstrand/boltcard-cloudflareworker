@@ -28,9 +28,13 @@ async function recon(): Promise<ReconResponse> {
 }
 
 describe("venue totals cover every shift", () => {
+  const seededTopupTotal = SEEDED_SHIFTS * 100;
+  let before: ReconResponse;
+
   beforeAll(async () => {
     resetAll();
     await operatorLogin();
+    before = await recon();
 
     const kv = (env as unknown as Env).UID_CONFIG!;
     const nonce = crypto.randomUUID().slice(0, 8);
@@ -52,14 +56,16 @@ describe("venue totals cover every shift", () => {
   it("reconciliation data: totals over all shifts, the table capped and the omission reported, no truncation", async () => {
     const after = await recon();
 
-    expect(after.totalShifts).toBeGreaterThanOrEqual(SEEDED_SHIFTS);
-    expect(after.summaries.length).toBeLessThanOrEqual(200);
-    // Every seeded shift: 205 x 100.
-    expect(after.venueTotals.topupTotal).toBeGreaterThanOrEqual(SEEDED_SHIFTS * 100);
-    const seededRows = after.venueTotals.topupCount;
-    expect(seededRows).toBeGreaterThanOrEqual(SEEDED_SHIFTS);
+    // Every seeded shift is counted: 205 x 100. Before this the handlers added
+    // up the 200 listed rows, so five shifts were missing.
+    expect(after.venueTotals.topupTotal - before.venueTotals.topupTotal).toBe(seededTopupTotal);
+    expect(after.venueTotals.topupCount - before.venueTotals.topupCount).toBe(SEEDED_SHIFTS);
+    expect(after.venueTotals.outstandingBalance - before.venueTotals.outstandingBalance).toBe(seededTopupTotal);
+    expect(after.totalShifts - before.totalShifts).toBe(SEEDED_SHIFTS);
+    // The table is capped at the most recent rows, and says so.
+    expect(after.summaries).toHaveLength(200);
     expect(after.shiftsOmitted).toBe(after.totalShifts - after.summaries.length);
-    expect(after.shiftsOmitted).toBeGreaterThanOrEqual(SEEDED_SHIFTS - 200);
+    expect(after.shiftsOmitted).toBe(before.totalShifts + SEEDED_SHIFTS - 200);
     expect(after.truncated).toBe(false);
   });
 
@@ -72,7 +78,9 @@ describe("venue totals cover every shift", () => {
 
     const topups = html.match(/<div class="total-label">Top-ups<\/div>\s*<div class="total-value[^"]*"[^>]*>([^<]+)<\/div>/)?.[1]?.trim();
     expect(topups).toBe(reconNow.venueTotals.topupTotal.toLocaleString());
-    expect(html).toContain(`Totals cover all ${reconNow.totalShifts} shifts; the table lists the ${reconNow.summaries.length} most recent.`);
+    expect(html).toContain(
+      `Table: the ${reconNow.summaries.length.toLocaleString()} most recent of the ${reconNow.totalShifts.toLocaleString()} shifts found. Totals: every shift found.`,
+    );
     expect(html).not.toContain('id="truncation-warning"');
     expect((html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1]?.match(/<tr\b/gi) ?? []).length).toBe(reconNow.summaries.length);
   });

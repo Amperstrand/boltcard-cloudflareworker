@@ -91,6 +91,45 @@ describe("handleHealthData", () => {
     expect(data.cards.terminated).toBe(1);
   });
 
+  // The health page's financial totals cover every shift, like the other
+  // reports. They were the 200 listed rows added up.
+  it("financial totals cover the shifts past the per-shift listing cap", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const env = seededEnv();
+    const now = Date.now();
+    for (let i = 0; i < 205; i++) {
+      const shiftId = `health-shift-${String(i).padStart(3, "0")}`;
+      const record = { shiftId, action: "topup", amount: 100, ts: now + i };
+      await env.UID_CONFIG.put(`shift_op:${shiftId}:000000000001000-${i}`, JSON.stringify(record));
+    }
+
+    const resp = await handleHealthData(authedRequest(), env);
+
+    expect(resp.status).toBe(200);
+    const data = (await resp.json()) as { financials: { topupCount: number; topupTotal: number; netCashIn: number } };
+    expect(data.financials.topupCount).toBe(205);
+    expect(data.financials.topupTotal).toBe(20500);
+    expect(data.financials.netCashIn).toBe(20500);
+  });
+
+  it("keeps answering, with zero financial totals, when the shift records cannot be read", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const env = seededEnv();
+    const kv = env.UID_CONFIG;
+    const originalList = kv.list.bind(kv);
+    kv.list = (async (options?: KVNamespaceListOptions) => {
+      if (options?.prefix === "shift_op:") throw new Error("store down");
+      return originalList(options);
+    }) as KVNamespace["list"];
+
+    const resp = await handleHealthData(authedRequest(), env);
+
+    expect(resp.status).toBe(200);
+    const data = (await resp.json()) as { financials: { topupTotal: number } };
+    expect(data.financials.topupTotal).toBe(0);
+  });
+
   it("reports a working Durable Object as healthy when its binding answers", async () => {
     const errorLog = vi.spyOn(logger, "error").mockImplementation(() => {});
     const binding = {

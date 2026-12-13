@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi, afterEach } from "vitest";
 import {
   updateShiftSummary,
   getShiftSummary,
@@ -8,6 +8,7 @@ import {
   type ShiftSummary,
 } from "../utils/shiftSummary.js";
 import { createMockKV } from "./testHelpers.js";
+import { logger } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
 
 function makeEnv(kv?: KVNamespace): Env {
@@ -16,6 +17,50 @@ function makeEnv(kv?: KVNamespace): Env {
     CARD_REPLAY: {} as DurableObjectNamespace,
   } satisfies Env;
 }
+
+/** A store double that keeps `metadata`, as the real one does. The shared mock drops it. */
+function createMetadataKV(): KVNamespace {
+  const base = createMockKV();
+  const metadata = new Map<string, unknown>();
+  return {
+    put: async (key: string, value: string, options?: KVNamespacePutOptions) => {
+      if (options?.metadata !== undefined) metadata.set(key, options.metadata);
+      else metadata.delete(key);
+      return base.put(key, value, options);
+    },
+    get: (key: string) => base.get(key),
+    delete: (key: string) => {
+      metadata.delete(key);
+      return base.delete(key);
+    },
+    list: async (options?: KVNamespaceListOptions) => {
+      const page = await base.list(options);
+      return { ...page, keys: page.keys.map((k) => ({ ...k, metadata: metadata.get(k.name) ?? null })) };
+    },
+  } as unknown as KVNamespace;
+}
+
+describe("a listing that carries each record's metadata", () => {
+  it("counts a keyed operation once from the metadata alone: no record value is read", async () => {
+    const kv = createMetadataKV();
+    const env = makeEnv(kv);
+    await updateShiftSummary(env, "shift-a", "topup", 500, { dedupeKey: "uid-1:topup:key-1" });
+    await updateShiftSummary(env, "shift-b", "topup", 500, { dedupeKey: "uid-1:topup:key-1" });
+    await updateShiftSummary(env, "shift-c", "pos_charge", 300);
+    const valueReads: string[] = [];
+    const originalGet = kv.get.bind(kv);
+    kv.get = (async (key: string) => {
+      if (key.startsWith("shift_op:")) valueReads.push(key);
+      return originalGet(key);
+    }) as KVNamespace["get"];
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(valueReads).toEqual([]);
+    expect(listing.totals).toMatchObject({ topupCount: 1, topupTotal: 500, chargeCount: 1, chargeTotal: 300 });
+    expect(listing.totalShifts).toBe(2);
+  });
+});
 
 // A report must not answer zero totals, or "unknown shift", because the store
 // failed to answer: the report readers throw and their handlers answer 500.
@@ -60,6 +105,11 @@ describe("updateShiftSummary", () => {
   beforeEach(() => {
     kv = createMockKV();
     env = makeEnv(kv);
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it("writes an immutable append-only record on first call", async () => {
@@ -419,6 +469,39 @@ describe("shift summary listing bound", () => {
 
     expect(listing.totals.topupTotal).toBe(250);
     expect((await getShiftSummary(env, shiftId))?.topupTotal).toBe(250);
+  });
+
+  it("counts the operation once when its mark cannot be written and the retry lands in the same shift", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    const originalPut = kv.put.bind(kv);
+    let markWrites = 0;
+    kv.put = (async (key: string, value: string, options?: KVNamespacePutOptions) => {
+      if (key.startsWith("shift_owned:") && markWrites++ === 0) throw new Error("kv put failed");
+      return originalPut(key, value, options);
+    }) as KVNamespace["put"];
+    const keyed = { dedupeKey: "uid-1:topup:key-1" };
+
+    await updateShiftSummary(env, "shift-a", "topup", 500, keyed);
+    await updateShiftSummary(env, "shift-a", "topup", 500, keyed);
+
+    expect(warn).toHaveBeenCalledWith("Failed to update shift summary", expect.objectContaining({ error: "kv put failed" }));
+    expect((await getShiftSummaryWithStatus(env, "shift-a")).summary?.topupTotal).toBe(500);
+    expect((await listShiftSummariesWithStatus(env)).totals.topupCount).toBe(1);
+  });
+
+  it("a malformed legacy index is reported and does not hide the records beside it", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    await kv.put("shifts:index", "{not json");
+    await updateShiftSummary(env, "shift-a", "topup", 250);
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(listing.totals.topupTotal).toBe(250);
+    expect(warn).toHaveBeenCalledWith("Legacy shift index is malformed; its shifts are not in the totals");
   });
 
   it("the same operation recorded under two shifts (a stale read at another edge) is counted once in the venue totals", async () => {

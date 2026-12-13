@@ -97,6 +97,15 @@ and would write a second audit entry for every absorbed retry.
   record, and the first shift to count it leaves `shift_owned:<hash>` so a retry
   answered in another operator session adds nothing there. An operation sent without
   a key is counted once per answer, as before.
+- What the summary does not cover. The mark and the record are two writes to an
+  eventually consistent store: a retry that reaches another edge within about a
+  minute of the first record, in another shift, can leave a record under both
+  shifts. The venue totals still count it once; the two single-shift reports each
+  show it. A restore of a card drops its stored idempotency keys, so a request
+  re-sent with an old key after a restore is applied again by the ledger and not
+  counted again by a summary whose mark is still within its 90 days. A retry that
+  arrives after the 90 days is counted as a new operation, as the first record has
+  expired.
 - The operator state restore (`POST /operator/cards/:uid/restore`) does not re-import
   idempotency keys (they are exported, not restored). After a restore, a retry of a
   pre-restore request is a new operation.
