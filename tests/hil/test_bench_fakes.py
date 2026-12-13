@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import stat
@@ -26,10 +27,12 @@ from .bench import (
     acquire_phone_bench,
     bench_lock,
     format_lock_holder,
+    lock_holder_sidecar_path,
     parse_place_acquired,
     parse_place_proxy_host,
     parse_place_serials,
     parse_who_output,
+    read_lock_holder,
 )
 
 
@@ -459,3 +462,197 @@ def test_missing_binary_raises_coordinator_error(tmp_path: Path) -> None:
     client = LabgridClient(str(tmp_path / "does-not-exist"))
     with pytest.raises(CoordinatorError):
         client.who()
+
+
+def _probe_flock_busy_from_subprocess(lock_file: Path) -> bool:
+    probe = textwrap.dedent(
+        f"""\
+        import fcntl, os, sys
+        fd = os.open({str(lock_file)!r}, os.O_RDONLY)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                sys.exit(10)
+            else:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+                sys.exit(0)
+        finally:
+            os.close(fd)
+        """
+    )
+    proc = subprocess.run([sys.executable, "-c", probe], check=False)
+    assert proc.returncode in (0, 10)
+    return proc.returncode == 10
+
+
+def test_bench_lock_opens_existing_file_readonly_when_write_create_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock_file = tmp_path / "bench.lock"
+    prior_payload = (
+        json.dumps({"user": "other-lane", "host": "bench-a", "label": "prior-holder", "pid": 424242}) + "\n"
+    )
+    lock_file.write_text(prior_payload, encoding="utf-8")
+
+    real_open = os.open
+    write_or_create = os.O_RDWR | os.O_WRONLY | os.O_CREAT
+
+    def guarded_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(os.fspath(path)) == lock_file and (flags & write_or_create):
+            raise PermissionError(errno.EACCES, "simulated fs.protected_regular=2 refusal", str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", guarded_open)
+
+    sidecar = lock_holder_sidecar_path(lock_file)
+    with bench_lock(lock_file, holder_label="boltcard-ro-lock", lg_username="boltcard-hil") as acquired:
+        assert acquired == lock_file
+        assert lock_file.read_text(encoding="utf-8") == prior_payload
+        assert sidecar.exists()
+        sidecar_data = json.loads(sidecar.read_text(encoding="utf-8"))
+        assert sidecar_data["label"] == "boltcard-ro-lock"
+        assert sidecar_data["lg_username"] == "boltcard-hil"
+        assert sidecar_data["pid"] == os.getpid()
+        assert _probe_flock_busy_from_subprocess(lock_file) is True
+
+        with pytest.raises(BenchLockBusyError) as exc_info:
+            with bench_lock(lock_file, holder_label="second-caller"):
+                pass
+        assert "boltcard-ro-lock" in exc_info.value.holder
+        assert "lg=boltcard-hil" in exc_info.value.holder
+        assert "prior-holder" not in exc_info.value.holder
+
+    assert not sidecar.exists()
+    assert _probe_flock_busy_from_subprocess(lock_file) is False
+
+
+def test_bench_lock_falls_back_to_readonly_on_create_race_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock_file = tmp_path / "race.lock"
+    real_open = os.open
+    phase = {"step": 0}
+
+    def racing_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(os.fspath(path)) == lock_file:
+            if phase["step"] == 0 and flags == os.O_RDONLY:
+                phase["step"] = 1
+                lock_file.write_text('{"user":"racer","host":"h1","label":"other"}\n', encoding="utf-8")
+                raise FileNotFoundError(errno.ENOENT, "created after check", str(path))
+            if flags & (os.O_RDWR | os.O_WRONLY | os.O_CREAT):
+                raise PermissionError(errno.EACCES, "simulated protected_regular race", str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", racing_open)
+
+    with bench_lock(lock_file, holder_label="race-winner", lg_username="boltcard-hil") as acquired:
+        assert acquired == lock_file
+        assert _probe_flock_busy_from_subprocess(lock_file) is True
+        assert "race-winner" in read_lock_holder(lock_file)
+
+    assert _probe_flock_busy_from_subprocess(lock_file) is False
+
+
+def test_read_lock_holder_prefers_newer_lock_file_over_stale_sidecar(tmp_path: Path) -> None:
+    lock_file = tmp_path / "bench.lock"
+    sidecar = lock_file.with_name(f"{lock_file.name}.holder")
+    sidecar.write_text(
+        json.dumps({"user": "stale-user", "host": "h1", "label": "crashed-run"}) + "\n",
+        encoding="utf-8",
+    )
+    stale_time = time.time() - 120.0
+    os.utime(sidecar, (stale_time, stale_time))
+
+    lock_file.write_text(
+        json.dumps({"user": "active-lane", "host": "h2", "label": "fresh-lock"}) + "\n",
+        encoding="utf-8",
+    )
+    holder = read_lock_holder(lock_file)
+    assert "active-lane@h2" in holder
+    assert "fresh-lock" in holder
+    assert "crashed-run" not in holder
+
+
+def test_bench_lock_uses_per_uid_sidecar_when_primary_sidecar_replace_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock_file = tmp_path / "bench.lock"
+    lock_file.write_text('{"user":"other","host":"h1","label":"old"}\n', encoding="utf-8")
+    primary_sidecar = lock_file.with_name(f"{lock_file.name}.holder")
+    fallback_sidecar = lock_file.with_name(f"{lock_file.name}.holder.{os.getuid()}")
+
+    real_replace = os.replace
+
+    def guarded_replace(src: Any, dst: Any) -> None:
+        if Path(os.fspath(dst)) == primary_sidecar:
+            raise PermissionError(errno.EPERM, "sticky dir owned by another user", str(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", guarded_replace)
+
+    with bench_lock(lock_file, holder_label="fallback-holder", lg_username="boltcard-hil"):
+        assert not primary_sidecar.exists()
+        assert fallback_sidecar.exists()
+        assert "fallback-holder" in read_lock_holder(lock_file)
+        assert _probe_flock_busy_from_subprocess(lock_file) is True
+
+    assert not fallback_sidecar.exists()
+    assert _probe_flock_busy_from_subprocess(lock_file) is False
+
+
+def test_acquire_phone_bench_with_existing_readonly_lock_keeps_order_and_sidecar(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock_file = tmp_path / "bench.lock"
+    prior = json.dumps({"user": "other-lane", "host": "h1", "label": "older-run"}) + "\n"
+    lock_file.write_text(prior, encoding="utf-8")
+
+    real_open = os.open
+
+    def guarded_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(os.fspath(path)) == lock_file and (flags & (os.O_RDWR | os.O_WRONLY | os.O_CREAT)):
+            raise PermissionError(errno.EACCES, "simulated protected_regular=2", str(path))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", guarded_open)
+
+    fake_lg, _, log_file = _write_fake_labgrid(
+        tmp_path,
+        show_map={
+            "phone-s20": _show_usb_place("SYNTH000001"),
+            "f469-specter-film": _show_camera_place("SYNTH000001"),
+        },
+        lock_file=lock_file,
+    )
+    client = LabgridClient(str(fake_lg), env={"LG_USERNAME": "boltcard-hil"})
+
+    with acquire_phone_bench(
+        places=("phone-s20", "f469-specter-film"),
+        lock_path=lock_file,
+        client=client,
+        report_serial_fn=lambda expected: expected,
+    ) as lease:
+        assert lease.serial == "SYNTH000001"
+        assert lease.places == ("phone-s20", "f469-specter-film")
+        assert "boltcard-phone-hil" in read_lock_holder(lock_file)
+
+    assert lock_file.read_text(encoding="utf-8") == prior
+    assert not lock_holder_sidecar_path(lock_file).exists()
+    entries = _read_call_entries(log_file)
+    acquire_entries = [entry for entry in entries if "acquire" in entry["args"]]
+    assert [entry["args"] for entry in acquire_entries] == [
+        ["-p", "phone-s20", "acquire"],
+        ["-p", "f469-specter-film", "acquire"],
+    ]
+    for entry in acquire_entries:
+        assert entry["lock_held"] is True
+    release_entries = [entry for entry in entries if "release" in entry["args"]]
+    assert [entry["args"] for entry in release_entries] == [
+        ["-p", "f469-specter-film", "release"],
+        ["-p", "phone-s20", "release"],
+    ]
+    for entry in release_entries:
+        assert entry["lock_held"] is True
+
+
