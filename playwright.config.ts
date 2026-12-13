@@ -40,6 +40,7 @@ export default defineConfig({
     "card-audit-method.spec.ts",
     "journeys.spec.ts",
     "link-attributes.spec.ts",
+    "shift-report.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,

@@ -343,8 +343,9 @@ describe("Audit trail export and shift report", () => {
       });
     });
 
-    it("characterization (E2-D3): the shift report's print button is an inline onclick handler, which the response's script-src 'self' policy does not permit", async () => {
+    it("serves the print button without inline handlers using a content-hashed static script permitted by script-src 'self'", async () => {
       const resp = await apiFetch("/operator/shift/report");
+      expect(resp.status).toBe(200);
       const csp = resp.headers.get("Content-Security-Policy") || "";
       const scriptSrc = csp
         .split(";")
@@ -353,7 +354,15 @@ describe("Audit trail export and shift report", () => {
       const html = await resp.text();
 
       expect(scriptSrc).toBe("script-src 'self'");
-      expect(html).toContain(`onclick="window.print()"`);
+      expect(html).not.toMatch(/\bonclick\s*=/i);
+      expect(html).not.toMatch(/<script(?![^>]*\bsrc\s*=)[^>]*>/i);
+      expect(html).toContain('id="print-report-btn"');
+
+      const scriptMatch = html.match(/src="(\/static\/js\/shift-report\.js\?v=[^"]+)"/);
+      expect(scriptMatch).toBeTruthy();
+      const jsResp = await apiFetch(scriptMatch![1]!);
+      expect(jsResp.status).toBe(200);
+      expect(await jsResp.text()).toContain("window.print");
     });
   });
 });

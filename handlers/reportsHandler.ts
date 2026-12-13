@@ -5,6 +5,7 @@ import { requireOperator } from "../middleware/operatorAuth.js";
 import { listShiftSummaries, getShiftSummary, type ShiftSummary } from "../utils/shiftSummary.js";
 import { getCurrencyLabel } from "../utils/currency.js";
 import { parsePositiveInt } from "../utils/validation.js";
+import { staticScript } from "../utils/rawTemplate.js";
 import { BUILD_REVISION } from "../utils/buildInfo.js";
 
 const AUDIT_PREFIX = "audit_log:";
@@ -287,6 +288,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Shift Report — ${now}</title>
+  ${staticScript("shift-report.js").html}
   <style>
     body { background: #111827; color: #f3f4f6; font-family: system-ui, sans-serif; padding: 2rem; }
     h1 { color: #10b981; font-size: 1.5rem; margin-bottom: 0.5rem; }
@@ -304,7 +306,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
 <body>
   <h1>Shift Report</h1>
   <p class="meta">Generated ${now} · Scope: ${escapeHtml(scopeLabel)} · Version ${BUILD_REVISION} · Currency: ${escapeHtml(currency)}</p>
-  <button class="no-print" onclick="window.print()" style="background:#10b981;color:white;border:none;padding:0.5rem 1rem;border-radius:0.5rem;cursor:pointer;margin-bottom:1rem">Print / Save PDF</button>
+  <button id="print-report-btn" type="button" class="no-print" style="background:#10b981;color:white;border:none;padding:0.5rem 1rem;border-radius:0.5rem;cursor:pointer;margin-bottom:1rem">Print / Save PDF</button>
 
   <div class="totals">
     <div class="total-card">

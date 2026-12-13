@@ -9316,3 +9316,21 @@ export const VERIFY_JS = `(function () {
   }
 })();`;
 export const VERIFY_JS_HASH = "ba919d83b7cc";
+
+export const SHIFT_REPORT_JS = `(function () {
+  function init() {
+    var btn = document.getElementById("print-report-btn");
+    if (btn) {
+      btn.addEventListener("click", function () {
+        window.print();
+      });
+    }
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();`;
+export const SHIFT_REPORT_JS_HASH = "e9f6e37adccc";
