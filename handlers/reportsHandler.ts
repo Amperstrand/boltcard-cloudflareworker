@@ -242,21 +242,35 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
   if (!auth.authorized) return auth.response;
 
   const url = new URL(request.url);
-  const shiftId = url.searchParams.get("shift") || auth.session.shiftId;
+  const hasShiftParam = url.searchParams.has("shift");
+  const requestedShiftId = url.searchParams.get("shift")?.trim() ?? "";
 
-  let summary: ShiftSummary | null = null;
-  if (shiftId) {
-    summary = await getShiftSummary(env, shiftId);
-  }
+  try {
+    let summaries: ShiftSummary[];
+    let scopeLabel: string;
 
-  const allSummaries = await listShiftSummaries(env);
-  const totals = aggregateTotals(allSummaries);
-  const currency = getCurrencyLabel(env);
-  const now = new Date().toISOString();
+    if (hasShiftParam) {
+      if (!requestedShiftId) {
+        return errorResponse("Shift not found", 404);
+      }
+      const summary = await getShiftSummary(env, requestedShiftId);
+      if (!summary) {
+        return errorResponse("Shift not found", 404);
+      }
+      summaries = [summary];
+      scopeLabel = `Shift ${summary.shiftId}`;
+    } else {
+      summaries = await listShiftSummaries(env);
+      scopeLabel = "All shifts";
+    }
 
-  const summaryRows = allSummaries.map((s) => {
-    const balance = s.topupTotal - s.chargeTotal - s.refundTotal + s.voidTotal;
-    return `<tr class="border-b border-gray-700">
+    const totals = aggregateTotals(summaries);
+    const currency = getCurrencyLabel(env);
+    const now = new Date().toISOString();
+
+    const summaryRows = summaries.map((s) => {
+      const balance = s.topupTotal - s.chargeTotal - s.refundTotal + s.voidTotal;
+      return `<tr class="border-b border-gray-700">
       <td class="px-3 py-2 font-mono text-gray-500 text-xs">${escapeHtml(s.shiftId.slice(0, 8))}</td>
       <td class="px-3 py-2 text-gray-400 text-xs">${new Date(s.startedAt).toLocaleString()}</td>
       <td class="px-3 py-2 text-right text-emerald-400">${s.topupTotal.toLocaleString()}</td>
@@ -265,9 +279,9 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
       <td class="px-3 py-2 text-right text-red-400">${s.voidTotal.toLocaleString()}</td>
       <td class="px-3 py-2 text-right text-white font-bold">${balance.toLocaleString()}</td>
     </tr>`;
-  }).join("\n");
+    }).join("\n");
 
-  const html = `<!DOCTYPE html>
+    const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
   <meta charset="UTF-8">
@@ -289,7 +303,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
 </head>
 <body>
   <h1>Shift Report</h1>
-  <p class="meta">Generated ${now} · Version ${BUILD_REVISION} · Currency: ${escapeHtml(currency)}</p>
+  <p class="meta">Generated ${now} · Scope: ${escapeHtml(scopeLabel)} · Version ${BUILD_REVISION} · Currency: ${escapeHtml(currency)}</p>
   <button class="no-print" onclick="window.print()" style="background:#10b981;color:white;border:none;padding:0.5rem 1rem;border-radius:0.5rem;cursor:pointer;margin-bottom:1rem">Print / Save PDF</button>
 
   <div class="totals">
@@ -342,9 +356,13 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
 </body>
 </html>`;
 
-  return new Response(html, {
-    headers: { "Content-Type": "text/html; charset=utf-8" },
-  });
+    return new Response(html, {
+      headers: { "Content-Type": "text/html; charset=utf-8" },
+    });
+  } catch (e: unknown) {
+    logger.error("Shift report failed", { error: getErrorMessage(e) });
+    return errorResponse("Failed to load shift report", 500);
+  }
 }
 
 function escapeHtml(s: string): string {

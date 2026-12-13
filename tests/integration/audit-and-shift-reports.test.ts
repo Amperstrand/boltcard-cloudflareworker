@@ -187,8 +187,29 @@ describe("Audit trail export and shift report", () => {
       const reconResp = await apiFetch("/operator/reconciliation/data");
       expect(reconResp.status).toBe(200);
       const recon = (await reconResp.json()) as {
-        summaries: Array<{ shiftId: string }>;
-        venueTotals: { topupTotal: number; chargeTotal: number };
+        summaries: Array<{
+          shiftId: string;
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+        }>;
+        venueTotals: {
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+          outstandingBalance: number;
+          netCashIn: number;
+        };
       };
       expect(recon.summaries.length).toBeGreaterThanOrEqual(1);
 
@@ -199,19 +220,127 @@ describe("Audit trail export and shift report", () => {
 
       const html = await reportResp.text();
       expect(html).toContain("<h1>Shift Report</h1>");
-      expect(html).toContain(recon.venueTotals.topupTotal.toLocaleString());
-      expect(html).toContain(recon.venueTotals.chargeTotal.toLocaleString());
-      expect(html).toContain(recon.summaries[0]!.shiftId.slice(0, 8));
+
+      const cards = parseTotalCards(html);
+      expect(cards.get("Top-ups")).toEqual({
+        value: recon.venueTotals.topupTotal.toLocaleString(),
+        count: String(recon.venueTotals.topupCount),
+      });
+      expect(cards.get("Charges")).toEqual({
+        value: recon.venueTotals.chargeTotal.toLocaleString(),
+        count: String(recon.venueTotals.chargeCount),
+      });
+      expect(cards.get("Refunds")).toEqual({
+        value: recon.venueTotals.refundTotal.toLocaleString(),
+        count: String(recon.venueTotals.refundCount),
+      });
+      expect(cards.get("Voids")).toEqual({
+        value: recon.venueTotals.voidTotal.toLocaleString(),
+        count: String(recon.venueTotals.voidCount),
+      });
+      expect(cards.get("Outstanding Balance")).toEqual({
+        value: recon.venueTotals.outstandingBalance.toLocaleString(),
+        count: null,
+      });
+      expect(cards.get("Net Cash In")).toEqual({
+        value: recon.venueTotals.netCashIn.toLocaleString(),
+        count: null,
+      });
+
+      const tbody = extractTableBody(html);
+      expect(countTableRows(tbody)).toBe(recon.summaries.length);
+      for (const s of recon.summaries) {
+        expect(tbody).toContain(s.shiftId.slice(0, 8));
+      }
     });
 
-    it("characterization (E2-D2): the shift report ignores ?shift= - every shift's row is rendered for an unknown shift id", async () => {
-      const withoutParam = await (await apiFetch("/operator/shift/report")).text();
-      const withUnknown = await (await apiFetch("/operator/shift/report?shift=e2-no-such-shift")).text();
-      const rows = (html: string): number => (html.match(/<tr class="border-b border-gray-700">/g) || []).length;
+    it("filters the shift report to a requested ?shift= id and returns 404 with a reason for an unknown shift", async () => {
+      const reconBefore = (await (await apiFetch("/operator/reconciliation/data")).json()) as {
+        summaries: Array<{
+          shiftId: string;
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+        }>;
+      };
+      const existingShiftIds = new Set(reconBefore.summaries.map((s) => s.shiftId));
+      expect(reconBefore.summaries.length).toBeGreaterThanOrEqual(1);
+      const shiftA = reconBefore.summaries[0]!;
 
-      expect(withUnknown).toContain("<h1>Shift Report</h1>");
-      expect(rows(withUnknown)).toBeGreaterThan(0);
-      expect(rows(withUnknown)).toBe(rows(withoutParam));
+      await operatorLogin();
+      const uidB = laneUid();
+      const { k1, k2 } = await provisionCard(uidB);
+      expect((await cardTap(uidB, k1, k2, nextCounter())).status).toBe(200);
+      expect((await topUp(uidB, 11000, k1, k2, nextCounter())).status).toBe(200);
+      expect((await posCharge(uidB, 3300, k1, k2, nextCounter())).status).toBe(200);
+      expect((await refund(uidB, 700, k1, k2, nextCounter())).status).toBe(200);
+
+      const reconAfter = (await (await apiFetch("/operator/reconciliation/data")).json()) as {
+        summaries: Array<{
+          shiftId: string;
+          topupCount: number;
+          topupTotal: number;
+          chargeCount: number;
+          chargeTotal: number;
+          refundCount: number;
+          refundTotal: number;
+          voidCount: number;
+          voidTotal: number;
+        }>;
+      };
+      const shiftB = reconAfter.summaries.find((s) => !existingShiftIds.has(s.shiftId));
+      expect(shiftB).toBeDefined();
+      expect(shiftB!.shiftId).not.toBe(shiftA.shiftId);
+
+      const unknownResp = await apiFetch("/operator/shift/report?shift=e2-no-such-shift");
+      expect(unknownResp.status).toBe(404);
+      const unknownBody = (await unknownResp.json()) as { status?: string; reason?: string };
+      expect(unknownBody.status).toBe("ERROR");
+      expect(unknownBody.reason).toBeTruthy();
+
+      const emptyShiftResp = await apiFetch("/operator/shift/report?shift=");
+      expect(emptyShiftResp.status).toBe(404);
+      const emptyShiftBody = (await emptyShiftResp.json()) as { status?: string; reason?: string };
+      expect(emptyShiftBody.reason).toBeTruthy();
+
+      const shiftBResp = await apiFetch(`/operator/shift/report?shift=${encodeURIComponent(shiftB!.shiftId)}`);
+      expect(shiftBResp.status).toBe(200);
+      const shiftBHtml = await shiftBResp.text();
+      const shiftBTbody = extractTableBody(shiftBHtml);
+      expect(countTableRows(shiftBTbody)).toBe(1);
+      expect(shiftBTbody).toContain(shiftB!.shiftId.slice(0, 8));
+      expect(shiftBTbody).not.toContain(shiftA.shiftId.slice(0, 8));
+
+      const shiftBCards = parseTotalCards(shiftBHtml);
+      expect(shiftBCards.get("Top-ups")).toEqual({ value: (11000).toLocaleString(), count: "1" });
+      expect(shiftBCards.get("Charges")).toEqual({ value: (3300).toLocaleString(), count: "1" });
+      expect(shiftBCards.get("Refunds")).toEqual({ value: (700).toLocaleString(), count: "1" });
+      expect(shiftBCards.get("Voids")).toEqual({ value: "0", count: "0" });
+      expect(shiftBCards.get("Outstanding Balance")).toEqual({ value: (7000).toLocaleString(), count: null });
+      expect(shiftBCards.get("Net Cash In")).toEqual({ value: (10300).toLocaleString(), count: null });
+
+      const shiftAResp = await apiFetch(`/operator/shift/report?shift=${encodeURIComponent(shiftA.shiftId)}`);
+      expect(shiftAResp.status).toBe(200);
+      const shiftAHtml = await shiftAResp.text();
+      const shiftATbody = extractTableBody(shiftAHtml);
+      expect(countTableRows(shiftATbody)).toBe(1);
+      expect(shiftATbody).toContain(shiftA.shiftId.slice(0, 8));
+      expect(shiftATbody).not.toContain(shiftB!.shiftId.slice(0, 8));
+
+      const shiftACards = parseTotalCards(shiftAHtml);
+      expect(shiftACards.get("Top-ups")).toEqual({
+        value: shiftA.topupTotal.toLocaleString(),
+        count: String(shiftA.topupCount),
+      });
+      expect(shiftACards.get("Charges")).toEqual({
+        value: shiftA.chargeTotal.toLocaleString(),
+        count: String(shiftA.chargeCount),
+      });
     });
 
     it("characterization (E2-D3): the shift report's print button is an inline onclick handler, which the response's script-src 'self' policy does not permit", async () => {
@@ -278,4 +407,26 @@ async function deleteKeys(keys: string[]): Promise<void> {
   for (let i = 0; i < keys.length; i += 100) {
     await Promise.all(keys.slice(i, i + 100).map((k) => env.UID_CONFIG.delete(k)));
   }
+}
+
+function parseTotalCards(html: string): Map<string, { value: string; count: string | null }> {
+  const noTable = html.replace(/<table\b[\s\S]*?<\/table>/gi, "");
+  const cards = new Map<string, { value: string; count: string | null }>();
+  for (const chunk of noTable.split('<div class="total-card"').slice(1)) {
+    const label = chunk.match(/<div class="total-label"[^>]*>([^<]+)<\/div>/)?.[1]?.trim();
+    const value = chunk.match(/<div class="total-value[^"]*"[^>]*>([^<]+)<\/div>/)?.[1]?.trim();
+    const count = chunk.match(/(\d+)\s+transactions/)?.[1] ?? null;
+    if (label && value !== undefined) {
+      cards.set(label, { value, count });
+    }
+  }
+  return cards;
+}
+
+function extractTableBody(html: string): string {
+  return html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1] ?? "";
+}
+
+function countTableRows(tbody: string): number {
+  return (tbody.match(/<tr\b/gi) || []).length;
 }

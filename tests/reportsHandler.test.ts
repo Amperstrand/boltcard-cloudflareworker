@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { handleAuditExport } from "../handlers/reportsHandler.js";
+import { handleAuditExport, handleShiftReportPage } from "../handlers/reportsHandler.js";
 import type { Env } from "../types/core.js";
 import { TEST_OPERATOR_AUTH } from "./testHelpers.js";
 
@@ -189,5 +189,61 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(csvResp.headers.get("X-Audit-Export-Truncated-Reason")).toBe("time_budget");
     expect(csvResp.headers.get("X-Audit-Export-Pages")).toBe("1");
     expect(csvResp.headers.get("X-Audit-Export-Count")).toBe("1");
+  });
+});
+
+describe("handleShiftReportPage shift filtering", () => {
+  function makeShiftKv(ops: Array<{ shiftId: string; action: "topup" | "pos_charge" | "refund" | "void"; amount: number; ts: number }>): MockKvDouble {
+    const entries = ops.map((op, i) => ({
+      name: `shift_op:${encodeURIComponent(op.shiftId)}:${String(op.ts).padStart(15, "0")}-${i}`,
+      metadata: op,
+      value: JSON.stringify(op),
+    }));
+    return {
+      list: async (opts?: KVNamespaceListOptions) => {
+        const prefix = opts?.prefix ?? "";
+        const matched = entries.filter((e) => e.name.startsWith(prefix));
+        return {
+          keys: matched.map((e) => ({ name: e.name, metadata: e.metadata })),
+          list_complete: true,
+          cacheStatus: null,
+        };
+      },
+      get: async (key: string) => entries.find((e) => e.name === key)?.value ?? null,
+    };
+  }
+
+  it("returns 404 with a reason when ?shift= names a shift that does not exist", async () => {
+    const kv = makeShiftKv([{ shiftId: "shift-alpha-1111", action: "topup", amount: 5000, ts: 1000 }]);
+    const resp = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=missing-shift"),
+      makeEnv(kv),
+    );
+    expect(resp.status).toBe(404);
+    const body = (await resp.json()) as { status?: string; reason?: string };
+    expect(body.status).toBe("ERROR");
+    expect(body.reason).toBeTruthy();
+  });
+
+  it("renders only the requested shift's row and totals when ?shift= exists", async () => {
+    const kv = makeShiftKv([
+      { shiftId: "shift-alpha-1111", action: "topup", amount: 5000, ts: 1000 },
+      { shiftId: "shift-bravo-2222", action: "topup", amount: 9000, ts: 2000 },
+      { shiftId: "shift-bravo-2222", action: "pos_charge", amount: 2500, ts: 2100 },
+    ]);
+    const resp = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=shift-bravo-2222"),
+      makeEnv(kv),
+    );
+    expect(resp.status).toBe(200);
+    const html = await resp.text();
+    const tbody = html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1] ?? "";
+    expect((tbody.match(/<tr\b/gi) || []).length).toBe(1);
+    expect(tbody).toContain("shift-br");
+    expect(tbody).not.toContain("shift-al");
+    const noTable = html.replace(/<table\b[\s\S]*?<\/table>/gi, "");
+    expect(noTable).toContain((9000).toLocaleString());
+    expect(noTable).toContain((2500).toLocaleString());
+    expect(noTable).not.toContain((14000).toLocaleString());
   });
 });
