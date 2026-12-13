@@ -49,9 +49,13 @@ interface SocketProbe {
   };
 }
 
+type Dropped = { dropped_as_is: string[]; dropped_after_quiet_release: string[] };
+
 interface ReleaseProbe {
-  double: { dropped_as_is: string[]; dropped_after_quiet_release: string[] };
-  real_pyscard: { dropped_as_is: string[]; dropped_after_quiet_release: string[]; version: string | null } | null;
+  double: Dropped;
+  /** The same double, behind the decorator a reader's createConnection() hands back. */
+  decorated_double: Dropped;
+  real_pyscard: (Dropped & { decorated: Dropped; version: string | null }) | null;
 }
 
 describe("tools/vpcsc/roundtrip.py: the pcscd socket lives in the checkout", () => {
@@ -76,11 +80,17 @@ describe("tools/vpcsc/roundtrip.py: the pcscd_restart probe releases its connect
     const doc = (await runProbe("releaseQuietly.probe.py")) as ReleaseProbe;
     expect(doc.double.dropped_as_is).toEqual([expect.stringContaining("Failed to disconnect")]);
     expect(doc.double.dropped_after_quiet_release).toEqual([]);
+    // A reader hands back a decorator. The round trip showed the exception coming
+    // from the connection inside it, after the decorator had been "released".
+    expect(doc.decorated_double.dropped_as_is).toEqual([expect.stringContaining("Failed to disconnect")]);
+    expect(doc.decorated_double.dropped_after_quiet_release).toEqual([]);
     // Where pyscard is installed, the same two checks against its real class.
     // Where it is not (the hosted runner), the double above is what runs.
     if (doc.real_pyscard) {
       expect(doc.real_pyscard.dropped_as_is).toEqual([expect.stringContaining("CardConnectionException: Failed to disconnect")]);
       expect(doc.real_pyscard.dropped_after_quiet_release).toEqual([]);
+      expect(doc.real_pyscard.decorated.dropped_as_is).toEqual([expect.stringContaining("CardConnectionException")]);
+      expect(doc.real_pyscard.decorated.dropped_after_quiet_release).toEqual([]);
     }
   });
 

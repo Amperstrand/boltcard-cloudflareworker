@@ -3,13 +3,20 @@
 
 Prints one JSON document: what Python would report as "Exception ignored" when
 a connection to a pcscd that is gone is dropped, as pyscard leaves it and after
-release_quietly(). Two connections are tried:
+release_quietly(). Two connections are tried, each bare and as a reader hands
+it back:
 
   double        ConnectionWhoseDaemonIsGone, which follows the three methods of
                 pyscard's PCSCCardConnection that are on this path (__del__,
                 release, disconnect)
   real_pyscard  the pyscard class itself, when this interpreter can import it;
                 null otherwise
+
+A reader's createConnection() does not hand back that class. It hands back a
+decorator with no __del__ whose calls go to a component (pyscard 2.3.1,
+PCSCReader.py:123 and CardConnectionDecorator.py). The "_decorated" outcomes
+wrap each connection the same way: releasing the decorator is not releasing
+what its __del__ will speak for.
 
 The real class is built without a pcscd: its context call is replaced and its
 card handle is a number no daemon ever issued. No reader stack is contacted;
@@ -56,8 +63,10 @@ class ConnectionWhoseDaemonIsGone:
     """PCSCCardConnection after its pcscd stopped, reduced to the path __del__ takes.
 
     Mirrors pyscard 2.3.1 (PCSCCardConnection.py): __del__ calls release();
-    release() calls disconnect() while the context is set; disconnect() drops the
-    card handle, then raises when the daemon did not answer.
+    release() calls disconnect() while the context is set and then asks the
+    daemon to release the context; disconnect() drops the card handle and raises
+    when the daemon did not answer. pyscard clears the context only once its
+    release answered, so with the daemon gone it stays set for the next call.
     """
 
     def __init__(self):
@@ -67,7 +76,7 @@ class ConnectionWhoseDaemonIsGone:
     def release(self):
         if self.hcontext is not None:
             self.disconnect()
-            self.hcontext = None
+            raise RuntimeError("Failed to release context: Service not available.")
 
     def disconnect(self):
         if self.hcard is not None:
@@ -76,6 +85,23 @@ class ConnectionWhoseDaemonIsGone:
 
     def __del__(self):
         self.release()
+
+
+class DecoratedConnection:
+    """What a reader's createConnection() hands back, reduced to what this path touches.
+
+    Mirrors pyscard 2.3.1 CardConnectionDecorator: it keeps the connection in
+    `component` and has no __del__ of its own.
+    """
+
+    def __init__(self, component):
+        self.component = component
+
+    def release(self):
+        self.component.release()
+
+    def disconnect(self):
+        self.component.disconnect()
 
 
 def outcomes(module, make):
@@ -107,7 +133,16 @@ def real_pyscard_outcome(module):
         connection.disposition = pcsc.SCARD_RESET_CARD
         return connection
 
+    try:
+        from smartcard.CardConnectionDecorator import CardConnectionDecorator
+    except ImportError:
+        return None
+
+    def make_decorated():
+        return CardConnectionDecorator(make())
+
     result = outcomes(module, make)
+    result["decorated"] = outcomes(module, make_decorated)
     try:
         result["version"] = importlib.metadata.version("pyscard")
     except importlib.metadata.PackageNotFoundError:
@@ -124,6 +159,7 @@ def main():
     document = {
         "roundtrip": roundtrip_path,
         "double": outcomes(module, ConnectionWhoseDaemonIsGone),
+        "decorated_double": outcomes(module, lambda: DecoratedConnection(ConnectionWhoseDaemonIsGone())),
         "real_pyscard": real_pyscard_outcome(module),
     }
     print(json.dumps(document))

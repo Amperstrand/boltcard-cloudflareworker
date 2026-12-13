@@ -70,13 +70,18 @@ def release_quietly(conn) -> None:
     when the process exits: the phase passes and the log reads like a failure.
     Release here, swallow that one expected error, and drop the handles so that
     __del__ has nothing left to fail on.
+
+    A reader's createConnection() hands back a decorator around the connection,
+    and every call goes to the connection it keeps in `component`; the handles
+    are that connection's, and so is the __del__.
     """
+    connection = getattr(conn, "component", conn)
     try:
-        conn.release()
+        connection.release()
     except Exception:
         pass
-    conn.hcard = None
-    conn.hcontext = None
+    connection.hcard = None
+    connection.hcontext = None
 
 ALL_ERROR_MODELS = (
     "card_removed_mid_read",
