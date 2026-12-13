@@ -105,8 +105,8 @@ and would write a second audit entry for every absorbed retry.
 | # | Outcome | What the Worker can know | What it records (tap row) | Wallet reply | What cardholder and operator see | What reconciles it |
 |---|---|---|---|---|---|---|
 | 1 | Request not transmitted | The failure happened before the outbound call was invoked (missing or invalid backend configuration, unsupported method, or the transmission marker could not be written) | `status = failed`, `transmitted` empty | the refusal it gets today (400 / 500) | `failed` — nothing could have been paid | nothing to reconcile |
-| 2 | Transmitted, rejected by the node | The node answered with a non-2xx error status, or a non-201 2xx whose body positively reports `status: "failed"` | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
-| 3 | Accepted, outcome unknown | `fetch()` was invoked and rejected for any reason (network failure, timeout/abort, or runtime transport error — C3c L5), or the node answered 201 "pending", an unreadable 201, or another 2xx that did not positively report `status: "failed"` | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed", 202 "Payment not completed", or the node's status, as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
+| 2 | Transmitted, rejected by the node | The node answered with a non-2xx status carrying its JSON-RPC error object (finite numeric `code` and string `message`, D-032), or a non-201 2xx whose body positively reports `status: "failed"` | `status = failed`, `transmitted = 1` | the node's status, as today | `failed` — the node says it did not pay | nothing to reconcile |
+| 3 | Accepted, outcome unknown | `fetch()` was invoked and rejected for any reason (network failure, timeout/abort spanning headers and body read — D-033, or runtime transport error — C3c L5); a 3xx redirect (`redirect: "manual"`, D-031); a non-2xx whose body cannot be read or is not the node's JSON-RPC error object (finite numeric `code` and string `message`, D-032); or the node answered 201 "pending", an unreadable 201, or another 2xx that did not positively report `status: "failed"` | `status = unknown` (NON-terminal), `transmitted = 1` | 500 "Payment request failed", 202 "Payment not completed", or the node's status, as today | `unknown` — may or may not be paid | MANUAL: look the invoice up at the node (below) |
 | 4 | Accepted and settled | The node answered 201 with `status: "complete"` | `status = completed`, `transmitted = 1` | 200 OK | `completed` | nothing to reconcile |
 | 5 | Settled but local persistence failed | The node answered 201 complete, then the final tap write failed | the row stays `paying` with `transmitted = 1` | 200 OK (the wallet is paid) | `paying` — non-terminal, in flight | MANUAL: the node shows it paid; the record needs correcting |
 
@@ -265,15 +265,21 @@ FINDING-2 `0bbc4a5`; FINDING-3 `2e98fc2`.
    record FINDING-3 is about, for the other case. Both are `unknown` with
    `transmitted = 1`; the ground truth is still asserted by the harness
    (`settledExternally` 0). Same change, deliberately, for `F-EXT-02`.
-2. **A non-2xx with an unreadable body** (`F-EXT-06`, a 502 from a proxy) stays
-   `failed`: an error status is the node's refusal. Caveat: a proxy that answers 5xx
-   after the node processed the request would be recorded as a refusal. Whether direct
-   connections to CLN REST accept with 201 only is **unverified against a real node**
-   (independent review of C3c, finding M1; B3 observed 201 for complete and 500/401/403
-   for errors on CLN v26.06, and did not observe a 202 pending). Unit C3f classifies
-   every non-201 2xx (including 202 `{"status":"pending"}` and unreadable 2xx bodies) as
-   `unknown` unless the body positively reports `status: "failed"`, keeping the wallet
-   reply unchanged.
+2. **A non-2xx with an unreadable or non-JSON-RPC-error body** (`F-EXT-06`, a 502 from a
+   proxy, Cloudflare 520/522/524 HTML, API-gateway JSON such as `{"message":"..."}`, or an
+   unreadable 500) is recorded `unknown` with `transmitted = 1` since unit C5 (D-032;
+   previously `failed` under C3c/C3f): only a non-2xx carrying the node's own JSON-RPC
+   error object (finite numeric `code` and string `message`) counts as the node's refusal
+   (`failed`). Likewise, `fetch()` sets `redirect: "manual"` and any 3xx redirect is
+   recorded `unknown` with `transmitted = 1` (D-031), and `FETCH_TIMEOUT_MS` spans both
+   headers and body read (D-033). Wallet replies stay unchanged (`500 "Payment request
+   failed"` on a redirect or unreadable body; the upstream status when a JSON body was
+   read). Whether direct connections to CLN REST accept with 201 only remains **unverified
+   against a real node** (independent review of C3c, finding M1; B3 observed 201 for
+   complete and 500/401/403 for errors on CLN v26.06, and did not observe a 202 pending).
+   Unit C3f classifies every non-201 2xx (including 202 `{"status":"pending"}` and
+   unreadable 2xx bodies) as `unknown` unless the body positively reports
+   `status: "failed"`, keeping the wallet reply unchanged.
 3. **A refused outbound call** (`F-EXT-10`: an unregistered host, which the harness refuses
    before anything leaves) is recorded `unknown` with the marker, where it was `failed` before
    unit C3f. The Worker cannot tell a refusal before sending from a lost answer, so every
