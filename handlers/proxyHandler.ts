@@ -1,6 +1,7 @@
 import { logger } from "../utils/logger.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { errorResponse } from "../utils/responses.js";
+import { FETCH_TIMEOUT_MS } from "../utils/constants.js";
 
 const ALLOWED_REQUEST_HEADERS: string[] = [
   "content-type",
@@ -68,17 +69,42 @@ export async function handleProxy(request: Request, uidHex: string, pHex: string
   proxyHeaders.set("X-BoltCard-CMAC-Validated", String(!!verification.cmacValidated));
   proxyHeaders.set("X-BoltCard-CMAC-Deferred", String(!!verification.validationDeferred));
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
+
   const proxyRequest = new Request(targetUrl.toString(), {
     method: request.method,
     headers: proxyHeaders,
     body: requestBody ? requestBody : null,
-    redirect: "manual"
+    redirect: "manual",
   });
 
   try {
-    const proxiedResponse = await fetch(proxyRequest);
+    const proxiedResponse = await fetch(proxyRequest, { signal: controller.signal });
 
-    const responseBody = await proxiedResponse.text();
+    let onAbort: (() => void) | undefined;
+    const abortPromise = new Promise<never>((_, reject) => {
+      if (controller.signal.aborted) {
+        void proxiedResponse.body?.cancel().catch(() => {});
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+        return;
+      }
+      onAbort = () => {
+        void proxiedResponse.body?.cancel().catch(() => {});
+        reject(new DOMException("The operation was aborted.", "AbortError"));
+      };
+      controller.signal.addEventListener("abort", onAbort, { once: true });
+    });
+
+    let responseBody: string;
+    try {
+      responseBody = await Promise.race([proxiedResponse.text(), abortPromise]);
+    } finally {
+      if (onAbort) {
+        controller.signal.removeEventListener("abort", onAbort);
+      }
+    }
+
     logger.info("Proxy response received", {
       uidHex,
       status: proxiedResponse.status,
@@ -93,5 +119,7 @@ export async function handleProxy(request: Request, uidHex: string, pHex: string
   } catch (error: unknown) {
     logger.error("Error fetching from proxy", { uidHex, error: getErrorMessage(error) });
     return errorResponse("Internal error", 500);
+  } finally {
+    clearTimeout(timeoutId);
   }
 }

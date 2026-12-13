@@ -279,7 +279,7 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
     seed: 5007,
     expectedDurableOutcome:
       "Proxy failures return 500 (network error) or pass upstream status/body through; step-1 retry succeeds after recovery; " +
-      "DO balance and transactions stay 0 throughout. Proxy fetch carries no explicit AbortSignal.",
+      "DO balance and transactions stay 0 throughout. Proxy fetch carries an explicit AbortSignal (FETCH_TIMEOUT_MS, C3FR-7).",
     async run(ctx) {
       const { uid, k1, k2 } = await setupAdapterCard(ctx, (k2) => ({
         K2: k2,
@@ -297,7 +297,7 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
       const recovered = await ctx.fetch(`/?p=${tap2.pHex}&c=${tap2.cHex}`);
       expect(recovered.status).toBe(200);
       expect(await recovered.json()).toMatchObject({ tag: "withdrawRequest", callback: `${FAKE_HOSTS.proxy}/cb` });
-      expect(ctx.external.getCalls("proxy").at(-1)?.hasExplicitSignal).toBe(false);
+      expect(ctx.external.getCalls("proxy").at(-1)?.hasExplicitSignal).toBe(true);
 
       // Upstream rejections and malformed bodies pass through as raw HTTP relay.
       const rejectCases = [
@@ -359,7 +359,7 @@ describe("External payment service faults (clnrest, proxy, cashu, lnurlpay)", ()
       const ok = await checkBalance(tap2.pHex, tap2.cHex);
       expect(ok.status).toBe(200);
       expect(await ok.json()).toMatchObject({ success: true, balance: 50000, source: "cashu" });
-      expect(ctx.external.getCalls("cashu").at(-1)?.hasExplicitSignal).toBe(false);
+      expect(ctx.external.getCalls("cashu").at(-1)?.hasExplicitSignal).toBe(true);
 
       // Operator DO-ledger actions remain rejected on Cashu cards.
       expect((await ctx.topUp(uid, 1000, k1, k2, 3)).status).toBe(400);
