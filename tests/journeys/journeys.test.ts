@@ -11,7 +11,8 @@ import { GOLDEN, GOLDEN_SEED } from "./golden.js";
 import { extractUIDAndCounter } from "../../boltCardHelper.js";
 import { buildCardTestEnv, virtualTap } from "../testHelpers.js";
 import { ArithmeticCard, ModelCard, corruptHex, deliveredKeysFrom, modelCardFor, type DeliveredKeys, type JourneyCard } from "./cards.js";
-import { loadJourneys, workerFetchPort } from "./ports.js";
+import { loadJourneys } from "./journeysData.js";
+import { workerFetchPort } from "./ports.js";
 import {
   JourneyError,
   formatTranscript,

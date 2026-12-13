@@ -1,12 +1,14 @@
-// The ports a journey runner drives, and the journeys themselves.
+// The ports a journey runner drives, and a reader for the journeys' text.
+// (The journeys' JSON import lives in journeysData.ts: a module loader that
+// does not import JSON can take this file and read the text itself.)
 
-import journeysJson from "./journeys.json";
 import * as v from "valibot";
 import { journeysSchema, type JourneysFile, type Json } from "./schema.js";
 import type { HttpPort } from "./runner.js";
 
-export function loadJourneys(): JourneysFile {
-  return v.parse(journeysSchema, journeysJson);
+/** The journeys as declared, read from the file's text. */
+export function parseJourneys(text: string): JourneysFile {
+  return v.parse(journeysSchema, JSON.parse(text));
 }
 
 /**

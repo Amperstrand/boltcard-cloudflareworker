@@ -33,6 +33,8 @@ import {
 export interface Tap {
   p: string;
   c: string;
+  /** The URL as the card presents it to a reader, when the card has one. */
+  url?: string;
 }
 
 /** The keys the Worker's keys endpoint delivers: K0 to K4 (hex), the key version, and the URL base the card must carry. */
@@ -57,6 +59,8 @@ export interface JourneyCard {
    * Without it the journey asks the keys endpoint of the pull payment.
    */
   provisionPath?(): Promise<string>;
+  /** Why this card cannot do something, for the transcript; nothing when it can. */
+  absent?(capability: string): string | undefined;
   /** Make the card hold these keys. Returns, for the transcript, how it did. */
   loadKeys(keys: DeliveredKeys): Promise<string>;
   /** A fresh tap: the card's next counter. */
@@ -266,10 +270,11 @@ export class ModelCard implements JourneyCard {
       throw new Error("model card is not programmed: it has no NDEF file to tap");
     }
     this.card.resetField();
-    const url = new URL(tapNdefUrl(this.card));
+    const cardUrl = tapNdefUrl(this.card);
+    const url = new URL(cardUrl);
     const p = url.searchParams.get("p");
     const c = url.searchParams.get("c");
     if (!p || !c) throw new Error("model card's NDEF URL carries no p and c");
-    return { p: p.toLowerCase(), c: c.toLowerCase() };
+    return { p: p.toLowerCase(), c: c.toLowerCase(), url: cardUrl };
   }
 }

@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { apiFetch, operatorLogin, virtualTap } from "./helpers.js";
 import { ArithmeticCard, modelCardFor, type JourneyCard } from "../journeys/cards.js";
 import { GOLDEN, GOLDEN_SEED } from "../journeys/golden.js";
-import { loadJourneys } from "../journeys/ports.js";
+import { loadJourneys } from "../journeys/journeysData.js";
 import { formatTranscript, formatWireTranscript, runJourney, uidFor, type HttpPort, type Transcript } from "../journeys/runner.js";
 import type { Journey } from "../journeys/schema.js";
 

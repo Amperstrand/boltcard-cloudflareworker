@@ -46,6 +46,8 @@ function guardedEnvironment(options) {
     if (/^(https?_proxy|all_proxy|no_proxy)$/i.test(key) || /^PIP_/i.test(key)) delete env[key];
   }
   env.PATH = [...(options.pathDirs ?? []), ...SYSTEM_PATH_DIRS].join(path.delimiter);
+  // No bytecode caches in the checkout: the probes import the rig's own scripts.
+  env.PYTHONDONTWRITEBYTECODE = "1";
   if (guard) {
     for (const key of ["http_proxy", "https_proxy", "all_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"]) {
       env[key] = CLOSED_LOOPBACK_PROXY;

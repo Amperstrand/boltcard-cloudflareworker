@@ -27,6 +27,8 @@ export const DEFAULT_STEP_NEEDS: Record<"provision" | "tap" | "http", string[]> 
 
 export interface HttpPort {
   readonly capabilities: readonly string[];
+  /** Why this port cannot do something, for the transcript; nothing when it can. */
+  absent?(capability: string): string | undefined;
   /** Send one request to the Worker. Operator session and CSRF are the port's business. */
   request(path: string, init: { method: "GET" | "POST"; json?: Json }): Promise<{ status: number; text: string }>;
 }
@@ -260,7 +262,10 @@ function stepLine(step: StepRecord): string {
   const head = `  ${step.id.padEnd(WIRE_STEP_WIDTH)} ${step.outcome.toUpperCase()}`;
   const tap = step.tap ? ` [tap ${step.tap.p}/${step.tap.c}${step.tap.reused ? ", again" : ""}]` : "";
   if (step.action === "tap") return `${head}  tap ${step.tap ? `${step.tap.p}/${step.tap.c}` : ""}`;
-  return `${head}  ${step.method} ${step.path}${step.action === "http" ? tap : ""} -> ${step.status}`;
+  // A step that failed before anything reached the Worker has no path and no answer.
+  const where = step.path ?? "(nothing was sent)";
+  const answer = step.status === null ? "" : ` -> ${step.status}`;
+  return `${head}  ${step.method ?? "POST"} ${where}${step.action === "http" ? tap : ""}${answer}`;
 }
 
 /**
@@ -268,17 +273,21 @@ function stepLine(step: StepRecord): string {
  * own affairs (its name, how the card was programmed) are left out, so that
  * executors which tap with the same bytes print the same text.
  */
-export function formatWireTranscript(transcript: Transcript): string {
-  const lines = [`journey=${transcript.journey} seed=${transcript.seed} uid=${transcript.uid}`];
-  for (const step of transcript.steps) {
+function wireLines(head: { journey: string; seed: string; uid: string; result: Transcript["result"] }, steps: StepRecord[]): string[] {
+  const lines = [`journey=${head.journey} seed=${head.seed} uid=${head.uid}`];
+  for (const step of steps) {
     lines.push(stepLine(step));
     for (const check of step.checks) {
       lines.push(`      ${check.ok ? "ok  " : "FAIL"} ${check.field}: ${check.actual}${check.ok ? "" : ` (expected ${check.expected})`}`);
     }
     if (step.reason) lines.push(`      ${step.reason}`);
   }
-  lines.push(`result=${transcript.result} digest=sha256:${transcript.digest}`);
-  return `${lines.join("\n")}\n`;
+  lines.push(`result=${head.result}`);
+  return lines;
+}
+
+export function formatWireTranscript(transcript: Transcript): string {
+  return `${[...wireLines(transcript, transcript.steps), `digest=sha256:${transcript.digest}`].join("\n")}\n`;
 }
 
 /** For people: the wire transcript, under a line that names the executor and how the card was programmed. */
@@ -346,8 +355,10 @@ export async function runJourney(journey: Journey, seed: string, ports: RunPorts
       continue;
     }
     if (absent.length) {
+      // An executor may say why a capability is missing; the transcript carries it.
+      const why = absent.map((need) => ports.card.absent?.(need) ?? ports.http.absent?.(need)).find((line) => line !== undefined);
       record.outcome = "skipped";
-      record.reason = `skipped: capability absent (${absent.join(", ")})`;
+      record.reason = `skipped: capability absent (${absent.join(", ")})${why ? `: ${why}` : ""}`;
       cascadingSkip = `the skipped step ${step.id}`;
       continue;
     }
@@ -367,10 +378,10 @@ export async function runJourney(journey: Journey, seed: string, ports: RunPorts
       }
 
       if ("provision" in step) {
+        record.method = "POST";
         const path =
           (await ports.card.provisionPath?.()) ??
           `/api/v1/pull-payments/${String(vars.pullPaymentId)}/boltcards?onExisting=UpdateVersion`;
-        record.method = "POST";
         record.path = path;
         const response = await send(path, { method: "POST", json: { UID: ports.card.uid } });
         record.status = response.status;
@@ -407,8 +418,9 @@ export async function runJourney(journey: Journey, seed: string, ports: RunPorts
     : steps.some((step) => step.outcome === "skipped")
       ? "skipped"
       : "passed";
-  const wire = steps.map(({ how: _how, ...wireStep }) => wireStep);
-  const digest = await sha256Hex(JSON.stringify(wire));
+  // The digest is taken over the transcript as it is printed, line by line, so
+  // that two transcripts that read the same are the same.
+  const digest = await sha256Hex(wireLines({ journey: journey.id, seed, uid: ports.card.uid, result }, steps).join("\n"));
   return {
     seed,
     journey: journey.id,
