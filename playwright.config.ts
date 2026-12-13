@@ -1,5 +1,10 @@
 import { defineConfig } from "@playwright/test";
-import { buildWebServer, resolvePlaywrightTarget, resolveResultsDir } from "./scripts/dev/playwright-target.mjs";
+import {
+  buildWebServer,
+  loopbackOnlyLaunchOptions,
+  resolvePlaywrightTarget,
+  resolveResultsDir,
+} from "./scripts/dev/playwright-target.mjs";
 
 // FAIL CLOSED: this throws when PLAYWRIGHT_BASE_URL is unset, malformed, or names a
 // non-loopback host without PLAYWRIGHT_ALLOW_REMOTE=1 — before any test runs. The
@@ -62,6 +67,10 @@ export default defineConfig({
     video: "on",
     trace: "retain-on-failure",
     storageState: "test-results/.auth/operator.json",
+    // A loopback run reaches nothing but the Worker under test. A page that names
+    // another host (issue #157: the production route host) fails where it stands
+    // instead of sending this suite's taps and operator actions to that host.
+    ...(target.isLoopback ? loopbackOnlyLaunchOptions() : {}),
   },
   projects: [
     {

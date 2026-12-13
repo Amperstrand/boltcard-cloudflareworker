@@ -84,22 +84,6 @@ function readHtmlAttribute(html: string, elementId: string, attrName: string): s
 /** An attribute value that is a quoted JavaScript string or is marked as safe HTML instead of escaped. */
 const ATTRIBUTE_BYPASS = /(\S+)="\$\{\s*(?:safe\s*\(|jsString\s*\()/g;
 
-/**
- * The attributes that still carry a quoted JavaScript string, and are left that way on purpose.
- * Once the attribute carries the address, the page script calls the Worker at the address the
- * Worker sees in `request.url`. Under the repository's dev tooling (`wrangler dev` without
- * `--host`) that address is the production route host, which points a developer's browser at
- * production and turned the six `/login` browser cases red when these two templates were fixed
- * alone. They go together with the dev tooling change that makes the local Worker name its own
- * loopback address (issue #152).
- */
-const DEFERRED_ATTRIBUTE_SITES = [
-  "loginPage.ts data-api-host",
-  "loginPage.ts data-default-endpoint",
-  "debugConsolePage.ts data-base-url",
-  "debugConsolePage.ts data-host",
-];
-
 const SPECIAL_URL = 'https://example.com/api?a=1&b="quoted"&c=<tag>';
 const SPECIAL_ID = 'term&"quoted"<tag>';
 
@@ -161,10 +145,10 @@ describe("template HTML data-* attribute round-tripping (issue #152)", () => {
     expect(JSON.parse(decodedItems!)).toEqual(items);
   });
 
-  // Known defect, left in place on purpose (see DEFERRED_ATTRIBUTE_SITES). The test passes while the
-  // attribute still reads back empty and fails on the day the template is fixed, which is when the
-  // marker must go.
-  it.fails("loginPage round-trips data-api-host and data-default-endpoint containing &, \", and <", () => {
+  // The login page and the debug console were the last two (issue #157): their scripts call the
+  // Worker at the address in the attribute, so they could carry it only once the dev tooling made
+  // the local Worker name its own loopback address.
+  it("loginPage round-trips data-api-host and data-default-endpoint containing &, \", and <", () => {
     const host = SPECIAL_URL;
     const defaultProgrammingEndpoint = `${SPECIAL_URL}&onExisting=UpdateVersion`;
     const html = renderLoginPage({ host, defaultProgrammingEndpoint });
@@ -173,7 +157,7 @@ describe("template HTML data-* attribute round-tripping (issue #152)", () => {
     expect(readHtmlAttribute(html, "login-view", "data-default-endpoint")).toBe(defaultProgrammingEndpoint);
   });
 
-  it.fails("debugConsolePage round-trips data-base-url and data-host containing &, \", and <", () => {
+  it("debugConsolePage round-trips data-base-url and data-host containing &, \", and <", () => {
     const baseUrl = `${SPECIAL_URL}&role=base`;
     const host = `${SPECIAL_URL}&role=host`;
     const html = renderDebugConsolePage({ host, baseUrl });
@@ -206,7 +190,7 @@ describe("template HTML data-* attribute round-tripping (issue #152)", () => {
     expect(readHtmlAttribute(html, "twofa-landing-root", "data-base-url")).toBe(SPECIAL_URL);
   });
 
-  it("no template puts jsString() or safe() directly inside a double-quoted HTML attribute, beyond the deferred sites", () => {
+  it("no template puts jsString() or safe() directly inside a double-quoted HTML attribute", () => {
     const templatesDir = path.resolve(import.meta.dirname, "..", "templates");
     const files = readdirSync(templatesDir).filter((f) => f.endsWith(".ts")).sort();
     const offenders: string[] = [];
@@ -218,8 +202,7 @@ describe("template HTML data-* attribute round-tripping (issue #152)", () => {
       }
     }
 
-    // The deferred sites have to be exactly the known ones: a new one fails, and a fixed one
-    // fails until it is taken off the list.
-    expect(offenders.sort()).toEqual([...DEFERRED_ATTRIBUTE_SITES].sort());
+    // A browser reads such an attribute back empty, or as raw HTML.
+    expect(offenders.sort()).toEqual([]);
   });
 });

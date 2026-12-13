@@ -371,7 +371,7 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 
 ### Tier 2c: Playwright E2E Tests
 - **Local runs (the default for development): `npm run test:e2e:local`** — starts an isolated local Worker on a loopback port from the `DEV_PORTS` pool (default 8890-8898), runs the suite against it and stops it
-- A bare `npx playwright test` does not run: `playwright.config.ts` fails closed when `PLAYWRIGHT_BASE_URL` is unset, malformed, or names a non-loopback host without `PLAYWRIGHT_ALLOW_REMOTE=1` (`scripts/dev/playwright-target.mjs`). There is no default target (it used to fall back to the production Worker)
+- A bare `npx playwright test` does not run: `playwright.config.ts` fails closed when `PLAYWRIGHT_BASE_URL` is unset, malformed, or names a non-loopback host without `PLAYWRIGHT_ALLOW_REMOTE=1` (`scripts/dev/playwright-target.mjs`). There is no default target (it used to fall back to the production Worker), and against a loopback Worker the suite's browser reaches no other host (`loopbackOnlyLaunchOptions()`: every name but loopback fails to resolve)
 - Against a Worker you started yourself: `PLAYWRIGHT_BASE_URL=http://127.0.0.1:<port> npx playwright test`
 - **globalSetup**: `tests/e2e/auth.setup.ts` — logs in as operator once via `globalSetup`, saves `storageState` to `test-results/.auth/operator.json`. All tests inherit the operator session — avoids hitting the login rate limit (5 req/15min per IP). Auth protection tests override with `test.use({ storageState: { cookies: [], origins: [] } })`.
 - Provider architecture in `tests/e2e/providers/`:
@@ -564,11 +564,11 @@ After `pnpm install --frozen-lockfile` (there is no `package-lock.json`), run `n
 Start non-interactively (Wrangler 4 may prompt for “Cloudflare skills” in a TTY):
 
 ```bash
-npx wrangler dev --ip 127.0.0.1 --port 8787 --show-interactive-dev-session false
+npx wrangler dev --ip 127.0.0.1 --port 8787 --host 127.0.0.1:8787 --show-interactive-dev-session false
 ```
 
 First run in a new environment: if a skills prompt appears, answer `n` once, or restart with the flag above.
-
+Keep `--host`: it is the address the Worker sees in `request.url`, so pages hand out loopback links. Without it `wrangler dev` infers the host from the first route in `wrangler.toml`, the production route, and every local page names the production deployment (issue #157). `npm run dev` passes it (`wranglerDevArgs` in `scripts/dev/lib.mjs`).
 - Default URL: `http://127.0.0.1:8787`
 - Health: `GET /status` → JSON with `kv_status: working`
 - Operator demo PIN: `1234` — the development fallback in `middleware/operatorAuth.ts` when `OPERATOR_PIN` is unset (production must set `OPERATOR_PIN`)
@@ -585,7 +585,7 @@ Integration tests (`npm run test:integration`) exercise the same flows in-proces
 ### Optional (out of scope for default cloud setup)
 
 - `npm run deploy` / `npm run live:smoke` — need Cloudflare credentials and remote bindings
-- Playwright (`npx playwright test`) — refuses to run without an explicit `PLAYWRIGHT_BASE_URL` (loopback unless `PLAYWRIGHT_ALLOW_REMOTE=1`); use `npm run test:e2e:local`
+- Playwright (`npx playwright test`) — refuses to run without an explicit `PLAYWRIGHT_BASE_URL` (loopback unless `PLAYWRIGHT_ALLOW_REMOTE=1`; on a loopback target the browser reaches no other host); use `npm run test:e2e:local`
 - Physical NTAG424 or PCSCD bridge (`scripts/pcscd-bridge.py`) — hardware only
 
 Standard commands: **lint** `npm run lint`, **typecheck** `npm run typecheck`, **tests** `npm run test:all` — see [Test Baseline](#test-baseline--3-tier-architecture) above.

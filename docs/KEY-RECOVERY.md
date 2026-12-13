@@ -587,7 +587,7 @@ K1 is always `PRF(IssuerKey, 0x2d003f77)` regardless of UID — so the same issu
 
 After adding keys to `keys/` and running `node scripts/build_keys.js`:
 
-1. Start the dev server: `npx wrangler dev --ip 127.0.0.1 --port 8787 --show-interactive-dev-session false`
+1. Start the dev server: `npx wrangler dev --ip 127.0.0.1 --port 8787 --host 127.0.0.1:8787 --show-interactive-dev-session false`
 2. Tap a card (or simulate a tap with the card's `p=` and `c=` parameters)
 3. Visit `http://127.0.0.1:8787/login` — if the keys are correct, the card will be identified
 

@@ -3,10 +3,12 @@ import {
   PlaywrightTargetError,
   buildWebServer,
   isLoopbackHostname,
+  loopbackOnlyLaunchOptions,
   parseWebServerMode,
   resolvePlaywrightTarget,
   resolveResultsDir,
 } from "../../scripts/dev/playwright-target.mjs";
+import { wranglerDevArgs } from "../../scripts/dev/worker.mjs";
 
 type Env = Parameters<typeof resolvePlaywrightTarget>[0];
 
@@ -192,6 +194,25 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
     expect(buildWebServer(8890).command).not.toContain("8787");
     expect(buildWebServer(8890).url).not.toContain("8787");
   });
+
+  // The suite's browser reaches nothing but loopback. A local page that names
+  // another host (issue #157: the production route host) fails where it stands
+  // instead of sending the suite's card taps to that host.
+  it("cuts the browser off from every host but loopback", () => {
+    expect(loopbackOnlyLaunchOptions()).toEqual({
+      args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE [::1]"],
+    });
+  });
+
+  // Issue #157: without `--host` the local Worker hands out links that name the
+  // production route host, so browser cases see the wrong address on the page.
+  it("starts the Worker with the same arguments npm run dev uses, host included", () => {
+    const command = buildWebServer(8890).command;
+    expect(command).toContain("--host 127.0.0.1:8890");
+    expect(command.split(" ").slice(3)).toEqual(
+      wranglerDevArgs({ port: 8890, persistDir: ".wrangler/dev/playwright-webserver/persist" }),
+    );
+  });
 });
 
 describe("PLAYWRIGHT_WEB_SERVER", () => {
@@ -216,7 +237,7 @@ describe("buildWebServer", () => {
   it("runs the same non-interactive wrangler on the given port", () => {
     const server = buildWebServer(8897);
     expect(server.command).toBe(
-      "npx wrangler dev --ip 127.0.0.1 --port 8897 --persist-to .wrangler/dev/playwright-webserver/persist --show-interactive-dev-session false"
+      "npx wrangler dev --ip 127.0.0.1 --port 8897 --host 127.0.0.1:8897 --persist-to .wrangler/dev/playwright-webserver/persist --show-interactive-dev-session false"
     );
     expect(server.url).toBe("http://127.0.0.1:8897/status");
     expect(server.reuseExistingServer).toBe(true);

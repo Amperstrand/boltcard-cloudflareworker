@@ -1,10 +1,14 @@
 // Where the Playwright suite is allowed to run — and whether Playwright may manage a
 // local Worker. Pure logic (no Node built-ins), used by playwright.config.ts and
 // scripts/dev/e2e-local.mjs, unit-tested in tests/dev/playwrightTarget.test.ts.
+// The Worker's own command line comes from wranglerDevArgs (lib.mjs), the one
+// `npm run dev` uses, so the two cannot drift.
 //
 // FAIL CLOSED. The suite performs financial operations (top-ups, charges, refunds)
 // against whatever Worker it is pointed at, so an unset, malformed or non-loopback
 // target is refused BEFORE a single test runs. There is no default target any more.
+
+import { wranglerDevArgs } from "./lib.mjs";
 
 /** A target the Playwright suite refuses to run against. The message is user-facing. */
 export class PlaywrightTargetError extends Error {
@@ -175,14 +179,29 @@ export function buildWebServer(port) {
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new PlaywrightTargetError(`buildWebServer: "${port}" is not a valid port.`);
   }
+  const args = wranglerDevArgs({ port, persistDir: ".wrangler/dev/playwright-webserver/persist" });
   return {
-    command:
-      "npx wrangler dev --ip 127.0.0.1 " +
-      `--port ${port} --persist-to .wrangler/dev/playwright-webserver/persist --show-interactive-dev-session false`,
+    command: ["npx", "wrangler", "dev", ...args].join(" "),
     url: `http://127.0.0.1:${port}/status`,
     reuseExistingServer: true,
     timeout: 60_000,
   };
+}
+
+/**
+ * Browser launch options for a run against a loopback Worker: the suite's browser
+ * can resolve no host but loopback addresses.
+ *
+ * The suite sends card taps and operator actions from the page it is testing. When
+ * a local page named the production route host (issue #157) the browser followed
+ * it, and the run sent those requests to the public deployment. With these options
+ * the same page fails where it stands: a request to another host cannot resolve.
+ * Nothing changes for the Worker's own address: it is an IP literal.
+ *
+ * @returns {{ args: string[] }}
+ */
+export function loopbackOnlyLaunchOptions() {
+  return { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE [::1]"] };
 }
 
 /**

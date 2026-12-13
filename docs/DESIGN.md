@@ -315,5 +315,5 @@ stateDiagram-v2
 | 12. PWA and offline | Offline service-worker behaviour in a real browser | `static/pwa-assets.ts` | Not verified | browser |
 | 13. Deploy safety | Deploy jobs need every gate job; pushes to `main` are serialised | `.github/workflows/ci.yml` | `tests/ci/workflows.test.ts` | unit |
 | 13. Deploy safety | An empty or missing test report fails the run | `scripts/ci/check-test-results.mjs` | `tests/ci/checkTestResults.test.ts` | unit |
-| 13. Deploy safety | Playwright fails closed without an explicit target | `playwright.config.ts`, `scripts/dev/playwright-target.mjs` | `tests/dev/playwrightTarget.test.ts` | unit |
+| 13. Deploy safety | Playwright fails closed without an explicit target, and against a loopback Worker its browser reaches no other host; a local Worker names its loopback address in every link | `playwright.config.ts`, `scripts/dev/playwright-target.mjs`, `scripts/dev/lib.mjs` (`wranglerDevArgs`) | `tests/dev/playwrightTarget.test.ts`, `tests/dev/worker.test.ts`, `tests/activatePageHandler.test.ts`, `tests/e2e/link-attributes.spec.ts` | unit, browser |
 | 13. Deploy safety | `Cache-Control: no-store` on auth, key and cardholder responses | `middleware/withOperatorAuth.ts`, `routes/public.ts` | `tests/security/responseHeadersAndCaching.test.ts` | unit |

@@ -64,6 +64,10 @@ test.describe("Activation page: the links carry the address of the service (issu
     // The address the Worker names for its own keys endpoint, rendered into the page.
     const apiUrl = ((await page.locator("#api-url").textContent()) ?? "").trim();
     expect(apiUrl).toMatch(/^https?:\/\/[^/\s]+\/api\/v1\/pull-payments\/[^/\s]+\/boltcards$/);
+    // Issue #157: the page names the address it was served from. A local Worker
+    // started without `--host` named the production route host here, so a
+    // developer who followed the link pointed the programmer app at production.
+    expect(new URL(apiUrl).origin).toBe(new URL(page.url()).origin);
     const programUrl = `${apiUrl}?onExisting=UpdateVersion`;
     const resetUrl = `${apiUrl}?onExisting=KeepVersion`;
     test.info().annotations.push({
