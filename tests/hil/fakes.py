@@ -450,6 +450,11 @@ serial.SerialException = SerialException
 sys.modules["serial"] = serial
 if CARD.get("pyscard", True):
     install_smartcard()
+else:
+    # "not installed on the bench host": block the real package too, so a host that has one is never reached
+    sys.modules["smartcard"] = None
+    sys.modules["smartcard.System"] = None
+    sys.modules["smartcard.Exceptions"] = None
 '''
 
 

@@ -11,16 +11,21 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import textwrap
 import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from .bench import DEFAULT_ACR_PLACE
-from .card_source import OperatorCardSource
+from . import fakes
+from . import test_nucula_fakes as nucula_bench
+from .bench import DEFAULT_ACR_PLACE, LabgridClient
+from .card_source_acr import GET_VERSION, MORE_DATA, SELECT_APPLICATION, SELECT_CC, SELECT_NDEF
+from .card_source_nucula import NuculaCardSource, remote_console_script
+from .card_source import CardSource, OperatorCardSource, PresentationResult
 from .card_source_acr import remote_acr_script
-from .card_source_nucula import remote_console_script
+from .card_source_nucula import NuculaCardSource, remote_console_script
 from .evidence import EvidenceRun, redact_text
 from .fakes import (
     FAKE_BOARD_PLACE,
@@ -176,6 +181,8 @@ def _run_scenario(
     scenario: str,
     permission_prompt: bool = False,
     config: HarnessConfig | None = None,
+    card_source: CardSource | None = None,
+    evidence: EvidenceRun | None = None,
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
     clock = _Clock()
     state: dict[str, Any] = {
@@ -245,8 +252,10 @@ def _run_scenario(
 
     phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler))
     site = LocalWorkerSite(repo_root=tmp_path, port=8895, phone=phone, runner=_InMemorySiteRunner(lambda: state["worker_log"]))
-    card_source = OperatorCardSource(on_prompt=on_prompt)
-    evidence = EvidenceRun(tmp_path / f"ev-{scenario}", redact_tokens=(FAKE_SERIAL,))
+    source = card_source if card_source is not None else OperatorCardSource(on_prompt=on_prompt)
+    if card_source is not None and hasattr(source, "on_present"):
+        source.on_present = on_prompt
+    evidence = evidence if evidence is not None else EvidenceRun(tmp_path / f"ev-{scenario}", redact_tokens=(FAKE_SERIAL,))
     session_config = config or HarnessConfig(
         hold_seconds=10.0,
         sample_interval_s=5.0,
@@ -257,11 +266,11 @@ def _run_scenario(
         settle_after_open_s=0.0,
     )
 
-    with site, card_source:
+    with site, source:
         result = run_phone_reader_hold_session(
             phone=phone,
             site=site,
-            card_source=card_source,
+            card_source=source,
             evidence=evidence,
             config=session_config,
             places=(PHONE_PLACE, CAMERA_PLACE),
@@ -815,6 +824,239 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
     assert lg_calls[-2:] == [["-p", CAMERA_PLACE, "release"], ["-p", PHONE_PLACE, "release"]]
     lg_users = {entry["lg_user"] for entry in read_jsonl(tmp_path / "labgrid_calls.jsonl")}
     assert lg_users == {"boltcard-hil"}
+
+
+def _fake_page_after_mark(stack: _FakeStack) -> Any:
+    """A DevTools answer that turns into a 'card detected' page once the harness has marked logcat."""
+    marked = False
+
+    def cdp_value(_expression: str) -> str:
+        nonlocal marked
+        if any("logcat" in call and "-t" in call for call in read_jsonl(stack.adb_log)):
+            marked = True
+        if marked:
+            if not worker_line["added"]:
+                worker_line["added"] = True
+                with stack.worker_log.open("a", encoding="utf-8") as fh:
+                    fh.write("[wrangler:info] POST /login 200 OK (9ms)\n")
+            return _page_reply(ndef_raw="https://example.com/?p=AABB&c=CCDD", views=("public-view",))["value"]
+        return _page_reply()["value"]
+
+    worker_line = {"added": False}
+    return cdp_value
+
+
+def _stack_with_status(tmp_path: Path, **kwargs: Any) -> tuple[_FakeStack, StatusServer]:
+    status = StatusServer()
+    status.start()
+    return _FakeStack(tmp_path, auto_port=status.port, **kwargs), status
+
+
+def _run_board_run(tmp_path: Path, stack: _FakeStack, *extra: str) -> tuple[subprocess.CompletedProcess[str], Path]:
+    ev_base = tmp_path / "evidence"
+    with FakeCdpServer(f"{ORIGIN}/login", _fake_page_after_mark(stack)) as cdp:
+        proc = _run_hil_module(
+            stack,
+            "--hil",
+            "--hold-seconds",
+            "0.2",
+            "--sample-interval",
+            "0.1",
+            "--tap-timeout",
+            "5",
+            "--cdp-port",
+            str(cdp.port),
+            f"--evidence-dir={ev_base}",
+            "--bench-lock=" + str(tmp_path / "lock"),
+            *_board_cli(stack),
+            *extra,
+            *_local_cli(stack),
+        )
+    run_dirs = list(ev_base.glob("run-*"))
+    return proc, (run_dirs[0] if run_dirs else tmp_path / "no-run")
+
+
+def _opens(stack: _FakeStack) -> int:
+    """How often the board's port was opened by a run."""
+    return read_jsonl(stack.bench_state)[0]["opens"] if stack.bench_state.exists() else 0
+
+
+def _board_bench_state(stack: _FakeStack) -> dict[str, Any]:
+    return read_jsonl(stack.bench_state)[0]
+
+
+def test_end_to_end_hil_run_passes_with_the_board_as_card_source(tmp_path: Path) -> None:
+    stack, status = _stack_with_status(tmp_path)
+    try:
+        proc, run_dir = _run_board_run(tmp_path, stack)
+    finally:
+        status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
+
+    bench = _board_bench_state(stack)
+    assert (bench["opens"], bench["closes"]) == (1, 1)
+    assert bench["dtr_at_open"] is False and bench["rts_at_open"] is False
+    assert bench["commands"] == ["nfc", "nfc url ...", "nfc stop"]
+    assert len(read_jsonl(stack.ssh_calls)) == 1, "one console session carries the whole run"
+    lg_calls = [entry["args"] for entry in read_jsonl(tmp_path / "labgrid_calls.jsonl")]
+    assert lg_calls.index(["-p", CAMERA_PLACE, "acquire"]) < lg_calls.index(["-p", FAKE_BOARD_PLACE, "acquire"])
+    assert lg_calls.index(["-p", FAKE_BOARD_PLACE, "release"]) < lg_calls.index(["-p", CAMERA_PLACE, "release"])
+    assert lg_calls[-3:] == [["-p", FAKE_BOARD_PLACE, "release"], ["-p", CAMERA_PLACE, "release"], ["-p", PHONE_PLACE, "release"]]
+
+    summary_text = (run_dir / "summary.json").read_text(encoding="utf-8")
+    summary = json.loads(summary_text)
+    assert summary["card_source"] == "nucula"
+    assert summary["artifacts"]["card_source_trace"] == "nucula-console.txt"
+    assert summary["notes"]["card_presentation"].startswith("presenting URL via NFC")
+    assert summary["verdicts"] == {"reader_hold": "pass", "tap_to_origin": "pass", "tag_leak": "pass"}
+    assert "00112233445566778899aabbccddeeff" not in summary_text
+    assert fakes.DEFAULT_FAKE_BOARD["serial"] not in summary_text
+
+    trace = (run_dir / "nucula-console.txt").read_text(encoding="utf-8")
+    assert "nfc: idle" in trace
+    assert "nfc stopped" in trace
+    assert "00112233445566778899aabbccddeeff" not in trace
+    assert "p=<REDACTED_CARD_DATA>&c=<REDACTED_CARD_DATA>" in trace
+    assert fakes.DEFAULT_FAKE_BOARD["serial"] not in trace
+
+
+def test_end_to_end_hil_run_presents_the_stored_message_of_the_card(tmp_path: Path) -> None:
+    stack, status = _stack_with_status(tmp_path)
+    try:
+        proc, run_dir = _run_board_run(tmp_path, stack, "--card-message=card")
+    finally:
+        status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+    assert stack.holders() == {}
+    bench = _board_bench_state(stack)
+    assert bench["commands"] == ["nfc", "nfc ndef ...", "nfc stop"]
+    assert bench["connections"] == 2, "one read of the identifier at start, one for the presentation"
+    assert len(read_jsonl(stack.ssh_calls)) == 3, "the console session, and one reader program per read"
+    for apdu in bench["card_apdus"]:
+        on_list = tuple(apdu) in (SELECT_APPLICATION, SELECT_CC, SELECT_NDEF, GET_VERSION, MORE_DATA)
+        assert on_list or (len(apdu) == 5 and apdu[:2] == [0, 0xB0] and 1 <= apdu[4] <= 16), apdu
+
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["notes"]["card_presentation"] == (
+        f"presenting NDEF via NFC ({len(fakes.DEFAULT_FAKE_CARD['message_hex']) // 2} bytes, 1 record, 120s)"
+    )
+    evidence_text = "".join(p.read_text(encoding="utf-8") for p in run_dir.rglob("*.txt"))
+    evidence_text += (run_dir / "summary.json").read_text(encoding="utf-8")
+    assert fakes.DEFAULT_FAKE_CARD["message_hex"] not in evidence_text
+    assert fakes.FAKE_CARD_UID not in evidence_text
+
+
+def test_card_message_with_no_card_on_the_reader_stops_before_the_board_is_opened(tmp_path: Path) -> None:
+    stack, status = _stack_with_status(tmp_path, card={"present": False})
+    try:
+        proc, _ = _run_board_run(tmp_path, stack, "--card-message=card")
+    finally:
+        status.close()
+
+    assert proc.returncode != 0
+    assert "3 errors" in proc.stdout
+    assert "card reader stopped the run: no card on the ACR1252 contactless field" in proc.stdout
+    assert stack.holders() == {}
+    assert _opens(stack) == 0, "the board was never opened"
+    node_subs = [entry["args"][1] for entry in read_jsonl(stack.node_calls)]
+    assert node_subs[0] == "start" and node_subs[-1] == "stop"
+
+
+def test_busy_board_place_skips_names_the_holder_and_never_touches_the_board(tmp_path: Path) -> None:
+    stack, status = _stack_with_status(tmp_path, holders={FAKE_BOARD_PLACE: ["specter-film", "bench-x"]})
+    try:
+        proc, _ = _run_board_run(tmp_path, stack)
+    finally:
+        status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 skipped" in proc.stdout
+    assert "specter-film@bench-x" in proc.stdout
+    assert stack.holders() == {FAKE_BOARD_PLACE: ["specter-film", "bench-x"]}
+    assert not stack.ssh_calls.exists()
+    assert not stack.bench_state.exists()
+
+
+def test_console_held_by_another_process_skips_and_names_the_holder(tmp_path: Path) -> None:
+    stack, status = _stack_with_status(tmp_path)
+    port = next(stack.by_id_dir.iterdir())
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            textwrap.dedent(
+                f"""\
+                import ctypes, time
+                ctypes.CDLL(None).prctl(15, b"synthconsoleh", 0, 0, 0)
+                handle = open({str(port)!r})
+                print("held", flush=True)
+                assert handle
+                time.sleep(60)
+                """
+            ),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert holder.stdout is not None and holder.stdout.readline().strip() == "held"
+        proc, _ = _run_board_run(tmp_path, stack)
+    finally:
+        holder.kill()
+        holder.wait(timeout=5)
+        status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 skipped" in proc.stdout
+    assert f"synthconsoleh (pid {holder.pid})" in proc.stdout
+    assert stack.holders() == {}
+    assert len(read_jsonl(stack.ssh_calls)) == 1
+    assert _opens(stack) == 0, "the pre-flight opened nothing"
+
+
+def test_session_with_the_board_presents_only_after_the_hold_window(tmp_path: Path) -> None:
+    """In-process: the same session code drives the board through its real remote program and a fake clock."""
+    bench = nucula_bench._bench(tmp_path)
+    seen: list[tuple[list[str], int]] = []
+    evidence = EvidenceRun(tmp_path / "ev-board")
+
+    class Recording(NuculaCardSource):
+        on_present: Any = None
+
+        def present_card(self, timeout_s: float = 45.0) -> PresentationResult:
+            commands = json.loads(bench["state"].read_text(encoding="utf-8"))["commands"]
+            hold_samples = len(read_jsonl(evidence.samples_path))
+            seen.append((commands, hold_samples))
+            result = super().present_card(timeout_s)
+            self.on_present("")
+            return result
+
+    source = Recording(
+        console=nucula_bench._console(bench),
+        labgrid_client=LabgridClient(binary=str(bench["labgrid"]), env={"LG_USERNAME": "boltcard-hil"}),
+        evidence=evidence,
+        sleep_fn=lambda seconds: None,
+    )
+    _, verdicts, evidence, _ = _run_scenario(tmp_path, scenario="happy", card_source=source, evidence=evidence)
+
+    assert len(seen) == 1
+    assert seen[0][0] == ["nfc"], "the board was only queried before the harness asked for the tag"
+    assert seen[0][1] >= 2, "the hold window was sampled before the tag was presented"
+    assert [v["status"] for v in verdicts] == ["pass", "pass", "pass"]
+    assert json.loads(bench["state"].read_text(encoding="utf-8"))["commands"] == ["nfc", "nfc url ...", "nfc stop"]
+    summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+    assert summary["card_source"] == "nucula"
+    assert summary["artifacts"]["card_source_trace"] == "nucula-console.txt"
+    assert summary["notes"]["card_presentation"].startswith("presenting URL via NFC")
+    assert (evidence.run_dir / "nucula-console.txt").exists()
+    assert nucula_bench._holders(bench) == {}
+    assert "00112233445566778899aabbccddeeff" not in evidence.summary_path.read_text(encoding="utf-8")
 
 
 def test_network_guard_catches_an_unfaked_binary_invocation(tmp_path: Path) -> None:
