@@ -1,5 +1,5 @@
 import { extractUIDAndCounter, validateCmac, isEvenHex, isValidCmacHex, type ExtractResult } from "../boltCardHelper.js";
-import type { CardConfig, CardStateRow, Env } from "../types/core.js";
+import type { CardConfig, CardStateRow, Env, KeyCandidate } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getDeterministicKeys, deriveKeysFromHex } from "../keygenerator.js";
@@ -12,7 +12,7 @@ import { getAllIssuerKeyCandidates, getPerCardKeys, getUniquePerCardK1s, fingerp
 import { logger } from "../utils/logger.js";
 import { CARD_STATE, MAX_ISSUER_CANDIDATES, MISSING_PARAMS_MSG, VERSION_SCAN_RANGE } from "../utils/constants.js";
 
-interface LegacyIdentifyResult {
+export interface LegacyIdentifyResult {
   uidHex: string;
   counterValue: number;
   cardState: CardStateRow | null;
@@ -37,9 +37,14 @@ async function safeReadCardState(env: Env, uidHex: string): Promise<CardStateRow
   }
 }
 
-async function identifyLegacyCard(pHex: string, cHex: string, env: Env): Promise<LegacyIdentifyResult | null> {
+export async function identifyLegacyCard(
+  pHex: string,
+  cHex: string,
+  env: Env,
+  issuerCandidates?: KeyCandidate[],
+): Promise<LegacyIdentifyResult | null> {
   const baseEnv = stripK1Overrides(env);
-  const candidates = getAllIssuerKeyCandidates(env).slice(0, MAX_ISSUER_CANDIDATES);
+  const candidates = (issuerCandidates ?? getAllIssuerKeyCandidates(env)).slice(0, MAX_ISSUER_CANDIDATES);
   const validCmacHex = isValidCmacHex(cHex);
   let firstUnverified: LegacyIdentifyResult | null = null;
 

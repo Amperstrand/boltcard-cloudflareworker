@@ -1,4 +1,5 @@
 import { handleRequest } from "../index.js";
+import { identifyLegacyCard } from "../handlers/identifyCardHandler.js";
 import { deriveKeysFromHex } from "../keygenerator.js";
 import { ISSUER_KEYS_BY_DOMAIN, PERCARD_KEYS } from "../utils/generatedKeyData.js";
 import { fingerprintHex } from "../utils/keyLookup.js";
@@ -159,5 +160,37 @@ describe("POST /api/identify-card — legacy/old-family cards (C7 defect 2)", ()
     expect(res.status).toBe(400);
     const json = (await res.json()) as Record<string, unknown>;
     expect(String(json.reason)).toMatch(/unable to decode/i);
+  });
+
+  test("per-card K1 loop refuses an invalid all-zero CMAC when no issuer candidate matches (M1)", async () => {
+    const env = makeDeploymentEnv();
+    const row = PERCARD_KEYS[0]!;
+    const { pHex } = virtualTap(row.uid, 7, row.k1, row.k2);
+
+    const result = await identifyLegacyCard(pHex, "00".repeat(8), env, []);
+
+    expect(result).not.toBeNull();
+    expect(result?.uidHex).toBe(row.uid);
+    expect(result?.counterValue).toBe(7);
+    expect(result?.isPercard).toBe(true);
+    expect(result?.cmacValid).toBe(false);
+    expect(result?.version).toBeNull();
+    expect(result?.issuerFingerprint).toBe(fingerprintHex(row.k1));
+  });
+
+  test("per-card K1 loop accepts a valid CMAC when no issuer candidate matches (M1)", async () => {
+    const env = makeDeploymentEnv();
+    const row = PERCARD_KEYS[0]!;
+    const { pHex, cHex } = virtualTap(row.uid, 7, row.k1, row.k2);
+
+    const result = await identifyLegacyCard(pHex, cHex, env, []);
+
+    expect(result).not.toBeNull();
+    expect(result?.uidHex).toBe(row.uid);
+    expect(result?.counterValue).toBe(7);
+    expect(result?.isPercard).toBe(true);
+    expect(result?.cmacValid).toBe(true);
+    expect(result?.version).toBe(1);
+    expect(result?.issuerFingerprint).toBe(fingerprintHex(row.k1));
   });
 });
