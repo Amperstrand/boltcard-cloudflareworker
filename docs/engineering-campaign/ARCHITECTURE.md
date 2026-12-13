@@ -66,6 +66,7 @@ Nothing outside the Durable Object decides whether value may move. Known residua
 | `KEY_ENDPOINTS_AUTH=operator` | key-material endpoints, and since `dddb510` the UID-only login, require an operator session | open (OWNER-5) |
 | `REPLAY_ENFORCE` | a replayed counter is rejected on operator taps instead of logged | off |
 | `K1_FRESH` (+ `K1_FRESH_TTL_SECONDS`) | single-use k1 challenges on the withdraw request | off (`k1 = c`) |
+| `REFUSE_WINDOWED_MAC` | step 1 of a withdrawal refuses a card whose CMAC needs its URL MAC window, as the `k1 = c` callback then would | off (issue #132, owner decision open) |
 | `CARD_INFO_REQUIRE_CMAC` | `/card/info` refuses a tap whose CMAC does not validate | off (OWNER-7) |
 | `ALLOWED_HOSTS`, `withHostPinning` | pins the two LNURL callbacks to configured hosts | as configured |
 | `WORKER_ENV=production` | fails closed for the test-session bypass and development secrets | must be supplied out of band (OWNER-2) |

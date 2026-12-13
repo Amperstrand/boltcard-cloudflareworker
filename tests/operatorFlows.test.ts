@@ -194,27 +194,44 @@ describe("POS charge flow", () => {
     expect(data.currentBalance).toBe(100);
   });
 
-  it("accepts items array", async () => {
+  async function chargeWithLines(items: Record<string, unknown>[]): Promise<string> {
     await topUp(1000);
     const tap = await tapCard(keys, counter++);
     const response = await handleRequest(
       new Request("https://test.local/operator/pos/charge", {
         method: "POST",
         headers: { "Content-Type": "application/json", Cookie: "op_session=test" },
-        body: JSON.stringify({
-          p: tap.p,
-          c: tap.c,
-          amount: 450,
-          terminalId: "bar-1",
-          items: [{ name: "beer", qty: 3, unitPrice: 100 }, { name: "burger", qty: 1, unitPrice: 150 }],
-        }),
+        body: JSON.stringify({ p: tap.p, c: tap.c, amount: 450, terminalId: "bar-1", items }),
       }),
       env,
     );
     expect(response.status).toBe(200);
     const data = await response.json() as Record<string, any>;
     expect(data.balance).toBe(550);
-    expect(data.note).toContain("beer:3");
+    return String(data.note);
+  }
+
+  // The note is the only place a charge says what was sold:
+  // "pos:<shift>:<terminal>:<name>:<qty>@<unit price>,..."
+  it("records each line's name, quantity and unit price in the note", async () => {
+    const note = await chargeWithLines([{ name: "beer", qty: 3, price: 100 }, { name: "burger", qty: 1, price: 150 }]);
+    expect(note).toMatch(/^pos:[^:]+:bar-1:beer:3@100,burger:1@150$/);
+  });
+
+  it("records a zero unit price explicitly instead of dropping it", async () => {
+    const note = await chargeWithLines([{ name: "freebie", qty: 1, price: 0 }]);
+    expect(note).toMatch(/^pos:[^:]+:bar-1:freebie:1@0$/);
+  });
+
+  it("records a line that carries no price as name and quantity only", async () => {
+    const note = await chargeWithLines([{ name: "water", qty: 2 }]);
+    expect(note).toMatch(/^pos:[^:]+:bar-1:water:2$/);
+  });
+
+  it("drops a key the schema does not declare: a price sent under another name is not recorded", async () => {
+    // Why the terminal sends "price": the schema strips anything else before the handler sees it.
+    const note = await chargeWithLines([{ name: "beer", qty: 3, unitPrice: 100 }]);
+    expect(note).toMatch(/^pos:[^:]+:bar-1:beer:3$/);
   });
 
   it("rejects missing card parameters", async () => {

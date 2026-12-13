@@ -84,12 +84,18 @@ export function isEvenHex(hex: string | null | undefined): hex is string {
   return typeof hex === "string" && EVEN_HEX_RE.test(hex);
 }
 
+/**
+ * `quiet` is for a caller that asks the same check again to learn how it went
+ * (the step-1 refusal of issue #132) and logs its own line for the outcome.
+ * The result is the same either way.
+ */
 export function validateCmac(
   uidBytes: Uint8Array,
   ctr: Uint8Array,
   cHex: string | null | undefined,
   k2Bytes: Uint8Array | undefined,
   windowData?: Uint8Array | null,
+  quiet = false,
 ): { cmac_validated: boolean; cmac_error: string | null } {
   if (!cHex) {
     return { cmac_validated: false, cmac_error: null };
@@ -110,12 +116,12 @@ export function validateCmac(
     if (windowData && windowData.length > 0) {
       const fallback = verifyCmac(uidBytes, ctr, cHex, k2Bytes, windowData);
       if (fallback.cmac_validated) {
-        logger.info("CMAC validated via MAC window fallback");
+        if (!quiet) logger.info("CMAC validated via MAC window fallback");
         return fallback;
       }
     }
 
-    logger.warn("CMAC validation failed", { error: verification.cmac_error });
+    if (!quiet) logger.warn("CMAC validation failed", { error: verification.cmac_error });
     return verification;
   }
 
@@ -182,15 +188,16 @@ export function validateCmacWithPercardFallback(
   configK2Bytes: Uint8Array,
   env: Env,
   windowData?: Uint8Array | null,
+  quiet = false,
 ): { cmac_validated: boolean; cmac_error: string | null } {
-  const first = validateCmac(uidBytes, ctr, cHex, configK2Bytes, windowData);
+  const first = validateCmac(uidBytes, ctr, cHex, configK2Bytes, windowData, quiet);
   if (first.cmac_validated || !percardFallbackEnabled(env)) return first;
 
   const percard = getPerCardKeys(bytesToHex(uidBytes));
   if (!percard?.k2) return first;
 
-  const retry = validateCmac(uidBytes, ctr, cHex, hexToBytes(percard.k2), windowData);
-  if (retry.cmac_validated) {
+  const retry = validateCmac(uidBytes, ctr, cHex, hexToBytes(percard.k2), windowData, quiet);
+  if (retry.cmac_validated && !quiet) {
     logger.info("CMAC validated via percard K2 fallback");
   }
   return retry;

@@ -4385,11 +4385,61 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   // State
   var loginTime = null;
   var timerInterval = null;
+
+  // One card flow at a time (issue #140). A flow is a server validation and any
+  // request it triggers (the wipe confirmation's terminate). A tap that arrives
+  // while a flow is running is ignored, so two answers can never race over the
+  // shared card state. A flow that has run for FLOW_MAX_MS or longer is treated as
+  // hung: the next tap supersedes it and its late answer is dropped.
+  var FLOW_MAX_MS = 30000;
+  var flowSeq = 0;
+  var flowBusy = false;
+  var flowStartedAt = 0;
+
+  function flowBusyNow() {
+    // performance.now() is monotonic: a wall-clock step cannot stretch the bound.
+    return flowBusy && performance.now() - flowStartedAt < FLOW_MAX_MS;
+  }
+
+  // Decides for every tap whether the page takes it. A tap that is taken always
+  // supersedes a hung flow, even when the tap itself starts no request, so a
+  // hung flow's late answer can never render over what the tap shows.
+  function acceptTap() {
+    if (flowBusyNow()) return false;
+    // A flow past its bound stays past it (monotonic clock): bumping the
+    // sequence is enough to retire it.
+    if (flowBusy) flowSeq++;
+    return true;
+  }
+
+  function beginFlow() {
+    flowSeq++;
+    flowBusy = true;
+    flowStartedAt = performance.now();
+    return flowSeq;
+  }
+
+  function flowIsStale(flow) {
+    return flow !== flowSeq;
+  }
+
+  function settleFlow(flow, promise) {
+    function done() {
+      if (flow === flowSeq) flowBusy = false;
+    }
+    promise.then(done, done);
+  }
+
   var scanner = createNfcScanner({
     continuous: true,
     debounceMs: 3000,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
     onTap: function(tap) {
+      if (!acceptTap()) {
+        // The tap was seen; say so instead of dropping it in silence.
+        document.getElementById('scan-status').textContent = 'Still processing the previous card. Wait for it to finish, then tap again.';
+        return;
+      }
       clearErrors();
       var statusEl = document.getElementById('scan-status');
       if (tap.url) {
@@ -4400,7 +4450,9 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
           var p = urlObj.searchParams.get('p');
           var c = urlObj.searchParams.get('c');
           if (p && c) {
-            validateWithServer(p, c).then(function(result) {
+            var flow = beginFlow();
+            settleFlow(flow, validateWithServer(p, c).then(function(result) {
+              if (flowIsStale(flow)) return;
               if (result.success) {
                 if (!result.deployed && !result.public) {
                   showUndeployedCard(result);
@@ -4415,10 +4467,11 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
                 statusEl.textContent = 'Failed. Tap card to retry.';
               }
             }).catch(function(e) {
+              if (flowIsStale(flow)) return;
               if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:validate-server');
               showPersistentError('Validation error: ' + e.message);
               statusEl.textContent = 'Error. Tap to retry.';
-            });
+            }));
           } else {
             showPersistentError('Card URL missing p/c parameters. Raw: ' + tap.url);
             statusEl.textContent = 'Invalid card. Tap to retry.';
@@ -4434,13 +4487,16 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
         if (/^[0-9a-f]{14}$/.test(uid)) {
           showNdef('No NDEF record found. UID: ' + uid.toUpperCase());
           statusEl.textContent = 'Card detected! Reading UID...';
-          validateUid(uid).then(function(result) {
+          var uidFlow = beginFlow();
+          settleFlow(uidFlow, validateUid(uid).then(function(result) {
+            if (flowIsStale(uidFlow)) return;
+            var followUp = null;
             if (result.success) {
               if (result.deployed) {
                 if (result.cardState === 'terminated') {
                   showTerminatedCard(result);
                 } else if (result.cardState === 'wipe_requested') {
-                  autoConfirmWipe(result);
+                  followUp = autoConfirmWipe(result, uidFlow);
                 } else if (result.cardState === 'active') {
                   showWipedCard(result);
                 } else {
@@ -4454,11 +4510,13 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
               showPersistentError(result.error || result.reason || 'UID lookup failed');
               statusEl.textContent = 'Failed. Tap card to retry.';
             }
+            return followUp;
           }).catch(function(e) {
+            if (flowIsStale(uidFlow)) return;
             if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:uid-lookup');
             showPersistentError('UID lookup error: ' + e.message);
             statusEl.textContent = 'Error. Tap to retry.';
-          });
+          }));
         }
       }
     },
@@ -5056,7 +5114,11 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     });
   }
 
-  function autoConfirmWipe(result) {
+  // Returns the confirmation's promise so the caller's flow stays busy until the
+  // terminate request has settled. A flow that was superseded renders nothing.
+  // The caller has already dropped stale flows; the checks below cover a flow
+  // that is superseded while this request is in flight.
+  function autoConfirmWipe(result, flow) {
     clearErrors();
     var statusEl = document.getElementById('scan-status');
     if (statusEl) statusEl.textContent = 'Confirming card wipe...';
@@ -5067,6 +5129,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       body: JSON.stringify({ uid: result.uidHex, action: 'terminate' }),
     }).then(parseJsonResponse)
     .then(function(res) {
+      if (flowIsStale(flow)) return;
       if (res.ok && res.data.success) {
         showTerminatedCard({
           uidHex: result.uidHex,
@@ -5081,6 +5144,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
         );
       }
     }).catch(function(e) {
+      if (flowIsStale(flow)) return;
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:confirm-wipe');
       recoverFailedWipeConfirmation('Wipe confirmation error: ' + e.message, 'Error. Tap to retry.');
     });
@@ -5197,7 +5261,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "e9d730f116bd";
+export const LOGIN_JS_HASH = "70704f54d9c9";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
@@ -7297,7 +7361,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
 
   async function directCharge(p, c) {
     var amount = posMode === 'menu' ? getCartTotal() : parseInt(normalizeAmount(chargeAmount), 10);
-    var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, unitPrice: c.price }; }) : null;
+    var items = posMode === 'menu' ? cart.map(function(c) { return { name: c.name, qty: c.qty, price: c.price }; }) : null;
     try {
       var idempotencyKey = currentIdempotencyKey();
       var payload = { p: p, c: c, amount: amount, terminalId: terminalId };
@@ -7361,7 +7425,7 @@ export const POS_JS = `// pos.js — classic script (no import/export)
        }
   }
 })();`;
-export const POS_JS_HASH = "4f8d62e919a6";
+export const POS_JS_HASH = "c601e28bd8bd";
 
 export const TOPUP_JS = `// topup.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner), tap-input.js (BoltcardTapInput)

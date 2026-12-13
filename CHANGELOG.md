@@ -10,6 +10,26 @@ state; the full account of a change is in the pull request.
 
 ## [Unreleased]
 
+### Added
+
+- `REFUSE_WINDOWED_MAC` (default off): with it set, step 1 of a fakewallet or clnrest withdrawal refuses a
+  card whose CMAC verifies only inside its URL MAC window, as the callback would (issue #132, decision
+  D-036, pull request #158).
+- `tests/security/routeInventory.test.ts` holds `docs/engineering-campaign/ROUTE-INVENTORY.md` to the live
+  route registrations, and `scripts/route-inventory.py` regenerates that inventory from the repository
+  (pull request #158).
+- `tests/integration/eventSimulation.test.ts`: a seeded multi-operator venue simulation (cards, stations,
+  shifts, retries, voids, withdrawals, terminations) reconciled against an independent ledger at every
+  checkpoint (campaign unit C4, pull request #158).
+
+### Fixed
+
+- `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
+  with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
+  the next tap (issue #140, pull request #158).
+- The POS page sends each menu line's unit `price` with the charge, and the transaction note and receipt
+  record it as `<name>:<qty>@<price>` (C3FR-8, pull request #158).
+
 ### Documentation
 
 - README rewritten for a new reader: what the service is, a local quick start, the test tiers and what each
