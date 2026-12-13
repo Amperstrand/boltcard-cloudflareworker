@@ -12,7 +12,6 @@ import pytest
 
 from .card_keys import (
     FACTORY_BLANK_KEY,
-    PROTECTED_FILE_MODE,
     PUBLIC_DEFAULT_ISSUER_KEY,
     CardKeyError,
     aes128_encrypt_block,
@@ -122,7 +121,7 @@ def test_protected_file_enforces_0600_refuses_overwrite_and_refuses_git_checkout
     assert summary["status"] == "written"
     assert summary["mode"] == "0600"
     assert summary["masked_uid"] == "04b1..01"
-    assert stat.S_IMODE(out_file.stat().st_mode) == PROTECTED_FILE_MODE
+    assert stat.S_IMODE(out_file.stat().st_mode) == 0o600
 
     with pytest.raises(CardKeyError, match="overwrite"):
         write_derived_keys_file(SYNTHETIC_UID, out_file)
@@ -142,7 +141,7 @@ def test_cli_derive_writes_protected_file_and_prints_no_keys(
 
     assert rc == 0
     assert captured.err == ""
-    assert stat.S_IMODE(out_file.stat().st_mode) == PROTECTED_FILE_MODE
+    assert stat.S_IMODE(out_file.stat().st_mode) == 0o600
 
     payload = json.loads(out_file.read_text(encoding="utf-8"))
     derived = derive_keys(SYNTHETIC_UID, PUBLIC_DEFAULT_ISSUER_KEY, 1)
