@@ -117,6 +117,9 @@ def run(label: str, mutation: tuple | None) -> int:
     if work.exists():
         shutil.rmtree(work)
     (work / "tests").mkdir(parents=True)
+    # the one file outside tests/hil a test reads: the pcscd bridge, as the outside encoder of a stored message
+    (work / "scripts").mkdir()
+    shutil.copy2(HIL_DIR.parents[1] / "scripts" / "pcscd-bridge.py", work / "scripts" / "pcscd-bridge.py")
     shutil.copytree(HIL_DIR, work / "tests" / "hil", ignore=shutil.ignore_patterns("__pycache__"))
     tests = [
         "test_bench_fakes.py", "test_phone_fakes.py", "test_site_fakes.py", "test_card_source_fakes.py",
