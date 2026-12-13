@@ -509,6 +509,104 @@ test.describe("NFC Scanning UI", () => {
     await expect(page.locator("#private-view")).toBeHidden();
   });
 
+  test("/login — double-clicking top-up submits once and re-enables on failure (#146)", async ({
+    page,
+    simulateNFCTap,
+  }) => {
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#scan-status")).toContainText("tap your card", {
+      timeout: 5000,
+    });
+
+    await simulateNFCTap();
+    await expect(page.locator("#private-view")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#priv-balance")).toHaveText("0");
+
+    const topupRequests: Array<Record<string, unknown>> = [];
+    let holdFirstTopup = true;
+    let failNextTopup = false;
+    let firstTopupStarted!: () => void;
+    const firstTopupStartedPromise = new Promise<void>((resolve) => {
+      firstTopupStarted = resolve;
+    });
+    let releaseFirstTopup!: () => void;
+    const releaseFirstTopupPromise = new Promise<void>((resolve) => {
+      releaseFirstTopup = resolve;
+    });
+
+    await page.route("**/login", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.continue();
+        return;
+      }
+      const body = route.request().postDataJSON() as Record<string, unknown> | null;
+      if (body?.action !== "top-up") {
+        await route.continue();
+        return;
+      }
+      topupRequests.push(body);
+      if (failNextTopup) {
+        failNextTopup = false;
+        await route.abort("failed");
+        return;
+      }
+      if (holdFirstTopup) {
+        holdFirstTopup = false;
+        firstTopupStarted();
+        await releaseFirstTopupPromise;
+      }
+      await route.continue();
+    });
+
+    const topupBtn = page.locator('button[data-action="topup"]');
+    await page.locator("#topup-amount").fill("250");
+
+    const firstRespPromise = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/login") &&
+        r.request().method() === "POST" &&
+        (r.request().postData() ?? "").includes('"top-up"'),
+    );
+
+    let disabledWhileInFlight = false;
+    try {
+      await topupBtn.click();
+      await firstTopupStartedPromise;
+      disabledWhileInFlight = await topupBtn.isDisabled();
+      await topupBtn.click({ force: true });
+      await topupBtn.dispatchEvent("click");
+      await page.waitForTimeout(150);
+    } finally {
+      releaseFirstTopup();
+    }
+
+    const firstResp = await firstRespPromise;
+    expect(firstResp.status()).toBe(200);
+    await expect(page.locator("#topup-status")).toContainText("Credited 250 units", {
+      timeout: 10000,
+    });
+    expect(topupRequests).toHaveLength(1);
+    expect(disabledWhileInFlight).toBe(true);
+    await expect(page.locator("#priv-balance")).toHaveText("250");
+    await expect(page.locator("#topup-amount")).toHaveValue("");
+    await expect(topupBtn).toBeEnabled();
+
+    failNextTopup = true;
+    await page.locator("#topup-amount").fill("100");
+    await topupBtn.click();
+    await expect(page.locator("#topup-status")).toContainText(/Error:/i, {
+      timeout: 10000,
+    });
+    await expect(topupBtn).toBeEnabled();
+
+    await topupBtn.click();
+    await expect(page.locator("#topup-status")).toContainText("Credited 100 units", {
+      timeout: 10000,
+    });
+    await expect(page.locator("#priv-balance")).toHaveText("350");
+    expect(topupRequests).toHaveLength(3);
+  });
+
   // ─── /operator/refund — Honest credit-mode wording (FINDING-1) ──
 
   test("/operator/refund — NFC tap and partial refund shows honest balance addition", async ({
