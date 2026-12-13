@@ -105,7 +105,8 @@ test.describe("Activation page: the links carry the address of the service (issu
 test.describe("Menu editor page: the terminal id and the saved items are read back (issue #152)", () => {
   test("shows the saved menu of the terminal in the URL and saves back to that terminal", async ({ page }) => {
     const pageErrors = collectPageErrors(page);
-    const terminalId = `c10-${Date.now().toString(36)}`;
+    // One fixed terminal: a run against a long-lived Worker reuses a single menu key and leaves it empty.
+    const terminalId = "c10-link-attributes";
     const items = [
       { name: 'Coffee "Special" & Tea', price: 50 },
       { name: "Plain & Simple", price: 25 },
