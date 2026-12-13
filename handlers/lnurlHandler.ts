@@ -270,6 +270,35 @@ function parseNodeUrl(value: string): URL | null {
   }
 }
 
+async function readJsonWithAbort(response: Response, signal: AbortSignal): Promise<Record<string, unknown> | null> {
+  if (signal.aborted) {
+    throw new DOMException("The operation was aborted.", "AbortError");
+  }
+  let onAbort: (() => void) | undefined;
+  const abortPromise = new Promise<never>((_, reject) => {
+    onAbort = () => {
+      void response.body?.cancel().catch(() => {});
+      reject(new DOMException("The operation was aborted.", "AbortError"));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return (await Promise.race([
+      response.json() as Promise<Record<string, unknown>>,
+      abortPromise,
+    ])) as Record<string, unknown>;
+  } catch (error: unknown) {
+    if (signal.aborted) {
+      throw error;
+    }
+    return null;
+  } finally {
+    if (onAbort) {
+      signal.removeEventListener("abort", onAbort);
+    }
+  }
+}
+
 async function processWithdrawalPayment(rawUid: string, pr: string | null, env: Env, counterValue: number, explicitAmount: number | undefined, config: CardConfig): Promise<WithdrawalResult> {
   if (!rawUid) {
     logger.error("Received undefined UID in processWithdrawalPayment");
@@ -374,6 +403,7 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     }
 
     let response: Response;
+    let responseBody: Record<string, unknown> | null = null;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
     try {
@@ -389,6 +419,13 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
         signal: controller.signal,
         redirect: "manual",
       });
+
+      if (response.status >= 300 && response.status < 400) {
+        logger.error("CLN REST returned a redirect", { uid: normalizedUid, status: response.status });
+        return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
+      }
+
+      responseBody = await readJsonWithAbort(response, controller.signal);
     } catch (error: unknown) {
       // The runtime's message can quote the whole request URL; it is redacted
       // before it reaches the log (review ORCH-URL, L3).
@@ -401,18 +438,6 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
       return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
     } finally {
       clearTimeout(timeoutId);
-    }
-
-    if (response.status >= 300 && response.status < 400) {
-      logger.error("CLN REST returned a redirect", { uid: normalizedUid, status: response.status });
-      return settled(jsonResponse({ status: "ERROR", reason: "Payment request failed" }, 500), "unknown");
-    }
-
-    let responseBody: Record<string, unknown> | null = null;
-    try {
-      responseBody = await response.json() as Record<string, unknown>;
-    } catch (_error: unknown) {
-      responseBody = null;
     }
 
     if (response.status === 201) {

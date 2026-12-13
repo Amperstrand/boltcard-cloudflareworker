@@ -54,6 +54,7 @@ never taken by the campaign.
 | D-030 | A change made by the orchestrator follows the lane rule: one commit and a stamped red log per follow-up, and it gets its own independent review before it is called reviewed. | Three follow-ups shared one commit and left an empty green log; the review of that commit found the first fix accepted `host:port` (its M1, L2). | active |
 | D-031 | The CLN REST settlement call sets `redirect: "manual"` and treats any 3xx or opaque redirect as `unknown` (`500 "Payment request failed"`, marker kept). | Following 307/308 redirects could forward the `Rune` header to another origin, and a redirect is not an answer from the node (C3FR-12). Unit C5w. | active |
 | D-032 | A 502, 503 or 504 with an unreadable body on CLN REST is recorded `unknown` with the transmitted marker kept (wallet reply stays `500 "Payment request failed"`). | A reverse proxy in front of the node can return 502/503/504 HTML while the payment is in flight (C3FR-4); `F-EXT-06` retargeted accordingly. Unit C5w. | active |
+| D-033 | The CLN REST `FETCH_TIMEOUT_MS` bound covers both the response headers and reading the response body; a stalled body stream aborts into `500 "Payment request failed"` with tap `unknown` and marker kept. | Clearing the timer on headers left a node that sends headers and stalls unbounded (C3FR-5). Proven at the unit tier with a stalled `ReadableStream`. Unit C5w. | active |
 
 ## Lane decisions
 
