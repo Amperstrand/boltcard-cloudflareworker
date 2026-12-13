@@ -192,12 +192,21 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/ -v
 PYTHONDONTWRITEBYTECODE=1 python3 tests/hil/defect_injection.py
 ```
 
-Hardware tests are skipped unless `--hil` is passed and run by hand only, from the bench host:
+Hardware tests are skipped unless `--hil` is passed and run by hand only, from the coordinator
+host (where `labgrid-client places` works; the defaults invoke `labgrid-client` locally, hold
+the coordinator host's bench lock, and reach `adb` and the Worker on `--bench-host` over
+`ssh`):
 
 ```bash
 PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/test_phone_reader_hold.py -v -rs \
   --hil --card-source=operator --evidence-dir=/tmp/boltcard-hil-runs
 ```
+
+Running a hardware session directly on the phone/small host with `--local-adb --local-site` is
+not supported today: those switches exist for the fake suite (`labgrid-client` and the
+cross-project bench lock live on the coordinator host, `--local-adb` zeroes the Chrome settle
+and permission waits in `test_phone_reader_hold.py`, and `--card-source=relay` always connects
+over `ssh`).
 
 The harness has not yet run against real hardware. Verdict rules, options, what the fakes
 prove, and what only a hardware run can prove are in [`tests/hil/README.md`](../tests/hil/README.md).
