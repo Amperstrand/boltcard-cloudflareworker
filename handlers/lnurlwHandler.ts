@@ -200,11 +200,12 @@ const WINDOWED_MAC_REFUSAL_MSG =
  * exactly what the k1 = c callback asks: the same check, with the callback's
  * inputs, where no window exists because the callback address carries the
  * CMAC as `k1` (see buildMacWindowData). The two steps therefore cannot
- * disagree about a tap.
+ * disagree about a tap. The check runs quiet: the first one already logged
+ * how the tap authenticated, and the refusal below is logged on its own.
  */
 function needsMacWindow(uidHex: string, ctr: string, cHex: string, config: CardConfig, env: Env): boolean {
   if (typeof config.K2 !== "string" || config.K2.length === 0) return false;
-  return !validateCmacWithPercardFallback(hexToBytes(uidHex), hexToBytes(ctr), cHex, hexToBytes(config.K2), env, null).cmac_validated;
+  return !validateCmacWithPercardFallback(hexToBytes(uidHex), hexToBytes(ctr), cHex, hexToBytes(config.K2), env, null, true).cmac_validated;
 }
 
 async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, pHex: string, cHex: string, ctr: string, counterValue: number, config: CardConfig, cmac_validated: boolean, proxyRelayMode: boolean, cashuRelayMode: boolean, keyVersion?: number): Promise<Response> {
