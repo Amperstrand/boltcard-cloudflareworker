@@ -154,7 +154,7 @@ a product decision (#16); one is superseded (#69).
 | Ledger findings (`evidence/C/FINDING-n.md`) | 2, 3, 5, 6, 7, 8, 9; 4 was retired before the ledger model landed | 1: what a refund means (owner decision) |
 | Fault findings (`evidence/C/FAULT-FINDING-n.md`) | 1 to 6, all parts | none; the accepted F-KV-08 stays pinned |
 | Security rows (`SECURITY-FINDINGS.md`, findings table) | E2-1, E2-2, E2-3, E2-4, E2-5, OBS-7 / B-F10, OBS-4, OBS-6, C2R-1, C2R-2, C2R-3, C2R-4, ORCH-1, B3-1, C3C-1, C3C-2, C3ER-1, C3FR-1, C3FR-2, C3FR-3, C3FR-10, C3FR-9, C3HR-1, C3HR-2 | C3FR-4, C3FR-5, C3FR-6, C3FR-7, C3FR-8, C3FR-11, C3FR-12, C3HR-3, C3HR-4, C3HR-5: low, each with its suggested change |
-| Needs the owner (same file) | none can be closed by the campaign | OWNER-1, OWNER-2, OWNER-3, OWNER-4 (closed later by PR #141, `64def4d`), OWNER-5, OWNER-7, OWNER-8, OWNER-9, OWNER-10, OWNER-11, OWNER-12, OWNER-13, OWNER-6 |
+| Needs the owner (same file) | none can be closed by the campaign | OWNER-1, OWNER-2, OWNER-3, OWNER-4 (mitigated by PR #141, the demo fallback stays available behind a flag that is off by default), OWNER-5, OWNER-7, OWNER-8, OWNER-9, OWNER-10, OWNER-11, OWNER-12, OWNER-13, OWNER-6 |
 | Found by the orchestrator | the UID-only login key leak; an unreadable top-up limit; a silent listing truncation; the upgrade backfill; a Cashu error status shown as a balance of zero | |
 
 ## 8. Test results before and after
@@ -236,7 +236,7 @@ administrator must create the `hardware-lab` environment with a required reviewe
    send no `retry_for` (C3FR-6).
 5. Approve or revert the CI posture changes before the merge to `main`, and create the hardware environment
    (OWNER-13).
-6. The demo features that sign or answer with caller-chosen data (OWNER-3; OWNER-4 closed later by PR #141, `64def4d`); the lifecycle rule of the design
+6. The demo features that sign or answer with caller-chosen data (OWNER-3; OWNER-4 mitigated by PR #141, the demo fallback stays available behind a flag that is off by default); the lifecycle rule of the design
    document, whose text now matches the code (OWNER-9); the corrected `AGENTS.md`, to be reviewed at the merge
    (OWNER-10); the `card_config` rows that carry both a proxy and a Cashu
    destination (OWNER-11); PR #113 and issue #50; whether to retire the proxy relay (#52); whether to delete the

@@ -159,7 +159,7 @@ curl -X POST http://localhost:4321/burn \
 
 ## CI Strategy
 
-Physical hardware tests (`TEST_PROVIDER=usb`) **never run in `.github/workflows/ci.yml`** — they require a physical reader and card (hardware specs are skipped in CI and run only locally or via the manual `ci-hardware.yml` workflow). On pull requests and pushes to `main`, `.github/workflows/ci.yml` runs:
+Physical hardware tests (`TEST_PROVIDER=usb`) **never run in `.github/workflows/ci.yml`** — they require a physical reader and card (hardware specs are skipped in CI and run only on a local machine with `TEST_PROVIDER=usb`; the manual `ci-hardware.yml` workflow runs the H0 discovery script only, its H1 to H3 tiers are fail-closed placeholders, and its runner label is not provisioned yet). On pull requests and pushes to `main`, `.github/workflows/ci.yml` runs:
 
 1. **Vitest verification (`test` job)**: `typecheck`, `lint`, conformance vectors (`tests/ntag424Vectors.test.ts`), unit tests (mocked DO), DO integration tests (`npm run test:do`, real SQLite), Worker integration tests (`npm run test:integration`, full pipeline via Miniflare), and result checks (`scripts/ci/check-test-results.mjs`)
 2. **Local browser E2E (`e2e-local` job)**: Playwright Chromium suite (`npm run test:e2e:local`, `virtual` provider) against an isolated local Worker, verified by `scripts/ci/check-test-results.mjs`
