@@ -56,5 +56,5 @@ the browser, integration and reader suites each carry their own steps.
 - A real Cashu mint, real Web NFC, and the deployed Cloudflare configuration: no request was sent to any deployed host.
 - The new tiered workflows on GitHub: `ci.yml` runs only on `main` and on pull requests to `main`, so they have
   never executed on GitHub. They were verified by running their commands locally and by structural tests.
-- Event simulation at venue scale and a coverage ratchet (units C4 and A3): planned and not started.
+- A coverage ratchet (unit A3): planned and not started. Event simulation (`tests/integration/eventSimulation.test.ts`, unit C4) now runs in the integration tier (`smoke` default: 12 cards, 4 shifts, ~82 ops; `EVENT_SIM_PROFILE=medium` verified at 40 cards, 5 shifts, 338 ops; `stress` profile available at 100 cards, 6 stations, not run in the fast gate).
 - What a physical card's counter does after reprovisioning (see `HARDWARE-READINESS.md`).

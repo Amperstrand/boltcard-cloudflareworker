@@ -148,7 +148,9 @@
       "id": "C4",
       "lane": "C",
       "title": "Event simulation with independent reconciliation",
-      "status": "todo"
+      "status": "landed",
+      "commit": "48cd851",
+      "note": "tests/integration/eventSimulation.test.ts (smoke/medium/stress profiles, seeded RNG, 04C0.. UIDs, independent reconciler); smoke (seeds 20261213 and 987654321) + medium (40 cards, 5 shifts, 338 ops) green with 0 discrepancies; defect-injection mutant killed; pins at-least-once shift overcount on absorbed retries and FINDING-1 refund sign"
     },
     {
       "id": "C5",
