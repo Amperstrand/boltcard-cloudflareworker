@@ -101,7 +101,8 @@ export async function logSuccess(
   uidHex: string,
   shiftId: string,
   details: Record<string, unknown>,
+  shiftDedupeKey?: string,
 ): Promise<void> {
   logger.info(`${action} successful`, { action, uidHex, ...details, shiftId });
-  await recordAuditEvent(env, { action, uidHex, operatorShiftId: shiftId, details });
+  await recordAuditEvent(env, { action, uidHex, operatorShiftId: shiftId, details, shiftDedupeKey });
 }

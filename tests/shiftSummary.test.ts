@@ -4,6 +4,7 @@ import {
   getShiftSummary,
   listShiftSummaries,
   listShiftSummariesWithStatus,
+  getShiftSummaryWithStatus,
   type ShiftSummary,
 } from "../utils/shiftSummary.js";
 import { createMockKV } from "./testHelpers.js";
@@ -15,6 +16,42 @@ function makeEnv(kv?: KVNamespace): Env {
     CARD_REPLAY: {} as DurableObjectNamespace,
   } satisfies Env;
 }
+
+// A report must not answer zero totals, or "unknown shift", because the store
+// failed to answer: the report readers throw and their handlers answer 500.
+// Readers that only show a hint stay empty.
+describe("a failed store read", () => {
+  const down = {
+    list: async () => {
+      throw new Error("kv list failed");
+    },
+    get: async () => {
+      throw new Error("kv get failed");
+    },
+  } as unknown as KVNamespace;
+  const env = { UID_CONFIG: down, CARD_REPLAY: {} as DurableObjectNamespace } satisfies Env;
+
+  it("throws for the report readers", async () => {
+    await expect(listShiftSummariesWithStatus(env)).rejects.toThrow(/^kv (list|get) failed$/);
+    await expect(getShiftSummaryWithStatus(env, "shift-1")).rejects.toThrow(/^kv (list|get) failed$/);
+  });
+
+  it("is empty for the readers that show a hint", async () => {
+    expect(await listShiftSummaries(env)).toEqual([]);
+    expect(await getShiftSummary(env, "shift-1")).toBeNull();
+  });
+
+  it("of a legacy summary fails the report: it is not taken for a malformed index", async () => {
+    const kv = createMockKV();
+    await kv.put("shifts:index", JSON.stringify([{ shiftId: "legacy-1", startedAt: 1 }]));
+    const originalGet = kv.get.bind(kv);
+    kv.get = (async (key: string) => {
+      if (key === "shift:legacy-1") throw new Error("kv get failed");
+      return originalGet(key);
+    }) as KVNamespace["get"];
+    await expect(listShiftSummariesWithStatus(makeEnv(kv))).rejects.toThrow("kv get failed");
+  });
+});
 
 describe("updateShiftSummary", () => {
   let kv: KVNamespace;
@@ -309,6 +346,105 @@ describe("shift summary listing bound", () => {
 
   it("no binding: an empty listing that is not flagged", async () => {
     const listing = await listShiftSummariesWithStatus(undefined);
-    expect(listing).toEqual({ summaries: [], truncated: false });
+    expect(listing).toEqual({
+      summaries: [],
+      totalShifts: 0,
+      truncated: false,
+      totals: { topupCount: 0, topupTotal: 0, chargeCount: 0, chargeTotal: 0, refundCount: 0, refundTotal: 0, voidCount: 0, voidTotal: 0, outstandingBalance: 0, netCashIn: 0 },
+    });
+  });
+
+  it("venue totals cover every shift; only the per-shift listing is capped, and that is not a truncation", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    for (let i = 0; i < 205; i++) {
+      const shiftId = `shift-${String(i).padStart(3, "0")}`;
+      const record = { shiftId, action: "topup", amount: 100, ts: 1000 + i };
+      await kv.put(`shift_op:${shiftId}:000000000001000-${i}`, JSON.stringify(record), { metadata: record });
+    }
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    // Before this the handlers added up the 200 listed rows, so five shifts
+    // silently dropped out of the venue totals.
+    expect(listing.summaries).toHaveLength(200);
+    expect(listing.summaries[0]!.shiftId).toBe("shift-204");
+    expect(listing.totalShifts).toBe(205);
+    expect(listing.totals).toMatchObject({ topupCount: 205, topupTotal: 20500, chargeTotal: 0, refundTotal: 0, voidTotal: 0 });
+    expect(listing.truncated).toBe(false);
+  });
+
+  it("a legacy index with more shifts than the listing cap contributes every shift to the totals", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    const index: Array<{ shiftId: string; startedAt: number }> = [];
+    for (let i = 0; i < 205; i++) {
+      const shiftId = `legacy-${String(i).padStart(3, "0")}`;
+      const startedAt = 1000 + i;
+      index.push({ shiftId, startedAt });
+      await kv.put(`shift:${shiftId}`, JSON.stringify({ shiftId, startedAt, lastActivity: startedAt, topupCount: 1, topupTotal: 10 }));
+    }
+    await kv.put("shifts:index", JSON.stringify(index));
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(listing.summaries).toHaveLength(200);
+    expect(listing.totalShifts).toBe(205);
+    expect(listing.totals.topupTotal).toBe(2050);
+    expect(listing.truncated).toBe(false);
+  });
+
+  it("one operation protected by an idempotency key counts once, whichever shift answers its retry", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    // The retry reaches the Worker in another operator session (a new shift).
+    await updateShiftSummary(env, "shift-a", "topup", 500, { dedupeKey: "uid-1:topup:key-1" });
+    await updateShiftSummary(env, "shift-b", "topup", 500, { dedupeKey: "uid-1:topup:key-1" });
+
+    const listing = await listShiftSummariesWithStatus(env);
+    expect(listing.totals.topupTotal).toBe(500);
+    expect(listing.totals.topupCount).toBe(1);
+    expect((await getShiftSummary(env, "shift-a"))?.topupTotal).toBe(500);
+    expect(await getShiftSummary(env, "shift-b")).toBeNull();
+  });
+
+  it("a shift id that happens to contain the letters of the mark is not mistaken for a keyed record", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    const shiftId = "shift-idem-1";
+    const record = { shiftId, action: "topup", amount: 250, ts: 1000 };
+    await kv.put(`shift_op:${shiftId}:000000000001000-1`, JSON.stringify(record), { metadata: record });
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(listing.totals.topupTotal).toBe(250);
+    expect((await getShiftSummary(env, shiftId))?.topupTotal).toBe(250);
+  });
+
+  it("the same operation recorded under two shifts (a stale read at another edge) is counted once in the venue totals", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    const opId = "ab".repeat(32);
+    for (const shiftId of ["shift-a", "shift-b"]) {
+      const record = { shiftId, action: "pos_charge", amount: 300, ts: 1000 };
+      await kv.put(`shift_op:${shiftId}:idem-${opId}`, JSON.stringify(record), { metadata: record });
+    }
+
+    const listing = await listShiftSummariesWithStatus(env);
+
+    expect(listing.totals.chargeTotal).toBe(300);
+    expect(listing.totals.chargeCount).toBe(1);
+  });
+
+  it("deduplicates updateShiftSummary when the same dedupeKey is passed twice", async () => {
+    const kv = createMockKV();
+    const env = makeEnv(kv);
+    await updateShiftSummary(env, "shift-idem", "topup", 500, { dedupeKey: "uid1:topup:key-1" });
+    await updateShiftSummary(env, "shift-idem", "topup", 500, { dedupeKey: "uid1:topup:key-1" });
+    await updateShiftSummary(env, "shift-idem", "topup", 500, { dedupeKey: "uid1:topup:key-2" });
+
+    const summary = await getShiftSummary(env, "shift-idem");
+    expect(summary?.topupCount).toBe(2);
+    expect(summary?.topupTotal).toBe(1000);
   });
 });

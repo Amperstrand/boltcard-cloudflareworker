@@ -31,13 +31,14 @@ function makeUnauthedEnv(): Env {
   } satisfies Env;
 }
 
-vi.mock("../utils/shiftSummary.js", () => {
+vi.mock("../utils/shiftSummary.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../utils/shiftSummary.js")>();
   const listShiftSummaries = vi.fn();
-  const listShiftSummariesWithStatus = vi.fn(async (env: unknown) => ({
-    summaries: await listShiftSummaries(env as never),
-    truncated: false,
-  }));
-  return { listShiftSummaries, listShiftSummariesWithStatus };
+  const listShiftSummariesWithStatus = vi.fn(async (env: unknown) => {
+    const summaries = await listShiftSummaries(env as never);
+    return { summaries, totals: actual.aggregateVenueTotals(summaries), totalShifts: summaries.length, truncated: false };
+  });
+  return { ...actual, listShiftSummaries, listShiftSummariesWithStatus };
 });
 
 import { listShiftSummaries, listShiftSummariesWithStatus } from "../utils/shiftSummary.js";
@@ -240,17 +241,55 @@ describe("handleReconciliationData", () => {
     const resp = await handleReconciliationData(req, env);
     expect(resp.status).toBe(500);
   });
+
+  // Through the real reader: a store that fails to answer is a failed report,
+  // not a quiet day. The reader used to swallow the failure and answer zero totals.
+  it("answers 500 when the store read fails", async () => {
+    const env = makeAuthedEnv();
+    env.UID_CONFIG = {
+      list: async () => {
+        throw new Error("store down");
+      },
+      get: async () => {
+        throw new Error("store down");
+      },
+    } as unknown as KVNamespace;
+    const actual = await vi.importActual<typeof import("../utils/shiftSummary.js")>("../utils/shiftSummary.js");
+    mockListShiftSummariesWithStatus.mockImplementationOnce(actual.listShiftSummariesWithStatus);
+
+    const resp = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), env);
+
+    expect(resp.status).toBe(500);
+    expect(await resp.text()).not.toContain("store down");
+  });
 });
 
 // The response must say when the shift-record listing stopped at its page bound:
 // a wrong total with no signal is worse than a flagged one.
+const zeroVenueTotals = {
+  topupCount: 0,
+  topupTotal: 0,
+  chargeCount: 0,
+  chargeTotal: 0,
+  refundCount: 0,
+  refundTotal: 0,
+  voidCount: 0,
+  voidTotal: 0,
+  outstandingBalance: 0,
+  netCashIn: 0,
+};
 describe("shift-record listing bound in the reconciliation data", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
   it("the response says when the listing stopped at the page bound", async () => {
-    mockListShiftSummariesWithStatus.mockResolvedValueOnce({ summaries: [], truncated: true });
+    mockListShiftSummariesWithStatus.mockResolvedValueOnce({
+      summaries: [],
+      totals: { ...zeroVenueTotals, topupTotal: 500 },
+      totalShifts: 1,
+      truncated: true,
+    });
 
     const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
 
@@ -258,6 +297,43 @@ describe("shift-record listing bound in the reconciliation data", () => {
     const body = (await res.json()) as { truncated?: boolean; summaries: unknown[] };
     expect(body.truncated).toBe(true);
     expect(body.summaries).toEqual([]);
+  });
+
+  // The table shows the most recent rows; the totals are every shift's. Before
+  // this the venue totals were the 200 listed rows added up, so the shifts past
+  // the listing cap silently dropped out of them.
+  it("venue totals come from the listing and cover the shifts the table omits", async () => {
+    const listed: ShiftSummary = {
+      shiftId: "shift-205",
+      startedAt: 205,
+      lastActivity: 205,
+      topupCount: 1,
+      topupTotal: 100,
+      chargeCount: 0,
+      chargeTotal: 0,
+      refundCount: 0,
+      refundTotal: 0,
+      voidCount: 0,
+      voidTotal: 0,
+    };
+    const totals = { ...zeroVenueTotals, topupCount: 205, topupTotal: 20500, outstandingBalance: 20500, netCashIn: 20500 };
+    mockListShiftSummariesWithStatus.mockResolvedValueOnce({ summaries: [listed], totals, totalShifts: 205, truncated: false });
+
+    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      summaries: ShiftSummary[];
+      venueTotals: typeof totals;
+      totalShifts: number;
+      shiftsOmitted: number;
+      truncated: boolean;
+    };
+    expect(body.venueTotals).toEqual(totals);
+    expect(body.summaries).toEqual([listed]);
+    expect(body.totalShifts).toBe(205);
+    expect(body.shiftsOmitted).toBe(204);
+    expect(body.truncated).toBe(false);
   });
 
   it("a complete listing reports truncated false", async () => {

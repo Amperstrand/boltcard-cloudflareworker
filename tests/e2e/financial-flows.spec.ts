@@ -268,4 +268,40 @@ test.describe(`Reconciliation Page (${provider.name} provider)`, () => {
 
     await page.screenshot({ path: "test-results/reconciliation-page.png" });
   });
+
+  test("reconciliation page says when rows are omitted, and warns only when the listing is truncated", async ({ page }) => {
+    await operatorLogin(page);
+
+    const venueTotals = {
+      topupCount: 0, topupTotal: 0, chargeCount: 0, chargeTotal: 0,
+      refundCount: 0, refundTotal: 0, voidCount: 0, voidTotal: 0,
+      outstandingBalance: 0, netCashIn: 0,
+    };
+    // Totals cover five shifts; the table was given none of their rows.
+    let payload: Record<string, unknown> = { summaries: [], venueTotals, truncated: false, totalShifts: 5, shiftsOmitted: 5 };
+    await page.route("**/operator/reconciliation/data", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
+    });
+
+    await page.goto("/operator/reconciliation", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#as-of")).toContainText("As of");
+    // A complete listing shows no warning; the omitted rows are stated where the table is.
+    await expect(page.locator("#truncation-warning")).toBeHidden();
+    await expect(page.locator("#listing-note")).toHaveText("Totals cover all 5 shifts; the table lists the 0 most recent.");
+
+    // A listing that stopped at its bound says so: its totals are incomplete, not zero.
+    payload = { summaries: [], venueTotals, truncated: true, totalShifts: 5, shiftsOmitted: 5 };
+    await page.locator("#refresh-btn").click();
+    const warning = page.locator("#truncation-warning");
+    await expect(warning).toBeVisible();
+    await expect(warning).toContainText("truncated");
+    await expect(warning).toContainText("incomplete");
+    await expect(warning).toHaveAttribute("role", "alert");
+    await page.screenshot({ path: "test-results/reconciliation-truncated.png" });
+
+    // Complete again: the warning goes away.
+    payload = { summaries: [], venueTotals, truncated: false, totalShifts: 5, shiftsOmitted: 5 };
+    await page.locator("#refresh-btn").click();
+    await expect(warning).toBeHidden();
+  });
 });

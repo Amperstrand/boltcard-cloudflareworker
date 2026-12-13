@@ -5,13 +5,16 @@ import { SHIFT_SUMMARY_TTL } from "./constants.js";
 const SHIFT_OP_PREFIX = "shift_op:";
 const LEGACY_SHIFT_PREFIX = "shift:";
 const LEGACY_SHIFTS_INDEX_KEY = "shifts:index";
-const MAX_SHIFT_SUMMARIES = 200;
+/** The per-shift rows a listing returns (most recent first). The totals are never capped. */
+export const MAX_SHIFT_SUMMARIES = 200;
 const MAX_LIST_PAGES = 100;
+/** A record written under an idempotency key is named `<shift prefix>idem-<hash of the operation>`. */
+const IDEMPOTENT_RECORD_MARK = "idem-";
+/** Marks the shift that counted an operation protected by an idempotency key. */
+const SHIFT_OWNED_PREFIX = "shift_owned:";
+const KV_GET_BATCH_SIZE = 100;
 
-export interface ShiftSummary {
-  shiftId: string;
-  startedAt: number;
-  lastActivity: number;
+export interface ShiftCounters {
   topupCount: number;
   topupTotal: number;
   chargeCount: number;
@@ -22,6 +25,18 @@ export interface ShiftSummary {
   voidTotal: number;
 }
 
+export interface ShiftSummary extends ShiftCounters {
+  shiftId: string;
+  startedAt: number;
+  lastActivity: number;
+}
+
+/** The venue totals every report shows: the counters over a set of shifts plus the two derived figures. */
+export interface VenueTotals extends ShiftCounters {
+  outstandingBalance: number;
+  netCashIn: number;
+}
+
 type ShiftAction = "topup" | "pos_charge" | "refund" | "void";
 
 interface ShiftOpRecord {
@@ -29,6 +44,8 @@ interface ShiftOpRecord {
   action: ShiftAction;
   amount: number;
   ts: number;
+  /** Set on read for a record written under an idempotency key: the hash in its key name. */
+  opId?: string;
 }
 
 interface LegacyShiftIndexEntry {
@@ -76,6 +93,13 @@ function isShiftOpRecord(value: unknown): value is ShiftOpRecord {
     typeof r.ts === "number" &&
     Number.isFinite(r.ts)
   );
+}
+
+/** The operation a record name was written for, when it was written under an idempotency key. */
+function opIdOf(keyName: string): string | undefined {
+  // The mark is looked for after the last separator: a shift id may contain the letters.
+  const at = keyName.lastIndexOf(":" + IDEMPOTENT_RECORD_MARK);
+  return at === -1 ? undefined : keyName.slice(at + 1 + IDEMPOTENT_RECORD_MARK.length);
 }
 
 function parseLegacySummary(raw: string | null): ShiftSummary | null {
@@ -172,7 +196,7 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
       if (seenKeys.has(key.name)) continue;
       seenKeys.add(key.name);
       if (isShiftOpRecord(key.metadata)) {
-        records.push(key.metadata);
+        records.push({ ...key.metadata, opId: opIdOf(key.name) });
       } else {
         missingMetaKeys.push(key.name);
       }
@@ -192,11 +216,11 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
 
   if (missingMetaKeys.length > 0) {
     const raws = await Promise.all(missingMetaKeys.map((name) => kv.get(name)));
-    for (const raw of raws) {
+    for (const [i, raw] of raws.entries()) {
       if (!raw) continue;
       try {
         const parsed: unknown = JSON.parse(raw);
-        if (isShiftOpRecord(parsed)) records.push(parsed);
+        if (isShiftOpRecord(parsed)) records.push({ ...parsed, opId: opIdOf(missingMetaKeys[i]!) });
       } catch {
         // skip malformed entries
       }
@@ -206,11 +230,21 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
   return { records, truncated };
 }
 
+export interface UpdateShiftSummaryOptions {
+  dedupeKey?: string;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
 export async function updateShiftSummary(
   env: Env | undefined,
   shiftId: string,
   action: string,
   amount: number,
+  options?: UpdateShiftSummaryOptions,
 ): Promise<void> {
   if (!env?.UID_CONFIG) return;
   if (!shiftId || !Number.isFinite(amount) || amount <= 0) return;
@@ -219,36 +253,65 @@ export async function updateShiftSummary(
   try {
     const now = Date.now();
     const record: ShiftOpRecord = { shiftId, action, amount, ts: now };
-    const key = `${shiftOpPrefix(shiftId)}${String(now).padStart(15, "0")}-${crypto.randomUUID()}`;
+    const kv = env.UID_CONFIG;
+    const write = (key: string) =>
+      kv.put(key, JSON.stringify(record), {
+        expirationTtl: SHIFT_SUMMARY_TTL,
+        metadata: record,
+      });
 
-    await env.UID_CONFIG.put(key, JSON.stringify(record), {
-      expirationTtl: SHIFT_SUMMARY_TTL,
-      metadata: record,
-    });
+    if (options?.dedupeKey) {
+      // The record's name is fixed by the operation, so every answer writes the
+      // same key: the shift counts the operation once. A retry that reaches the
+      // Worker in another operator session must not count it a second time
+      // there, so the first shift to count it also leaves a mark.
+      const opId = await sha256Hex(options.dedupeKey);
+      const ownerKey = `${SHIFT_OWNED_PREFIX}${opId}`;
+      if ((await kv.get(ownerKey)) !== null) return;
+      await write(`${shiftOpPrefix(shiftId)}${IDEMPOTENT_RECORD_MARK}${opId}`);
+      await kv.put(ownerKey, shiftId, { expirationTtl: SHIFT_SUMMARY_TTL });
+      return;
+    }
+
+    await write(`${shiftOpPrefix(shiftId)}${String(now).padStart(15, "0")}-${crypto.randomUUID()}`);
   } catch (e: unknown) {
     logger.warn("Failed to update shift summary", { shiftId, action, amount, error: getErrorMessage(e) });
   }
 }
 
-export async function getShiftSummary(env: Env | undefined, shiftId: string): Promise<ShiftSummary | null> {
-  if (!env?.UID_CONFIG || !shiftId) return null;
+export interface SingleShiftSummaryResult {
+  summary: ShiftSummary | null;
+  truncated: boolean;
+}
+
+/**
+ * One shift's summary. A failed store read throws: a report must answer 500, not
+ * "unknown shift" for a shift that exists.
+ */
+export async function getShiftSummaryWithStatus(env: Env | undefined, shiftId: string): Promise<SingleShiftSummaryResult> {
+  if (!env?.UID_CONFIG || !shiftId) return { summary: null, truncated: false };
   const kv = env.UID_CONFIG;
+  const [opRead, legacyRaw] = await Promise.all([
+    readShiftOps(kv, shiftOpPrefix(shiftId)),
+    kv.get(LEGACY_SHIFT_PREFIX + shiftId),
+  ]);
+
+  const map = new Map<string, ShiftSummary>();
+  const legacy = parseLegacySummary(legacyRaw);
+  if (legacy && legacy.shiftId === shiftId) {
+    mergeLegacySummary(map, legacy);
+  }
+  for (const op of opRead.records) {
+    if (op.shiftId === shiftId) applyOp(map, op);
+  }
+
+  return { summary: map.get(shiftId) ?? null, truncated: opRead.truncated };
+}
+
+/** `getShiftSummaryWithStatus` for a caller that shows a hint, not a report: empty when the store cannot be read. */
+export async function getShiftSummary(env: Env | undefined, shiftId: string): Promise<ShiftSummary | null> {
   try {
-    const [opRead, legacyRaw] = await Promise.all([
-      readShiftOps(kv, shiftOpPrefix(shiftId)),
-      kv.get(LEGACY_SHIFT_PREFIX + shiftId),
-    ]);
-
-    const map = new Map<string, ShiftSummary>();
-    const legacy = parseLegacySummary(legacyRaw);
-    if (legacy && legacy.shiftId === shiftId) {
-      mergeLegacySummary(map, legacy);
-    }
-    for (const op of opRead.records) {
-      if (op.shiftId === shiftId) applyOp(map, op);
-    }
-
-    return map.get(shiftId) ?? null;
+    return (await getShiftSummaryWithStatus(env, shiftId)).summary;
   } catch (e: unknown) {
     logger.warn("Failed to get shift summary", { shiftId, error: getErrorMessage(e) });
     return null;
@@ -256,68 +319,120 @@ export async function getShiftSummary(env: Env | undefined, shiftId: string): Pr
 }
 
 export interface ShiftSummaryListing {
+  /** The `MAX_SHIFT_SUMMARIES` most recent shifts. */
   summaries: ShiftSummary[];
+  /** Over every shift found, listed or not. */
+  totals: VenueTotals;
+  /** The number of distinct shifts the records name. */
+  totalShifts: number;
   /** True when the record listing hit its page bound: the totals are incomplete, not zero. */
   truncated: boolean;
 }
 
-export async function listShiftSummariesWithStatus(env: Env | undefined): Promise<ShiftSummaryListing> {
-  if (!env?.UID_CONFIG) return { summaries: [], truncated: false };
-  const kv = env.UID_CONFIG;
-  try {
-    const [opRead, legacyIndexRaw] = await Promise.all([
-      readShiftOps(kv, SHIFT_OP_PREFIX),
-      kv.get(LEGACY_SHIFTS_INDEX_KEY),
-    ]);
-
-    const map = new Map<string, ShiftSummary>();
-    for (const op of opRead.records) {
-      applyOp(map, op);
-    }
-
-    if (legacyIndexRaw) {
-      try {
-        const index = JSON.parse(legacyIndexRaw) as LegacyShiftIndexEntry[];
-        if (Array.isArray(index) && index.length > 0) {
-          const seen = new Map<string, number>();
-          for (const entry of index) {
-            if (!entry || typeof entry.shiftId !== "string" || entry.shiftId.length === 0) continue;
-            const startedAt = typeof entry.startedAt === "number" && Number.isFinite(entry.startedAt) ? entry.startedAt : 0;
-            const prev = seen.get(entry.shiftId);
-            if (prev === undefined || startedAt > prev) seen.set(entry.shiftId, startedAt);
-          }
-          const legacyIds = [...seen.entries()]
-            .sort((a, b) => b[1] - a[1])
-            .slice(0, MAX_SHIFT_SUMMARIES)
-            .map(([id]) => id);
-          const raws = await Promise.all(legacyIds.map((id) => kv.get(LEGACY_SHIFT_PREFIX + id)));
-          for (const raw of raws) {
-            const legacy = parseLegacySummary(raw);
-            if (legacy) mergeLegacySummary(map, legacy);
-          }
-        }
-      } catch {
-        // ignore malformed legacy index
-      }
-    }
-
-    const summaries = [...map.values()]
-      .sort((a, b) => b.startedAt - a.startedAt)
-      .slice(0, MAX_SHIFT_SUMMARIES);
-
-    logger.info("Shift summaries loaded", {
-      opsCount: opRead.records.length,
-      returned: summaries.length,
-      truncated: opRead.truncated,
-    });
-    return { summaries, truncated: opRead.truncated };
-  } catch (e: unknown) {
-    logger.warn("Failed to list shift summaries", { error: getErrorMessage(e) });
-    return { summaries: [], truncated: false };
+/** The counters of `summaries` added up, plus the two figures every report derives from them. */
+export function aggregateVenueTotals(summaries: Iterable<ShiftSummary>): VenueTotals {
+  const t: VenueTotals = {
+    topupCount: 0,
+    topupTotal: 0,
+    chargeCount: 0,
+    chargeTotal: 0,
+    refundCount: 0,
+    refundTotal: 0,
+    voidCount: 0,
+    voidTotal: 0,
+    outstandingBalance: 0,
+    netCashIn: 0,
+  };
+  for (const s of summaries) {
+    t.topupCount += s.topupCount;
+    t.topupTotal += s.topupTotal;
+    t.chargeCount += s.chargeCount;
+    t.chargeTotal += s.chargeTotal;
+    t.refundCount += s.refundCount;
+    t.refundTotal += s.refundTotal;
+    t.voidCount += s.voidCount;
+    t.voidTotal += s.voidTotal;
   }
+  // A refund is booked as money the venue paid out, a void as money it kept.
+  t.outstandingBalance = t.topupTotal - t.chargeTotal - t.refundTotal + t.voidTotal;
+  t.netCashIn = t.topupTotal - t.refundTotal;
+  return t;
 }
 
-/** The summaries alone, for callers that do not surface the truncation flag (health, reports). */
+/**
+ * Every shift's totals and the most recent rows. A failed store read throws: a
+ * report must answer 500, not zero totals that look like a quiet day.
+ */
+export async function listShiftSummariesWithStatus(env: Env | undefined): Promise<ShiftSummaryListing> {
+  if (!env?.UID_CONFIG) return { summaries: [], totals: aggregateVenueTotals([]), totalShifts: 0, truncated: false };
+  const kv = env.UID_CONFIG;
+  const [opRead, legacyIndexRaw] = await Promise.all([
+    readShiftOps(kv, SHIFT_OP_PREFIX),
+    kv.get(LEGACY_SHIFTS_INDEX_KEY),
+  ]);
+
+  const map = new Map<string, ShiftSummary>();
+  const countedOps = new Set<string>();
+  for (const op of opRead.records) {
+    // One operation protected by an idempotency key counts once, whichever
+    // shifts hold a record for it.
+    if (op.opId) {
+      if (countedOps.has(op.opId)) continue;
+      countedOps.add(op.opId);
+    }
+    applyOp(map, op);
+  }
+
+  // The legacy index names the pre-upgrade `shift:<id>` summaries. Only its
+  // parsing is forgiving: a store read that fails below is a failed report.
+  let legacyIndex: unknown = null;
+  if (legacyIndexRaw) {
+    try {
+      legacyIndex = JSON.parse(legacyIndexRaw);
+    } catch {
+      logger.warn("Legacy shift index is malformed; its shifts are not in the totals");
+    }
+  }
+  if (Array.isArray(legacyIndex) && legacyIndex.length > 0) {
+    const seen = new Set<string>();
+    const legacyIds: string[] = [];
+    for (const entry of legacyIndex) {
+      const id = (entry as LegacyShiftIndexEntry | null)?.shiftId;
+      if (typeof id !== "string" || id.length === 0 || seen.has(id)) continue;
+      seen.add(id);
+      legacyIds.push(id);
+    }
+    for (let i = 0; i < legacyIds.length; i += KV_GET_BATCH_SIZE) {
+      const raws = await Promise.all(legacyIds.slice(i, i + KV_GET_BATCH_SIZE).map((id) => kv.get(LEGACY_SHIFT_PREFIX + id)));
+      for (const raw of raws) {
+        const legacy = parseLegacySummary(raw);
+        if (legacy) mergeLegacySummary(map, legacy);
+      }
+    }
+  }
+
+  // The totals are taken before the listing is capped: a cap on what is
+  // shown must not change what is counted.
+  const totals = aggregateVenueTotals(map.values());
+  const summaries = [...map.values()]
+    .sort((a, b) => b.startedAt - a.startedAt)
+    .slice(0, MAX_SHIFT_SUMMARIES);
+
+  logger.info("Shift summaries loaded", {
+    opsCount: opRead.records.length,
+    totalShifts: map.size,
+    returned: summaries.length,
+    truncated: opRead.truncated,
+  });
+  return { summaries, totals, totalShifts: map.size, truncated: opRead.truncated };
+}
+
+/** The most recent summaries for a caller that shows a hint, not a report: empty when the store cannot be read. */
 export async function listShiftSummaries(env: Env | undefined): Promise<ShiftSummary[]> {
-  return (await listShiftSummariesWithStatus(env)).summaries;
+  try {
+    return (await listShiftSummariesWithStatus(env)).summaries;
+  } catch (e: unknown) {
+    logger.warn("Failed to list shift summaries", { error: getErrorMessage(e) });
+    return [];
+  }
 }

@@ -88,10 +88,15 @@ and would write a second audit entry for every absorbed retry.
 
 - API clients and scripts that send no key keep today's behaviour. Sending a key is
   what makes a retry safe.
-- The audit log and the shift summary are at-least-once on the handler side: an
-  operation whose first attempt committed but whose answer never reached the handler
-  is audited once, at the retry. In the narrow window "audited, then the response
-  was lost" it is audited twice. The card ledger itself is exactly-once.
+- The audit log is at-least-once on the handler side: an operation whose first
+  attempt committed but whose answer never reached the handler is audited once, at
+  the retry. In the narrow window "audited, then the response was lost" it is audited
+  twice, the retry marked `idempotentReplay`. The card ledger itself is exactly-once.
+- The shift summary is exactly-once for an operation that carries a key (D-039): the
+  record is named after the uid, the action and the key, so every answer rewrites one
+  record, and the first shift to count it leaves `shift_owned:<hash>` so a retry
+  answered in another operator session adds nothing there. An operation sent without
+  a key is counted once per answer, as before.
 - The operator state restore (`POST /operator/cards/:uid/restore`) does not re-import
   idempotency keys (they are exported, not restored). After a restore, a retry of a
   pre-restore request is a new operation.

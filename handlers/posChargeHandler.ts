@@ -36,7 +36,8 @@ export async function handlePosCharge(request: Request, env: Env, session: Sessi
       logger.warn("POS charge retry absorbed: the operation was already applied", { action: "pos_charge", uidHex: tap.uidHex, amount: parsedAmount, shiftId, terminalId });
     }
     const replayDetail = replayed ? { idempotentReplay: true } : {};
-    await logSuccess(env, "pos_charge", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, terminalId, ...replayDetail });
+    const shiftDedupeKey = data.idempotencyKey ? `${tap.uidHex}:pos_charge:${data.idempotencyKey}` : undefined;
+    await logSuccess(env, "pos_charge", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, terminalId, ...replayDetail }, shiftDedupeKey);
 
     return jsonResponse({
       success: true,
