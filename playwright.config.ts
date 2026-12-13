@@ -42,6 +42,8 @@ export default defineConfig({
     "login-tap-race.spec.ts",
     "journeys.spec.ts",
     "link-attributes.spec.ts",
+    "shift-report.spec.ts",
+    "inline-script-pages.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,

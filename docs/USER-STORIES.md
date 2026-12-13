@@ -4,15 +4,16 @@ This document lists what each kind of user can do with the boltcard Worker, the 
 criteria for it, and the test that proves it. It is written for four roles: **cardholder** (CH),
 **operator** (OP), **auditor / accountant** (AU) and **integrator** (IN).
 
-**What was checked, and where.** Every test cited under *Proven by* was run on its own and passed on
-the tree this document is part of. Citations were checked against upstream `main` at commit
-`4904121` (the merge of pull request #151) plus the additions of this branch, which are one test
-file, `tests/integration/audit-and-shift-reports.test.ts`, and this document. The Worker source is
-identical to that commit. This document records no hash of this branch's own commits on purpose:
-the exact `HEAD` of every verification run is the first line of that run's log in the lane's
-evidence directory, and the browser-suite citations are backed by the browser suite run against an
-isolated local Worker on the same tree. Section [Verifying the citations](#verifying-the-citations)
-gives the commands.
+**What was checked, and where.** Every test cited under *Proven by* was run and passed on the tree this document
+is part of. The browser specs were not run one spec at a time for every citation: they ran together, as one
+browser suite against an isolated local Worker, so a browser citation means "passed in that run". The files that
+the fix for issue #154 touched were run on their own as well. Citations were checked against upstream `main` at
+commit `4904121` (the merge of pull request #151) plus the additions of the branch that first wrote this document,
+which are one test file, `tests/integration/audit-and-shift-reports.test.ts`, and this document, and plus the fix
+for issue #154, which changes `handlers/reportsHandler.ts`, `routes/public.ts` and
+`handlers/testErrorHandler.ts` and adds browser scripts under `static/js/`. This document records no hash of this
+branch's own commits on purpose: the exact `HEAD` of every verification run is the first line of that run's log
+in the lane's evidence directory. Section [Verifying the citations](#verifying-the-citations) gives the commands.
 
 ## How to read a citation
 
@@ -293,18 +294,22 @@ As an accountant, I want the day's top-ups, charges, refunds and voids totalled,
 
 ### AU-02 Read a shift handover report
 As an accountant, I want a report per shift, so that each handover can be checked against what was counted.
-- Given shifts with recorded operations, when I open the shift report, then it lists each shift's top-ups, charges, refunds, voids and balance, and its totals equal the reconciliation data.
-- Proven by: `tests/integration/audit-and-shift-reports.test.ts` — "renders HTML shift report with venue totals matching reconciliation data"
+- Given shifts with recorded operations, when I open the shift report, then it lists each shift's top-ups, charges, refunds, voids and balance, the page says it covers all shifts, and its totals cards show the same figures as the reconciliation data.
+- Given the id of a shift, when I open the report for that shift, then it shows that shift's row and totals only and names the shift; an id that matches no shift, or a blank one, is refused with 404 and a reason, never an empty report.
+- Given the report is open, when I press "Print / Save PDF", then the page asks the browser to print and reports no content-security-policy violation.
+- Proven by: `tests/integration/audit-and-shift-reports.test.ts` — "renders HTML shift report with venue totals matching reconciliation data"; `tests/integration/audit-and-shift-reports.test.ts` — "filters the shift report to a requested ?shift= id and returns 404 with a reason for an unknown shift"; `tests/reportsHandler.test.ts` — "returns 404 with a reason when ?shift= names a shift that does not exist"; `tests/reportsHandler.test.ts` — "renders only the requested shift's row and totals when ?shift= exists"; `tests/e2e/shift-report.spec.ts` — "totals cards show the venue totals of /operator/reconciliation/data after recorded operations"; `tests/e2e/shift-report.spec.ts` — "?shift= renders one shift's row and totals, and an unknown shift answers 404"; `tests/e2e/shift-report.spec.ts` — "clicking Print / Save PDF calls window.print with no CSP violation"
 
 ### AU-03 Download the audit trail as JSON
 As an auditor, I want the audit trail as JSON, so that I can process it with my own tools.
-- Given recorded operations on a card, when I export with a limit of 1000 or less, then each operation is there with its action, the card, the shift, the amount and the details.
-- Proven by: `tests/integration/audit-and-shift-reports.test.ts` — "exports a card's recorded financial actions as JSON (limit within the KV list maximum)"
+- Given recorded operations on a card, when I export without a limit, then every operation is there with its action, the card, the shift, the amount and the details, newest first, however many pages of the store it takes to read them.
+- Given a limit, when I export, then the newest operations up to that limit are there. A limit that is not a positive whole number is refused with 400 and a reason.
+- Given the export cannot be completed, when the store fails or the export reaches its bound of 20 pages or 25 seconds, then the answer says so: a failed read is 500 with a reason, and a cut export carries the header `X-Audit-Export-Truncated: true` with a reason header next to it.
+- Proven by: `tests/integration/audit-and-shift-reports.test.ts` — "exports a card's recorded financial actions as JSON without a limit"; `tests/integration/audit-and-shift-reports.test.ts` — "exports all audit events across multiple KV pages newest first without a limit, even when insertion order differs from key order"; `tests/integration/audit-and-shift-reports.test.ts` — "rejects invalid limit parameters on audit export with 400"; `tests/reportsHandler.test.ts` — "returns 500 with a reason when KV list throws"; `tests/reportsHandler.test.ts` — "returns 500 with a reason when KV get throws"; `tests/reportsHandler.test.ts` — "never passes limit > 1000 to KV list and bounds pages with truncation headers"; `tests/reportsHandler.test.ts` — "stops and flags truncation when the time budget is exceeded (JSON and CSV)"; `tests/reportsHandler.test.ts` — "deduplicates keys repeated across pages and skips null or corrupt values without failing"
 
 ### AU-04 Download the audit trail as a spreadsheet
 As an auditor, I want the audit trail as CSV, so that I can open it in a spreadsheet.
 - Given recorded operations on a card, when I export as CSV, then the file has the columns timestamp, iso_time, action, uid, operator_shift, amount and details, and each operation is a row.
-- Proven by: `tests/integration/audit-and-shift-reports.test.ts` — "exports a card's recorded financial actions as CSV with the expected columns"
+- Proven by: `tests/integration/audit-and-shift-reports.test.ts` — "exports a card's recorded financial actions as CSV with the expected columns"; `tests/reportsHandler.test.ts` — "stops and flags truncation when the time budget is exceeded (JSON and CSV)"
 
 ### AU-05 Keep the reports closed to people without a session
 As an auditor, I want the audit export and the shift report refused without an operator session, so that the figures are not public.
@@ -415,46 +420,57 @@ As an integrator, I want a restore that carries reserved settings refused, so th
 
 ## Stories without a test
 
-Ordered by risk. The first four concern money or the figures that report on it.
+Ordered by risk. The first three concern money, card lifecycle or access control. The audit export and the shift report were listed here for defects E2-D1 to E2-D3; they are proven now (AU-02, AU-03).
 
 1. **A refund as cash out (owner decision).** *As an accountant, I want a refund to leave the till, so that the cash count matches.* Today a refund credits the card while the reports count it as cash out (see the posture note). This is not a missing test so much as a decision that has not been taken; until it is, no test can state the wanted behaviour. Decision record: `docs/engineering-campaign/evidence/C/REFUND-SEMANTICS-DECISION.md`.
-2. **Download the audit trail with default settings.** *As an auditor, I want to export the audit trail without tuning parameters.* Defect E2-D1 below: the default export is empty.
-3. **A report for one shift.** *As an accountant, I want the report for the shift I name.* Defect E2-D2 below: `?shift=` has no effect, so the report is always for every shift.
-4. **Print or save the shift report.** *As an accountant, I want to print the report or save it as a PDF.* Defect E2-D3 below.
-5. **Complete the wipe of one card.** *As an operator, I want to wipe one card from its own page.* Unit tests send the request through the router with a mock Durable Object (`tests/worker.test.ts`), and a browser test covers a refused wipe. No test completes a wipe against the real Durable Object or in a browser. Lifecycle, medium-low risk.
-6. **Be locked out after too many wrong PINs.** *As an operator, I want repeated wrong PINs rate-limited.* Only `tests/operatorLoginHandler.test.ts` checks the limiter, against a double. No integration or browser test sends repeated wrong PINs through the real router. Access control, medium risk.
-7. **Edit the till menu in the browser.** *As an operator, I want to edit the menu on its page.* The API is covered (OP-22); the editor page itself has no browser test. Low risk: the menu does not move money.
-8. **See one card's tap statistics.** *As an operator, I want per-card analytics.* `tests/analyticsHandler.test.ts` covers the handler against doubles. Low risk.
-9. **Pin the host through the real router.** IN-13 is proven at unit level only. The flag is off by default. Low risk.
-10. **Use a physical card.** 11 tests in the hardware browser specs need a USB card reader and skip without one. The stories those would prove are not proven in the routine gate.
+2. **Complete the wipe of one card.** *As an operator, I want to wipe one card from its own page.* Unit tests send the request through the router with a mock Durable Object (`tests/worker.test.ts`), and a browser test covers a refused wipe. No test completes a wipe against the real Durable Object or in a browser. Lifecycle, medium-low risk.
+3. **Be locked out after too many wrong PINs.** *As an operator, I want repeated wrong PINs rate-limited.* Only `tests/operatorLoginHandler.test.ts` checks the limiter, against a double. No integration or browser test sends repeated wrong PINs through the real router. Access control, medium risk.
+4. **Edit the till menu in the browser.** *As an operator, I want to edit the menu on its page.* The API is covered (OP-22); the editor page itself has no browser test. Low risk: the menu does not move money.
+5. **See one card's tap statistics.** *As an operator, I want per-card analytics.* `tests/analyticsHandler.test.ts` covers the handler against doubles. Low risk.
+6. **Pin the host through the real router.** IN-13 is proven at unit level only. The flag is off by default. Low risk.
+7. **Use a physical card.** 11 tests in the hardware browser specs need a USB card reader and skip without one. The stories those would prove are not proven in the routine gate.
 
 ## Defects found while writing this document
 
-No Worker source was changed. Each defect is pinned by a test that passes today and will fail when the behaviour changes, so that this section has to be updated with it.
+This document was first written with the Worker source unchanged, and three defects were pinned by tests that
+passed only because they described them. They are issue #154. On this branch they are fixed: each story now
+states the wanted behaviour and cites the test that fails if the defect returns (AU-03 for the export, AU-02 for
+the shift report and its print button). Their browser tests ran in the gate's browser run, together with the rest
+of the browser suite. What each defect was:
 
-### E2-D1 The default audit export is empty
-- **What happens.** `GET /operator/audit/export` without a `limit` answers 200 with an empty export. The same is true for any `limit` above 1000.
-- **Why.** The handler defaults to 5000 and accepts up to 10000 (`handlers/reportsHandler.ts`). The KV `list()` call accepts at most 1000 keys per page and refuses the rest with `400 Invalid key_count_limit`. The helper catches that error, logs a warning and returns no events. The KV limit is the same in production: the Cloudflare documentation for `list()` says the default of 1,000 keys "is the maximum". That was not observed on production; it was read from <https://developers.cloudflare.com/kv/api/list-keys/>.
-- **Second part.** With a valid limit, the handler returns one page and does not follow the cursor. A KV list comes back oldest first, so once there are more events than the page, the newest are left out and nothing in the response says so.
-- **Why it matters.** An auditor who downloads with the default settings gets an empty file that looks like "nothing happened". The stored audit entries are not lost; only the export is affected.
-- **Evidence.** `tests/integration/audit-and-shift-reports.test.ts` — "characterization (E2-D1): the audit export's default limit is above the KV list maximum - 200 with an empty export - and a valid limit returns one page without paging". The Worker's own warning for 1001, 5000 and 10000 is in that run's log.
-- **Suggested direction.** Default to 1000 or less, follow the cursor until `list_complete`, and say in the response when the export was cut.
+### E2-D1 The default audit export was empty (now AU-03)
+- **What happened.** `GET /operator/audit/export` without a `limit` answered 200 with an empty export. The same was true for any `limit` above 1000.
+- **Why.** The handler defaulted to 5000 and accepted up to 10000 (`handlers/reportsHandler.ts`). The KV `list()` call accepts at most 1000 keys per page and refuses the rest with `400 Invalid key_count_limit`. The helper caught that error, logged a warning and returned no events. The KV limit is the same in production: the Cloudflare documentation for `list()` says the default of 1,000 keys "is the maximum". That was not observed on production; it was read from <https://developers.cloudflare.com/kv/api/list-keys/>.
+- **Second part.** With a valid limit, the handler returned one page and did not follow the cursor. A KV list comes back oldest first, so once there were more events than the page, the newest were left out and nothing in the response said so.
+- **Why it mattered.** An auditor who downloaded with the default settings got an empty file that looked like "nothing happened". The stored audit entries were not lost; only the export was affected.
+- **What changed.** The export reads the store in pages of 1000 and follows the cursor to the end, newest first, with or without a limit. A failed read is 500 with a reason. The work is bounded at 20 pages or 25 seconds, and a cut export says so in its headers.
 
-### E2-D2 The shift report ignores `?shift=`
-- **What happens.** `/operator/shift/report?shift=<id>` renders exactly the same page as the report without the parameter: every shift's row and the totals over all shifts.
-- **Why.** `handleShiftReportPage` reads the shift id and fetches that shift's summary (`handlers/reportsHandler.ts`), then never uses it. The page is built from the list of all shifts.
-- **Why it matters.** Nobody can produce a report for one shift, and the page does not say it covers every shift. The figures themselves are right as totals over all shifts.
-- **Evidence.** `tests/integration/audit-and-shift-reports.test.ts` — "characterization (E2-D2): the shift report ignores ?shift= - every shift's row is rendered for an unknown shift id".
+### E2-D2 The shift report ignored `?shift=` (now AU-02)
+- **What happened.** `/operator/shift/report?shift=<id>` rendered exactly the same page as the report without the parameter: every shift's row and the totals over all shifts.
+- **Why.** `handleShiftReportPage` read the shift id and fetched that shift's summary (`handlers/reportsHandler.ts`), then never used it. The page was built from the list of all shifts.
+- **Why it mattered.** Nobody could produce a report for one shift, and the page did not say it covered every shift. The figures themselves were right as totals over all shifts.
+- **What changed.** A shift id gives that shift's row and totals; an unknown or blank id is 404 with a reason; without the parameter the page says it covers all shifts.
 
-### E2-D3 The shift report's print button cannot work
-- **What happens.** The page's only button carries `onclick="window.print()"`. The response also sends `Content-Security-Policy: ... script-src 'self' ...` with no allowance for inline script.
-- **Why it matters.** A browser applying that policy does not run an inline event handler, so "Print / Save PDF" does nothing. This follows from the policy and was not observed in a browser in this unit.
-- **Why it is there.** This page is hand-written HTML and does not use the shared page template, so it skipped the rule that browser scripts live in static files.
-- **Evidence.** `tests/integration/audit-and-shift-reports.test.ts` — "characterization (E2-D3): the shift report's print button is an inline onclick handler, which the response's script-src 'self' policy does not permit".
+### E2-D3 The shift report's print button could not work (now AU-02)
+- **What happened.** The page's only button carried `onclick="window.print()"`. The response also sends `Content-Security-Policy: ... script-src 'self' ...` with no allowance for inline script, so a browser applying that policy did not run the handler.
+- **Why it was there.** This page is hand-written HTML and does not use the shared page template, so it skipped the rule that browser scripts live in static files.
+- **What changed.** The button is wired by `static/js/shift-report.js`. A browser test clicks it and asserts that the page called `window.print` and reported no content-security-policy violation.
+- **The same defect on two sibling pages.** `GET /nfc-uid` (`routes/public.ts`) carried an inline script block and an inline `onclick`, so the whole of that page's script was blocked. `GET /test-error` (`handlers/testErrorHandler.ts`) had four inline handlers and an inline script block, so none of its buttons worked. Both pages now load their behaviour from files in `static/js/` (`nfc-uid.js` and `test-error.js`), and `/test-error` uses the Worker's own stylesheet in place of a third-party script from a CDN that the same policy refuses. The lint that keeps browser scripts in static files (`scripts/check-innerhtml.js`) now also refuses inline `on...=` attributes and inline script blocks in `handlers/`, `routes/` and `templates/`. One inline script block remains, on `GET /sw-clear`; the lint lists it as allowed and fails if another appears.
+- **Evidence.** `tests/e2e/shift-report.spec.ts` — "clicking Print / Save PDF calls window.print with no CSP violation"; `tests/e2e/inline-script-pages.spec.ts` — "START SCAN reports that Web NFC is unavailable when the browser has no NDEFReader, with no CSP violation"; `tests/e2e/inline-script-pages.spec.ts` — "START SCAN reads a UID from an NDEF tag, shows it without separators, and reports a failed read"; `tests/e2e/inline-script-pages.spec.ts` — "the buttons drive the error pipeline from a static script: every step is logged and reported, no CSP violation"; `tests/checkInlineScripts.test.ts` — "passes: every page script is a static file and every remaining inline block is listed in the baseline"
 
 ## New tests in this unit
 
-All eight are in `tests/integration/audit-and-shift-reports.test.ts`. Before this unit no test sent a request to the audit export or the shift report. They use card UIDs that begin `04B5`, the prefix this workstream was assigned for synthetic cards.
+Before this document was first written no test sent a request to the audit export or the shift report.
+`tests/integration/audit-and-shift-reports.test.ts` holds nine such tests. The three that described defects E2-D1
+to E2-D3 were replaced by tests of the wanted behaviour when the defects were fixed (issue #154), and the
+venue-totals test now asserts on the totals cards themselves; the rest are as first written. They use card UIDs
+that begin `04B5`, the prefix this workstream was assigned for synthetic cards.
+
+The fix for issue #154 also adds `tests/reportsHandler.test.ts` (the export's error handling and bounds, and the
+shift filter, against a double for KV), `tests/e2e/shift-report.spec.ts` (the shift report in a browser),
+`tests/e2e/inline-script-pages.spec.ts` (the two sibling pages in a browser), `tests/checkInlineScripts.test.ts`
+(the lint that refuses inline scripts in rendered pages) and `tests/userStoriesCitations.test.ts` (the citation
+checker of this document).
 
 ## Verifying the citations
 
@@ -465,43 +481,24 @@ grep -cE '^### (CH|OP|AU|IN)-[0-9]+ ' docs/USER-STORIES.md   # stories
 grep -c '^- Proven by:' docs/USER-STORIES.md                   # stories with a citation
 ```
 
-Check every citation in the document, in a *Proven by* line or in prose: that the cited file exists
-and declares a test with exactly the cited title, that a cited browser spec is in the `testMatch`
-list of `playwright.config.ts` (a spec missing there never runs), and that a cited `describe` block
-exists:
+Check every citation in the document, in a *Proven by* line or in prose, with the unit test that is the checker:
 
 ```sh
-python3 - <<'PY'
-import re, os, sys
-doc, bad, n = "docs/USER-STORIES.md", [], 0
-cite = re.compile(r'`([^`]+)` — "([^"]+)"(?: \(in "([^"]+)"\))?')
-title = re.compile(r"""^\s*(?:it|test)(?:\.\w+)*\(\s*(['"`])(.*)\1""")
-fault = re.compile(r'^\s*title:\s*(["\'])(.*)\1')
-spec = set(re.findall(r'"([a-z0-9-]+\.spec\.ts)"', open("playwright.config.ts").read()))
-fenced = False                                   # skip code blocks: the `cite` line above would match itself
-for line in open(doc, encoding="utf-8"):
-    if line.lstrip().startswith("```"): fenced = not fenced; continue
-    if fenced: continue
-    for path, want, where in cite.findall(line):
-        n += 1
-        if not os.path.isfile(path): bad.append(path); continue
-        src = open(path, encoding="utf-8").read().split("\n")
-        have = {m.group(2) for l in src for m in [title.match(l) or (fault.match(l) if ".fault." in path else None)] if m}
-        if want not in have: bad.append(f"{path}: {want}")
-        elif path.startswith("tests/e2e/") and os.path.basename(path) not in spec: bad.append(f"{path}: not in testMatch")
-        elif where and f'describe("{where}", () => {{' not in [l.strip() for l in src]: bad.append(f"{path}: describe {where}")
-print("citations:", n, "problems:", len(bad)); [print("  ", b) for b in bad]
-sys.exit(1 if bad else 0)
-PY
+npx vitest run --maxWorkers=2 tests/userStoriesCitations.test.ts
 ```
 
-Run one cited file on its own, so that its result is not mixed with other files:
+It fails on a cited file that does not exist, a test that is not declared under exactly the cited title, a
+browser spec that is not in the `testMatch` list of `playwright.config.ts` (a spec missing there never runs), and
+a cited `describe` block that does not exist. It is part of the unit tier, so a renamed test title fails `npm test`.
+
+Run one cited file on its own, so that its result is not mixed with other files. The routine gate runs the browser suite whole:
 
 ```sh
 npx vitest run --maxWorkers=2 --reporter=verbose tests/auditLog.test.ts
 npx vitest run --config vitest.integration.config.js --maxWorkers=2 --reporter=verbose tests/integration/audit-and-shift-reports.test.ts
 npx vitest run --config tests/fault/vitest.fault.config.js --maxWorkers=2 tests/fault/kv-faults.fault.ts
 npm run test:e2e:local
+npm run test:e2e:local -- tests/e2e/shift-report.spec.ts
 ```
 
 Evidence beyond single tests is described in `docs/engineering-campaign/TEST-MATRIX.md`: the

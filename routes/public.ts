@@ -4,6 +4,7 @@ import { withKeyEndpointAuth } from "../middleware/withKeyEndpointAuth.js";
 import { withHostPinning } from "../middleware/withHostPinning.js";
 import type { Env } from "../types/core.js";
 import { redirect, errorResponse } from "../utils/responses.js";
+import { staticScript } from "../utils/rawTemplate.js";
 import { handleStatus } from "../handlers/statusHandler.js";
 import { handleLnurlw } from "../handlers/lnurlwHandler.js";
 import { handleLnurlPayCallback } from "../handlers/lnurlPayHandler.js";
@@ -68,23 +69,7 @@ export function registerPublicRoutes(router: AppRouter): void {
   router.post("/api/card/reactivate", (request, env) => handleCardReactivate(request, env));
 
   router.get("/nfc-uid", () => {
-    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NFC UID Reader</title><style>body{background:#111827;color:#f3f4f6;font-family:system-ui;padding:2rem;text-align:center}h1{color:#10b981;font-size:1.5rem}#uid{font-size:2rem;font-family:monospace;color:#34d399;margin:2rem 0;word-break:break-all}#status{color:#6b7280;font-size:0.875rem}button{background:#10b981;color:white;border:none;padding:0.75rem 2rem;border-radius:0.5rem;font-size:1rem;cursor:pointer;margin:1rem}</style></head><body><h1>NFC UID Reader</h1><p id="status">Tap card to read UID...</p><div id="uid">\u2014</div><button id="btn" onclick="startScan()">START SCAN</button><script>
-async function startScan(){
-if(!('NDEFReader' in window)){document.getElementById('status').textContent='Web NFC not supported';return;}
-try{
-const ndef=new NDEFReader();
-await ndef.scan();
-document.getElementById('status').textContent='Scanning... tap a card';
-ndef.onreading=e=>{
-const uid=e.serialNumber.replace(/:/g,'').toUpperCase();
-document.getElementById('uid').textContent=uid;
-document.getElementById('status').textContent='UID read! '+new Date().toLocaleTimeString();
-};
-ndef.onreadingerror=()=>{document.getElementById('status').textContent='Read error, try again';};
-}catch(err){document.getElementById('status').textContent='Error: '+err.message;}
-}
-if('NDEFReader' in window&&navigator.permissions){navigator.permissions.query({name:'nfc'}).then(r=>{if(r.state==='granted')startScan();});}
-</script></body></html>`;
+    const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NFC UID Reader</title><style>body{background:#111827;color:#f3f4f6;font-family:system-ui;padding:2rem;text-align:center}h1{color:#10b981;font-size:1.5rem}#uid{font-size:2rem;font-family:monospace;color:#34d399;margin:2rem 0;word-break:break-all}#status{color:#6b7280;font-size:0.875rem}button{background:#10b981;color:white;border:none;padding:0.75rem 2rem;border-radius:0.5rem;font-size:1rem;cursor:pointer;margin:1rem}</style></head><body><h1>NFC UID Reader</h1><p id="status">Tap card to read UID...</p><div id="uid">\u2014</div><button id="btn" type="button">START SCAN</button>${staticScript("nfc.js").html}${staticScript("nfc-uid.js").html}</body></html>`;
     return new Response(html, { headers: { "Content-Type": "text/html; charset=utf-8" } });
   });
 

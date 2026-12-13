@@ -1,0 +1,814 @@
+"""End-to-end fake tests: verdict semantics, evidence artifacts, redaction, and conftest wiring.
+
+Two layers. In-process scenarios drive `run_phone_reader_hold_session` through scripted
+transports and a fake clock. Subprocess scenarios run the real `test_phone_reader_hold.py`
+module under pytest with fake `labgrid-client`, `adb` and `node` executables, a PATH that
+holds only decoys for the real tools, and loopback-only fake Worker and DevTools servers.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from .card_source import OperatorCardSource
+from .evidence import EvidenceRun, redact_text
+from .fakes import (
+    FakeCdpServer,
+    StatusServer,
+    guarded_env,
+    labgrid_show_camera,
+    labgrid_show_phone,
+    read_jsonl,
+    write_fake_adb,
+    write_fake_labgrid,
+    write_fake_node,
+    write_guard_dir,
+)
+from .phone import (
+    CHROME_PACKAGE,
+    PNG_MAGIC,
+    CommandResult,
+    NfcLogcatReport,
+    PageState,
+    Phone,
+    ScriptedPhoneTransport,
+    parse_nfc_logcat,
+    parse_page_state,
+)
+from .site import LocalWorkerSite, SiteCommandRunner, WorkerRequest
+from .verdicts import (
+    HarnessConfig,
+    HarnessRunResult,
+    evaluate_tag_leak,
+    evaluate_tap_to_origin,
+    run_phone_reader_hold_session,
+)
+
+ORIGIN = "http://127.0.0.1:8895"
+FAKE_SERIAL = "SYNTHSERIAL99"
+PHONE_PLACE = "phone-s20"
+CAMERA_PLACE = "f469-specter-film"
+
+OLD_DISPATCH_LINE = (
+    "1765610399.950 1000 1002 I ActivityTaskManager: START u0 {act=android.nfc.action.NDEF_DISCOVERED "
+    "dat=https://example.org/old cmp=com.example.wallet/.MainActivity (has extras)}"
+)
+PRE_TAP_LOGCAT = [
+    "1765610399.900 1000 1001 I NfcService: disableReaderMode",
+    OLD_DISPATCH_LINE,
+    "1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f",
+]
+POST_TAP_LOGCAT = {
+    "happy": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
+    "hold_dropped": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
+    "leak_external": [
+        "1765610406.001 1000 1002 D NfcDispatcher: dispatchTag peer=192.0.2.10 serial=SYNTHSERIAL99",
+        "1765610406.010 1000 1002 I ActivityTaskManager: START u0 {act=android.nfc.action.NDEF_DISCOVERED "
+        "dat=https://example.com/?p=AA&c=BB flg=0x10000000 cmp=com.example.wallet/.MainActivity (has extras)}",
+    ],
+    "os_dispatch": [
+        "1765610406.010 1000 1002 I ActivityTaskManager: START u0 {act=android.nfc.action.NDEF_DISCOVERED "
+        "dat=http://127.0.0.1:8895/?p=AABB&c=CCDD flg=0x10000000 "
+        "cmp=ComponentInfo{com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity} (has extras)}",
+    ],
+    "no_tap": [],
+}
+POST_TAP_WORKER_LOG = {
+    "happy": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "hold_dropped": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "os_dispatch": "[wrangler:info] GET /?p=AABB&c=CCDD 200 OK (9ms)\n",
+    "leak_external": "",
+    "no_tap": "",
+}
+EXPECTED_STATUSES = {
+    "happy": ("pass", "pass", "pass"),
+    "hold_dropped": ("fail", "pass", "fail"),
+    "leak_external": ("pass", "inconclusive", "fail"),
+    "os_dispatch": ("pass", "fail", "fail"),
+    "no_tap": ("pass", "inconclusive", "inconclusive"),
+}
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class _InMemorySiteRunner(SiteCommandRunner):
+    def __init__(self, log_provider: Any) -> None:
+        self._log_provider = log_provider
+        self.commands: list[list[str]] = []
+
+    def run(
+        self,
+        cmd: Any,
+        *,
+        cwd: str | None = None,
+        env: Any = None,
+        timeout: float = 90.0,
+    ) -> CommandResult:
+        del cwd, env, timeout
+        parts = [str(part) for part in cmd]
+        self.commands.append(parts)
+        sub = parts[2] if len(parts) > 2 else ""
+        if sub == "start":
+            return CommandResult(0, "dev: starting\nWORKER_URL=http://127.0.0.1:8895\n", "")
+        if sub == "logs":
+            return CommandResult(0, self._log_provider(), "")
+        if sub == "stop":
+            return CommandResult(0, "dev: stopped\n", "")
+        return CommandResult(1, "", f"unexpected subcommand {sub}")
+
+    def check_status(self, port: int, *, timeout: float = 5.0) -> tuple[int, dict[str, Any] | None]:
+        del port, timeout
+        return (200, {"status": "ok"})
+
+
+def _page_reply(
+    *,
+    hold_state: str = "held",
+    visibility: str = "visible",
+    ndef_raw: str = "",
+    scan_status: str = "Scanning... tap your card",
+    views: tuple[str, ...] = ("login-view",),
+) -> dict[str, Any]:
+    page = {
+        "url": f"{ORIGIN}/login",
+        "visibility": visibility,
+        "hasFocus": visibility == "visible",
+        "ndefReader": "function",
+        "nfcPermission": "granted",
+        "holdState": hold_state,
+        "holdReason": "",
+        "holdEnabled": True,
+        "barAttrState": hold_state,
+        "barText": f"NFC: {hold_state}",
+        "scanStatus": scan_status,
+        "ndefRaw": ndef_raw,
+        "visibleViews": list(views),
+    }
+    return {"url": f"{ORIGIN}/login", "value": json.dumps(page)}
+
+
+def _run_scenario(
+    tmp_path: Path,
+    *,
+    scenario: str,
+    permission_prompt: bool = False,
+    config: HarnessConfig | None = None,
+) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
+    clock = _Clock()
+    state: dict[str, Any] = {
+        "tapped": False,
+        "cdp_calls": 0,
+        "worker_log": "[wrangler:info] GET /login 200 OK\n",
+        "taps": [],
+        "adb_calls": [],
+    }
+
+    def adb_handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
+        state["adb_calls"].append(args)
+        if args[:2] == ("exec-out", "screencap"):
+            return CommandResult(0, PNG_MAGIC + b"IMG", "")
+        if args[:1] != ("shell",):
+            return CommandResult(0, "", "")
+        joined = " ".join(args[1:])
+        if joined.startswith("input tap "):
+            state["taps"].append(tuple(args[2:]))
+            return CommandResult(0, "", "")
+        if "dumpsys power" in joined:
+            return CommandResult(0, "mWakefulness=Awake\nmStayOn=false\nisKeyguardShowing=false\n", "")
+        if "settings get secure nfc_on" in joined:
+            return CommandResult(0, "1\n", "")
+        if "getprop" in joined:
+            return CommandResult(0, FAKE_SERIAL + "\n", "")
+        if "dumpsys activity activities" in joined:
+            if scenario == "leak_external" and state["tapped"]:
+                component = "com.example.wallet/.MainActivity"
+            elif scenario == "hold_dropped" and state["cdp_calls"] >= 1:
+                component = "com.example.launcher/.Home"
+            else:
+                component = f"{CHROME_PACKAGE}/org.chromium.chrome.browser.ChromeTabbedActivity"
+            return CommandResult(0, f"topResumedActivity=ActivityRecord{{abc u0 {component} t42}}\n", "")
+        if "uiautomator dump" in joined:
+            decoys = '<node text="Tap" bounds="[10,10][60,60]" /><node text="NFC: Hold" bounds="[700,10][900,90]" />'
+            nodes = decoys + '<node text="Start NFC Scan" bounds="[100,200][300,260]" />'
+            if permission_prompt:
+                nodes += '<node text="Block" bounds="[100,1200][300,1300]" /><node text="Allow" bounds="[600,1200][800,1300]" />'
+            xml = f"<hierarchy>{nodes}</hierarchy>"
+            if scenario == "no_tap":
+                return CommandResult(0, xml + "\nUI hierchary dumped to: /dev/tty\n", "")
+            return CommandResult(0, "UI hierchary dumped to: /dev/tty\n<?xml version='1.0' ?>\n" + xml + "\n", "")
+        if "logcat" in joined:
+            if "-t" in args:
+                return CommandResult(0, PRE_TAP_LOGCAT[-1] + "\n", "")
+            lines = list(PRE_TAP_LOGCAT) + (POST_TAP_LOGCAT[scenario] if state["tapped"] else [])
+            return CommandResult(0, "\n".join(lines) + "\n", "")
+        return CommandResult(0, "", "")
+
+    def cdp_handler(_port: int, _expr: str, _prefix: str | None) -> dict[str, Any]:
+        call_num = state["cdp_calls"]
+        state["cdp_calls"] += 1
+        if scenario == "hold_dropped" and call_num == 1:
+            return _page_reply(hold_state="lost", visibility="hidden")
+        if state["tapped"] and scenario in ("happy", "hold_dropped"):
+            return _page_reply(
+                ndef_raw="https://example.com/?p=0011223344556677&c=8899AABB",
+                scan_status="Card detected! Verifying...",
+                views=("public-view",),
+            )
+        return _page_reply()
+
+    def on_prompt(_msg: str) -> None:
+        state["tapped"] = True
+        state["worker_log"] += POST_TAP_WORKER_LOG[scenario]
+
+    phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler))
+    site = LocalWorkerSite(repo_root=tmp_path, port=8895, phone=phone, runner=_InMemorySiteRunner(lambda: state["worker_log"]))
+    card_source = OperatorCardSource(on_prompt=on_prompt)
+    evidence = EvidenceRun(tmp_path / f"ev-{scenario}", redact_tokens=(FAKE_SERIAL,))
+    session_config = config or HarnessConfig(
+        hold_seconds=10.0,
+        sample_interval_s=5.0,
+        tap_timeout_s=3.0,
+        tap_poll_interval_s=1.0,
+        cdp_port=9222,
+        permission_wait_s=0.0,
+        settle_after_open_s=0.0,
+    )
+
+    with site, card_source:
+        result = run_phone_reader_hold_session(
+            phone=phone,
+            site=site,
+            card_source=card_source,
+            evidence=evidence,
+            config=session_config,
+            places=(PHONE_PLACE, CAMERA_PLACE),
+            sleep_fn=clock.sleep,
+            monotonic_fn=clock.monotonic,
+        )
+
+    verdicts = read_jsonl(evidence.verdicts_path)
+    return result, verdicts, evidence, state
+
+
+@pytest.mark.parametrize("scenario", sorted(EXPECTED_STATUSES))
+def test_scenario_produces_the_expected_three_verdicts(tmp_path: Path, scenario: str) -> None:
+    result, verdicts, evidence, state = _run_scenario(tmp_path, scenario=scenario)
+
+    statuses = (
+        result.verdict_reader_hold.status,
+        result.verdict_tap_to_origin.status,
+        result.verdict_tag_leak.status,
+    )
+    assert statuses == EXPECTED_STATUSES[scenario]
+    assert [v["verdict"] for v in verdicts] == ["reader_hold", "tap_to_origin", "tag_leak"]
+    assert tuple(v["status"] for v in verdicts) == EXPECTED_STATUSES[scenario]
+    assert all(v["passed"] == (v["status"] == "pass") for v in verdicts)
+    for verdict in verdicts:
+        assert verdict["reason"], verdict
+
+    assert state["taps"] == [("tap", "200", "230")]
+    assert not any("logcat" in c and "-c" in c for c in state["adb_calls"]), "the harness must never clear logcat"
+    assert not any("input" in c and "text" in c for c in state["adb_calls"])
+    assert any("uiautomator" in c and c[-1] == "/dev/tty" for c in state["adb_calls"])
+
+    summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+    assert summary["verdicts"] == {
+        "reader_hold": EXPECTED_STATUSES[scenario][0],
+        "tap_to_origin": EXPECTED_STATUSES[scenario][1],
+        "tag_leak": EXPECTED_STATUSES[scenario][2],
+    }
+    assert summary["worker_origin"] == ORIGIN
+    assert summary["places"] == [PHONE_PLACE, CAMERA_PLACE]
+    assert summary["card_source"] == "operator"
+    assert FAKE_SERIAL not in json.dumps(summary)
+
+
+def test_happy_path_artifacts_and_samples(tmp_path: Path) -> None:
+    result, _, evidence, _ = _run_scenario(tmp_path, scenario="happy")
+
+    assert [round(sample.elapsed_s, 3) for sample in result.samples] == [0.0, 5.0, 10.0]
+    assert all(sample.is_held() for sample in result.samples)
+    samples = read_jsonl(evidence.samples_path)
+    assert [s["phase"] for s in samples] == ["hold", "hold", "hold"]
+    assert all(s["held"] is True for s in samples)
+    assert len(result.screenshots) == 4
+    assert [p.name for p in result.screenshots] == [
+        "00-initial.png",
+        "01-after-permission.png",
+        "02-hold-end.png",
+        "03-after-tap.png",
+    ]
+    assert all(p.read_bytes().startswith(PNG_MAGIC) for p in result.screenshots)
+    assert "POST /login 200 OK" in evidence.worker_log_path.read_text(encoding="utf-8")
+    logcat_text = evidence.logcat_path.read_text(encoding="utf-8")
+    assert "disableReaderMode" in logcat_text
+    assert "1765610399.900" not in logcat_text
+    assert "example.org/old" not in logcat_text, "a dispatch logged before the mark must not count"
+
+
+def test_permission_prompt_is_answered_with_allow_and_never_block(tmp_path: Path) -> None:
+    _, _, _, state = _run_scenario(tmp_path, scenario="happy", permission_prompt=True)
+    assert state["taps"] == [("tap", "200", "230"), ("tap", "700", "1250")]
+
+
+def test_hold_drop_is_reported_with_the_first_failing_sample(tmp_path: Path) -> None:
+    result, verdicts, _, _ = _run_scenario(tmp_path, scenario="hold_dropped")
+    failure = verdicts[0]["evidence"]["first_failure"]
+    assert failure["elapsed_s"] == 5.0
+    assert failure["foreground_app"] == "com.example.launcher"
+    assert failure["page"]["hold_state"] == "lost"
+    assert verdicts[0]["evidence"]["samples_held"] == 1
+    assert result.verdict_tag_leak.reason.startswith("foreground left")
+
+
+def test_leak_evidence_names_the_leaking_app_and_is_redacted(tmp_path: Path) -> None:
+    result, _, evidence, _ = _run_scenario(tmp_path, scenario="leak_external")
+    leak = result.verdict_tag_leak
+    assert leak.evidence["external_targets"] == ["com.example.wallet"]
+    assert leak.evidence["dispatch_events"][0]["target_component"] == "com.example.wallet/.MainActivity"
+    assert result.verdict_tap_to_origin.status == "inconclusive"
+
+    logcat_text = evidence.logcat_path.read_text(encoding="utf-8")
+    assert FAKE_SERIAL not in logcat_text
+    assert "192.0.2.10" not in logcat_text
+    assert "<REDACTED_SERIAL>" in logcat_text
+    assert "<REDACTED_IP>" in logcat_text
+    assert "com.example.wallet" in logcat_text
+
+    text_files = [p for p in evidence.run_dir.rglob("*") if p.is_file() and p.suffix != ".png"]
+    everything = "".join(p.read_text(encoding="utf-8") for p in text_files)
+    assert len(text_files) == 5
+    assert FAKE_SERIAL not in everything
+    assert "192.0.2.10" not in everything
+
+
+def test_os_dispatch_to_chrome_as_intent_fails_both_tap_and_leak_verdicts(tmp_path: Path) -> None:
+    result, _, _, _ = _run_scenario(tmp_path, scenario="os_dispatch")
+    assert result.verdict_tap_to_origin.status == "fail"
+    assert "did not come from the page's reader" in result.verdict_tap_to_origin.reason
+    assert result.verdict_tag_leak.status == "fail"
+    assert "dispatched the tag as an intent" in result.verdict_tag_leak.reason
+    assert result.verdict_tag_leak.evidence["external_targets"] == []
+
+
+def test_no_tap_is_inconclusive_not_a_pass(tmp_path: Path) -> None:
+    result, _, _, _ = _run_scenario(tmp_path, scenario="no_tap")
+    assert result.verdict_tap_to_origin.status == "inconclusive"
+    assert result.verdict_tag_leak.status == "inconclusive"
+    assert result.verdict_tag_leak.passed is False
+
+
+def test_reader_that_never_holds_fails_after_the_start_timeout(tmp_path: Path) -> None:
+    clock = _Clock()
+    cdp_calls = {"n": 0}
+
+    def adb_handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
+        if args[:2] == ("exec-out", "screencap"):
+            return CommandResult(0, PNG_MAGIC + b"IMG", "")
+        if "dumpsys power" in " ".join(args):
+            return CommandResult(0, "mWakefulness=Awake\nisKeyguardShowing=false\n", "")
+        return CommandResult(0, "", "")
+
+    def cdp_handler(_port: int, _expr: str, _prefix: str | None) -> dict[str, Any]:
+        cdp_calls["n"] += 1
+        return _page_reply(hold_state="idle", scan_status="")
+
+    phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler))
+    site = LocalWorkerSite(repo_root=tmp_path, port=8895, phone=phone, runner=_InMemorySiteRunner(lambda: ""))
+    evidence = EvidenceRun(tmp_path / "ev-never-held")
+    config = HarnessConfig(
+        hold_seconds=2.0,
+        sample_interval_s=1.0,
+        start_timeout_s=2.0,
+        start_poll_interval_s=0.5,
+        tap_timeout_s=0.5,
+        tap_poll_interval_s=0.5,
+        permission_wait_s=0.0,
+        settle_after_open_s=0.0,
+    )
+    result = run_phone_reader_hold_session(
+        phone=phone,
+        site=site,
+        card_source=OperatorCardSource(on_prompt=lambda _msg: None),
+        evidence=evidence,
+        config=config,
+        sleep_fn=clock.sleep,
+        monotonic_fn=clock.monotonic,
+    )
+    assert result.verdict_reader_hold.status == "fail"
+    assert "0/3 samples held" in result.verdict_reader_hold.reason
+    phases = [s["phase"] for s in read_jsonl(evidence.samples_path)]
+    assert phases.count("await-hold") == 4
+    assert phases.count("hold") == 3
+    assert cdp_calls["n"] == phases.count("await-hold") + phases.count("hold") + 2
+
+
+def _page(*, saw_tag: bool) -> PageState:
+    return parse_page_state(_page_reply(ndef_raw="x" if saw_tag else "", views=("public-view",) if saw_tag else ()))
+
+
+def _logcat(*lines: str) -> NfcLogcatReport:
+    return parse_nfc_logcat("\n".join(lines))
+
+
+def _req(method: str, path: str) -> WorkerRequest:
+    return WorkerRequest(method=method, path=path, status=200, raw_line=f"{method} {path} 200 OK")
+
+
+def test_verdict_functions_status_table() -> None:
+    empty = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_mode_lines=())
+    no_tag = _page(saw_tag=False)
+    tag = _page(saw_tag=True)
+    post = _req("POST", "/login")
+    to_wallet = "1.0 1 1 I ActivityTaskManager: START u0 {act=android.nfc.action.NDEF_DISCOVERED cmp=com.example.wallet/.Main}"
+    to_chrome = (
+        "1.0 1 1 I ActivityTaskManager: START u0 {act=android.nfc.action.TECH_DISCOVERED "
+        f"cmp=ComponentInfo{{{CHROME_PACKAGE}/.Main}}"
+    )
+
+    def tap(page: PageState | None, reqs: list[WorkerRequest]) -> str:
+        return evaluate_tap_to_origin(page, reqs, expected_origin=ORIGIN).status
+
+    assert tap(tag, [post]) == "pass"
+    assert tap(tag, []) == "fail"
+    assert tap(no_tag, [post]) == "fail"
+    assert tap(None, []) == "inconclusive"
+
+    def leak(report: NfcLogcatReport, page: PageState | None, reqs: list[WorkerRequest], fg: str) -> str:
+        return evaluate_tag_leak(report, page, reqs, foreground_after_tap=fg).status
+
+    assert leak(empty, tag, [post], CHROME_PACKAGE) == "pass"
+    assert leak(_logcat(to_wallet), no_tag, [], "com.example.wallet") == "fail"
+    assert leak(_logcat(to_chrome), no_tag, [_req("GET", "/?p=A&c=B")], CHROME_PACKAGE) == "fail"
+    assert leak(_logcat("1.0 1 1 I ActivityTaskManager: START u0 {act=android.nfc.action.TAG_DISCOVERED}"), tag, [post], "") == "fail"
+    assert leak(empty, None, [], "com.example.launcher") == "fail"
+    assert leak(empty, None, [], "") == "inconclusive"
+    assert leak(empty, no_tag, [], CHROME_PACKAGE) == "inconclusive"
+
+    background = evaluate_tag_leak(_logcat(to_wallet), tag, [post], foreground_after_tap=CHROME_PACKAGE)
+    assert background.status == "fail"
+    assert background.evidence["external_targets"] == ["com.example.wallet"]
+    assert background.reason.startswith("tag leaked to another app (com.example.wallet)")
+
+
+def test_harness_config_rejects_values_that_hang_or_collide() -> None:
+    HarnessConfig().validate()
+    with pytest.raises(ValueError, match="hold_seconds"):
+        HarnessConfig(hold_seconds=0).validate()
+    with pytest.raises(ValueError, match="sample_interval_s"):
+        HarnessConfig(sample_interval_s=-1).validate()
+    with pytest.raises(ValueError, match="cdp_port"):
+        HarnessConfig(cdp_port=8787).validate()
+    with pytest.raises(ValueError, match="cdp_port"):
+        HarnessConfig(cdp_port=0).validate()
+    with pytest.raises(ValueError, match="manual_nfc_tap_xy"):
+        HarnessConfig(manual_nfc_tap_xy=(-5, 10)).validate()
+    with pytest.raises(ValueError, match="manual_nfc_tap_xy"):
+        HarnessConfig(manual_nfc_tap_xy=(5.5, 10)).validate()
+    with pytest.raises(ValueError, match="page_path"):
+        HarnessConfig(page_path="login").validate()
+
+
+def test_manual_start_coordinates_are_used_only_when_the_button_is_missing(tmp_path: Path) -> None:
+    config = HarnessConfig(
+        hold_seconds=5.0,
+        sample_interval_s=5.0,
+        tap_timeout_s=0.5,
+        tap_poll_interval_s=0.5,
+        permission_wait_s=0.0,
+        settle_after_open_s=0.0,
+        manual_nfc_tap_xy=(540, 1280),
+    )
+    _, _, evidence, state = _run_scenario(tmp_path, scenario="happy", config=config)
+    assert state["taps"] == [("tap", "200", "230")]
+    assert json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["start_tap"] == "page start button"
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+class _FakeStack:
+    """Fake labgrid-client, adb and node plus a decoy-only PATH directory."""
+
+    def __init__(self, root: Path, *, auto_port: int, camera_holder: tuple[str, str] | None = None, reported_serial: str = "") -> None:
+        self.root = root
+        root.mkdir(parents=True, exist_ok=True)
+        self.bin_dir = root / "bin"
+        self.bin_dir.mkdir(exist_ok=True)
+        self.guard_dir = write_guard_dir(root / "guard", root / "guard-hits.jsonl")
+        self.lg_state = root / "lg_state.json"
+        self.serial = "SYNTHPHONE01"
+        holders = {CAMERA_PLACE: list(camera_holder)} if camera_holder else {}
+        self.labgrid = write_fake_labgrid(
+            self.bin_dir / "fake-labgrid",
+            state_path=self.lg_state,
+            log_path=root / "labgrid_calls.jsonl",
+            show_map={PHONE_PLACE: labgrid_show_phone(self.serial), CAMERA_PLACE: labgrid_show_camera(self.serial)},
+            holders=holders,
+        )
+        self.adb_log = root / "adb_calls.jsonl"
+        self.adb = write_fake_adb(
+            self.bin_dir / "fake-adb",
+            state_path=root / "adb_state.json",
+            log_path=self.adb_log,
+            reported_serial=reported_serial,
+        )
+        self.worker_log = root / "worker.log"
+        self.node_calls = root / "node_calls.jsonl"
+        self.node = write_fake_node(
+            self.bin_dir / "fake-node",
+            calls_path=self.node_calls,
+            worker_log_path=self.worker_log,
+            auto_port=auto_port,
+        )
+        self.worker_log.write_text("[wrangler:info] GET /login 200 OK\n", encoding="utf-8")
+
+    def holders(self) -> dict[str, list[str]]:
+        return json.loads(self.lg_state.read_text(encoding="utf-8"))["holders"]
+
+    def guard_hits(self) -> list[dict[str, Any]]:
+        return read_jsonl(self.root / "guard-hits.jsonl")
+
+
+def _run_hil_module(stack: _FakeStack, *extra_args: str, timeout: float = 180.0) -> subprocess.CompletedProcess[str]:
+    cmd = [
+        sys.executable,
+        "-m",
+        "pytest",
+        "tests/hil/test_phone_reader_hold.py",
+        "-v",
+        "-rs",
+        "-p",
+        "no:cacheprovider",
+        *extra_args,
+    ]
+    return subprocess.run(
+        cmd,
+        cwd=str(_repo_root()),
+        env=guarded_env([stack.guard_dir]),
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+def _local_cli(stack: _FakeStack) -> list[str]:
+    """Path options in the glued form, which keeps pytest's rootdir on the checkout."""
+    return [
+        f"--labgrid-bin={stack.labgrid}",
+        "--local-adb",
+        f"--adb-bin={stack.adb}",
+        "--local-site",
+        f"--node-bin={stack.node}",
+    ]
+
+
+def _wait_for_file(path: Path, timeout: float = 5.0) -> None:
+    deadline = time.monotonic() + timeout
+    while not path.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert path.exists(), f"{path} was not created in time"
+
+
+def test_hardware_tests_skip_by_default_without_hil_flag(tmp_path: Path) -> None:
+    stack = _FakeStack(tmp_path, auto_port=1)
+    proc = _run_hil_module(stack)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 skipped" in proc.stdout
+    assert "pass --hil to run" in proc.stdout
+    assert stack.holders() == {}
+    assert not stack.adb_log.exists()
+
+
+def test_busy_lock_skips_and_names_holder(tmp_path: Path) -> None:
+    stack = _FakeStack(tmp_path, auto_port=1)
+    lock_file = tmp_path / "busy.lock"
+    ready_file = tmp_path / "ready"
+    holder = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import fcntl, json, os, time\n"
+                "from pathlib import Path\n"
+                f"fd = os.open({str(lock_file)!r}, os.O_RDWR | os.O_CREAT, 0o666)\n"
+                "fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)\n"
+                "os.ftruncate(fd, 0)\n"
+                'os.write(fd, (json.dumps({"user": "other-lane", "host": "bench-x", "label": "overnight-soak"}) + "\\n").encode())\n'
+                f"Path({str(ready_file)!r}).write_text('ok')\n"
+                "time.sleep(60)\n"
+            ),
+        ]
+    )
+    try:
+        _wait_for_file(ready_file)
+        proc = _run_hil_module(stack, "--hil", f"--bench-lock={lock_file}", *_local_cli(stack))
+    finally:
+        holder.terminate()
+        holder.wait(timeout=5)
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 skipped" in proc.stdout
+    assert "other-lane@bench-x" in proc.stdout
+    assert "overnight-soak" in proc.stdout
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
+
+
+def test_busy_camera_place_skips_names_holder_and_releases_phone_place(tmp_path: Path) -> None:
+    stack = _FakeStack(tmp_path, auto_port=1, camera_holder=("specter-film", "ai-legion-small"))
+    proc = _run_hil_module(
+        stack,
+        "--hil",
+        "--bench-lock=" + str(tmp_path / "lock"),
+        *_local_cli(stack),
+    )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 skipped" in proc.stdout
+    assert "specter-film@ai-legion-small" in proc.stdout
+    assert stack.holders() == {CAMERA_PLACE: ["specter-film", "ai-legion-small"]}
+    lg_calls = [entry["args"] for entry in read_jsonl(tmp_path / "labgrid_calls.jsonl")]
+    assert ["-p", PHONE_PLACE, "acquire"] in lg_calls
+    assert ["-p", PHONE_PLACE, "release"] in lg_calls
+    assert ["-p", CAMERA_PLACE, "acquire"] not in lg_calls
+
+
+def test_identity_mismatch_fails_closed_and_releases_places(tmp_path: Path) -> None:
+    stack = _FakeStack(tmp_path, auto_port=1, reported_serial="WRONGSERIAL99")
+    proc = _run_hil_module(
+        stack,
+        "--hil",
+        "--bench-lock=" + str(tmp_path / "lock"),
+        *_local_cli(stack),
+    )
+    assert proc.returncode != 0
+    assert "identity probe failed closed" in proc.stdout
+    assert "WRONGSERIAL99" not in proc.stdout
+    assert "SYNTHPHONE01" not in proc.stdout
+    assert "3 errors" in proc.stdout
+    assert stack.holders() == {}
+    adb_calls = read_jsonl(stack.adb_log)
+    assert any("getprop" in call for call in adb_calls)
+
+
+def test_nucula_card_source_fails_and_releases_places(tmp_path: Path) -> None:
+    stack = _FakeStack(tmp_path, auto_port=1)
+    with StatusServer() as status:
+        proc = _run_hil_module(
+            stack,
+            "--hil",
+            "--card-source",
+            "nucula",
+            "--worker-port",
+            str(status.port),
+            "--bench-lock=" + str(tmp_path / "lock"),
+            *_local_cli(stack),
+        )
+    assert proc.returncode != 0
+    assert "no NFC listen" in proc.stdout
+    assert stack.holders() == {}
+    node_subs = [entry["args"][1] for entry in read_jsonl(stack.node_calls)]
+    assert node_subs == ["start", "stop"]
+    assert stack.guard_hits() == []
+
+
+def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
+    status = StatusServer()
+    status.start()
+    stack = _FakeStack(tmp_path, auto_port=status.port)
+    ev_base = tmp_path / "evidence"
+    worker_line = {"added": False}
+
+    def cdp_value(_expression: str) -> str:
+        marked = any("logcat" in call and "-t" in call for call in read_jsonl(stack.adb_log))
+        if marked and not worker_line["added"]:
+            worker_line["added"] = True
+            with stack.worker_log.open("a", encoding="utf-8") as fh:
+                fh.write("[wrangler:info] POST /login 200 OK (9ms)\n")
+        if marked:
+            return _page_reply(ndef_raw="https://example.com/?p=AABB&c=CCDD", scan_status="Card detected! Verifying...", views=("public-view",))["value"]
+        return _page_reply()["value"]
+
+    with FakeCdpServer(f"{ORIGIN}/login", cdp_value) as cdp:
+        try:
+            proc = _run_hil_module(
+                stack,
+                "--hil",
+                "--hold-seconds",
+                "0.2",
+                "--sample-interval",
+                "0.1",
+                "--tap-timeout",
+                "5",
+                "--cdp-port",
+                str(cdp.port),
+                f"--evidence-dir={ev_base}",
+                "--bench-lock=" + str(tmp_path / "lock"),
+                *_local_cli(stack),
+            )
+        finally:
+            status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
+
+    run_dirs = list(ev_base.glob("run-*"))
+    assert len(run_dirs) == 1
+    verdicts = read_jsonl(run_dirs[0] / "verdicts.jsonl")
+    assert [v["verdict"] for v in verdicts] == ["reader_hold", "tap_to_origin", "tag_leak"]
+    assert [v["status"] for v in verdicts] == ["pass", "pass", "pass"], verdicts
+    assert all(v["passed"] is True for v in verdicts)
+    for name in ("samples.jsonl", "logcat-nfc.txt", "worker-requests.log", "summary.json"):
+        assert (run_dirs[0] / name).exists(), name
+    assert len(list((run_dirs[0] / "screenshots").glob("*.png"))) == 4
+    summary = json.loads((run_dirs[0] / "summary.json").read_text(encoding="utf-8"))
+    assert summary["worker_origin"] == f"http://127.0.0.1:{status.port}"
+    assert summary["notes"]["permission_prompt"] == "no Allow prompt found (permission already decided)"
+
+    node_calls = read_jsonl(stack.node_calls)
+    node_subs = [entry["args"][1] for entry in node_calls]
+    assert node_subs[0] == "start" and node_subs[-1] == "stop"
+    assert set(node_subs[1:-1]) == {"logs"} and len(node_subs[1:-1]) >= 2
+    assert node_calls[0]["PORT"] == "" and node_calls[0]["DEV_PORTS"] == ""
+    assert node_calls[0]["DEV_PERSIST"] == "ephemeral"
+    adb_calls = read_jsonl(stack.adb_log)
+    reverses = [call[3:] for call in adb_calls if call[2:3] == ["reverse"]]
+    assert reverses == [[f"tcp:{status.port}", f"tcp:{status.port}"], ["--remove", f"tcp:{status.port}"]]
+    forwards = [call[2:] for call in adb_calls if call[2:3] == ["forward"]]
+    assert forwards == [["forward", f"tcp:{cdp.port}", "localabstract:chrome_devtools_remote"], ["forward", "--remove", f"tcp:{cdp.port}"]]
+    assert not any("logcat" in call and "-c" in call for call in adb_calls)
+    assert adb_calls[0][2:3] == ["getprop"] or any("getprop" in call for call in adb_calls[:3])
+    lg_calls = [entry["args"] for entry in read_jsonl(tmp_path / "labgrid_calls.jsonl")]
+    assert lg_calls.index(["-p", PHONE_PLACE, "acquire"]) < lg_calls.index(["-p", CAMERA_PLACE, "acquire"])
+    assert lg_calls[-2:] == [["-p", CAMERA_PLACE, "release"], ["-p", PHONE_PLACE, "release"]]
+    lg_users = {entry["lg_user"] for entry in read_jsonl(tmp_path / "labgrid_calls.jsonl")}
+    assert lg_users == {"boltcard-hil"}
+
+
+def test_network_guard_catches_an_unfaked_binary_invocation(tmp_path: Path) -> None:
+    """Guard self-test: without --local-adb the harness reaches for `ssh`, which must hit the decoy."""
+    stack = _FakeStack(tmp_path, auto_port=1)
+    proc = _run_hil_module(
+        stack,
+        "--hil",
+        "--bench-lock=" + str(tmp_path / "lock"),
+        f"--labgrid-bin={stack.labgrid}",
+        "--local-site",
+        f"--node-bin={stack.node}",
+    )
+    assert proc.returncode != 0
+    hits = stack.guard_hits()
+    assert hits and all(hit["binary"] == "ssh" for hit in hits), hits
+    assert "BatchMode=yes" in hits[0]["args"]
+    assert "identity probe failed closed" in proc.stdout
+    assert stack.holders() == {}
+
+
+def test_path_option_as_separate_argument_is_refused_before_touching_the_bench(tmp_path: Path) -> None:
+    """A bare path argument drags pytest's rootdir above the checkout; refuse it before any fixture runs."""
+    stack = _FakeStack(tmp_path, auto_port=1)
+    proc = _run_hil_module(
+        stack,
+        "--hil",
+        "--labgrid-bin",
+        str(stack.labgrid),
+        f"--bench-lock={tmp_path / 'lock'}",
+        "--local-adb",
+        f"--adb-bin={stack.adb}",
+        "--local-site",
+        f"--node-bin={stack.node}",
+    )
+    output = proc.stdout + proc.stderr
+    assert proc.returncode == 4
+    assert "glued form" in output
+    assert "--labgrid-bin=<value>" in output
+    assert stack.holders() == {}
+    assert not (tmp_path / "labgrid_calls.jsonl").exists()
+    assert not stack.adb_log.exists()
+
+
+def test_redact_text_keeps_loopback_and_redacts_other_addresses() -> None:
+    assert redact_text("http://127.0.0.1:8895 and 198.51.100.40") == "http://127.0.0.1:8895 and <REDACTED_IP>"
+    assert redact_text("http://[::1]:8895 and 2001:db8::1 and fe80::1%wlan0") == "http://[::1]:8895 and <REDACTED_IP> and <REDACTED_IP>"
+    assert redact_text("mac 02:11:22:33:44:55 and 02-AA-BB-CC-DD-EE at 09:00:00") == "mac <REDACTED_MAC> and <REDACTED_MAC> at 09:00:00"
+    assert redact_text("serial SYNTHABCD1234", extra_tokens=("SYNTHABCD1234",)) == "serial <REDACTED_SERIAL>"
+    assert redact_text("short", extra_tokens=("ab",)) == "short"

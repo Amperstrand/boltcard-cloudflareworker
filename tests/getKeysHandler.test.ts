@@ -1,4 +1,5 @@
 import { handleRequest } from "../index.js";
+import { deriveKeysFromHex } from "../keygenerator.js";
 import { buildCardTestEnv } from "./testHelpers.js";
 import type { Env } from "../types/core.js";
 
@@ -163,5 +164,48 @@ describe("POST /api/keys", () => {
       UID: "invalid",
     });
     expect(response.status).toBe(400);
+  });
+});
+
+describe("boltcard response Version field (L1)", () => {
+  test("POST /api/keys and GET /api/keys?format=boltcard report Version matching active deterministic version 2", async () => {
+    const syntheticUid = "04b10000000002";
+    const devIssuerKey = "00".repeat(15) + "01";
+    const v2Env = buildCardTestEnv({
+      uid: syntheticUid,
+      issuerKey: devIssuerKey,
+      operatorAuth: true,
+    });
+    v2Env.CARD_REPLAY.__activate(syntheticUid, 2);
+
+    const expectedV2 = deriveKeysFromHex(syntheticUid, devIssuerKey, 2);
+    const expectedV1 = deriveKeysFromHex(syntheticUid, devIssuerKey, 1);
+
+    const postRes = await makeRequest("/api/keys", "POST", { uid: syntheticUid }, v2Env);
+    expect(postRes.status).toBe(200);
+    const postJson = (await postRes.json()) as Record<string, unknown>;
+    expect(postJson.PROTOCOL_NAME).toBe("NEW_BOLT_CARD_RESPONSE");
+    expect(postJson.Version).toBe(2);
+    expect(
+      postJson.K0 === expectedV2.k0.toUpperCase() &&
+      postJson.K1 === expectedV2.k1.toUpperCase() &&
+      postJson.K2 === expectedV2.k2.toUpperCase() &&
+      postJson.K3 === expectedV2.k3.toUpperCase() &&
+      postJson.K4 === expectedV2.k4.toUpperCase(),
+    ).toBe(true);
+    expect(postJson.K2 === expectedV1.k2.toUpperCase()).toBe(false);
+
+    const getRes = await makeRequest(`/api/keys?uid=${syntheticUid}&format=boltcard`, "GET", null, v2Env);
+    expect(getRes.status).toBe(200);
+    const getJson = (await getRes.json()) as Record<string, unknown>;
+    expect(getJson.PROTOCOL_NAME).toBe("NEW_BOLT_CARD_RESPONSE");
+    expect(getJson.Version).toBe(2);
+    expect(
+      getJson.K0 === expectedV2.k0.toUpperCase() &&
+      getJson.K1 === expectedV2.k1.toUpperCase() &&
+      getJson.K2 === expectedV2.k2.toUpperCase() &&
+      getJson.K3 === expectedV2.k3.toUpperCase() &&
+      getJson.K4 === expectedV2.k4.toUpperCase(),
+    ).toBe(true);
   });
 });
