@@ -35,6 +35,7 @@ export default defineConfig({
     "health-dashboard.spec.ts",
     "idempotency.spec.ts",
     "pos-keyboard-wedge.spec.ts",
+    "pos-menu-items.spec.ts",
     "nfc-hold.spec.ts",
     "card-tap-url.spec.ts",
     "card-audit-method.spec.ts",
