@@ -73,7 +73,12 @@ npm run dev:stop
 ```
 
 `npm run dev:status` shows whether the Worker is running, on which port, and what `/status` answers.
-`npm run dev:reset` wipes its local storage and starts it again.
+`npm run dev:reset` wipes its local storage and starts the Worker again. Give it the port again, because
+without `PORT` it picks a free one from `8890-8898`:
+
+```bash
+PORT=8905 npm run dev:reset
+```
 
 ## Test tiers
 
