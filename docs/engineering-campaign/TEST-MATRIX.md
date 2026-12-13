@@ -3,6 +3,8 @@
 Measured at `campaign/integration@1e98f76` by the orchestrator (gate evidence `integ-1e98f76`; the unit-tier subdirectories
 are counted from the same run's report). Numbers are counts of tests, not of files, unless a file count is given.
 
+The user's view of the same evidence — each story with its acceptance criteria and the one test that proves it, plus the stories that have no test — is in [`docs/USER-STORIES.md`](../USER-STORIES.md).
+
 | # | Layer | Tool and location | Measured size | What it proves | What it cannot prove |
 |---|---|---|---|---|---|
 | 1 | Unit | Vitest, Node environment, in-memory Durable Object mock — `tests/*.test.ts` and the directories below | 140 files, 3042 pass + 1 explicit skip | Handler logic, input validation, templates, the pages' scripts, the operator pages' key handling, the integration-gate tooling itself | Real SQL, routing under a real runtime |
@@ -31,7 +33,7 @@ name: `GET /operator/audit/export` and `GET /operator/shift/report` (the issue #
 but are untested), `POST /api/client-log`, `GET /nfc-uid`, `GET /test-error` and `GET /sw-clear`.
 
 Five routes are reachable without an operator session and do not authenticate a CMAC: `POST /login` (the UID-only
-login is behind the key-endpoint gate since `dddb510`; its key-recovery path stays open under the gate, OWNER-12),
+login is behind the key-endpoint gate since `dddb510`; an unverified p/c tap is refused with `403` since PR #139, which closes OWNER-12 with the owner's confirmation requested on issue #133; the UID-only form still returns keys, ORCH-1 and OWNER-5),
 `/api/vc/keys` and the pull-payment issuer (behind the owner-decided gate, open by default, OWNER-5),
 `GET /operator/login` (a page) and `GET /nfc-uid` (a demo helper).
 

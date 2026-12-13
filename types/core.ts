@@ -251,6 +251,11 @@ export interface Env {
   // k1 = c callback then refuses because it has no window to verify against.
   REFUSE_WINDOWED_MAC?: string;
 
+  // IDENTITY_DEMO_FALLBACK (unit C9w, issue #135, default OFF): truthy enables
+  // the Backstage Guest demo profile fallback in GET /api/verify-identity on
+  // card verification failure. Unset fails closed with verified: false.
+  IDENTITY_DEMO_FALLBACK?: string;
+
   // K1_FRESH challenge TTL in seconds (Go default 60, lnurlw_request_timeout_sec).
   K1_FRESH_TTL_SECONDS?: string;
 

@@ -168,9 +168,10 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 1. User taps card on `/identity` page → Web NFC reads NDEF URL → extracts p and c params
 2. Page calls `GET /api/verify-identity?p=XXX&c=YYY`
 3. Handler: decrypt UID via `extractUIDAndCounter()`, validate CMAC, check KV enrollment
-4. Returns `{ verified: true, uid, maskedUid, profile }` or `{ verified: false, reason }`
-5. Page shows deterministic fake profile (name, role, department, clearance) derived from UID
+4. Returns `{ verified: true, uid, maskedUid, profile }` or `{ verified: false, reason }` (missing/malformed params return HTTP 400 with `{ verified: false, reason }`; KV errors return HTTP 500 with `{ verified: false, reason }`)
+5. Page shows deterministic fake profile (name, role, department, clearance) derived from UID; a refusal shows the denied state with the reason and disables emoji saving
 6. Only cards with explicit KV entries pass identity check (deterministic fallback cards are rejected)
+7. **`IDENTITY_DEMO_FALLBACK` (unit C9w, issue #135, default OFF)**: env flag (`utils/envFlags.ts` `identityDemoFallbackEnabled`, declared in `types/core.ts`). Unset fails closed on every invalid, missing, or unenrolled tap (production and staging both run with it unset in `wrangler.toml`). For a live demo without KV enrollment, enable it by setting `IDENTITY_DEMO_FALLBACK` to a quoted string — `"1"`, `"true"`, `"on"`, or `"enforce"` — in `[vars]` / Worker environment variables (or `npx wrangler dev --var IDENTITY_DEMO_FALLBACK:1`); `POST /api/identity/profile` never uses the demo fallback.
 
 ## Routes
 

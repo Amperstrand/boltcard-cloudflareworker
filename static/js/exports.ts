@@ -4558,6 +4558,8 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   var currentProgrammingEndpoint = DEFAULT_PROGRAMMING_ENDPOINT;
   var currentUndeployedUid = null;
   var currentTerminatedUid = null;
+  var topUpInFlight = false;
+  var topUpSeq = 0;
 
   // Event delegation for data-action buttons
   document.addEventListener('click', function(e) {
@@ -4814,6 +4816,9 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       document.getElementById('priv-balance').textContent = result.balance;
     }
     document.getElementById('priv-issuer').textContent = result.issuerKey || 'current';
+    topUpSeq++;
+    topUpInFlight = false;
+    setTopUpButtonBusy(false);
     document.getElementById('topup-amount').value = '';
     document.getElementById('topup-status').classList.add('hidden');
     var cmacEl = document.getElementById('priv-cmac');
@@ -5023,7 +5028,22 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     });
   }
 
+  function setTopUpButtonBusy(busy) {
+    var btn = document.getElementById('topup-btn') || document.querySelector('[data-action="topup"]');
+    if (!btn) return;
+    btn.disabled = !!busy;
+    btn.textContent = busy ? 'PROCESSING...' : 'TOP UP';
+    if (busy) {
+      btn.classList.add('opacity-50');
+    } else {
+      btn.classList.remove('opacity-50');
+    }
+  }
+
   function topUpBalance() {
+    if (topUpInFlight || !currentUid) return;
+    var btn = document.getElementById('topup-btn') || document.querySelector('[data-action="topup"]');
+    if (btn && btn.disabled) return;
     var amountInput = document.getElementById('topup-amount');
     var statusEl = document.getElementById('topup-status');
     var amount = parseInt(amountInput.value, 10);
@@ -5033,6 +5053,9 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       statusEl.classList.remove('hidden');
       return;
     }
+    var seq = ++topUpSeq;
+    topUpInFlight = true;
+    setTopUpButtonBusy(true);
     statusEl.textContent = 'Processing...';
     statusEl.className = 'text-xs mt-2 text-gray-400';
     statusEl.classList.remove('hidden');
@@ -5041,21 +5064,53 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: currentUid, action: 'top-up', amount: amount }),
-    }).then(function(resp) { return resp.json(); })
-    .then(function(result) {
-      if (result.success) {
-        document.getElementById('priv-balance').textContent = result.balance;
+    }).then(parseJsonResponse)
+    .then(function(res) {
+      if (seq !== topUpSeq) return;
+      if (res.ok && res.data.success) {
+        document.getElementById('priv-balance').textContent = res.data.balance;
         amountInput.value = '';
-        statusEl.textContent = result.message;
+        statusEl.textContent = res.data.message;
         statusEl.className = 'text-xs mt-2 text-emerald-400';
       } else {
-        statusEl.textContent = result.error || 'Top-up failed';
+        statusEl.textContent = res.data.error || 'Top-up failed';
         statusEl.className = 'text-xs mt-2 text-red-400';
       }
+      topUpInFlight = false;
+      setTopUpButtonBusy(false);
     }).catch(function(e) {
+      if (seq !== topUpSeq) return;
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:topup');
       statusEl.textContent = 'Error: ' + e.message;
       statusEl.className = 'text-xs mt-2 text-red-400';
+      topUpInFlight = false;
+      setTopUpButtonBusy(false);
+    });
+  }
+
+  function parseJsonResponse(resp) {
+    return resp.text().then(function(text) {
+      var data = {};
+      if (text) {
+        try { data = JSON.parse(text); } catch (e) { data = {}; }
+      }
+      return { ok: resp.ok, status: resp.status, data: data };
+    });
+  }
+
+  function recoverFailedWipeConfirmation(errorMsg, statusText) {
+    hideAllViews();
+    document.getElementById('login-view').classList.remove('hidden');
+    showPersistentError(errorMsg);
+    var statusEl = document.getElementById('scan-status');
+    if (statusEl && statusText) {
+      statusEl.textContent = statusText;
+    }
+    scanner.scan().then(function() {
+      var errorBox = document.getElementById('error-box');
+      if (statusEl && statusText && errorBox && !errorBox.classList.contains('hidden')) {
+        statusEl.textContent = statusText;
+      }
     });
   }
 
@@ -5065,29 +5120,33 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   // that is superseded while this request is in flight.
   function autoConfirmWipe(result, flow) {
     clearErrors();
-    hideAllViews();
+    var statusEl = document.getElementById('scan-status');
+    if (statusEl) statusEl.textContent = 'Confirming card wipe...';
     showNdef('No NDEF record found. UID: ' + result.uidHex.toUpperCase());
     return fetch(API_HOST + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: result.uidHex, action: 'terminate' }),
-    }).then(function(resp) { return resp.json(); })
-    .then(function(data) {
+    }).then(parseJsonResponse)
+    .then(function(res) {
       if (flowIsStale(flow)) return;
-      if (data.success) {
+      if (res.ok && res.data.success) {
         showTerminatedCard({
           uidHex: result.uidHex,
-          keyVersion: data.keyVersion || (result.keyVersion + 1),
+          keyVersion: res.data.keyVersion || (result.keyVersion + 1),
           cardState: 'terminated',
-          programmingEndpoint: data.programmingEndpoint,
+          programmingEndpoint: res.data.programmingEndpoint,
         });
       } else {
-        showPersistentError('Failed to confirm wipe: ' + (data.error || 'unknown'));
+        recoverFailedWipeConfirmation(
+          'Failed to confirm wipe: ' + (res.data.error || ('HTTP ' + res.status)),
+          'Failed. Tap card to retry.'
+        );
       }
     }).catch(function(e) {
       if (flowIsStale(flow)) return;
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:confirm-wipe');
-      showPersistentError('Wipe confirmation error: ' + e.message);
+      recoverFailedWipeConfirmation('Wipe confirmation error: ' + e.message, 'Error. Tap to retry.');
     });
   }
 
@@ -5193,13 +5252,16 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   }
 
   function rescanCard() {
+    topUpSeq++;
+    topUpInFlight = false;
+    setTopUpButtonBusy(false);
     hideAllViews();
     document.getElementById('login-view').classList.remove('hidden');
     document.getElementById('scan-status').textContent = 'Scanning... tap your card';
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "153c712e54cb";
+export const LOGIN_JS_HASH = "70704f54d9c9";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
@@ -8202,7 +8264,7 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
       button.classList.toggle('bg-pink-500/10', active);
       button.classList.toggle('scale-105', active);
     });
-    profile.emojiSaveButton.disabled = !emoji;
+    profile.emojiSaveButton.disabled = !emoji || !currentVerification;
   }
 
   function setSaveStatus(message, tone) {
@@ -8214,6 +8276,11 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
         : 'text-gray-500';
     profile.emojiSaveStatus.className = 'text-xs ' + toneClass;
     profile.emojiSaveStatus.textContent = message;
+  }
+
+  function clearVerificationState() {
+    currentVerification = null;
+    setEmojiSelection(null);
   }
 
   function hydrateVerifiedProfile(result, verificationParams) {
@@ -8232,7 +8299,9 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
   }
 
   async function saveEmojiSelection() {
-    if (!currentVerification || !selectedEmoji) {
+    var verification = currentVerification;
+    var emoji = selectedEmoji;
+    if (!verification || !emoji) {
       return;
     }
 
@@ -8244,22 +8313,28 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          p: currentVerification.p,
-          c: currentVerification.c,
-          emoji: selectedEmoji,
+          p: verification.p,
+          c: verification.c,
+          emoji: emoji,
         }),
       });
       var data = await response.json();
+      if (currentVerification !== verification) {
+        return;
+      }
       if (!response.ok || !data.success) {
         throw new Error(data.reason || data.error || 'Unable to save avatar');
       }
-      hydrateVerifiedProfile(Object.assign({}, data, { maskedUid: data.maskedUid || profile.uid.textContent }), currentVerification);
+      hydrateVerifiedProfile(Object.assign({}, data, { maskedUid: data.maskedUid || profile.uid.textContent }), verification);
       setSaveStatus('Saved. This emoji will show the next time this card is verified.', 'success');
-     } catch (error) {
-       if (typeof window.reportClientError === 'function') window.reportClientError(error, 'identity.js:save-profile');
-       setSaveStatus(error.message || 'Unable to save avatar.', 'error');
-     } finally {
-      profile.emojiSaveButton.disabled = !selectedEmoji;
+    } catch (error) {
+      if (currentVerification !== verification) {
+        return;
+      }
+      if (typeof window.reportClientError === 'function') window.reportClientError(error, 'identity.js:save-profile');
+      setSaveStatus(error.message || 'Unable to save avatar.', 'error');
+    } finally {
+      profile.emojiSaveButton.disabled = !currentVerification || !selectedEmoji;
     }
   }
 
@@ -8304,6 +8379,7 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
   }
 
   async function processNdefUrl(url) {
+    clearVerificationState();
     setState('scanning');
     try {
       var parsed = new URL(url);
@@ -8317,14 +8393,16 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
       var response = await fetch('/api/verify-identity?p=' + encodeURIComponent(p) + '&c=' + encodeURIComponent(c));
       var data = await response.json();
 
-      if (data.verified) {
+      if (response.ok && data && data.verified === true) {
         hydrateVerifiedProfile(data, { p: p, c: c });
         setState('verified');
       } else {
-        profile.reason.textContent = data.reason || 'Verification failed';
+        clearVerificationState();
+        profile.reason.textContent = (data && (data.reason || data.error)) || 'Verification failed';
         setState('denied');
       }
      } catch (err) {
+       clearVerificationState();
        if (typeof window.reportClientError === 'function') window.reportClientError(err, 'identity.js:verify');
        profile.reason.textContent = err.message || 'Network error';
        setState('denied');
@@ -8346,6 +8424,7 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
           ui.noNfcMsg.classList.remove('hidden');
           ui.btnScan.classList.remove('hidden');
         } else {
+          clearVerificationState();
           profile.reason.textContent = err.message || 'Scan failed';
           setState('denied');
         }
@@ -8376,16 +8455,19 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
   }
 
   ui.btnScan.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
 
   ui.btnRetry.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
 
   ui.btnReset.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
@@ -8399,7 +8481,7 @@ export const IDENTITY_JS = `// identity.js — classic script (no import/export)
   profile.emojiSaveButton.addEventListener('click', saveEmojiSelection);
   profile.emojiSaveButton.disabled = true;
 })();`;
-export const IDENTITY_JS_HASH = "21f4a9b9bfc4";
+export const IDENTITY_JS_HASH = "43f649e3d8c5";
 
 export const SW_REGISTER_JS = `// sw-register.js — classic script (no import/export)
 // Registers the PWA service worker for offline support

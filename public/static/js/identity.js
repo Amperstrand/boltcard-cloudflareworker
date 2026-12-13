@@ -50,7 +50,7 @@
       button.classList.toggle('bg-pink-500/10', active);
       button.classList.toggle('scale-105', active);
     });
-    profile.emojiSaveButton.disabled = !emoji;
+    profile.emojiSaveButton.disabled = !emoji || !currentVerification;
   }
 
   function setSaveStatus(message, tone) {
@@ -62,6 +62,11 @@
         : 'text-gray-500';
     profile.emojiSaveStatus.className = 'text-xs ' + toneClass;
     profile.emojiSaveStatus.textContent = message;
+  }
+
+  function clearVerificationState() {
+    currentVerification = null;
+    setEmojiSelection(null);
   }
 
   function hydrateVerifiedProfile(result, verificationParams) {
@@ -80,7 +85,9 @@
   }
 
   async function saveEmojiSelection() {
-    if (!currentVerification || !selectedEmoji) {
+    var verification = currentVerification;
+    var emoji = selectedEmoji;
+    if (!verification || !emoji) {
       return;
     }
 
@@ -92,22 +99,28 @@
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          p: currentVerification.p,
-          c: currentVerification.c,
-          emoji: selectedEmoji,
+          p: verification.p,
+          c: verification.c,
+          emoji: emoji,
         }),
       });
       var data = await response.json();
+      if (currentVerification !== verification) {
+        return;
+      }
       if (!response.ok || !data.success) {
         throw new Error(data.reason || data.error || 'Unable to save avatar');
       }
-      hydrateVerifiedProfile(Object.assign({}, data, { maskedUid: data.maskedUid || profile.uid.textContent }), currentVerification);
+      hydrateVerifiedProfile(Object.assign({}, data, { maskedUid: data.maskedUid || profile.uid.textContent }), verification);
       setSaveStatus('Saved. This emoji will show the next time this card is verified.', 'success');
-     } catch (error) {
-       if (typeof window.reportClientError === 'function') window.reportClientError(error, 'identity.js:save-profile');
-       setSaveStatus(error.message || 'Unable to save avatar.', 'error');
-     } finally {
-      profile.emojiSaveButton.disabled = !selectedEmoji;
+    } catch (error) {
+      if (currentVerification !== verification) {
+        return;
+      }
+      if (typeof window.reportClientError === 'function') window.reportClientError(error, 'identity.js:save-profile');
+      setSaveStatus(error.message || 'Unable to save avatar.', 'error');
+    } finally {
+      profile.emojiSaveButton.disabled = !currentVerification || !selectedEmoji;
     }
   }
 
@@ -152,6 +165,7 @@
   }
 
   async function processNdefUrl(url) {
+    clearVerificationState();
     setState('scanning');
     try {
       var parsed = new URL(url);
@@ -165,14 +179,16 @@
       var response = await fetch('/api/verify-identity?p=' + encodeURIComponent(p) + '&c=' + encodeURIComponent(c));
       var data = await response.json();
 
-      if (data.verified) {
+      if (response.ok && data && data.verified === true) {
         hydrateVerifiedProfile(data, { p: p, c: c });
         setState('verified');
       } else {
-        profile.reason.textContent = data.reason || 'Verification failed';
+        clearVerificationState();
+        profile.reason.textContent = (data && (data.reason || data.error)) || 'Verification failed';
         setState('denied');
       }
      } catch (err) {
+       clearVerificationState();
        if (typeof window.reportClientError === 'function') window.reportClientError(err, 'identity.js:verify');
        profile.reason.textContent = err.message || 'Network error';
        setState('denied');
@@ -194,6 +210,7 @@
           ui.noNfcMsg.classList.remove('hidden');
           ui.btnScan.classList.remove('hidden');
         } else {
+          clearVerificationState();
           profile.reason.textContent = err.message || 'Scan failed';
           setState('denied');
         }
@@ -224,16 +241,19 @@
   }
 
   ui.btnScan.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
 
   ui.btnRetry.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });
 
   ui.btnReset.addEventListener('click', function() {
+    clearVerificationState();
     setState('idle');
     if (nfcScanner) nfcScanner.restart();
   });

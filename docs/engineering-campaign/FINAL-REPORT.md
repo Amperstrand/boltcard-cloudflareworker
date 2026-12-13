@@ -76,7 +76,7 @@ branch, `campaign/A3-coverage`, and is not on the integration branch.
 | E1b | deploy revision injection | APPROVE WITH FOLLOW-UPS | follow-ups fixed in unit E1c |
 | E1c | stylesheet hash | APPROVE WITH FOLLOW-UPS | short review, accepted; two follow-ups fixed in unit E4 |
 | E2 | security review fix-ups | APPROVE WITH FOLLOW-UPS | follow-ups fixed in unit E2b |
-| E2b | security review follow-ups | APPROVE WITH FOLLOW-UPS | two test gaps closed by the orchestrator; the key-recovery residual is OWNER-12 |
+| E2b | security review follow-ups | APPROVE WITH FOLLOW-UPS | two test gaps closed by the orchestrator; the key-recovery residual (OWNER-12) was later closed by PR #139 on the standing instruction to fix defects (refuses with 403; confirmation requested on issue #133) |
 | E4 | CI tiers | APPROVE WITH FOLLOW-UPS | CI follow-ups are unit E4b; the hardware approval and the CI posture are OWNER-13 |
 | ORCH-C3F | the orchestrator's settlement follow-ups and the E4b merge | APPROVE WITH FOLLOW-UPS | M1 (the first host check accepted any scheme), L1 and L3 fixed by the orchestrator in 3b7954a and e69ad67; L2 answered by stamped logs and D-030; L4 named for the owner in CI-TIERS.md section 6 |
 | ORCH-URL | the node address fix and the index pin | APPROVE WITH FOLLOW-UPS | its M1, L2, L3 and M2 were fixed by the orchestrator in 3133700; L1 stays open as C3FR-11 |
@@ -154,7 +154,7 @@ a product decision (#16); one is superseded (#69).
 | Ledger findings (`evidence/C/FINDING-n.md`) | 2, 3, 5, 6, 7, 8, 9; 4 was retired before the ledger model landed | 1: what a refund means (owner decision) |
 | Fault findings (`evidence/C/FAULT-FINDING-n.md`) | 1 to 6, all parts | none; the accepted F-KV-08 stays pinned |
 | Security rows (`SECURITY-FINDINGS.md`, findings table) | E2-1, E2-2, E2-3, E2-4, E2-5, OBS-7 / B-F10, OBS-4, OBS-6, C2R-1, C2R-2, C2R-3, C2R-4, ORCH-1, B3-1, C3C-1, C3C-2, C3ER-1, C3FR-1, C3FR-2, C3FR-3, C3FR-10, C3FR-9, C3HR-1, C3HR-2 | C3FR-4, C3FR-5, C3FR-6, C3FR-7, C3FR-8, C3FR-11, C3FR-12, C3HR-3, C3HR-4, C3HR-5: low, each with its suggested change |
-| Needs the owner (same file) | none can be closed by the campaign | OWNER-1, OWNER-2, OWNER-3, OWNER-4, OWNER-5, OWNER-7, OWNER-8, OWNER-9, OWNER-10, OWNER-11, OWNER-12, OWNER-13, OWNER-6 |
+| Needs the owner (same file) | none can be closed by the campaign | OWNER-1, OWNER-2, OWNER-3, OWNER-4 (closed later by PR #141, `64def4d`), OWNER-5, OWNER-7, OWNER-8, OWNER-9, OWNER-10, OWNER-11, OWNER-12, OWNER-13, OWNER-6 |
 | Found by the orchestrator | the UID-only login key leak; an unreadable top-up limit; a silent listing truncation; the upgrade backfill; a Cashu error status shown as a balance of zero | |
 
 ## 8. Test results before and after
@@ -197,7 +197,7 @@ could still be debited through a race and through the payment callback; a retrie
 operator form handed a re-keyed card its old keys; a failed configuration read turned a card into a fakewallet card;
 any truthy test-session binding authorised every operator route outside production; the UID-only login returned the
 whole key set outside the gate. Still open for the owner, with the default posture unchanged: key-material endpoints
-are open unless a binding is set (OWNER-5); key recovery stays open under that gate (OWNER-12); `/card/info` reads a
+are open unless a binding is set (OWNER-5); unverified `p`/`c` key recovery on `POST /login` was closed by PR #139 on the standing instruction to fix defects (OWNER-12, confirmation requested on issue #133); `/card/info` reads a
 balance without a CMAC unless a flag is set (OWNER-7); development defaults fail open unless `WORKER_ENV` is supplied
 (OWNER-2); no rate limit is bound in the repository's deploy config (OWNER-1).
 
@@ -227,8 +227,8 @@ administrator must create the `hardware-lab` environment with a required reviewe
 ## 15. Remaining owner decisions
 
 1. What a refund means: a cash-out debit, or a credit to the card (`evidence/C/REFUND-SEMANTICS-DECISION.md`).
-2. Whether key-material endpoints require an operator session, and whether key recovery stays open under that gate
-   (OWNER-5, OWNER-12).
+2. Whether key-material endpoints require an operator session (OWNER-5), and confirmation on issue #133 of PR #139's
+   refusal of unverified `p`/`c` taps on `POST /login` (OWNER-12, closed on the standing instruction to fix defects).
 3. Whether `/card/info` must require a CMAC, and when the flag may be flipped relative to re-programming cards
    (OWNER-7).
 4. The fiat fallback rate (OWNER-8), the missing rate limit (OWNER-1), and development defaults that fail open without
@@ -236,7 +236,7 @@ administrator must create the `hardware-lab` environment with a required reviewe
    send no `retry_for` (C3FR-6).
 5. Approve or revert the CI posture changes before the merge to `main`, and create the hardware environment
    (OWNER-13).
-6. The demo features that sign or answer with caller-chosen data (OWNER-3, OWNER-4); the lifecycle rule of the design
+6. The demo features that sign or answer with caller-chosen data (OWNER-3; OWNER-4 closed later by PR #141, `64def4d`); the lifecycle rule of the design
    document, whose text now matches the code (OWNER-9); the corrected `AGENTS.md`, to be reviewed at the merge
    (OWNER-10); the `card_config` rows that carry both a proxy and a Cashu
    destination (OWNER-11); PR #113 and issue #50; whether to retire the proxy relay (#52); whether to delete the

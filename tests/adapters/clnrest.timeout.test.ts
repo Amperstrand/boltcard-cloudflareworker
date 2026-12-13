@@ -86,4 +86,32 @@ describe("CLN REST adapter timeout hardening", () => {
     expect(vi.getTimerCount()).toBe(0);
     expect(replay.__taps.get(`${UID}:2`)?.status).toBe("completed");
   });
+
+  it("aborts when CLN REST sends headers and then stalls the body stream (C3FR-5)", async () => {
+    const stalledStream = new ReadableStream<Uint8Array>({
+      start() {
+        // Headers arrive immediately; body never closes.
+      },
+    });
+    globalThis.fetch = (async () =>
+      new Response(stalledStream, {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      })) as unknown as typeof fetch;
+
+    const { env, keys, replay } = setupClnCard();
+    const { pHex, cHex } = virtualTap(UID, 2, keys.k1, keys.k2);
+
+    const pending = handleLnurlpPayment(callbackReq(pHex, cHex, "lnbc10n1stallbody001"), env);
+    await vi.advanceTimersByTimeAsync(FETCH_TIMEOUT_MS + 1);
+
+    const res = await pending;
+    expect(res.status).toBe(500);
+    expect(await res.json()).toEqual({
+      status: "ERROR",
+      reason: "Payment request failed",
+    });
+    expect(replay.__taps.get(`${UID}:2`)).toMatchObject({ status: "unknown", transmitted: 1 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

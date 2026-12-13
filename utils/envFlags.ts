@@ -9,8 +9,8 @@ import type { Env } from "../types/core.js";
 
 const TRUTHY = new Set(["1", "true", "on", "enforce"]);
 
-export function isFlagOn(value: string | undefined | null): boolean {
-  return TRUTHY.has((value ?? "").trim().toLowerCase());
+export function isFlagOn(value: string | boolean | number | undefined | null): boolean {
+  return TRUTHY.has(String(value ?? "").trim().toLowerCase());
 }
 
 // CARD_INFO_REQUIRE_CMAC (unit E2b, default OFF). Unset keeps /card/info as
@@ -31,4 +31,13 @@ export function cardInfoRequiresCmac(env: Env): boolean {
 // challenge. The binding is declared in types/core.ts.
 export function refusesWindowedMac(env: Env): boolean {
   return isFlagOn(env.REFUSE_WINDOWED_MAC);
+}
+
+// IDENTITY_DEMO_FALLBACK (unit C9w, issue #135, default OFF). Unset fails
+// closed: GET /api/verify-identity returns verified: false with its real
+// reason on failed/missing card checks. Truthy restores the demo Backstage
+// Guest fallback profile for demonstrations. The binding is declared in
+// types/core.ts.
+export function identityDemoFallbackEnabled(env: Env): boolean {
+  return isFlagOn(env.IDENTITY_DEMO_FALLBACK);
 }

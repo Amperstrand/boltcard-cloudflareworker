@@ -239,7 +239,7 @@ export function renderLoginPage({ host, defaultProgrammingEndpoint }: LoginPageO
         <p class="text-xs text-gray-500 uppercase tracking-wider mb-3">Top Up Balance</p>
         <div class="flex gap-2">
           <input type="number" id="topup-amount" placeholder="Amount" min="1" class="flex-1 bg-gray-900 border border-gray-600 rounded px-3 py-2 text-gray-200 text-sm focus:border-emerald-500 focus:outline-none" />
-          <button data-action="topup" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2 rounded transition-colors text-sm">
+          <button id="topup-btn" data-action="topup" class="bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-4 py-2 rounded transition-colors text-sm">
             TOP UP
           </button>
         </div>
