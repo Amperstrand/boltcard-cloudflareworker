@@ -135,12 +135,12 @@ describe("settlement record — CLN REST", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
   });
 
-  it("a non-gateway error (500) with an unreadable body keeps the reply it always produced and is a refusal", async () => {
+  it("a 500 with an unreadable body keeps the reply it always produced and is recorded unknown", async () => {
     const env = clnEnv();
     const res = await callback(env, 2, async () => new Response("<html>internal error</html>", { status: 500 }));
     expect(res.status).toBe(500);
     expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment request failed" });
-    expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
   });
 
   it("a non-201 2xx (202 pending) is unknown, marker set, wallet reply unchanged", async () => {
@@ -527,8 +527,8 @@ describe("CLN REST redirect refusal (C3FR-12)", () => {
   });
 });
 
-describe("CLN REST unreadable gateway error (C3FR-4)", () => {
-  it.each([502, 503, 504])("records %i with an unreadable body as unknown with marker kept", async (status) => {
+describe("CLN REST non-2xx outcome classification (C3FR-4)", () => {
+  it.each([500, 502, 503, 504, 520, 522, 524])("records %i with an HTML body as unknown with marker kept", async (status) => {
     const env = clnEnv();
     const res = await callback(env, 2, async () => new Response("<html>Gateway error</html>", { status }));
     expect(res.status).toBe(500);
@@ -536,10 +536,35 @@ describe("CLN REST unreadable gateway error (C3FR-4)", () => {
     expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
   });
 
-  it("still records 500 with a JSON error body as failed", async () => {
+  it("records a 502 whose body is API-gateway JSON without a numeric code as unknown with marker kept", async () => {
     const env = clnEnv();
-    const res = await callback(env, 2, async () => Response.json({ code: 205, message: "No route" }, { status: 500 }));
-    expect(res.status).toBe(500);
+    const res = await callback(env, 2, async () => Response.json({ message: "Bad Gateway" }, { status: 502 }));
+    expect(res.status).toBe(502);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: "Payment failed with status 502" });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+
+  it.each([
+    ["non-numeric code", 500, { code: "205", message: "No route" }],
+    ["missing string message", 500, { code: 205 }],
+    ["JSON array", 502, ["bad gateway"]],
+    ["JSON primitive", 500, "internal error"],
+  ])("records non-2xx JSON body (%s) that is not a CLN JSON-RPC error object as unknown", async (_label, status, body) => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => Response.json(body, { status }));
+    expect(res.status).toBe(status);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: `Payment failed with status ${status}` });
+    expect(tapRow(env, 2)).toMatchObject({ status: "unknown", transmitted: 1 });
+  });
+
+  it.each([
+    [500, { code: 205, message: "No route" }],
+    [401, { code: 1502, message: "Rune is not valid" }],
+  ])("still records the node's own %i JSON-RPC error refusal as failed", async (status, body) => {
+    const env = clnEnv();
+    const res = await callback(env, 2, async () => Response.json(body, { status }));
+    expect(res.status).toBe(status);
+    expect(await json(res)).toEqual({ status: "ERROR", reason: `Payment failed with status ${status}` });
     expect(tapRow(env, 2)).toMatchObject({ status: "failed", transmitted: 1 });
   });
 });

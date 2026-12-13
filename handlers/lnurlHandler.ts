@@ -270,6 +270,19 @@ function parseNodeUrl(value: string): URL | null {
   }
 }
 
+function isClnErrorObject(body: unknown): boolean {
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return false;
+  }
+  return (
+    "code" in body &&
+    typeof body.code === "number" &&
+    Number.isFinite(body.code) &&
+    "message" in body &&
+    typeof body.message === "string"
+  );
+}
+
 async function readJsonWithAbort(response: Response, signal: AbortSignal): Promise<Record<string, unknown> | null> {
   if (signal.aborted) {
     throw new DOMException("The operation was aborted.", "AbortError");
@@ -455,11 +468,9 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     }
 
     const isOther2xx = response.status >= 200 && response.status < 300;
-    const isGatewayError = response.status === 502 || response.status === 503 || response.status === 504;
-    const outcome: SettlementOutcome =
-      (isOther2xx && responseBody?.status !== "failed") || (isGatewayError && responseBody === null)
-        ? "unknown"
-        : "failed";
+    const outcome: SettlementOutcome = isOther2xx
+      ? (responseBody?.status === "failed" ? "failed" : "unknown")
+      : (isClnErrorObject(responseBody) ? "failed" : "unknown");
 
     logger.error("CLN REST error", { uid: normalizedUid, status: response.status });
     if (responseBody === null) {
@@ -468,7 +479,8 @@ async function processWithdrawalPayment(rawUid: string, pr: string | null, env: 
     }
     // The node answered with an error status (or a non-201 2xx): keep the
     // wallet reply unchanged; any non-201 2xx is unknown unless the body
-    // positively reports failure.
+    // positively reports failure, and any non-2xx is unknown unless the body
+    // is the node's JSON-RPC error object (numeric code and string message).
     return settled(jsonResponse({ status: "ERROR", reason: `Payment failed with status ${response.status}` }, response.status), outcome);
   }
 
