@@ -808,5 +808,7 @@ def test_path_option_as_separate_argument_is_refused_before_touching_the_bench(t
 
 def test_redact_text_keeps_loopback_and_redacts_other_addresses() -> None:
     assert redact_text("http://127.0.0.1:8895 and 198.51.100.40") == "http://127.0.0.1:8895 and <REDACTED_IP>"
+    assert redact_text("http://[::1]:8895 and 2001:db8::1 and fe80::1%wlan0") == "http://[::1]:8895 and <REDACTED_IP> and <REDACTED_IP>"
+    assert redact_text("mac 02:11:22:33:44:55 and 02-AA-BB-CC-DD-EE at 09:00:00") == "mac <REDACTED_MAC> and <REDACTED_MAC> at 09:00:00"
     assert redact_text("serial SYNTHABCD1234", extra_tokens=("SYNTHABCD1234",)) == "serial <REDACTED_SERIAL>"
     assert redact_text("short", extra_tokens=("ab",)) == "short"

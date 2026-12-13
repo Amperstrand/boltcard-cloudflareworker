@@ -1,7 +1,8 @@
-"""Run-directory evidence writer with automatic redaction of serials and non-loopback IPs."""
+"""Run-directory evidence writer with automatic redaction of serials, MACs, and non-loopback IPs."""
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
@@ -11,18 +12,49 @@ from pathlib import Path
 from typing import Any
 
 _IPV4_RE = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+_IPV6_RE = re.compile(
+    r"(?<![0-9A-Za-z_:])"
+    r"("
+    r"(?:[0-9A-Fa-f]{0,4}:){2,6}\d{1,3}(?:\.\d{1,3}){3}"
+    r"|(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}"
+    r")"
+    r"(?:%[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?"
+    r"(?![0-9A-Za-z_:])"
+)
+_MAC_RE = re.compile(
+    r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])"
+    r"|(?<![0-9A-Fa-f-])(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f-])"
+)
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
 
 def _replace_non_loopback_ip(match: re.Match[str]) -> str:
     ip = match.group(1)
-    if ip == "127.0.0.1":
+    try:
+        if ipaddress.IPv4Address(ip).is_loopback:
+            return ip
+    except ValueError:
         return ip
     return "<REDACTED_IP>"
 
 
+def _replace_non_loopback_ipv6(match: re.Match[str]) -> str:
+    token = match.group(0)
+    if token == "::":
+        return token
+    try:
+        addr = ipaddress.IPv6Address(token)
+    except ValueError:
+        return token
+    if addr.is_loopback or (addr.ipv4_mapped is not None and addr.ipv4_mapped.is_loopback):
+        return token
+    return "<REDACTED_IP>"
+
+
 def redact_text(text: str, *, extra_tokens: Sequence[str] = ()) -> str:
-    out = _IPV4_RE.sub(_replace_non_loopback_ip, text)
+    out = _IPV6_RE.sub(_replace_non_loopback_ipv6, text)
+    out = _MAC_RE.sub("<REDACTED_MAC>", out)
+    out = _IPV4_RE.sub(_replace_non_loopback_ip, out)
     for token in extra_tokens:
         clean = token.strip()
         if len(clean) >= 4:
