@@ -10,9 +10,15 @@ interface CspViolation {
 
 type ReadProbe = () => Promise<{ cspViolations: CspViolation[]; consoleCspErrors: string[] }>;
 
+interface NdefReading {
+  serialNumber: string;
+  message: { records: unknown[] };
+}
+
 interface NdefLike {
-  scan: () => Promise<void>;
-  onreading: ((e: { serialNumber: string }) => void) | null;
+  scan: (options?: unknown) => Promise<void>;
+  onreading: ((e: NdefReading) => void) | null;
+  onreadingerror: (() => void) | null;
 }
 
 declare global {
@@ -64,17 +70,23 @@ test.describe("/nfc-uid", () => {
     expect(probe.consoleCspErrors).toEqual([]);
   });
 
-  test("START SCAN reads a UID from an NDEF tag and shows it without separators", async ({ page }) => {
+  test("START SCAN reads a UID from an NDEF tag, shows it without separators, and reports a failed read", async ({ page }) => {
     await page.addInitScript(() => {
       const readers: NdefLike[] = [];
       window.__ndefReaders = readers;
       window.NDEFReader = function MockNDEFReader() {
-        const reader: NdefLike = { scan: () => Promise.resolve(), onreading: null };
+        const reader: NdefLike = { scan: () => Promise.resolve(), onreading: null, onreadingerror: null };
         readers.push(reader);
         return reader;
       };
     });
     await page.goto("/nfc-uid", { waitUntil: "load" });
+    // The page never constructs its own reader: nfc.js owns the NFC hardware and runs first.
+    await expect
+      .poll(() =>
+        page.locator("script[src]").evaluateAll((els) => els.map((el) => el.getAttribute("src") ?? "")),
+      )
+      .toEqual([expect.stringMatching(/\/static\/js\/nfc\.js\?v=/), expect.stringMatching(/\/static\/js\/nfc-uid\.js\?v=/)]);
 
     await page.getByRole("button", { name: "START SCAN" }).click();
     await expect(page.locator("#status")).toHaveText("Scanning... tap a card");
@@ -82,7 +94,7 @@ test.describe("/nfc-uid", () => {
     const fireReading = (serialNumber: string): Promise<void> =>
       page.evaluate((sn) => {
         const reader = window.__ndefReaders?.[0];
-        if (reader && reader.onreading) reader.onreading({ serialNumber: sn });
+        if (reader && reader.onreading) reader.onreading({ serialNumber: sn, message: { records: [] } });
       }, serialNumber);
 
     await fireReading("04:b1:00:00:00:00:01");
@@ -90,6 +102,13 @@ test.describe("/nfc-uid", () => {
     await expect(page.locator("#status")).toContainText("UID read!");
 
     await fireReading("04:22:00:00:00:00:02");
+    await expect(page.locator("#uid")).toHaveText("04220000000002");
+
+    await page.evaluate(() => {
+      const reader = window.__ndefReaders?.[0];
+      if (reader && reader.onreadingerror) reader.onreadingerror();
+    });
+    await expect(page.locator("#status")).toHaveText("Read error, try again");
     await expect(page.locator("#uid")).toHaveText("04220000000002");
   });
 });
