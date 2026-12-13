@@ -62,14 +62,15 @@ describe("Audit trail export and shift report", () => {
       await operatorLogin();
     });
 
-    it("exports a card's recorded financial actions as JSON (limit within the KV list maximum)", async () => {
+    it("exports a card's recorded financial actions as JSON without a limit", async () => {
       const uid = await exercisedCard();
 
-      const exportResp = await apiFetch(`/operator/audit/export?format=json&limit=${KV_PAGE_MAX}`);
+      const exportResp = await apiFetch("/operator/audit/export?format=json");
       expect(exportResp.status).toBe(200);
       expect(exportResp.headers.get("Content-Type")).toContain("application/json");
       expect(exportResp.headers.get("Content-Disposition")).toMatch(/attachment; filename="audit-export-\d+\.json"/);
       expect(exportResp.headers.get("Cache-Control")).toContain("no-store");
+      expect(exportResp.headers.get("X-Audit-Export-Truncated")).toBe("false");
 
       const events = (await exportResp.json()) as AuditExportEvent[];
       const forCard = events.filter((ev) => ev.uid === uid);
@@ -89,10 +90,11 @@ describe("Audit trail export and shift report", () => {
     it("exports a card's recorded financial actions as CSV with the expected columns", async () => {
       const uid = await exercisedCard();
 
-      const exportResp = await apiFetch(`/operator/audit/export?format=csv&limit=${KV_PAGE_MAX}`);
+      const exportResp = await apiFetch("/operator/audit/export?format=csv");
       expect(exportResp.status).toBe(200);
       expect(exportResp.headers.get("Content-Type")).toContain("text/csv");
       expect(exportResp.headers.get("Content-Disposition")).toMatch(/attachment; filename="audit-export-\d+\.csv"/);
+      expect(exportResp.headers.get("X-Audit-Export-Truncated")).toBe("false");
 
       const csv = await exportResp.text();
       const lines = csv.split("\n");
@@ -100,7 +102,6 @@ describe("Audit trail export and shift report", () => {
 
       const cardRows = lines.slice(1).filter((line) => line.includes(`,${uid},`));
       expect(cardRows.length).toBeGreaterThanOrEqual(3);
-      // The first six columns of a row; the seventh (details) is JSON with commas.
       const head = (row: string): string[] => {
         const m = row.match(/^([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),([^,]*),/);
         return m ? m.slice(1) : [];
@@ -112,35 +113,57 @@ describe("Audit trail export and shift report", () => {
       expect(byAction.get("pos_charge")).toEqual(["pos_charge", uid, expect.any(String), "2500"]);
       expect(byAction.get("refund")).toEqual(["refund", uid, expect.any(String), "1000"]);
     });
-    it("characterization (E2-D1): the audit export's default limit is above the KV list maximum - 200 with an empty export - and a valid limit returns one page without paging", async () => {
-      await exercisedCard();
 
-      // Facet 1: every limit the handler accepts above the KV maximum is refused
-      // by KV; the helper swallows the error and the export is an empty 200.
-      for (const limit of [null, "1001", "10000"]) {
-        const resp = await apiFetch(`/operator/audit/export?format=json${limit ? `&limit=${limit}` : ""}`);
-        expect(resp.status).toBe(200);
-        expect(await resp.json()).toEqual([]);
-      }
-
-      // Facet 2: the handler never follows the KV cursor. A list comes back oldest
-      // first, so one page holds the oldest events and the newest are left out.
-      // Six probe events newer than everything else; a page that cuts inside them.
-      const before = (await env.UID_CONFIG.list({ prefix: "audit_log:" })).keys.length;
-      const seeded = await seedProbeEvents(6);
+    it("exports all audit events across multiple KV pages newest first without a limit, even when insertion order differs from key order", async () => {
+      const probeCount = KV_PAGE_MAX + 25;
+      const { keys: seeded, tag } = await seedMultiPageOutOfOrderProbeEvents(probeCount);
       try {
-        const page = before + 3;
-        const resp = await apiFetch(`/operator/audit/export?format=json&limit=${page}`);
+        const resp = await apiFetch("/operator/audit/export?format=json");
         expect(resp.status).toBe(200);
+        expect(resp.headers.get("X-Audit-Export-Truncated")).toBe("false");
+        expect(Number(resp.headers.get("X-Audit-Export-Pages"))).toBeGreaterThanOrEqual(2);
+
         const events = (await resp.json()) as AuditExportEvent[];
-        expect(events).toHaveLength(page);
-        const seqs = events
-          .filter((ev) => typeof ev.details?.probe === "string")
-          .map((ev) => ev.details!.seq as number);
-        expect(Math.min(...seqs)).toBe(0);
-        expect(Math.max(...seqs)).toBe(2);
+        expect(events.length).toBeGreaterThanOrEqual(probeCount);
+        for (let i = 1; i < events.length; i++) {
+          expect(events[i - 1]!.timestamp).toBeGreaterThanOrEqual(events[i]!.timestamp);
+        }
+
+        const probeEvents = events.filter((ev) => ev.details?.probe === tag);
+        expect(probeEvents).toHaveLength(probeCount);
+        const seqs = probeEvents.map((ev) => ev.details!.seq as number);
+        expect(seqs[0]).toBe(probeCount - 1);
+        expect(seqs[seqs.length - 1]).toBe(0);
+        expect(new Set(seqs).size).toBe(probeCount);
+
+        const top5Resp = await apiFetch("/operator/audit/export?format=json&limit=5");
+        expect(top5Resp.status).toBe(200);
+        const top5 = (await top5Resp.json()) as AuditExportEvent[];
+        expect(top5).toHaveLength(5);
+        expect(top5.map((ev) => ev.details?.seq)).toEqual([
+          probeCount - 1,
+          probeCount - 2,
+          probeCount - 3,
+          probeCount - 4,
+          probeCount - 5,
+        ]);
+
+        const abovePageMaxResp = await apiFetch(`/operator/audit/export?format=json&limit=${KV_PAGE_MAX + 1}`);
+        expect(abovePageMaxResp.status).toBe(200);
+        const abovePageMax = (await abovePageMaxResp.json()) as AuditExportEvent[];
+        expect(abovePageMax).toHaveLength(KV_PAGE_MAX + 1);
+        expect(abovePageMax[0]!.details?.seq).toBe(probeCount - 1);
       } finally {
         await deleteKeys(seeded);
+      }
+    }, 60_000);
+
+    it("rejects invalid limit parameters on audit export with 400", async () => {
+      for (const bad of ["0", "-5", "abc", "1.5"]) {
+        const resp = await apiFetch(`/operator/audit/export?format=json&limit=${encodeURIComponent(bad)}`);
+        expect(resp.status).toBe(400);
+        const body = (await resp.json()) as { reason?: string };
+        expect(body.reason).toBeTruthy();
       }
     });
   });
@@ -206,31 +229,49 @@ describe("Audit trail export and shift report", () => {
   });
 });
 
-// Year 2065: sorts after every real audit event, which is keyed by its timestamp.
 const PROBE_TS_BASE = 3_000_000_000_000;
 
-async function seedProbeEvents(count: number): Promise<string[]> {
+async function seedMultiPageOutOfOrderProbeEvents(count: number): Promise<{ keys: string[]; tag: string }> {
   const tag = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-  const keys: string[] = [];
-  for (let i = 0; i < count; i += 100) {
-    const batch: Promise<void>[] = [];
-    for (let j = i; j < Math.min(i + 100, count); j++) {
-      const ts = PROBE_TS_BASE + j;
-      const key = `audit_log:${ts}-${tag}${j.toString(16).padStart(4, "0")}`;
-      const entry: AuditExportEvent = {
-        id: `${ts}-${tag}`,
-        timestamp: ts,
-        action: "e2_probe",
-        uid: null,
-        operator: null,
-        details: { probe: tag, seq: j },
-      };
-      batch.push(env.UID_CONFIG.put(key, JSON.stringify(entry), { expirationTtl: 120 }));
-      keys.push(key);
+  const items: Array<{ key: string; entry: AuditExportEvent }> = [];
+  for (let seq = 0; seq < count; seq++) {
+    const ts = PROBE_TS_BASE + seq;
+    let bucket: string;
+    if (seq === count - 1) {
+      bucket = "9999999999999";
+    } else if (seq % 2 === 0) {
+      bucket = String(count - 1 - seq).padStart(13, "0");
+    } else {
+      bucket = String(PROBE_TS_BASE + (count - 1 - seq));
     }
-    await Promise.all(batch);
+    const key = `audit_log:${bucket}-${tag}-${seq.toString(16).padStart(4, "0")}`;
+    const entry: AuditExportEvent = {
+      id: `${ts}-${tag}-${seq}`,
+      timestamp: ts,
+      action: "e2_probe",
+      uid: null,
+      operator: null,
+      details: { probe: tag, seq },
+    };
+    items.push({ key, entry });
   }
-  return keys;
+
+  const insertionOrder = [
+    ...items.filter((_, idx) => idx % 2 === 1).reverse(),
+    ...items.filter((_, idx) => idx % 2 === 0),
+  ];
+
+  const keys: string[] = [];
+  for (let i = 0; i < insertionOrder.length; i += 100) {
+    const batch = insertionOrder.slice(i, i + 100);
+    await Promise.all(
+      batch.map(({ key, entry }) =>
+        env.UID_CONFIG.put(key, JSON.stringify(entry), { expirationTtl: 120 }),
+      ),
+    );
+    for (const { key } of batch) keys.push(key);
+  }
+  return { keys, tag };
 }
 
 async function deleteKeys(keys: string[]): Promise<void> {

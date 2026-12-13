@@ -1,41 +1,174 @@
 import { logger, getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
-import { jsonResponse, errorResponse } from "../utils/responses.js";
+import { errorResponse } from "../utils/responses.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
-import { _listAuditEvents } from "../utils/auditLog.js";
 import { listShiftSummaries, getShiftSummary, type ShiftSummary } from "../utils/shiftSummary.js";
 import { getCurrencyLabel } from "../utils/currency.js";
+import { parsePositiveInt } from "../utils/validation.js";
 import { BUILD_REVISION } from "../utils/buildInfo.js";
+
+const AUDIT_PREFIX = "audit_log:";
+const KV_LIST_PAGE_MAX = 1000;
+const KV_GET_BATCH_SIZE = 100;
+export const AUDIT_EXPORT_MAX_PAGES = 20;
+export const AUDIT_EXPORT_TIME_BUDGET_MS = 25_000;
+
+export interface AuditExportOptions {
+  pageSize?: number;
+  maxPages?: number;
+  timeBudgetMs?: number;
+  now?: () => number;
+}
+
+export type AuditExportTruncatedReason = "page_limit" | "time_budget";
+
+interface CollectedAuditEvents {
+  events: Record<string, unknown>[];
+  pagesRead: number;
+  truncated: boolean;
+  truncatedReason: AuditExportTruncatedReason | null;
+}
 
 function csvEscape(value: unknown): string {
   const s = String(value ?? "");
-  if (s.includes(",") || s.includes('"') || s.includes("\n")) {
+  if (s.includes(",") || s.includes('"') || s.includes("\n") || s.includes("\r")) {
     return '"' + s.replace(/"/g, '""') + '"';
   }
   return s;
 }
 
-function formatEpochMs(ms: number): string {
+function formatEpochMs(ms: unknown): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms)) return "";
   return new Date(ms).toISOString();
 }
 
-export async function handleAuditExport(request: Request, env: Env): Promise<Response> {
+async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): Promise<CollectedAuditEvents> {
+  if (!env?.UID_CONFIG) {
+    throw new Error("Audit storage is not configured");
+  }
+
+  const kv = env.UID_CONFIG;
+  const pageSize = Math.min(Math.max(1, options.pageSize ?? KV_LIST_PAGE_MAX), KV_LIST_PAGE_MAX);
+  const maxPages = Math.max(1, options.maxPages ?? AUDIT_EXPORT_MAX_PAGES);
+  const timeBudgetMs = Math.max(1, options.timeBudgetMs ?? AUDIT_EXPORT_TIME_BUDGET_MS);
+  const now = options.now ?? Date.now;
+  const startedAt = now();
+
+  const seenKeys = new Set<string>();
+  const events: Record<string, unknown>[] = [];
+  let cursor: string | undefined;
+  let pagesRead = 0;
+  let truncated = false;
+  let truncatedReason: AuditExportTruncatedReason | null = null;
+
+  for (let page = 0; page < maxPages; page++) {
+    if (page > 0 && now() - startedAt >= timeBudgetMs) {
+      truncated = true;
+      truncatedReason = "time_budget";
+      break;
+    }
+
+    const listResult = await kv.list({
+      prefix: AUDIT_PREFIX,
+      limit: pageSize,
+      cursor,
+    });
+    pagesRead += 1;
+
+    const pageKeys: string[] = [];
+    for (const key of listResult.keys) {
+      if (!seenKeys.has(key.name)) {
+        seenKeys.add(key.name);
+        pageKeys.push(key.name);
+      }
+    }
+
+    for (let i = 0; i < pageKeys.length; i += KV_GET_BATCH_SIZE) {
+      if (i > 0 && now() - startedAt >= timeBudgetMs) {
+        truncated = true;
+        truncatedReason = "time_budget";
+        break;
+      }
+      const batch = pageKeys.slice(i, i + KV_GET_BATCH_SIZE);
+      const raws = await Promise.all(batch.map((name) => kv.get(name)));
+      for (const raw of raws) {
+        if (raw === null) continue;
+        try {
+          const parsed: unknown = JSON.parse(raw);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            events.push(parsed as Record<string, unknown>);
+          }
+        } catch {
+          logger.warn("Skipping malformed audit event JSON during export");
+        }
+      }
+    }
+
+    if (truncated) break;
+    if (listResult.list_complete) break;
+    cursor = listResult.cursor;
+    if (!cursor) break;
+    if (page === maxPages - 1) {
+      truncated = true;
+      truncatedReason = "page_limit";
+    }
+  }
+
+  events.sort((a, b) => {
+    const ta = typeof a.timestamp === "number" && Number.isFinite(a.timestamp) ? a.timestamp : 0;
+    const tb = typeof b.timestamp === "number" && Number.isFinite(b.timestamp) ? b.timestamp : 0;
+    if (tb !== ta) return tb - ta;
+    return String(b.id ?? "").localeCompare(String(a.id ?? ""));
+  });
+
+  if (truncated) {
+    logger.warn("Audit export stopped at work bound", {
+      pagesRead,
+      events: events.length,
+      reason: truncatedReason,
+    });
+  }
+
+  return { events, pagesRead, truncated, truncatedReason };
+}
+
+export async function handleAuditExport(
+  request: Request,
+  env: Env,
+  options?: AuditExportOptions,
+): Promise<Response> {
   const auth = requireOperator(request, env);
   if (!auth.authorized) return auth.response;
 
   const url = new URL(request.url);
   const format = url.searchParams.get("format") || "csv";
-  const limit = Math.min(parseInt(url.searchParams.get("limit") || "5000", 10) || 5000, 10000);
+  const rawLimit = url.searchParams.get("limit");
+  let requestedLimit: number | null = null;
+  if (rawLimit !== null && rawLimit !== "") {
+    requestedLimit = parsePositiveInt(rawLimit);
+    if (requestedLimit === null) {
+      return errorResponse("Invalid limit: must be a positive integer", 400);
+    }
+  }
 
   try {
-    const result = await _listAuditEvents(env, { limit });
-    const events = result.events;
+    const collected = await collectAuditEvents(env, options);
+    const events = requestedLimit !== null ? collected.events.slice(0, requestedLimit) : collected.events;
+    const commonHeaders: Record<string, string> = {
+      "X-Audit-Export-Truncated": collected.truncated ? "true" : "false",
+      "X-Audit-Export-Pages": String(collected.pagesRead),
+      "X-Audit-Export-Count": String(events.length),
+    };
+    if (collected.truncated && collected.truncatedReason) {
+      commonHeaders["X-Audit-Export-Truncated-Reason"] = collected.truncatedReason;
+    }
 
     if (format === "json") {
       return new Response(JSON.stringify(events, null, 2), {
         headers: {
           "Content-Type": "application/json",
           "Content-Disposition": `attachment; filename="audit-export-${Date.now()}.json"`,
+          ...commonHeaders,
         },
       });
     }
@@ -44,7 +177,7 @@ export async function handleAuditExport(request: Request, env: Env): Promise<Res
     const rows: string[] = [headers.join(",")];
 
     for (const ev of events) {
-      const ts = ev.timestamp as number;
+      const ts = ev.timestamp;
       const details = ev.details as Record<string, unknown> | undefined;
       const amount = details?.amount ?? "";
       const detailStr = details ? JSON.stringify(details) : "";
@@ -64,6 +197,7 @@ export async function handleAuditExport(request: Request, env: Env): Promise<Res
       headers: {
         "Content-Type": "text/csv",
         "Content-Disposition": `attachment; filename="audit-export-${Date.now()}.csv"`,
+        ...commonHeaders,
       },
     });
   } catch (e: unknown) {
