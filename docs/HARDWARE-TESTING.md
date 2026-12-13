@@ -205,8 +205,28 @@ PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/test_phone_reader_hold.py 
 Running a hardware session directly on the phone/small host with `--local-adb --local-site` is
 not supported today: those switches exist for the fake suite (`labgrid-client` and the
 cross-project bench lock live on the coordinator host, `--local-adb` zeroes the Chrome settle
-and permission waits in `test_phone_reader_hold.py`, and `--card-source=relay` always connects
-over `ssh`).
+and permission waits in `test_phone_reader_hold.py`, and `--card-source=relay` and
+`--card-source=nucula` always connect over `ssh`).
+
+With `--card-source=nucula` nobody presents a card by hand: the Nucula board presents the tag
+over its serial console, which the harness opens once over `ssh` on `--bench-host` and keeps
+for the whole run. `--card-message=bench` presents a bench address with a synthetic signature;
+`--card-message=card` presents the stored message of the real card, which a read-only reader
+(`tests/hil/card_source_acr.py`) reads from the card lying on the ACR1252 contactless field
+over ISO-DEP, after an allow-list has checked every APDU. The reader never writes and never
+authenticates.
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/test_phone_reader_hold.py -v -rs \
+  --hil --card-source=nucula --card-message=bench --evidence-dir=/tmp/boltcard-hil-runs
+PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/test_phone_reader_hold.py -v -rs \
+  --hil --card-source=nucula --card-message=card --evidence-dir=/tmp/boltcard-hil-runs
+```
+
+The fake suite runs the module's real remote programs against a fake pyserial board and a fake
+pyscard stack, so the command sequences, the allow-list, the lifecycle and the redaction are
+covered without hardware. The real console's behaviour and the real card's answer to the
+stored-message read can only be proved on the bench; neither has been run there yet.
 
 The harness has not yet run against real hardware. Verdict rules, options, what the fakes
 prove, and what only a hardware run can prove are in [`tests/hil/README.md`](../tests/hil/README.md).
