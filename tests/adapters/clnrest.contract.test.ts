@@ -313,7 +313,7 @@ describe("CLN REST adapter contract (cln-pin-26.06.8 plugins/rest-plugin)", () =
       status: "ERROR",
       reason: "Payment request failed",
     });
-    expect(replay.__taps.get(`${UID}:3`)?.status).toBe("failed");
+    expect(replay.__taps.get(`${UID}:3`)?.status).toBe("unknown");
   });
 
   it("unknown_outcome: CLN 201 with non-complete status ('pending', doc/pay.7.md:66) maps to 202 Payment not completed and marks tap unknown", async () => {
