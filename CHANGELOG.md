@@ -21,8 +21,8 @@ state; the full account of a change is in the pull request.
 - `tests/integration/eventSimulation.test.ts`: a seeded multi-operator venue simulation (cards, stations,
   shifts, retries, voids, withdrawals, terminations) reconciled against an independent ledger at every
   checkpoint (campaign unit C4, pull request #158).
-- `tests/docsLinks.test.ts` holds the relative links of `AGENTS.md`, the two READMEs and the architecture,
-  user-story, lifecycle and protocol documents to the files in the tree (pull request from branch
+- `tests/docsLinks.test.ts` holds the relative links of `AGENTS.md`, the two READMEs, the architecture and
+  design documents and the user-story, lifecycle and protocol documents to the files in the tree (pull request from branch
   `w3/docs-architecture`).
 
 ### Fixed
@@ -44,6 +44,11 @@ state; the full account of a change is in the pull request.
 - Corrections to `docs/percard-fallback.md`, `docs/HARDWARE-TESTING.md`,
   `docs/engineering-campaign/FINAL-REPORT.md`, `DECISIONS.md` and the CI-tier and payment-intents evidence
   notes (pull request from branch `w2/E4-docs-refresh`).
+- `docs/DESIGN.md` added: the canonical design document, one shape per design area (purpose, requirements,
+  non-goals, authoritative state, invariants, failure modes and recovery, concurrency assumptions,
+  verification, open decisions), each statement marked as implemented or proposed, with a traceability table
+  from each area to its code entry point and the test that pins it (pull request from branch
+  `w3/docs-architecture`).
 - `AGENTS.md`: section "Experimental deployment and dummy keys (owner policy, 2026-12-13)" with the owner's
   rules for the test deployment, its dummy keys, its physical cards and the steps required before real
   funds; statements corrected where they no longer matched the code (Durable Object concurrency, the

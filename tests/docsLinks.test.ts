@@ -14,6 +14,7 @@ export const DOCUMENTS: readonly string[] = [
   "docs/README.md",
   "docs/ARCHITECTURE.md",
   "docs/USER-STORIES.md",
+  "docs/DESIGN.md",
   "docs/card-lifecycle-design.md",
   "docs/boltcard-protocol.md",
 ];

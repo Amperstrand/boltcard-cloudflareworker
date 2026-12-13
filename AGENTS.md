@@ -4,7 +4,7 @@
 
 - **Runtime**: Cloudflare Workers (no Node.js APIs)
 - **Routing**: itty-router v5, split into domain modules under `routes/` (`public.ts`, `operator.ts`, `api.ts`, `admin.ts`, `static.ts`)
-- **Route registration**: Each route module exports a `register*Routes(router)` function called from `index.ts` (~108 lines: rate limiting, security headers, catch-all that answers 404 for `/api`, `/static` and `/boltcards` paths and redirects other unknown pages to `/`)
+- **Route registration**: Each route module exports a `register*Routes(router)` function called from `index.ts` (~108 lines: rate limiting, security headers, catch-all: 404 for `/api`, `/static` and `/boltcards` paths and for scanner paths, 204 for well-known noise paths such as `/favicon.ico`, and a redirect to `/` for other unknown pages)
 - **Auth middleware**: `withOperatorAuth` from `middleware/withOperatorAuth.ts` — wraps handlers with CSRF validation + session cookie injection
 - **Storage**: Durable Objects (SQLite-backed) for card config + replay protection + balance + card state (`getUidConfig.ts` reads `/get-config`); KV namespace `UID_CONFIG` for the card index, audit log and shift summaries
 - **DO facade**: `card/doFacade.ts` — shared transport helpers (getCardStub, doPost, doStateTransition, etc.) used by all `card/*.ts` domain modules
