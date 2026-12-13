@@ -21,6 +21,9 @@ state; the full account of a change is in the pull request.
 - `tests/integration/eventSimulation.test.ts`: a seeded multi-operator venue simulation (cards, stations,
   shifts, retries, voids, withdrawals, terminations) reconciled against an independent ledger at every
   checkpoint (campaign unit C4, pull request #158).
+- `tests/docsLinks.test.ts` holds the relative links of `AGENTS.md`, the two READMEs and the architecture,
+  user-story, lifecycle and protocol documents to the files in the tree (pull request from branch
+  `w3/docs-architecture`).
 
 ### Fixed
 
@@ -41,6 +44,15 @@ state; the full account of a change is in the pull request.
 - Corrections to `docs/percard-fallback.md`, `docs/HARDWARE-TESTING.md`,
   `docs/engineering-campaign/FINAL-REPORT.md`, `DECISIONS.md` and the CI-tier and payment-intents evidence
   notes (pull request from branch `w2/E4-docs-refresh`).
+- `AGENTS.md`: section "Experimental deployment and dummy keys (owner policy, 2026-12-13)" with the owner's
+  rules for the test deployment, its dummy keys, its physical cards and the steps required before real
+  funds; statements corrected where they no longer matched the code (Durable Object concurrency, the
+  catch-all route, where card config lives, the static script count, the `prebuild` script) (pull request
+  from branch `w3/docs-architecture`).
+- `docs/ARCHITECTURE.md` added: the architecture derived from the code (trust boundaries, routing and
+  authentication, card identity, lifecycle, state ownership, financial operations, browser code,
+  simulators, the deploy path, known limitations), listed in `docs/README.md` (pull request from branch
+  `w3/docs-architecture`).
 
 ### Removed
 
@@ -48,6 +60,10 @@ state; the full account of a change is in the pull request.
   `public/static/manifest.webmanifest`, and the parity test that compared them with `static/`. The Worker
   serves every asset from its bundle; `public/static/css/tailwind.css` stays because `npm run build:css`
   writes it (pull request from branch `w2/E4-docs-refresh`).
+- Three unserved mirror scripts under `public/static/js/` (`nfc-uid.js`, `shift-report.js`,
+  `test-error.js`), left behind by the fix commits that introduced them after the rest of the mirror had
+  been removed; the Worker serves each of them from `static/js/` through its bundle (pull request from
+  branch `w3/docs-architecture`).
 
 ## 2026-12-12 – 2026-12-13
 
