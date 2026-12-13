@@ -118,8 +118,9 @@ At E4b (`e4b-04-checker-floors-and-l1.log`, plus E4 `e4-09-defect-injection.log`
    - `ci-soak.yml`: `soak-load` = `15m`.
    - `ci-fast.yml`: `fast` = `10m`; `ci-hardware.yml`: `hardware` = `10m`; `posture-watch.yml`: `posture` = `10m`; `publish-evidence.yml`: `publish` = `15m`.
    - Added `actions/upload-artifact` with `if: always()` and 5–7 day retention on all test jobs.
-10. **`deploy-staging` gating (`needs: test`)**:
-    - Kept `deploy-staging` `needs: test` unchanged so deploy triggers/gating diff stays minimal while `e2e-local` runs in parallel as a PR check. Note that `test` itself now runs full `npm run typecheck`, `vectors:check`, and `check-test-results.mjs` (Section 6, Owner Action #3). Owner may change to `needs: [test, e2e-local]` if browser E2E should also gate staging deploys on `main`.
+10. **`deploy-staging` gating (`needs: [test, e2e-local]` as of PR #142; originally `needs: test` in E4/E4b)**:
+    - E4/E4b originally kept `deploy-staging` at `needs: test` so deploy triggers/gating diff stayed minimal while `e2e-local` ran in parallel as a PR check, noting that `test` itself runs full `npm run typecheck`, `vectors:check`, and `check-test-results.mjs` (Section 6, Owner Action #3).
+    - **Changed by PR #142 (`1a8a1e0`, unit A10)**: `deploy-staging` now sets `needs: [test, e2e-local]`, so both the Vitest verification tier and the local browser E2E tier must pass before staging or production deploys on `push` to `main`. `tests/ci/workflows.test.ts` guards that `deploy-staging.needs` includes the browser tier and equals every non-deploy job in `ci.yml`, with no job-level `if` on needed jobs and no `continue-on-error` neutralizing the gate.
 11. **`playwright.config.ts:8-9` `ProcessEnv` typing fix (PR #113 unblock)**:
     - Replaced `resolvePlaywrightTarget(process.env)` / `resolveResultsDir(process.env)` with explicit picked properties (`PLAYWRIGHT_BASE_URL`, `PLAYWRIGHT_ALLOW_REMOTE`, `PLAYWRIGHT_PORT`, `PLAYWRIGHT_WEB_SERVER`, `PLAYWRIGHT_RESULTS_DIR`). Avoids TS2559 weak-type mismatch with hoisted `@types/node@18` `NodeJS.ProcessEnv` without any `as any` cast (`e4-01-playwright-typecheck.log`).
 12. **E1c & E4b review follow-ups (`tests/buildProvenance.test.ts`, `tests/ci/workflows.test.ts`, `ci.yml`, `ci-extended.yml`)**:
