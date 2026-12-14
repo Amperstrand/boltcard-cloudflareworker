@@ -1,7 +1,7 @@
 import { defineConfig } from "@playwright/test";
 import {
   buildWebServer,
-  loopbackOnlyLaunchOptions,
+  loopbackOnlyUseOptions,
   resolvePlaywrightTarget,
   resolveResultsDir,
 } from "./scripts/dev/playwright-target.mjs";
@@ -49,6 +49,7 @@ export default defineConfig({
     "link-attributes.spec.ts",
     "shift-report.spec.ts",
     "inline-script-pages.spec.ts",
+    "loopback-only.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,
@@ -70,7 +71,7 @@ export default defineConfig({
     // A loopback run reaches nothing but the Worker under test. A page that names
     // another host (issue #157: the production route host) fails where it stands
     // instead of sending this suite's taps and operator actions to that host.
-    ...(target.isLoopback ? loopbackOnlyLaunchOptions() : {}),
+    ...(target.isLoopback ? loopbackOnlyUseOptions(target.hostname) : {}),
   },
   projects: [
     {
@@ -85,5 +86,5 @@ export default defineConfig({
   // The webServer follows the base URL's port (or PLAYWRIGHT_PORT) — never a
   // hard-coded one. It is only configured for a loopback target, and never when the
   // server is managed elsewhere (npm run dev, npm run test:e2e:local).
-  webServer: target.webServer ? buildWebServer(target.webServer.port) : undefined,
+  webServer: target.webServer ? buildWebServer(target.webServer.port, target.webServer.hostname) : undefined,
 });

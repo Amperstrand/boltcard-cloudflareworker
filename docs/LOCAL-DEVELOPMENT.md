@@ -94,9 +94,13 @@ production route, and every local page names the production deployment (issue #1
 followed such a link pointed the programmer app at production for keys. Start `wrangler dev` by hand
 with `--host 127.0.0.1:<port>`, or you get the production host back.
 
-When the Playwright suite runs against a loopback Worker, its browser can reach no other host: every
-name but loopback fails to resolve (`loopbackOnlyLaunchOptions()`), so a page that names another host
-fails in the test instead of sending the suite's card taps and operator actions there.
+When the Playwright suite runs against a loopback Worker, its browser can reach no other host: no
+name but the Worker's own and `localhost` resolves (`loopbackOnlyUseOptions()` in
+`scripts/dev/playwright-target.mjs`, passed as `use.launchOptions` in `playwright.config.ts`), so a
+page that names another host fails in the test instead of sending the suite's card taps and operator
+actions there. `tests/e2e/loopback-only.spec.ts` reads the rule back through the browser on every
+loopback run. A target on `localhost` names the Worker `localhost`; the Worker itself always listens
+on `127.0.0.1`, so the suite does not start one for an IPv6 target.
 
 ## Playwright
 

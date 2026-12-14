@@ -63,10 +63,23 @@ describe("wranglerDevArgs (issue #157)", () => {
     expect(args[args.indexOf("--host") + 1]).toBe("127.0.0.1:8897");
   });
 
-  it("refuses a port or a storage path it cannot name", () => {
+  it("names another loopback host when the Worker is reached by that name, and listens where it did", () => {
+    const args = wranglerDevArgs({ port: 8890, persistDir: PERSIST_DIR, hostname: "localhost" });
+    expect(args[args.indexOf("--ip") + 1]).toBe("127.0.0.1");
+    expect(args[args.indexOf("--host") + 1]).toBe("localhost:8890");
+  });
+
+  it("refuses a port, a storage path or a host name it cannot name", () => {
     expect(() => wranglerDevArgs({ port: 0, persistDir: PERSIST_DIR })).toThrow(DevEnvError);
     expect(() => wranglerDevArgs({ port: 70000, persistDir: PERSIST_DIR })).toThrow(DevEnvError);
     expect(() => wranglerDevArgs({ port: 8890, persistDir: "   " })).toThrow(DevEnvError);
+    // None of these may become part of a command line.
+    const notHostnames: unknown[] = ["", "127.0.0.1:8890", "http://127.0.0.1", "[::1]", "--something", "a b", "-x", 42];
+    for (const hostname of notHostnames) {
+      expect(() => wranglerDevArgs({ port: 8890, persistDir: PERSIST_DIR, hostname: hostname as string })).toThrow(
+        DevEnvError,
+      );
+    }
   });
 
   it("the command line it builds still passes the kill-safety allowlist", () => {

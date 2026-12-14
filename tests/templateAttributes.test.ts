@@ -81,11 +81,65 @@ function readHtmlAttribute(html: string, elementId: string, attrName: string): s
   return parseTagAttributesById(html, elementId).get(attrName.toLowerCase());
 }
 
-/** An attribute value that is a quoted JavaScript string or is marked as safe HTML instead of escaped. */
-const ATTRIBUTE_BYPASS = /(\S+)="\$\{\s*(?:safe\s*\(|jsString\s*\()/g;
+/**
+ * `${jsString(` or `${safe(` written between the quotes of an HTML attribute value, whatever
+ * comes before it in that value: the value is then a quoted JavaScript string, or raw HTML.
+ * A browser reads the first back as empty; the second is not escaped.
+ */
+const BYPASS_INTERPOLATION = /\$\{\s*(?:safe\s*\(|jsString\s*\()/g;
+
+/**
+ * The attributes of a template source that carry such a value, as `<file> <attribute>`.
+ * Read line by line: an interpolation is inside an attribute value when the nearest `=` before
+ * it opens a quoted value that is still open at the interpolation.
+ */
+function attributeBypassSites(file: string, source: string): string[] {
+  const sites: string[] = [];
+  for (const line of source.split("\n")) {
+    for (const match of line.matchAll(BYPASS_INTERPOLATION)) {
+      const before = line.slice(0, match.index);
+      const equals = before.lastIndexOf("=");
+      if (equals === -1) continue;
+      const quote = before[equals + 1];
+      if (quote !== '"' && quote !== "'") continue;
+      if (before.slice(equals + 2).includes(quote)) continue;
+      const name = before.slice(0, equals).trimEnd().match(/[\w:-]+$/)?.[0] ?? "?";
+      sites.push(`${file} ${name}`);
+    }
+  }
+  return sites;
+}
 
 const SPECIAL_URL = 'https://example.com/api?a=1&b="quoted"&c=<tag>';
 const SPECIAL_ID = 'term&"quoted"<tag>';
+
+describe("attribute bypass detector self-check", () => {
+  it("finds a quoted JavaScript string or raw HTML inside an attribute value, wherever it starts", () => {
+    const found = attributeBypassSites(
+      "x.ts",
+      [
+        '<div data-a="${jsString(v)}">',
+        "<div data-b='${jsString(v)}'>",
+        '<div class="x" data-c="prefix ${ safe(v) }">',
+        '<button data-d="go(${jsString(v)})">go</button>',
+      ].join("\n"),
+    );
+    expect(found).toEqual(["x.ts data-a", "x.ts data-b", "x.ts data-c", "x.ts data-d"]);
+  });
+
+  it("leaves a JavaScript string or HTML outside an attribute alone", () => {
+    const found = attributeBypassSites(
+      "x.ts",
+      [
+        "const href = `${jsString(url)}`;",
+        "const label = 'x ' + jsString(name);",
+        'const html = safe(block) + "<p>" + text + "</p>";',
+        "const value = `${a}` + `${jsString(b)}`.length;",
+      ].join("\n"),
+    );
+    expect(found).toEqual([]);
+  });
+});
 
 describe("HTML attribute parser self-check", () => {
   it("reads a double-quoted JS string inside an HTML attribute as empty, matching browsers", () => {
@@ -190,7 +244,7 @@ describe("template HTML data-* attribute round-tripping (issue #152)", () => {
     expect(readHtmlAttribute(html, "twofa-landing-root", "data-base-url")).toBe(SPECIAL_URL);
   });
 
-  it("no template puts jsString() or safe() directly inside a double-quoted HTML attribute", () => {
+  it("no template puts jsString() or safe() inside a quoted HTML attribute", () => {
     const templatesDir = path.resolve(import.meta.dirname, "..", "templates");
     const files = readdirSync(templatesDir).filter((f) => f.endsWith(".ts")).sort();
     const offenders: string[] = [];
@@ -198,7 +252,7 @@ describe("template HTML data-* attribute round-tripping (issue #152)", () => {
     for (const file of files) {
       const content = readFileSync(path.join(templatesDir, file), "utf8");
       for (const line of content.split("\n")) {
-        for (const match of line.matchAll(ATTRIBUTE_BYPASS)) offenders.push(`${file} ${match[1]}`);
+        offenders.push(...attributeBypassSites(file, line));
       }
     }
 

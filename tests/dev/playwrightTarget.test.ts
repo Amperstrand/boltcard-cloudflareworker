@@ -3,7 +3,7 @@ import {
   PlaywrightTargetError,
   buildWebServer,
   isLoopbackHostname,
-  loopbackOnlyLaunchOptions,
+  loopbackOnlyUseOptions,
   parseWebServerMode,
   resolvePlaywrightTarget,
   resolveResultsDir,
@@ -36,7 +36,8 @@ describe("resolvePlaywrightTarget — fail closed", () => {
       baseURL: "http://127.0.0.1:8890",
       isLoopback: true,
       port: 8890,
-      webServer: { port: 8890, reuseExistingServer: true },
+      hostname: "127.0.0.1",
+      webServer: { port: 8890, hostname: "127.0.0.1", reuseExistingServer: true },
     });
     expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "  http://localhost:8897/  " }).baseURL).toBe(
       "http://localhost:8897"
@@ -99,6 +100,7 @@ describe("resolvePlaywrightTarget — fail closed", () => {
       baseURL: "https://boltcard.example",
       isLoopback: false,
       port: null,
+      hostname: "boltcard.example",
       webServer: null,
     });
     expect(resolvePlaywrightTarget({ ...remote, PLAYWRIGHT_BASE_URL: "https://boltcard.example:8443" }).port).toBe(8443);
@@ -140,7 +142,8 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
       baseURL: "http://127.0.0.1:8897",
       isLoopback: true,
       port: 8897,
-      webServer: { port: 8897, reuseExistingServer: true },
+      hostname: "127.0.0.1",
+      webServer: { port: 8897, hostname: "127.0.0.1", reuseExistingServer: true },
     });
   });
 
@@ -195,23 +198,67 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
     expect(buildWebServer(8890).url).not.toContain("8787");
   });
 
-  // The suite's browser reaches nothing but loopback. A local page that names
-  // another host (issue #157: the production route host) fails where it stands
-  // instead of sending the suite's card taps to that host.
-  it("cuts the browser off from every host but loopback", () => {
-    expect(loopbackOnlyLaunchOptions()).toEqual({
-      args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost, EXCLUDE [::1]"],
+  // Issue #157: without `--host` the local Worker hands out links that name the
+  // production route host, so browser cases see the wrong address on the page.
+  // The suite's browser reaches nothing but the Worker's own loopback name. A local
+  // page that names another host (issue #157: the production route host) fails
+  // where it stands instead of sending the suite's card taps to that host. The
+  // options are shaped for `use`: Playwright reads browser flags from
+  // `use.launchOptions` and ignores a bare `use.args`.
+  it("cuts the browser off from every host but the Worker's own name and localhost", () => {
+    expect(loopbackOnlyUseOptions("127.0.0.1")).toEqual({
+      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"] },
+    });
+    // Exclusions match without brackets, and an address literal is subject to the rule.
+    expect(loopbackOnlyUseOptions("[::1]")).toEqual({
+      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE ::1"] },
+    });
+    expect(loopbackOnlyUseOptions("127.0.0.2")).toEqual({
+      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.2"] },
+    });
+    expect(loopbackOnlyUseOptions("localhost")).toEqual({
+      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] },
     });
   });
 
-  // Issue #157: without `--host` the local Worker hands out links that name the
-  // production route host, so browser cases see the wrong address on the page.
+  it("refuses to cut the browser off for a target that is not loopback", () => {
+    for (const hostname of ["example.com", "boltcardpoc.psbt.me", "192.0.2.1", "", undefined, "--x"]) {
+      expect(() => loopbackOnlyUseOptions(hostname)).toThrow(PlaywrightTargetError);
+    }
+  });
+
   it("starts the Worker with the same arguments npm run dev uses, host included", () => {
     const command = buildWebServer(8890).command;
     expect(command).toContain("--host 127.0.0.1:8890");
     expect(command.split(" ").slice(3)).toEqual(
       wranglerDevArgs({ port: 8890, persistDir: ".wrangler/dev/playwright-webserver/persist" }),
     );
+  });
+
+  it("names the Worker by the host the target reaches it by", () => {
+    expect(buildWebServer(8890, "localhost").command).toContain("--host localhost:8890");
+    expect(buildWebServer(8890, "127.0.0.2").command).toContain("--host 127.0.0.2:8890");
+    expect(buildWebServer(8890).command).toContain("--host 127.0.0.1:8890");
+  });
+
+  it("refuses to start a Worker for a target it cannot name on the address it listens on", () => {
+    expect(() => buildWebServer(8890, "::1")).toThrow(PlaywrightTargetError);
+    expect(() => buildWebServer(8890, "[::1]")).toThrow(PlaywrightTargetError);
+    expect(() => buildWebServer(8890, "--evil")).toThrow();
+  });
+
+  it("tells the caller which loopback host the target names", () => {
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://localhost:8890" })).toMatchObject({
+      hostname: "localhost",
+      isLoopback: true,
+      webServer: { port: 8890, hostname: "localhost", reuseExistingServer: true },
+    });
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://[::1]:8890" }).hostname).toBe("::1");
+    expect(resolvePlaywrightTarget({ PLAYWRIGHT_BASE_URL: "http://example.com", PLAYWRIGHT_ALLOW_REMOTE: "1" })).toMatchObject({
+      hostname: "example.com",
+      isLoopback: false,
+      webServer: null,
+    });
   });
 });
 
