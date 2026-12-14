@@ -60,14 +60,16 @@ _HEX_RE = re.compile(r"\A(?:[0-9A-Fa-f]{2})+\Z")
 #   NDEF file (E1 04), each selected by file identifier, and READ BINARY (00 B0).
 # - NXP Semiconductors, "NTAG 424 DNA", data sheet NT4H2421Gx,
 #   https://www.nxp.com/docs/en/data-sheet/NT4H2421Gx.pdf : GET VERSION (90 60 00 00 00), whose
-#   answer carries the UID this module reports.
+#   answer carries the UID this module reports, and MORE DATA (90 AF 00 00 00), the command for
+#   the frames of that answer after the first.
 #
 # The NFC Forum page was read on 2026-12-14; the specification itself is sold from that page and
 # was not read here. The NXP address did not answer this host that day (HTTP 404), so the
 # document's revision is not stated. Neither document is where these constants were taken from:
-# they are what the proven readers send on this bench, and the tests pin them. MORE_DATA
-# (90 AF 00 00 00) asks the reader for the rest of a long answer; it belongs to the reader, not
-# to the card, and no document for it is cited.
+# they are what the proven readers send on this bench, and the tests pin them. MORE_DATA is a
+# command to the card, not the reader's: the card answers GET VERSION in three frames, with status
+# 91 AF while more is to follow, and the reader sends MORE_DATA for each frame after the first
+# (`read_identifier`).
 NDEF_APPLICATION = (0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01)
 CC_FILE_ID = (0xE1, 0x03)
 NDEF_FILE_ID = (0xE1, 0x04)
