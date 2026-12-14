@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from . import conftest
 from . import fakes
 from . import test_nucula_fakes as nucula_bench
 from .bench import DEFAULT_ACR_PLACE, LabgridClient
@@ -256,6 +257,7 @@ def _run_scenario(
     order: list[str] | None = None,
     card_data_handler: Any = None,
     screenshot_is_png: bool = True,
+    options: dict[str, Any] | None = None,
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
     """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open)."""
     clock = _Clock()
@@ -389,6 +391,7 @@ def _run_scenario(
             evidence=evidence,
             config=session_config,
             places=(PHONE_PLACE, CAMERA_PLACE),
+            options=options,
             sleep_fn=clock.sleep,
             monotonic_fn=clock.monotonic,
         )
@@ -790,6 +793,18 @@ def test_a_run_that_is_not_stopped_says_so_in_its_summary(tmp_path: Path) -> Non
     _, _, evidence, _ = _run_scenario(tmp_path, scenario="happy")
 
     assert json.loads(evidence.summary_path.read_text(encoding="utf-8"))["run_stopped"] == ""
+
+
+def test_the_summary_keeps_the_options_the_run_resolved(tmp_path: Path) -> None:
+    """Review small item: run 7's command line was not kept. A run's evidence now says how it was run."""
+    options = {"--hold-seconds": 0.2, "--worker-port": 0, "--local-adb": True, "--board-serial": True}
+
+    _, _, evidence, _ = _run_scenario(tmp_path, scenario="happy", options=options)
+    bare = EvidenceRun(tmp_path / "ev-bare")
+    _run_scenario(tmp_path, scenario="happy", evidence=bare)
+
+    assert json.loads(evidence.summary_path.read_text(encoding="utf-8"))["options"] == options
+    assert json.loads(bare.summary_path.read_text(encoding="utf-8"))["options"] == {}, "nothing is invented"
 
 
 def test_a_tag_the_page_refused_ends_the_session_as_a_failed_tap_with_the_pages_report(tmp_path: Path) -> None:
@@ -1261,6 +1276,48 @@ def test_hardware_tests_skip_by_default_without_hil_flag(tmp_path: Path) -> None
     assert not stack.adb_log.exists()
 
 
+class _OptionGroup:
+    """Stands in for pytest's option group: notes the first spelling of every option declared on it."""
+
+    def __init__(self) -> None:
+        self.names: list[str] = []
+
+    def addoption(self, *opts: str, **_attrs: Any) -> None:
+        self.names.append(opts[0])
+
+
+class _Options:
+    """Stands in for the pytest config: answers `getoption` with what a run was given."""
+
+    def __init__(self, given: dict[str, Any]) -> None:
+        self.given = given
+
+    def getoption(self, name: str) -> Any:
+        return self.given[name]
+
+
+def test_every_option_of_the_harness_is_kept_by_name_and_nothing_else_is() -> None:
+    group = _OptionGroup()
+
+    conftest._add_hil_options(group)
+
+    assert tuple(group.names) == conftest.HIL_OPTION_NAMES
+    assert set(conftest.PATH_OPTION_NAMES) <= set(conftest.HIL_OPTION_NAMES), "every path option is a harness option"
+
+
+def test_the_resolved_options_name_each_option_and_a_serial_only_as_given() -> None:
+    given = {name: f"value of {name}" for name in conftest.HIL_OPTION_NAMES}
+    given["--board-serial"] = "SYNTH-SERIAL-0001"
+
+    resolved = conftest.resolved_hil_options(_Options(given))
+
+    assert list(resolved) == list(conftest.HIL_OPTION_NAMES)
+    assert resolved["--evidence-dir"] == "value of --evidence-dir", "a path stays the path it is"
+    assert resolved["--board-serial"] is True
+    assert "SYNTH-SERIAL-0001" not in json.dumps(resolved)
+    assert conftest.resolved_hil_options(_Options({**given, "--board-serial": ""}))["--board-serial"] is False
+
+
 def test_busy_lock_skips_and_names_holder(tmp_path: Path) -> None:
     stack = _FakeStack(tmp_path, auto_port=1)
     lock_file = tmp_path / "busy.lock"
@@ -1513,6 +1570,7 @@ def test_end_to_end_hil_run_with_a_stale_frozen_tab_and_a_permission_still_to_gr
                 str(cdp.port),
                 f"--evidence-dir={ev_base}",
                 "--bench-lock=" + str(tmp_path / "lock"),
+                "--board-serial=SYNTH-SERIAL-0001",
                 *_local_cli(stack),
             )
         finally:
@@ -1530,6 +1588,16 @@ def test_end_to_end_hil_run_with_a_stale_frozen_tab_and_a_permission_still_to_gr
     assert summary["notes"]["nfc_permission_grant"] == "nfc granted for the site's address before the page was opened"
     assert summary["notes"]["start_tap"] == "none (the page already holds the reader)"
     assert summary["verdicts"] == {"reader_hold": "pass", "tap_to_origin": "pass", "tag_leak": "pass"}
+    # the run's command line, as the real module resolved it: what a repeat of the run needs
+    assert summary["options"]["--hold-seconds"] == 0.2
+    assert summary["options"]["--worker-port"] == 0
+    assert summary["options"]["--cdp-port"] == cdp.port
+    assert summary["options"]["--evidence-dir"] == str(ev_base)
+    assert summary["options"]["--bench-lock"] == str(tmp_path / "lock")
+    assert summary["options"]["--local-adb"] is True and summary["options"]["--local-site"] is True
+    assert summary["options"]["--board-serial"] is True, "given, and its value never written"
+    assert sorted(summary["options"]) == sorted(conftest.HIL_OPTION_NAMES), "every option, by its spelling"
+    assert "SYNTH-SERIAL-0001" not in (run_dir / "summary.json").read_text(encoding="utf-8")
     samples = read_jsonl(run_dir / "samples.jsonl")
     assert samples and all(s["held"] is True and s["nfc_reader_mode"] is True for s in samples), samples
 

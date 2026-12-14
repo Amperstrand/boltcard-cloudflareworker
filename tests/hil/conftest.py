@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -69,6 +70,64 @@ PATH_OPTION_NAMES = (
     "--ssh-bin",
 )
 
+HIL_GROUP_NAME = "boltcard-hil"
+HIL_GROUP_TITLE = "Phone-as-reader labgrid HIL bench options"
+# Every option of the harness's group, by its first spelling, in the order they are declared. A test
+# holds this against the declarations, so that an option added later cannot be left out of a run's
+# evidence.
+HIL_OPTION_NAMES = (
+    "--hil",
+    "--bench-host",
+    "--ssh-user",
+    "--phone-place",
+    "--camera-place",
+    "--acr-place",
+    "--card-source",
+    "--card-message",
+    "--bench-card-url",
+    "--board-place",
+    "--board-serial",
+    "--board-port-glob",
+    "--board-by-id-dir",
+    "--board-boot-seconds",
+    "--python-bin",
+    "--acr-reader-match",
+    "--card-identifiers-file",
+    "--hold-seconds",
+    "--sample-interval",
+    "--start-timeout",
+    "--tap-timeout",
+    "--manual-nfc-tap",
+    "--worker-port",
+    "--cdp-port",
+    "--remote-repo-root",
+    "--local-site",
+    "--local-adb",
+    "--evidence-dir",
+    "--bench-lock",
+    "--labgrid-bin",
+    "--ssh-bin",
+    "--adb-bin",
+    "--node-bin",
+    "--adb-vendor-keys",
+)
+# options whose value is never written to an evidence file: recorded as given, or as not given
+NOT_WRITTEN_OPTIONS = ("--board-serial",)
+
+
+def resolved_hil_options(config: pytest.Config) -> dict[str, Any]:
+    """The harness's options as this run resolved them, for the run's evidence.
+
+    Each value is the default, the environment or the command line, whichever won, and a path is
+    the path it is: with them the run can be repeated exactly. An option of ``NOT_WRITTEN_OPTIONS``
+    is recorded only as given or as not given.
+    """
+    resolved: dict[str, Any] = {}
+    for name in HIL_OPTION_NAMES:
+        value = config.getoption(name)
+        resolved[name] = bool(value) if name in NOT_WRITTEN_OPTIONS else value
+    return resolved
+
 
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
@@ -115,7 +174,12 @@ def _env_int(name: str, fallback: int) -> int:
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
-    group = parser.getgroup("boltcard-hil", "Phone-as-reader labgrid HIL bench options")
+    group = parser.getgroup(HIL_GROUP_NAME, HIL_GROUP_TITLE)
+    _add_hil_options(group)
+
+
+def _add_hil_options(group: Any) -> None:
+    """Declare the harness's options on `group`; any object with ``addoption`` serves, for the test."""
     group.addoption(
         "--hil",
         action="store_true",

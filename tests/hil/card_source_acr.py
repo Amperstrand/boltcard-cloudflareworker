@@ -9,7 +9,8 @@ is read over ISO-DEP: SELECT the NDEF application, the capability container and 
 then READ BINARY in 16-byte chunks. That is the read path of the proven boltwipe driver
 (design taken, no text) and of this repository's pcscd bridge. Two other forms were tried by
 hand on this reader and rejected: the direct passthrough with a reader-to-tag prefix and the
-block read by page. Neither is sent here.
+block read by page. Neither is sent here. The specifications the commands come from are cited
+beside the command constants.
 
 Every APDU passes a read-only allow-list before it is transmitted, so a later change cannot
 turn this reader into a writer. Nothing here authenticates: only a failed authentication feeds
@@ -49,6 +50,22 @@ CHUNK_BYTES = 16
 MAX_UID_HEX = 32
 _HEX_RE = re.compile(r"\A(?:[0-9A-Fa-f]{2})+\Z")
 
+# Where the commands below come from:
+#
+# - NFC Forum, "Type 4 Tag Specification", version 1.2 (Technical Specification Release 2021),
+#   https://nfc-forum.org/build/specifications/type-4-tag-specification/ : the NDEF application
+#   (AID D2 76 00 00 85 01 01, selected by name), the capability container file (E1 03) and the
+#   NDEF file (E1 04), each selected by file identifier, and READ BINARY (00 B0).
+# - NXP Semiconductors, "NTAG 424 DNA", data sheet NT4H2421Gx,
+#   https://www.nxp.com/docs/en/data-sheet/NT4H2421Gx.pdf : GET VERSION (90 60 00 00 00), whose
+#   answer carries the UID this module reports.
+#
+# The NFC Forum page was read on 2026-12-14; the specification itself is sold from that page and
+# was not read here. The NXP address did not answer this host that day (HTTP 404), so the
+# document's revision is not stated. Neither document is where these constants were taken from:
+# they are what the proven readers send on this bench, and the tests pin them. MORE_DATA
+# (90 AF 00 00 00) asks the reader for the rest of a long answer; it belongs to the reader, not
+# to the card, and no document for it is cited.
 NDEF_APPLICATION = (0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01)
 CC_FILE_ID = (0xE1, 0x03)
 NDEF_FILE_ID = (0xE1, 0x04)
@@ -59,8 +76,9 @@ SELECT_NDEF = (0x00, 0xA4, 0x00, 0x00, 0x02) + NDEF_FILE_ID + (0x00,)
 GET_VERSION = (0x90, 0x60, 0x00, 0x00, 0x00)
 MORE_DATA = (0x90, 0xAF, 0x00, 0x00, 0x00)
 READ_BINARY = (0x00, 0xB0)
-# NFC Forum URI record identifier codes, the table the page decodes with (static/js/nfc.js). A code outside it
-# leaves the whole payload as the address.
+# NFC Forum URI record identifier codes, the table the page decodes with (static/js/nfc.js), as the
+# NFC Forum's "URI Record Type Definition" lists them. A code outside it leaves the whole payload as
+# the address.
 URI_PREFIXES = (
     "",
     "http://www.",

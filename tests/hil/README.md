@@ -224,26 +224,43 @@ In this order, each step bounded and each failure recorded in `summary.json` und
 The fakes show that the harness takes the bench in the right order, lets go of it in every
 failure path, and classifies observations correctly. They say nothing about the real phone,
 the real Chrome build, the real Android logcat format on the day, or the real labgrid
-coordinator under contention. Those need a hardware run:
+coordinator under contention. Those need a hardware run.
 
-- whether Chrome on this phone keeps the reader held for the full window;
-- whether the tag dispatch lines on this Android build match the parser (the parser accepts
+The hardware runs of 2026-12-14 are in the campaign's handoff directory, `evidence/W4`
+(`hardware-run3` to `hardware-run7`, each with its `pytest.out` and its run directory):
+
+- **Run 3**: the page never held the reader (the start button was not found, and no manual
+  coordinates were given). `reader_hold` failed, `tag_leak` failed, `tap_to_origin` was
+  `inconclusive`.
+- **Runs 4 and 5**: the reader was held for all 11 samples of the 60 s window, and no tap
+  reached the page or the Worker. `reader_hold` passed; the other two verdicts were
+  `inconclusive`.
+- **Run 6**: all three verdicts passed with a URL record the board presented (the bench
+  address). Android's log window after the mark held five lines of the NFC service and no
+  dispatch line.
+- **Run 7**: all three verdicts passed with the stored message of the real card, read on the
+  ACR1252 and presented by the board; the Worker answered the page's request with HTTP 200.
+  Android's log window was empty. The harness of that day passed the leak verdict on it; it
+  now leaves that verdict `inconclusive` (above, under `tag_leak`).
+
+These runs showed, on this phone and this board: that this Chrome build accepts
+`Browser.grantPermissions` on its DevTools socket and the page then holds the reader for the
+whole window; that `nfc url` and `nfc ndef` on the board make the phone's Chrome read the tag
+and send the card request to the Worker; and that the real card's stored message is read back
+and presented. No run has shown:
+
+- that a tag dispatched to another app, or to Chrome as an intent, is recognised in the log:
+  no run has produced a dispatch line for the parser to match (the parser accepts
   `cmp=pkg/class` and `cmp=ComponentInfo{pkg/class}`, and epoch or threadtime timestamps);
-- whether the `Start NFC Scan` button and the `Allow` prompt are where the UI dump says;
-- whether this Chrome build accepts `Browser.grantPermissions` on its DevTools socket and
-  really arms the page by itself afterwards (the fake server only echoes the protocol);
-- whether a hidden tab of this Chrome build stops answering the way the fake frozen tab does,
-  and how long a freshly opened tab takes to answer on the day;
-- whether closing a covering tab really makes the page visible and armed again, and how fast;
+- where the `Start NFC Scan` button and the `Allow` prompt are: run 3 did not find the button,
+  and from run 4 on the page already held the reader;
+- that a hidden tab of this Chrome build stops answering the way the fake frozen tab does, and
+  how long a freshly opened tab takes to answer on the day;
+- that closing a covering tab makes the page visible and armed again: no run has met one (the
+  stale tabs of runs 4 to 7 were closed before the page was opened);
+- the screenshot rule above, which no run has exercised since it was written;
 - real timing: how long after the tap the Worker logs the request;
-- the board: that the real console echoes and answers as the fake does, that the prompt
-  comes up within the settle and probe windows, that `nfc url` / `nfc ndef` make the phone's
-  Chrome read the tag, and that the open really resets the board;
-- the real card: that its stored message is read back over ISO-DEP, byte for byte. The fake
-  proves the command sequence and the parsing, not the card's answer. The read path is the
-  one `scripts/pcscd-bridge.py` reads a card with (the same design as the boltwipe driver; no
-  code was copied). It was run against the real card on the bench on 2026-12-14; the fakes
-  say nothing about the next card.
+- any card other than the one on the bench that day.
 
 ## Hardware run (by hand, from the coordinator host)
 
@@ -346,6 +363,15 @@ are replaced by `<command echo redacted>`). `summary.json` names the card source
 presentation the board confirmed (`notes.card_presentation`), the trace file
 (`artifacts.card_source_trace`), and `run_stopped`: empty, or `card_address_refused` when the
 run stopped before the card was presented.
+
+`summary.json` also keeps `options`: every option of the harness's group as the run resolved
+it, by its spelling (`--hold-seconds`, `--evidence-dir`, ...). Each value is the default, the
+environment or the command line, whichever won, and a path is the path it is, so the run can
+be repeated exactly. `--board-serial` is the one exception: it is recorded as `true` or
+`false`, given or not given, and its value is never written, as everywhere in evidence. The
+redaction of every evidence file applies to these values too (a `--bench-card-url` given with
+tap parameters is recorded with them masked). The command lines of the hardware runs before
+this was written were not kept, are not in `evidence/W4`, and are not reconstructed.
 
 ### The board as the card (`--card-source=nucula`)
 
@@ -460,11 +486,13 @@ lying on the ACR1252 contactless field. The reader selects the NDEF application,
 reads the NDEF file with READ BINARY in chunks of at most 16 bytes, after the two-byte
 message length. The identifier is the UID in the card's GET VERSION answer. That is the read
 path of the boltwipe driver (design only; no code was copied) and of this repository's
-`scripts/pcscd-bridge.py`. The bench card is an NTAG 424 DNA in Type 4 Tag configuration.
-Two other read forms were tried were tried by hand on this reader and are not sent: the direct
+`scripts/pcscd-bridge.py`. The bench card is an NTAG 424 DNA in Type 4 Tag configuration; the
+commands and where each comes from are cited beside the constants in `card_source_acr.py`.
+Two other read forms were tried by hand on this reader and are not sent: the direct
 passthrough with a reader-to-tag prefix, and the block read by page. The stored-message read
-itself can only be proved on hardware: the fakes prove the command sequence, the allow-list
-and the parsing, not the card's answer.
+was proved on hardware once, in run 7 (`evidence/W4/hardware-run7`): the reader read the
+card's message over ISO-DEP and the board presented it. That is one card. For any other the
+fakes prove the command sequence, the allow-list and the parsing, not the card's answer.
 
 - Every APDU passes a read-only allow-list before it is transmitted; a card that does not
   select the NDEF application stops the run instead of triggering another read form.

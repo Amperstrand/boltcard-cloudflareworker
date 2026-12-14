@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 
+from . import card_source_acr
 from . import fakes
 from .bench import DEFAULT_ACR_PLACE, LabgridClient, PlaceBusyError
 from .card_source_acr import (
@@ -122,6 +123,16 @@ sys.stderr.buffer.write(b"warning \x80\n")
 
     assert read.uid_hex == "04aabbccdd", "synthetic: invented for this test"
     assert read.message_hex == ""
+
+
+def test_the_command_constants_cite_their_specifications() -> None:
+    """Review small item: beside the commands, the public documents they come from are named."""
+    source = Path(card_source_acr.__file__).read_text(encoding="utf-8")
+    cited = source[: source.index("NDEF_APPLICATION = (")]
+
+    assert "NFC Forum" in cited and "Type 4 Tag Specification" in cited
+    assert "https://nfc-forum.org/build/specifications/type-4-tag-specification/" in cited
+    assert "NTAG 424 DNA" in cited and "https://www.nxp.com/docs/en/data-sheet/NT4H2421Gx.pdf" in cited
 
 
 def test_identifier_is_masked_and_the_address_carries_fingerprints_not_values(tmp_path: Path) -> None:

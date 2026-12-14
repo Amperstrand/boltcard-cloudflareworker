@@ -239,6 +239,17 @@ MUTATIONS = [
       '                capture_output=True,\n                encoding="utf-8",\n                errors="replace",\n                timeout=timeout,\n',
       '                capture_output=True,\n                text=True,\n                timeout=timeout,\n',
       ["test_card_source_fakes.py::test_relay_ssh_output_that_is_not_utf8_is_decoded_with_replacement"]),
+     ("M65 command constants without their specification cited", "card_source_acr.py",
+      '# - NFC Forum, "Type 4 Tag Specification", version 1.2 (Technical Specification Release 2021),\n', "",
+      ["test_acr_fakes.py::test_the_command_constants_cite_their_specifications"]),
+     ("M66 board serial written to evidence among the resolved options", "conftest.py",
+      "        resolved[name] = bool(value) if name in NOT_WRITTEN_OPTIONS else value\n", "        resolved[name] = value\n",
+      [H]),
+     ("M67 summary without the options the run resolved", "verdicts.py",
+      '                "options": dict(options or {}),\n', '                "options": {},\n',
+      [H]),
+     ("M68 an option left out of the names kept in a run's evidence", "conftest.py",
+      '    "--board-place",\n    "--board-serial",\n', '    "--board-place",\n', [H]),
 ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

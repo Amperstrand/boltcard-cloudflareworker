@@ -18,7 +18,7 @@ Verdicts and their statuses:
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -508,10 +508,15 @@ def run_phone_reader_hold_session(
     evidence: EvidenceRun,
     config: HarnessConfig,
     places: Sequence[str] = (),
+    options: Mapping[str, Any] | None = None,
     sleep_fn: Callable[[float], None] = time.sleep,
     monotonic_fn: Callable[[], float] = time.monotonic,
 ) -> HarnessRunResult:
-    """Execute the full phone-as-reader hold, tap, and leak-check session and record evidence."""
+    """Execute the full phone-as-reader hold, tap, and leak-check session and record evidence.
+
+    `options` are the harness's options as the run resolved them; they go into the summary, so
+    that the run can be repeated exactly.
+    """
     config.validate()
     screenshots: list[Path] = []
     shots: list[dict[str, Any]] = []  # one entry per capture, written or not
@@ -788,6 +793,8 @@ def run_phone_reader_hold_session(
                 "card_source": card_source.name,
                 "worker_origin": site.base_url,
                 "page_url": page_url,
+                # the harness's options as this run resolved them: what a repeat of the run needs
+                "options": dict(options or {}),
                 # set when the run stopped before the card was presented: the reason code of what stopped it
                 "run_stopped": "card_address_refused" if not_presented else "",
                 "screen_initial": {
