@@ -4,20 +4,8 @@ import { requireOperator } from "../middleware/operatorAuth.js";
 import { getCurrencyLabel } from "../utils/currency.js";
 import { getRequestOrigin } from "../utils/validation.js";
 import { renderReconciliationPage } from "../templates/reconciliationPage.js";
-import { listShiftSummariesWithStatus, type ShiftSummary } from "../utils/shiftSummary.js";
-
-interface VenueTotals {
-  topupCount: number;
-  topupTotal: number;
-  chargeCount: number;
-  chargeTotal: number;
-  refundCount: number;
-  refundTotal: number;
-  voidCount: number;
-  voidTotal: number;
-  outstandingBalance: number;
-  netCashIn: number;
-}
+import { listShiftSummariesWithStatus } from "../utils/shiftSummary.js";
+import { logger, getErrorMessage } from "../utils/logger.js";
 
 export function handleReconciliationPage(request: Request, env: Env): Response {
   const auth = requireOperator(request, env);
@@ -33,42 +21,19 @@ export async function handleReconciliationData(request: Request, env: Env): Prom
   if (!auth.authorized) return auth.response;
 
   try {
-    const { summaries, truncated } = await listShiftSummariesWithStatus(env);
-
-    const totals: VenueTotals = {
-      topupCount: 0,
-      topupTotal: 0,
-      chargeCount: 0,
-      chargeTotal: 0,
-      refundCount: 0,
-      refundTotal: 0,
-      voidCount: 0,
-      voidTotal: 0,
-      outstandingBalance: 0,
-      netCashIn: 0,
-    };
-
-    for (const s of summaries) {
-      totals.topupCount += s.topupCount;
-      totals.topupTotal += s.topupTotal;
-      totals.chargeCount += s.chargeCount;
-      totals.chargeTotal += s.chargeTotal;
-      totals.refundCount += s.refundCount;
-      totals.refundTotal += s.refundTotal;
-      totals.voidCount += s.voidCount;
-      totals.voidTotal += s.voidTotal;
-    }
-
-    totals.outstandingBalance = totals.topupTotal - totals.chargeTotal - totals.refundTotal + totals.voidTotal;
-    totals.netCashIn = totals.topupTotal - totals.refundTotal;
+    // The totals cover every shift; `summaries` holds the most recent rows only.
+    const { summaries, totals, truncated, totalShifts } = await listShiftSummariesWithStatus(env);
 
     return jsonResponse({
       summaries,
       venueTotals: totals,
+      totalShifts,
+      shiftsOmitted: totalShifts - summaries.length,
       // True when the shift-record listing hit its page bound: the totals are incomplete.
       truncated,
     });
   } catch (e: unknown) {
+    logger.error("Reconciliation data failed", { error: getErrorMessage(e) });
     return errorResponse("Failed to load reconciliation data", 500);
   }
 }

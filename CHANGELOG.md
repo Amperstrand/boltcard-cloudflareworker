@@ -21,6 +21,12 @@ state; the full account of a change is in the pull request.
 - `tests/integration/eventSimulation.test.ts`: a seeded multi-operator venue simulation (cards, stations,
   shifts, retries, voids, withdrawals, terminations) reconciled against an independent ledger at every
   checkpoint (campaign unit C4, pull request #158).
+- `/operator/reconciliation/data` answers `totalShifts` and `shiftsOmitted` beside `venueTotals` and the
+  200 most recent `summaries`; the reconciliation page states the omitted rows above its table (pull
+  request from branch `w3/unit1-reports-accounting`).
+- `tests/integration/shiftSummaryExactlyOnce.test.ts` and `tests/integration/venueTotalsCoverAllShifts.test.ts`
+  hold the two accounting rules above through the full Worker pipeline (pull request from branch
+  `w3/unit1-reports-accounting`).
 - `tests/docsLinks.test.ts` holds the relative links of `AGENTS.md`, the two READMEs, the architecture and
   design documents and the user-story, lifecycle and protocol documents to the files in the tree (pull request from branch
   `w3/docs-architecture`).
@@ -30,6 +36,20 @@ state; the full account of a change is in the pull request.
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).
+- The reconciliation dashboard and the shift report no longer exceed the card ledgers by the absorbed
+  retries: a top-up or POS charge that carries an idempotency key is counted once in the shift summary,
+  whichever shift answers its retry. The audit log still keeps every answer (D-039, pull request from branch
+  `w3/unit1-reports-accounting`).
+- The venue totals cover every shift, on `/operator/reconciliation/data`, `/operator/shift/report` and
+  `/operator/health/data`. Before, the totals were the 200 listed rows added up, so the shifts past the cap
+  dropped out of them with no signal (pull request from branch `w3/unit1-reports-accounting`).
+- `/operator/shift/report` says when the shift-record listing stopped at its bound: the
+  `X-Shift-Report-Truncated` header and a banner on the page. `/operator/reconciliation` shows a warning
+  when `/operator/reconciliation/data` answers `truncated: true` (pull request from branch
+  `w3/unit1-reports-accounting`).
+- `/operator/reconciliation/data` and `/operator/shift/report` answer 500 when the shift records cannot be
+  read. Before, the failure was swallowed and shown as zero totals, or as "Shift not found" for a shift that
+  exists (pull request from branch `w3/unit1-reports-accounting`).
 - The POS page sends each menu line's unit `price` with the charge, and the transaction note and receipt
   record it as `<name>:<qty>@<price>` (C3FR-8, pull request #158).
 

@@ -11,10 +11,11 @@ interface AuditEventParams {
   uidHex?: string | null;
   operatorShiftId?: string | null;
   details?: Record<string, unknown>;
+  shiftDedupeKey?: string;
 }
 
 
-export async function recordAuditEvent(env: Env | undefined, { action, uidHex, operatorShiftId, details = {} }: AuditEventParams) {
+export async function recordAuditEvent(env: Env | undefined, { action, uidHex, operatorShiftId, details = {}, shiftDedupeKey }: AuditEventParams) {
   if (!env?.UID_CONFIG) return;
 
   try {
@@ -37,7 +38,7 @@ export async function recordAuditEvent(env: Env | undefined, { action, uidHex, o
 
     const amount = typeof details.amount === 'number' ? details.amount : 0;
     if (amount > 0 && operatorShiftId) {
-      await updateShiftSummary(env, operatorShiftId, action, amount);
+      await updateShiftSummary(env, operatorShiftId, action, amount, shiftDedupeKey ? { dedupeKey: shiftDedupeKey } : undefined);
     }
   } catch (e: unknown) {
     logger.warn("Failed to record audit event", { action, uidHex, error: getErrorMessage(e) });

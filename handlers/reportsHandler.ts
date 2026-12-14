@@ -2,7 +2,13 @@ import { logger, getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
 import { errorResponse } from "../utils/responses.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
-import { listShiftSummaries, getShiftSummary, type ShiftSummary } from "../utils/shiftSummary.js";
+import {
+  aggregateVenueTotals,
+  listShiftSummariesWithStatus,
+  getShiftSummaryWithStatus,
+  type ShiftSummary,
+  type VenueTotals,
+} from "../utils/shiftSummary.js";
 import { getCurrencyLabel } from "../utils/currency.js";
 import { parsePositiveInt } from "../utils/validation.js";
 import { staticScript } from "../utils/rawTemplate.js";
@@ -207,37 +213,6 @@ export async function handleAuditExport(
   }
 }
 
-interface ShiftReportTotals {
-  topupCount: number; topupTotal: number;
-  chargeCount: number; chargeTotal: number;
-  refundCount: number; refundTotal: number;
-  voidCount: number; voidTotal: number;
-  outstandingBalance: number; netCashIn: number;
-}
-
-function aggregateTotals(summaries: ShiftSummary[]): ShiftReportTotals {
-  const t: ShiftReportTotals = {
-    topupCount: 0, topupTotal: 0,
-    chargeCount: 0, chargeTotal: 0,
-    refundCount: 0, refundTotal: 0,
-    voidCount: 0, voidTotal: 0,
-    outstandingBalance: 0, netCashIn: 0,
-  };
-  for (const s of summaries) {
-    t.topupCount += s.topupCount;
-    t.topupTotal += s.topupTotal;
-    t.chargeCount += s.chargeCount;
-    t.chargeTotal += s.chargeTotal;
-    t.refundCount += s.refundCount;
-    t.refundTotal += s.refundTotal;
-    t.voidCount += s.voidCount;
-    t.voidTotal += s.voidTotal;
-  }
-  t.outstandingBalance = t.topupTotal - t.chargeTotal - t.refundTotal + t.voidTotal;
-  t.netCashIn = t.topupTotal - t.refundTotal;
-  return t;
-}
-
 export async function handleShiftReportPage(request: Request, env: Env): Promise<Response> {
   const auth = requireOperator(request, env);
   if (!auth.authorized) return auth.response;
@@ -248,24 +223,31 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
 
   try {
     let summaries: ShiftSummary[];
+    let totals: VenueTotals;
     let scopeLabel: string;
+    let truncated = false;
+    let omittedShifts = 0;
 
     if (hasShiftParam) {
       if (!requestedShiftId) {
         return errorResponse("Shift not found", 404);
       }
-      const summary = await getShiftSummary(env, requestedShiftId);
-      if (!summary) {
+      const single = await getShiftSummaryWithStatus(env, requestedShiftId);
+      if (!single.summary) {
         return errorResponse("Shift not found", 404);
       }
-      summaries = [summary];
-      scopeLabel = `Shift ${summary.shiftId}`;
+      summaries = [single.summary];
+      totals = aggregateVenueTotals(summaries);
+      truncated = single.truncated;
+      scopeLabel = `Shift ${single.summary.shiftId}`;
     } else {
-      summaries = await listShiftSummaries(env);
+      const listing = await listShiftSummariesWithStatus(env);
+      summaries = listing.summaries;
+      totals = listing.totals;
+      truncated = listing.truncated;
+      omittedShifts = listing.totalShifts - listing.summaries.length;
       scopeLabel = "All shifts";
     }
-
-    const totals = aggregateTotals(summaries);
     const currency = getCurrencyLabel(env);
     const now = new Date().toISOString();
 
@@ -306,6 +288,8 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
 <body>
   <h1>Shift Report</h1>
   <p class="meta">Generated ${now} · Scope: ${escapeHtml(scopeLabel)} · Version ${BUILD_REVISION} · Currency: ${escapeHtml(currency)}</p>
+  ${truncated ? `<div id="truncation-warning" role="alert" style="background:#78350f;border:1px solid #f59e0b;color:#fef3c7;padding:0.75rem 1rem;border-radius:0.5rem;margin-bottom:1rem;font-size:0.875rem">Warning: shift records were truncated at the listing limit. Displayed totals are incomplete.</div>` : ""}
+  ${omittedShifts > 0 ? `<div id="listing-note" role="status" style="color:#9ca3af;padding:0.5rem 0;margin-bottom:1rem;font-size:0.8125rem">Table: the ${summaries.length.toLocaleString()} most recent of the ${(summaries.length + omittedShifts).toLocaleString()} shifts found. Totals: every shift found.</div>` : ""}
   <button id="print-report-btn" type="button" class="no-print" style="background:#10b981;color:white;border:none;padding:0.5rem 1rem;border-radius:0.5rem;cursor:pointer;margin-bottom:1rem">Print / Save PDF</button>
 
   <div class="totals">
@@ -359,7 +343,10 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
 </html>`;
 
     return new Response(html, {
-      headers: { "Content-Type": "text/html; charset=utf-8" },
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "X-Shift-Report-Truncated": truncated ? "true" : "false",
+      },
     });
   } catch (e: unknown) {
     logger.error("Shift report failed", { error: getErrorMessage(e) });

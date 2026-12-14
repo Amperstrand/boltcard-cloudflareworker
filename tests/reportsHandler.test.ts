@@ -193,6 +193,59 @@ describe("handleAuditExport error propagation and paging bounds", () => {
 });
 
 describe("handleShiftReportPage shift filtering", () => {
+  // A failed store read is a failed report. It used to be swallowed and shown
+  // as zero totals, or as "Shift not found" for a shift that exists.
+  it("answers 500, for all shifts and for one named shift, when the store read fails", async () => {
+    const kv: MockKvDouble = {
+      list: async () => {
+        throw new Error("store down");
+      },
+      get: async () => {
+        throw new Error("store down");
+      },
+    };
+
+    const all = await handleShiftReportPage(new Request("https://example.com/operator/shift/report"), makeEnv(kv));
+    expect(all.status).toBe(500);
+    expect(await all.text()).not.toContain("store down");
+
+    const one = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=shift-1"),
+      makeEnv(kv),
+    );
+    expect(one.status).toBe(500);
+    expect(await one.text()).not.toContain("store down");
+  });
+
+  it("one named shift says when its own record listing stopped at the page bound", async () => {
+    let calls = 0;
+    const op = { shiftId: "shift-trunc-1", action: "topup" as const, amount: 500, ts: 1000 };
+    const kv: MockKvDouble = {
+      list: async () => {
+        calls += 1;
+        return {
+          keys: [{ name: `shift_op:shift-trunc-1:000000000001000-${calls}`, metadata: op }],
+          list_complete: false,
+          cursor: `c-${calls}`,
+          cacheStatus: null,
+        };
+      },
+      get: async () => null,
+    };
+
+    const resp = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=shift-trunc-1"),
+      makeEnv(kv),
+    );
+
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("X-Shift-Report-Truncated")).toBe("true");
+    const html = await resp.text();
+    expect(html).toContain('id="truncation-warning"');
+    expect(html).toContain("Scope: Shift shift-trunc-1");
+    expect(html).not.toContain('id="listing-note"');
+  });
+
   function makeShiftKv(ops: Array<{ shiftId: string; action: "topup" | "pos_charge" | "refund" | "void"; amount: number; ts: number }>): MockKvDouble {
     const entries = ops.map((op, i) => ({
       name: `shift_op:${encodeURIComponent(op.shiftId)}:${String(op.ts).padStart(15, "0")}-${i}`,
@@ -245,5 +298,68 @@ describe("handleShiftReportPage shift filtering", () => {
     expect(noTable).toContain((9000).toLocaleString());
     expect(noTable).toContain((2500).toLocaleString());
     expect(noTable).not.toContain((14000).toLocaleString());
+    expect(resp.headers.get("X-Shift-Report-Truncated")).toBe("false");
+  });
+
+  it("surfaces X-Shift-Report-Truncated and a warning banner when shift listing is truncated", async () => {
+    let calls = 0;
+    const op = { shiftId: "shift-trunc-1", action: "topup" as const, amount: 500, ts: 1000 };
+    const kv: MockKvDouble = {
+      list: async () => {
+        calls += 1;
+        return {
+          keys: [{ name: `shift_op:shift-trunc-1:000000000001000-${calls}`, metadata: op }],
+          list_complete: false,
+          cursor: `c-${calls}`,
+          cacheStatus: null,
+        };
+      },
+      get: async () => null,
+    };
+
+    const resp = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report"),
+      makeEnv(kv),
+    );
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("X-Shift-Report-Truncated")).toBe("true");
+    const html = await resp.text();
+    expect(html).toContain('id="truncation-warning"');
+  });
+
+  // The table shows the most recent rows; the totals are every shift's. Before
+  // this the totals were the 200 listed rows added up.
+  it("totals cover the shifts past the listing cap and the page says which rows it omits", async () => {
+    const ops = Array.from({ length: 205 }, (_, i): { shiftId: string; action: "topup"; amount: 100; ts: number } => ({
+      shiftId: `shift-${String(i).padStart(3, "0")}`,
+      action: "topup",
+      amount: 100,
+      ts: 1000 + i,
+    }));
+    const entries = ops.map((op, i) => ({
+      name: `shift_op:${op.shiftId}:000000000001000-${i}`,
+      metadata: op,
+      value: JSON.stringify(op),
+    }));
+    const kv: MockKvDouble = {
+      list: async (opts?: KVNamespaceListOptions) => {
+        const prefix = opts?.prefix ?? "";
+        const matched = entries.filter((e) => e.name.startsWith(prefix));
+        return { keys: matched.map((e) => ({ name: e.name, metadata: e.metadata })), list_complete: true, cacheStatus: null };
+      },
+      get: async (key: string) => entries.find((e) => e.name === key)?.value ?? null,
+    };
+
+    const resp = await handleShiftReportPage(new Request("https://example.com/operator/shift/report"), makeEnv(kv));
+
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("X-Shift-Report-Truncated")).toBe("false");
+    const html = await resp.text();
+    // 205 shifts x 100: the five past the cap are still counted.
+    const noTable = html.replace(/<table\b[\s\S]*?<\/table>/gi, "");
+    expect(noTable).toContain((20500).toLocaleString());
+    expect(html).toContain("Table: the 200 most recent of the 205 shifts found. Totals: every shift found.");
+    expect((html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1]?.match(/<tr\b/gi) ?? []).length).toBe(200);
+    expect(html).not.toContain('id="truncation-warning"');
   });
 });
