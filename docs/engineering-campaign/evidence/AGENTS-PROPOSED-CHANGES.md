@@ -119,3 +119,16 @@ staging and production** — autonomous work lands on feature branches and the o
 
 The final campaign report (`docs/engineering-campaign/FINAL-REPORT.md`) lists any further proposed
 `AGENTS.md` changes that come out of later units.
+
+### 7. New paragraph under "Boltcard line canon (cross-repo)" — unit W4-U2, 2026-12-14; awaits the owner
+
+Unit W4-U2 wrote this paragraph into `AGENTS.md` in pull request #169. The review of that pull
+request asked that the hunk wait for the owner's approval, so the fix lane (U2B) withdrew it
+from the pull request and it stands here instead. It goes at the end of the section "Boltcard
+line canon (cross-repo)", after the paragraph "The vertical test rig contract". Its statements
+about the three documents are held by `tests/journeys/ecosystemDocs.test.ts` and were re-read
+on 2026-12-14; read it again before applying it if the documents have changed since.
+
+```markdown
+**Cross-project map, stories and matrix (unit W4-U2, 2026-12-14):** `docs/engineering-campaign/ecosystem/` holds the line's map ([`ECOSYSTEM-MAP.md`](docs/engineering-campaign/ecosystem/ECOSYSTEM-MAP.md): the projects on record, each with its role, licence, hardware and test assets, read from the sibling checkouts and cited as `repo:path:line`; those left out are named there), the stories that cross a project boundary ([`USER-STORIES-ECOSYSTEM.md`](docs/engineering-campaign/ecosystem/USER-STORIES-ECOSYSTEM.md), prefix `ECO-`) and the story × executor table ([`E2E-MATRIX.md`](docs/engineering-campaign/ecosystem/E2E-MATRIX.md)). The executable stories are the legs of `tests/journeys/ecosystem.json`: one card is programmed as the reference programmer programs it, taps, is verified, and settles against the stub Cashu backend and then the stub Lightning node (`tests/journeys/ecosystemJourney.test.ts` on the node tier, `tests/integration/ecosystemJourney.test.ts` through the real pipeline). Both must print the verdict recorded in `tests/journeys/ecosystemGolden.ts`; `ECOSYSTEM_RECORD=1` re-records it, and a recording is a decision — read the diff. The stubs answer on two hosts and refuse every other one, so the journey cannot reach a network. A leg that fails is reported `failed` and the legs after it `skipped`, never passed. Everything on the far side of a stub, and every hardware story, stays unproven until a by-hand run records it: extend the matrix before adding an executor. `ccid-firmware-rs` and `bolty-rs` are copyleft — design references and bench peers only; no source crosses from them into this repository.
+```
