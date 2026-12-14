@@ -1060,6 +1060,8 @@ class Phone:
 
         For a page that is hidden while Chrome is the foreground app. A hidden page holds no
         reader; with the covering tab gone the page is visible again and arms itself again.
+        Only pages served from this phone are looked for: a tab of another address is neither
+        evaluated in nor closed.
         """
         result = self.transport.cdp(cdp_port, "close_covering_tabs", {"url_prefix": url_prefix, "timeout": timeout})
         return int(result.get("closed", 0))

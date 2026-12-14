@@ -208,9 +208,21 @@ MUTATIONS = [
      '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
      "        )\n        shots.append(entry)\n        return\n",
      '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
-     "        )\n        sleep_fn(settle_s)\n        taken.append(phone.screenshot(evidence.screenshot_path(filename)))\n"
-     "        entry.update(written=True, card_data_hidden=0)\n        shots.append(entry)\n        return\n",
-     [H]),
+      "        )\n        sleep_fn(settle_s)\n        taken.append(phone.screenshot(evidence.screenshot_path(filename)))\n"
+      "        entry.update(written=True, card_data_hidden=0)\n        shots.append(entry)\n        return\n",
+      [H]),
+     ("M58 a tab of another address closed as a covering tab", "cdp.py",
+      "        if t.is_page and not _is_of(t.url, url_prefix) and _is_own_page(t.url)\n",
+      "        if t.is_page and not _is_of(t.url, url_prefix)\n",
+      [f"{P}::test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab"]),
+     ("M59 this phone's page by its IPv6 name not looked for in front of the page", "cdp.py",
+      '_COVERING_TAB_HOSTS = ("127.0.0.1", "localhost", "::1")\n',
+      '_COVERING_TAB_HOSTS = ("127.0.0.1", "localhost")\n',
+      [f"{P}::test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab"]),
+     ("M60 a page without a port taken for this phone's", "cdp.py",
+      '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(parsed.port)\n',
+      '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS\n',
+      [f"{P}::test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab"]),
 ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

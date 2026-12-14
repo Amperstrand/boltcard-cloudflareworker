@@ -36,6 +36,8 @@ VISIBILITY_EXPR = "document.visibilityState"
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 _TARGET_ID_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+# addresses whose pages may be closed in front of the harness's page: this phone itself, by any of its names
+_COVERING_TAB_HOSTS = ("127.0.0.1", "localhost", "::1")
 
 
 class CdpError(RuntimeError):
@@ -110,6 +112,19 @@ def _require_loopback_origin(url_prefix: str) -> None:
     parsed = urllib.parse.urlparse(url_prefix or "")
     if parsed.scheme != "http" or parsed.hostname not in _LOOPBACK_HOSTS or not parsed.port:
         raise ValueError(f"refusing non-loopback CDP address: {url_prefix!r}")
+
+
+def _is_own_page(url: str) -> bool:
+    """Whether a tab is a page served from this phone: http(s) on a loopback address, with an explicit port.
+
+    Only such a tab is a candidate for the tab in front of the harness's page. A tab of any other
+    address is not the harness's to touch: it is neither evaluated in nor closed.
+    """
+    try:
+        parsed = urllib.parse.urlparse(url or "")
+    except ValueError:
+        return False
+    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(parsed.port)
 
 
 def _is_of(url: str, url_prefix: str | None) -> bool:
@@ -325,9 +340,14 @@ def close_covering_tabs(
     Called when that page is hidden while Chrome is the foreground app. What covers it then is
     another tab of the same window, and only that tab answers that it is visible. Tabs of the
     harness's own address are never touched here, and a tab that does not answer is left alone.
+    Neither is a tab of any other address: only pages served from this phone are looked at.
     """
     _require_loopback_origin(url_prefix)
-    others = [t for t in list_targets(port, timeout=timeout) if t.is_page and not _is_of(t.url, url_prefix)]
+    others = [
+        t
+        for t in list_targets(port, timeout=timeout)
+        if t.is_page and not _is_of(t.url, url_prefix) and _is_own_page(t.url)
+    ]
     closed = 0
     probed = 0
     for target in others[-max_probe:]:

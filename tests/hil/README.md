@@ -177,7 +177,8 @@ never released, identity mismatch accepted, leak verdict ignoring external dispa
 tests running without `--hil`, board opened with data-terminal-ready asserted, card data not
 redacted, card APDU allow-list disabled, stale tabs never closed, the permission never
 granted, a refused grant ignored, a frozen tab preferred over a visible one, a covering tab
-never closed or closed behind an app, the NFC service witness ignored, a held page tapped
+never closed, closed behind an app, or looked for among tabs of another address, the NFC
+service witness ignored, a held page tapped
 again, a card presented although the page refuses its address, a refused address quoted in
 full, the `http` and `https` identifier codes swapped, only the first record of a message
 looked at, a card that was not presented counted as no tap, the page's refusal of the tag
@@ -207,7 +208,9 @@ In this order, each step bounded and each failure recorded in `summary.json` und
    `Allow` prompt when there is one.
 5. Hold window. A sample that shows the page hidden while Chrome is the foreground app has a
    covering tab: the other tab that reports itself visible. It is closed (`covering_tabs_closed`,
-   and on the sample). The sample that saw the drop stands: the verdict reports it.
+   and on the sample). The sample that saw the drop stands: the verdict reports it. Only a page
+   served from this phone is looked for there (http or https on a loopback address by any of its
+   names, with its port): a tab of another address is neither evaluated in nor closed.
 6. Before the card is presented, a page that is not holding the reader is waited for, up to
    `--start-timeout` (`page_before_presentation`). A hidden page holds no reader, and the
    system then dispatches a tag lying in the field. If the page still does not hold, the card

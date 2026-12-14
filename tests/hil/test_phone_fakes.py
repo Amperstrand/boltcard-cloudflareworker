@@ -562,8 +562,8 @@ def test_stale_tabs_of_the_harness_address_are_closed_and_nothing_else() -> None
 
 def test_the_covering_tab_is_the_other_tab_that_says_it_is_visible() -> None:
     ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
-    covering = FakeTab("covering", "chrome://newtab/")
-    background = FakeTab("background", "https://example.org/", visibility="hidden", frozen=True)
+    covering = FakeTab("covering", "http://127.0.0.1:8891/login")
+    background = FakeTab("background", "http://localhost:8892/login", visibility="hidden", frozen=True)
     with FakeCdpServer("", tabs=[ours, covering, background]) as server:
         first = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
         again = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
@@ -572,6 +572,25 @@ def test_the_covering_tab_is_the_other_tab_that_says_it_is_visible() -> None:
     assert again == {"closed": 0, "probed": 1}
     assert server.closes == ["covering"]
     assert server.tab_ids() == ["ours", "background"]
+
+
+def test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab() -> None:
+    """Review finding 3: only pages of this phone are looked for in front of the page, by any of its names."""
+    ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
+    newtab = FakeTab("newtab", "chrome://newtab/")
+    outside = FakeTab("outside", "https://example.org/")
+    lan = FakeTab("lan", "http://192.168.1.2:8890/login")
+    lookalike = FakeTab("lookalike", "http://127.0.0.1.evil.example:8890/login")
+    noport = FakeTab("noport", "http://127.0.0.1/")
+    v6 = FakeTab("v6", "http://[::1]:8893/login", visibility="hidden", frozen=True)
+    with FakeCdpServer("", tabs=[ours, v6, noport, lookalike, lan, outside, newtab]) as server:
+        # the phone's own page by its IPv6 name is the only candidate, and it is frozen, so it is left alone
+        result = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
+
+    assert result == {"closed": 0, "probed": 1}, "the other addresses are not candidates; the frozen own page is left alone"
+    assert server.requests == ["list", "eval:v6"], "one listing, and one evaluation: of the phone's own page only"
+    assert server.closes == []
+    assert server.tab_ids() == ["ours", "v6", "noport", "lookalike", "lan", "outside", "newtab"]
 
 
 def test_a_permission_is_granted_to_the_harness_origin_through_the_browser_socket() -> None:
