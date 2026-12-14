@@ -11,7 +11,9 @@ comes from. Status words mean exactly this:
 Citations: `path:line` is a file in this repository. `repo-name:path:line` is a file in a
 sibling checkout on this host under `/root/src/`, read at the commit named in the table; those
 checkouts are not part of this repository and may have moved on. `handoff:file` is a file of the
-campaign's handoff directory, outside this repository; it is named, never quoted.
+campaign's handoff directory, outside this repository; it is named, never quoted. A host name is
+plain text, never in backticks: the check behind these documents reads a backticked dotted name
+as a file citation (`tests/journeys/ecosystemDocs.test.ts:20`).
 
 ## 1. The projects
 

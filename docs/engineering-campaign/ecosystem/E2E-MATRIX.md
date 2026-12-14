@@ -47,13 +47,20 @@ Status words and citation forms are those of ECOSYSTEM-MAP.md. "CI" is whether a
    (hardware runs by hand, from the session), so the gap is not "automate it" but "name the card,
    run it once, and record the verdict".
 3. **The browser tier cannot run ECO-03, ECO-04 or ECO-05 yet, and wiring alone will not change
-   that.** The browser executor's HTTP port is the page's own `fetch`, paths only
-   (`tests/journeys/browser.ts:41`), and the suite plays against a Worker in its own process
-   (`scripts/dev/e2e-local.mjs:4`). Nothing on the page's side can answer that Worker's outbound
-   call to `cashu.example.com` or `cln.example.com`. Closing the gap is a decision for the owner:
-   a loopback stand-in the local Worker is pointed at (the journey's declared hosts then change),
-   or a development-only outbound hook in the Worker. Not done in this unit (by reading, not by
-   a failed run).
+   that.** On the node and the pipeline tier the two settlement stubs are not processes: each
+   test installs them as the `fetch` of the process its Worker runs in
+   (`tests/journeys/ecosystemJourney.test.ts:79`, `tests/integration/ecosystemJourney.test.ts:53`),
+   so the Worker's outbound calls reach the stubs and nothing else
+   (`tests/journeys/ecosystem.ts:76`). The browser tier has no such place. Its Worker is a
+   `wrangler dev` process of its own (`scripts/dev/worker.mjs:399`), started by the local suite
+   (`scripts/dev/e2e-local.mjs:4`), and the page reaches it only through the page's own `fetch`,
+   paths only (`tests/journeys/browser.ts:41`). Nothing on the page's side can answer that
+   Worker's outbound call to cashu.example.com or cln.example.com, the two hosts the stubs stand
+   in for (`tests/journeys/ecosystem.ts:25`). What would close the gap is a decision for the
+   owner: a loopback stand-in for those two hosts that the local Worker process can reach (the
+   journey's declared backends then change, `tests/journeys/ecosystem.json`), or a
+   development-only outbound hook in the Worker. Neither is in this pull request. The gap is
+   stated from reading the code, not from a failed run.
 4. **Stubs prove the Worker's half only.** ECO-03 and ECO-04 prove what this Worker sends and how
    it reads the answer. The behaviour of the real backend and the real node is proven by the
    adapter contract tests against documented shapes (`tests/adapters/`), by the regtest run for
