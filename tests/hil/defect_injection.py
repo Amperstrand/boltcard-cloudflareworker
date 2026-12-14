@@ -200,6 +200,17 @@ MUTATIONS = [
      "            logcat_report = parse_nfc_logcat(logcat_text, read_error=logcat_read_error)\n",
      "            logcat_report = parse_nfc_logcat(logcat_text)\n",
      [H]),
+    ("M55 image written although the page is not the visible tab", "verdicts.py",
+     '        if scan.visibility != "visible":\n', "        if False:\n", [H]),
+    ("M56 image written although card data is still shown", "verdicts.py",
+     "        elif scan.remaining:\n", "        elif False:\n", [H]),
+    ("M57 image written although the page could not be read", "verdicts.py",
+     '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
+     "        )\n        shots.append(entry)\n        return\n",
+     '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
+     "        )\n        sleep_fn(settle_s)\n        taken.append(phone.screenshot(evidence.screenshot_path(filename)))\n"
+     "        entry.update(written=True, card_data_hidden=0)\n        shots.append(entry)\n        return\n",
+     [H]),
 ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

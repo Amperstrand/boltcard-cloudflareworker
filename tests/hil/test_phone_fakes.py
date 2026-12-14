@@ -9,9 +9,11 @@ from pathlib import Path
 
 import pytest
 
-from . import cdp
+from . import cdp, fakes
 from .fakes import FakeCdpServer, FakeTab, page_reply, write_executable
 from .phone import (
+    CARD_DATA_RESTORE_EXPR,
+    CARD_DATA_SCAN_EXPR,
     CHROME_PACKAGE,
     DEFAULT_LOGCAT_UNMARKED_TAIL_LINES,
     PNG_MAGIC,
@@ -32,6 +34,10 @@ from .phone import (
     parse_nfc_logcat,
     parse_nfc_reader_mode,
     parse_page_state,
+    CardDataScan,
+    is_card_data_restore,
+    is_card_data_scan,
+    parse_card_data_scan,
     parse_screen_state,
     parse_ui_element_center,
 )
@@ -592,3 +598,49 @@ def test_nfc_service_reader_mode_is_read_from_the_line_the_hand_run_greps() -> N
     assert parse_nfc_reader_mode("mEnableReader: false\n") is False
     assert parse_nfc_reader_mode("mState=On\n") is None
     assert parse_nfc_reader_mode("") is None
+
+
+def test_the_fake_browser_knows_the_card_data_expressions_by_their_markers() -> None:
+    """Finding 2. The markers are pinned in two places on purpose: a change in `phone.py` must fail here."""
+    assert fakes.CARD_DATA_SCAN_MARKER == "/* boltcard-hil: card-data scan */"
+    assert fakes.CARD_DATA_RESTORE_MARKER == "/* boltcard-hil: card-data restore */"
+    assert CARD_DATA_SCAN_EXPR.startswith(fakes.CARD_DATA_SCAN_MARKER)
+    assert CARD_DATA_RESTORE_EXPR.startswith(fakes.CARD_DATA_RESTORE_MARKER)
+    assert is_card_data_scan(CARD_DATA_SCAN_EXPR) and is_card_data_restore(CARD_DATA_RESTORE_EXPR)
+    assert not is_card_data_scan("1+1") and not is_card_data_restore("document.visibilityState")
+
+
+def test_card_data_scan_answer_is_parsed_and_an_incomplete_one_is_refused() -> None:
+    """Finding 2: an answer that does not say what is still shown is an error, never "nothing"."""
+    good = parse_card_data_scan({"url": "", "value": json.dumps({"visibility": "visible", "hidden": 3, "remaining": 0})})
+    assert good == CardDataScan(visibility="visible", hidden=3, remaining=0)
+
+    for bad in (
+        {"visibility": "visible", "hidden": 3},
+        {"visibility": "visible", "hidden": 3, "remaining": -1},
+        {"visibility": "visible", "hidden": True, "remaining": 0},
+        {"visibility": "visible", "hidden": 3, "remaining": "0"},
+        {},
+    ):
+        with pytest.raises(CdpError, match="card data scan did not report"):
+            parse_card_data_scan({"url": "", "value": json.dumps(bad)})
+    with pytest.raises(CdpError, match="non-JSON"):
+        parse_card_data_scan({"url": "", "value": "not json"})
+    with pytest.raises(CdpError, match="value type"):
+        parse_card_data_scan({"url": "", "result": {}})
+
+
+def test_scan_and_restore_go_through_the_transport_apart_from_the_page_state_reads() -> None:
+    """Finding 2: the two expressions do not count as page-state reads, which tests number."""
+    transport = ScriptedPhoneTransport(lambda _s, _a, _b: CommandResult(0, "", ""), lambda _p, _e, _u: {"url": "", "value": "{}"})
+    phone = Phone("SYNTH000001", transport)
+
+    assert phone.scan_card_data(9222, url_prefix="http://127.0.0.1:8895") == CardDataScan("visible", 0, 0)
+    phone.restore_card_data(9222, url_prefix="http://127.0.0.1:8895")
+
+    assert transport.cdp_calls == []
+    assert [call[1].split("*/")[0] for call in transport.card_data_calls] == [
+        "/* boltcard-hil: card-data scan ",
+        "/* boltcard-hil: card-data restore ",
+    ]
+

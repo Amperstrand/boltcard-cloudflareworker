@@ -118,6 +118,7 @@ class HarnessConfig:
     manual_nfc_tap_xy: tuple[int, int] | None = None
     permission_wait_s: float = 1.5
     settle_after_open_s: float = 2.0
+    screenshot_settle_s: float = 0.3
     browser_package: str = CHROME_PACKAGE
 
     def validate(self) -> None:
@@ -135,6 +136,12 @@ class HarnessConfig:
                 raise ValueError(f"{name} must be a positive number of seconds, got {value!r}")
         if self.permission_wait_s < 0 or self.settle_after_open_s < 0:
             raise ValueError("permission_wait_s and settle_after_open_s must not be negative")
+        if (
+            isinstance(self.screenshot_settle_s, bool)
+            or not isinstance(self.screenshot_settle_s, (int, float))
+            or not 0 <= self.screenshot_settle_s <= 5.0
+        ):
+            raise ValueError(f"screenshot_settle_s must be 0 to 5 seconds, got {self.screenshot_settle_s!r}")
         if (
             isinstance(self.cdp_port, bool)
             or not isinstance(self.cdp_port, int)
@@ -439,12 +446,58 @@ def _reader_mode_text(sample: HoldSample) -> str:
     return "not reported" if sample.nfc_reader_mode is None else ("on" if sample.nfc_reader_mode else "off")
 
 
-def _best_effort_screenshot(phone: Phone, evidence: EvidenceRun, filename: str, taken: list[Path]) -> None:
+def _capture_hiding_card_data(
+    phone: Phone,
+    evidence: EvidenceRun,
+    filename: str,
+    taken: list[Path],
+    *,
+    cdp_port: int,
+    url_prefix: str,
+    settle_s: float,
+    sleep_fn: Callable[[float], None],
+    shots: list[dict[str, Any]],
+) -> None:
+    """Capture the screen with what the page shows of the card hidden, or write no image and say why.
+
+    The login page shows a card's keys, identifier and tap parameters after a tap, and a screenshot
+    keeps pixels. Before every capture the page is asked to hide everything of the kind
+    (`CARD_DATA_SCAN_EXPR`). An image is written only when the page was read, is the visible tab, and
+    nothing of the kind remains shown; anything else is recorded in `shots`, one entry per capture.
+    """
+    entry: dict[str, Any] = {"name": filename}
     try:
-        path = phone.screenshot(evidence.screenshot_path(filename))
-    except PhoneError:
+        scan = phone.scan_card_data(cdp_port, url_prefix=url_prefix)
+    except (PhoneError, CdpError) as exc:
+        entry.update(
+            written=False,
+            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",
+        )
+        shots.append(entry)
         return
-    taken.append(path)
+    try:
+        if scan.visibility != "visible":
+            entry.update(
+                written=False,
+                reason="the page is not the visible tab, and the harness does not know what is in front of it",
+            )
+        elif scan.remaining:
+            entry.update(written=False, reason=f"{scan.remaining} element(s) with card data could not be hidden")
+        else:
+            sleep_fn(settle_s)
+            try:
+                path = phone.screenshot(evidence.screenshot_path(filename))
+            except PhoneError as exc:
+                entry.update(written=False, reason=f"the screen could not be captured: {redact_report(str(exc))}")
+            else:
+                taken.append(path)
+                entry.update(written=True, card_data_hidden=scan.hidden)
+    finally:
+        try:
+            phone.restore_card_data(cdp_port, url_prefix=url_prefix)
+        except (PhoneError, CdpError):
+            entry["restored"] = False
+    shots.append(entry)
 
 
 def run_phone_reader_hold_session(
@@ -461,6 +514,7 @@ def run_phone_reader_hold_session(
     """Execute the full phone-as-reader hold, tap, and leak-check session and record evidence."""
     config.validate()
     screenshots: list[Path] = []
+    shots: list[dict[str, Any]] = []  # one entry per capture, written or not
     samples: list[HoldSample] = []
     notes: dict[str, Any] = {}
 
@@ -484,7 +538,17 @@ def run_phone_reader_hold_session(
             phone.bring_chrome_to_front()
             if config.settle_after_open_s > 0:
                 sleep_fn(config.settle_after_open_s)
-        _best_effort_screenshot(phone, evidence, "00-initial.png", screenshots)
+        _capture_hiding_card_data(
+            phone,
+            evidence,
+            "00-initial.png",
+            screenshots,
+            cdp_port=config.cdp_port,
+            url_prefix=site.base_url,
+            settle_s=config.screenshot_settle_s,
+            sleep_fn=sleep_fn,
+            shots=shots,
+        )
 
         # With the permission granted the page arms itself on load, and the button then shows the
         # opposite action ("Hold off"): it is never tapped while the hold is already on.
@@ -510,7 +574,17 @@ def run_phone_reader_hold_session(
                 sleep_fn(config.permission_wait_s)
         else:
             notes["permission_prompt"] = "no Allow prompt found (permission already decided)"
-        _best_effort_screenshot(phone, evidence, "01-after-permission.png", screenshots)
+        _capture_hiding_card_data(
+            phone,
+            evidence,
+            "01-after-permission.png",
+            screenshots,
+            cdp_port=config.cdp_port,
+            url_prefix=site.base_url,
+            settle_s=config.screenshot_settle_s,
+            sleep_fn=sleep_fn,
+            shots=shots,
+        )
 
         def record(sample: HoldSample, *, phase: str) -> None:
             """Write one sample to evidence; a page hidden behind Chrome gets its covering tab closed."""
@@ -554,7 +628,17 @@ def run_phone_reader_hold_session(
             samples.append(sample)
             record(sample, phase="hold")
 
-        _best_effort_screenshot(phone, evidence, "02-hold-end.png", screenshots)
+        _capture_hiding_card_data(
+            phone,
+            evidence,
+            "02-hold-end.png",
+            screenshots,
+            cdp_port=config.cdp_port,
+            url_prefix=site.base_url,
+            settle_s=config.screenshot_settle_s,
+            sleep_fn=sleep_fn,
+            shots=shots,
+        )
         verdict_hold = evaluate_reader_hold(
             samples,
             browser_package=config.browser_package,
@@ -643,7 +727,17 @@ def run_phone_reader_hold_session(
                 break
             sleep_fn(config.tap_poll_interval_s)
 
-        _best_effort_screenshot(phone, evidence, "03-after-tap.png", screenshots)
+        _capture_hiding_card_data(
+            phone,
+            evidence,
+            "03-after-tap.png",
+            screenshots,
+            cdp_port=config.cdp_port,
+            url_prefix=site.base_url,
+            settle_s=config.screenshot_settle_s,
+            sleep_fn=sleep_fn,
+            shots=shots,
+        )
         logcat_path = evidence.write_logcat(logcat_report.raw_lines)
         worker_log_path = evidence.write_worker_log(after_worker_log)
         # What the page reported during the tap window; a refusal it logs there is the cause of a missing tap.
@@ -675,6 +769,8 @@ def run_phone_reader_hold_session(
         evidence.record_verdict(verdict_leak.to_dict())
         # What the leak verdict rested on: whether Android's log was read, what its window held, and which
         # witness produced "no dispatch" (the Android log, and only on a pass).
+        # one entry per capture: written with how many elements were hidden, or not written and why
+        notes["screenshots"] = shots
         notes["worker_log_read_error"] = worker_log_error
         notes["tag_leak_witness"] = {
             "logcat_read_ok": logcat_report.read_ok,

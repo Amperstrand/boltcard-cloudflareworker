@@ -683,6 +683,10 @@ def _resolve(spec: Any, expression: str) -> Any:
 
 
 VISIBILITY_PROBE = "document.visibilityState"
+# The harness's two card-data expressions (phone.py) are recognised by these markers. The strings are
+# a second copy on purpose: a marker changed there must fail a test here, not be followed silently.
+CARD_DATA_SCAN_MARKER = "/* boltcard-hil: card-data scan */"
+CARD_DATA_RESTORE_MARKER = "/* boltcard-hil: card-data restore */"
 
 
 class FakeTab:
@@ -692,6 +696,8 @@ class FakeTab:
     tab of the real Chrome does after a while. `visibility` is what the tab answers when it is
     asked for `document.visibilityState`. A tab with `after_open` is listed only once the server's
     `is_opened` says the harness has opened the page: the page does not exist before that.
+    `card_data_hidden`/`card_data_remaining` are what the tab answers to the harness's card-data
+    scan: how many elements of the kind it hid, and how many are still shown.
     """
 
     def __init__(
@@ -704,6 +710,8 @@ class FakeTab:
         frozen: bool = False,
         exception_text: str | None = None,
         after_open: bool = False,
+        card_data_hidden: int = 0,
+        card_data_remaining: int = 0,
     ) -> None:
         self.id = tab_id
         self.url = url
@@ -712,6 +720,10 @@ class FakeTab:
         self.frozen = frozen
         self.exception_text = exception_text
         self.after_open = after_open
+        self.card_data_hidden = card_data_hidden
+        self.card_data_remaining = card_data_remaining
+        self.card_data_scans = 0
+        self.card_data_restores = 0
 
 
 def page_reply(
@@ -983,7 +995,20 @@ class FakeCdpServer:
         if tab.exception_text:
             self._send_frame(conn, {"id": req_obj["id"], "result": {"exceptionDetails": {"text": tab.exception_text}}})
             return
-        value = tab.visibility if expression == VISIBILITY_PROBE else _resolve(tab.eval_value, expression)
+        if expression.startswith(CARD_DATA_SCAN_MARKER):
+            # what the page says about the card data it hides for a capture; the tab's own visibility, as the
+            # real expression reports it
+            tab.card_data_scans += 1
+            value = json.dumps(
+                {"visibility": tab.visibility, "hidden": tab.card_data_hidden, "remaining": tab.card_data_remaining}
+            )
+        elif expression.startswith(CARD_DATA_RESTORE_MARKER):
+            tab.card_data_restores += 1
+            value = json.dumps({"restored": True})
+        elif expression == VISIBILITY_PROBE:
+            value = tab.visibility
+        else:
+            value = _resolve(tab.eval_value, expression)
         self._send_frame(conn, {"id": req_obj["id"], "result": {"result": {"type": "string", "value": value}}})
 
     def _wait_for_client_to_leave(self, conn: socket.socket) -> None:

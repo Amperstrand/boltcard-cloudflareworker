@@ -58,6 +58,7 @@ from .phone import (
     PNG_MAGIC,
     CommandResult,
     NfcLogcatReport,
+    is_card_data_restore,
     PageState,
     Phone,
     ScriptedPhoneTransport,
@@ -253,6 +254,8 @@ def _run_scenario(
     evidence: EvidenceRun | None = None,
     cdp_op_handler: Any = None,
     order: list[str] | None = None,
+    card_data_handler: Any = None,
+    screenshot_is_png: bool = True,
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
     """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open)."""
     clock = _Clock()
@@ -263,6 +266,8 @@ def _run_scenario(
         "taps": [],
         "adb_calls": [],
         "order": order if order is not None else [],
+        # the captures in order: what the page was asked before each, the capture, what was asked after
+        "captures": [],
     }
 
     def adb_handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
@@ -272,7 +277,8 @@ def _run_scenario(
         if args[:2] == ("shell", "am") and "start" in args:
             state["order"].append("open")
         if args[:2] == ("exec-out", "screencap"):
-            return CommandResult(0, PNG_MAGIC + b"IMG", "")
+            state["captures"].append("capture")
+            return CommandResult(0, PNG_MAGIC + b"IMG", "") if screenshot_is_png else CommandResult(0, b"NOTAPNG", "")
         if args[:1] != ("shell",):
             return CommandResult(0, "", "")
         joined = " ".join(args[1:])
@@ -348,7 +354,13 @@ def _run_scenario(
         state["tapped"] = True
         state["worker_log"] += POST_TAP_WORKER_LOG[scenario]
 
-    phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler, cdp_op_handler_in))
+    def card_data_in(port: int, expression: str, prefix: str | None) -> dict[str, Any]:
+        state["captures"].append("restore" if is_card_data_restore(expression) else "scan")
+        if card_data_handler is not None:
+            return card_data_handler(port, expression, prefix)
+        return ScriptedPhoneTransport._default_card_data_reply(expression)
+
+    phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler, cdp_op_handler_in, card_data_in))
     site = LocalWorkerSite(
         repo_root=tmp_path,
         port=8895,
@@ -582,6 +594,127 @@ def test_the_summary_says_what_the_leak_verdict_rested_on(tmp_path: Path) -> Non
 
     assert "before the tap (" in summary("log_before_unreadable")["notes"]["worker_log_read_error"]
     assert "during the tap window (" in summary("log_after_unreadable")["notes"]["worker_log_read_error"]
+
+
+SCREENSHOT_NAMES = ["00-initial.png", "01-after-permission.png", "02-hold-end.png", "03-after-tap.png"]
+
+
+def _card_data(*, hidden: int = 0, remaining: int = 0, visibility: str = "visible", fails: bool = False) -> Any:
+    """A page's answers to the harness's card-data scan; `fails` is a page that cannot be asked."""
+
+    def handler(_port: int, expression: str, _prefix: str | None) -> dict[str, Any]:
+        if fails:
+            raise CdpError("no live page tab under http://127.0.0.1:8895 (probed 2)")
+        if is_card_data_restore(expression):
+            value: dict[str, Any] = {"restored": True}
+        else:
+            value = {"visibility": visibility, "hidden": hidden, "remaining": remaining}
+        return {"url": "", "value": json.dumps(value)}
+
+    return handler
+
+
+def _shots(evidence: EvidenceRun) -> list[dict[str, Any]]:
+    return json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["screenshots"]
+
+
+def test_every_capture_hides_what_the_page_shows_of_the_card_first(tmp_path: Path) -> None:
+    """Finding 2. The login page shows a card's keys after a tap; a screenshot keeps pixels."""
+    result, _, evidence, state = _run_scenario(tmp_path, scenario="happy", card_data_handler=_card_data(hidden=3))
+
+    assert [p.name for p in result.screenshots] == SCREENSHOT_NAMES
+    assert _shots(evidence) == [{"name": name, "written": True, "card_data_hidden": 3} for name in SCREENSHOT_NAMES]
+    # each capture is bracketed on both sides: the page is asked to hide, the screen is captured, it is asked to show
+    assert state["captures"] == ["scan", "capture", "restore"] * 4
+    assert state["taps"] == [("tap", "200", "230")]
+
+
+def test_no_image_is_written_while_card_data_is_still_shown(tmp_path: Path) -> None:
+    """Finding 2: what could not be hidden is not captured, and the summary says so."""
+    result, verdicts, evidence, state = _run_scenario(tmp_path, scenario="happy", card_data_handler=_card_data(hidden=2, remaining=1))
+
+    assert result.screenshots == ()
+    assert not list(evidence.run_dir.rglob("*.png"))
+    assert _shots(evidence) == [
+        {"name": name, "written": False, "reason": "1 element(s) with card data could not be hidden"}
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan", "restore"] * 4, "nothing is captured, and the page is still asked to show it again"
+    assert [v["status"] for v in verdicts] == ["pass", "pass", "pass"], "the verdicts do not rest on the images"
+
+
+def test_no_image_is_written_when_the_page_cannot_be_asked_or_is_not_in_front(tmp_path: Path) -> None:
+    """Finding 2: without the page's answer the harness does not know what the screen shows."""
+    _, _, evidence, state = _run_scenario(tmp_path / "unreadable", scenario="happy", card_data_handler=_card_data(fails=True))
+    assert _shots(evidence) == [
+        {
+            "name": name,
+            "written": False,
+            "reason": "the page could not be read before the capture: no live page tab under http://127.0.0.1:8895 (probed 2)",
+        }
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan"] * 4, "a page that could not be asked to hide is not asked to show again"
+
+    _, _, evidence, state = _run_scenario(tmp_path / "hidden", scenario="happy", card_data_handler=_card_data(visibility="hidden"))
+    assert _shots(evidence) == [
+        {"name": name, "written": False, "reason": "the page is not the visible tab, and the harness does not know what is in front of it"}
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan", "restore"] * 4
+
+
+def test_a_failed_capture_is_said_and_the_page_is_still_asked_to_show_again(tmp_path: Path) -> None:
+    """Finding 2: a screen that cannot be captured is recorded, and the page is never left hidden."""
+    result, _, evidence, state = _run_scenario(
+        tmp_path, scenario="happy", card_data_handler=_card_data(hidden=1), screenshot_is_png=False
+    )
+
+    assert result.screenshots == ()
+    assert _shots(evidence) == [
+        {"name": name, "written": False, "reason": "the screen could not be captured: screencap did not return a PNG image (got 7 bytes)"}
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan", "capture", "restore"] * 4
+
+
+def test_screenshots_of_the_fake_stack_are_hidden_before_capture_through_the_real_module(tmp_path: Path) -> None:
+    """Finding 2, through the real module and the real DevTools program: the scan is asked before each capture."""
+    stack, status = _stack_with_status(tmp_path)
+    ev_base = tmp_path / "evidence"
+
+    page = FakeTab("1", f"{stack.worker_origin}/login", _fake_page_after_mark(stack), after_open=True, card_data_hidden=2)
+    with FakeCdpServer("", tabs=[page], is_opened=lambda: _page_opened(stack)) as cdp:
+        try:
+            proc = _run_hil_module(
+                stack,
+                "--hil",
+                "--worker-port=0",
+                "--hold-seconds",
+                "0.2",
+                "--sample-interval",
+                "0.1",
+                "--tap-timeout",
+                "5",
+                "--cdp-port",
+                str(cdp.port),
+                f"--evidence-dir={ev_base}",
+                "--bench-lock=" + str(tmp_path / "lock"),
+                *_local_cli(stack),
+            )
+        finally:
+            status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+    run_dir = next(iter(ev_base.glob("run-*")))
+    assert len(list((run_dir / "screenshots").glob("*.png"))) == 4
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["notes"]["screenshots"] == [
+        {"name": name, "written": True, "card_data_hidden": 2} for name in SCREENSHOT_NAMES
+    ]
+    tab = cdp.tabs[0]
+    assert (tab.card_data_scans, tab.card_data_restores) == (4, 4)
 
 
 def test_a_card_that_is_not_presented_fails_the_tap_and_leaves_the_leak_unjudged() -> None:

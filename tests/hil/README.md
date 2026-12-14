@@ -52,6 +52,17 @@ address only when it starts with `https://`, `lnurlw://` or `lnurlp://`, and rep
 Worker's log for the tap window only; a report logged before the window is not this tap's.
 Other reports of the page are quoted in the reason and do not decide the verdict.
 
+**Screenshots never hold a card's keys or identifier.** The login page shows them after a tap,
+and a screenshot keeps pixels. Before each of the four captures the harness asks the page to
+hide everything of the kind (`CARD_DATA_SCAN_EXPR` in `phone.py`: text holding a hex run as long
+as a key, an identifier or a CMAC, a tap parameter, every canvas, and form values) and waits a
+moment (`screenshot_settle_s`, 0.3 s). The image is written only when the page answered, is the
+visible tab, and nothing of the kind remains shown. Otherwise no image is written and
+`notes.screenshots` in `summary.json` says which capture was skipped and why (one entry per
+capture). The page is asked to show everything again after each capture. The rule is by
+content, so an element the page adds later is covered without a list to maintain; the check
+is proved by the fakes and by reading, not yet by a capture on hardware.
+
 Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
 service says whether a reader-mode client exists at all (`mEnableReader: true|false` in
 `dumpsys nfc`, recorded as `nfc_reader_mode`). A page that says it holds the reader while the
@@ -173,8 +184,8 @@ looked at, a card that was not presented counted as no tap, the page's refusal o
 ignored, the page's reports read from the whole Worker log, a leak verdict passing on a log
 that says nothing about NFC, a Worker log that could not be read taken for an empty one, the
 summary naming a witness the verdict did not have, an unread log reported as one without NFC
-lines, the Worker port not pinned, and
-so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+lines, an image written although the page is hidden, still shows card data, or could not be
+read, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
 `scripts/dev/lib.mjs`).

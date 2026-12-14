@@ -59,6 +59,95 @@ DEFAULT_HOLD_STATE_EXPR = """(async () => {
   return JSON.stringify(out);
 })()"""
 
+CARD_DATA_SCAN_MARKER = "/* boltcard-hil: card-data scan */"
+CARD_DATA_RESTORE_MARKER = "/* boltcard-hil: card-data restore */"
+# The login page shows a card's keys, identifier and tap parameters after a tap, and a QR code of them.
+# Before a capture the page is asked to mark everything of the kind and hide it; `remaining` is what
+# could not be hidden, and no image is written while it is not 0. The rule is by content, not by
+# element: a hex run as long as a key, an identifier or a CMAC, a tap parameter, every canvas (a QR
+# code is drawn into one), and form values.
+CARD_DATA_SCAN_EXPR = CARD_DATA_SCAN_MARKER + """(async () => {
+  const mark = "data-hil-card-data";
+  const styleId = "hil-card-data-style";
+  const sensitive = /[0-9A-Fa-f]{12,}|[?&][pc]=[0-9A-Fa-f]{8,}/i;
+  const notRendered = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
+  const marked = new Set();
+  const stillShown = new Set();
+  // a <select> shows the text of its <option>s whatever their own style says
+  const shownBy = (el) => {
+    for (let node = el; node; node = node.parentElement) {
+      if (node.tagName === "SELECT") return node;
+    }
+    return el;
+  };
+  const isField = (el) => el.tagName === "INPUT" || el.tagName === "TEXTAREA";
+  const fieldIsShown = (el) => el.type !== "password" && el.type !== "hidden";
+  const pseudoContentIsSensitive = (el) => {
+    for (const pseudo of ["::before", "::after"]) {
+      const content = getComputedStyle(el, pseudo).content;
+      if (content && content !== "none" && content !== "normal" && sensitive.test(content)) return true;
+    }
+    return false;
+  };
+  const hiddenByStyle = (el) => {
+    for (let node = el; node && node.nodeType === 1; node = node.parentElement) {
+      const cs = getComputedStyle(node);
+      if (cs.display === "none" || cs.visibility === "hidden" || cs.visibility === "collapse") return true;
+    }
+    return false;
+  };
+  const scan = (collect) => {
+    const root = document.body || document.documentElement;
+    if (!root) return;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (!sensitive.test(node.nodeValue || "")) continue;
+      const parent = node.parentElement;
+      if (parent && !notRendered.has(parent.tagName)) collect.add(shownBy(parent));
+    }
+    for (const el of document.querySelectorAll("canvas, .qr-container")) collect.add(el);
+    for (const el of document.querySelectorAll("input, textarea")) {
+      if (fieldIsShown(el) && sensitive.test(String(el.value || ""))) collect.add(el);
+    }
+    for (const el of root.querySelectorAll("*")) {
+      if (pseudoContentIsSensitive(el)) collect.add(el);
+    }
+  };
+  scan(marked);
+  for (const el of marked) el.setAttribute(mark, "1");
+  if (marked.size && !document.getElementById(styleId)) {
+    const style = document.createElement("style");
+    style.id = styleId;
+    style.textContent = "[" + mark + "] { visibility: hidden !important; }";
+    (document.head || document.documentElement).appendChild(style);
+  }
+  let timer = 0;
+  if (String(document.visibilityState || "") === "visible") {
+    await new Promise((resolve) => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      requestAnimationFrame(() => requestAnimationFrame(finish));
+      timer = setTimeout(finish, 400);
+    });
+    clearTimeout(timer);
+  }
+  scan(stillShown);
+  for (const el of Array.from(stillShown)) {
+    if (hiddenByStyle(el)) stillShown.delete(el);
+  }
+  return JSON.stringify({
+    visibility: String(document.visibilityState || ""),
+    hidden: marked.size,
+    remaining: stillShown.size
+  });
+})()"""
+CARD_DATA_RESTORE_EXPR = CARD_DATA_RESTORE_MARKER + """(() => {
+  const style = document.getElementById("hil-card-data-style");
+  if (style) style.remove();
+  for (const el of document.querySelectorAll("[data-hil-card-data]")) el.removeAttribute("data-hil-card-data");
+  return JSON.stringify({ restored: true });
+})()"""
+
 
 _WAKEFULNESS_RE = re.compile(r"mWakefulness=([A-Za-z]+)")
 _STAY_ON_RE = re.compile(r"mStayOn=(\S+)")
@@ -462,6 +551,49 @@ def parse_page_state(cdp_reply: dict[str, Any]) -> PageState:
     )
 
 
+@dataclass(frozen=True)
+class CardDataScan:
+    """What the page showed of the card when it was read before a capture.
+
+    `hidden` is how many elements carried card data and were hidden; `remaining` is how many are still
+    shown, and a capture waits until it is 0.
+    """
+
+    visibility: str
+    hidden: int
+    remaining: int
+
+
+def is_card_data_scan(expression: str) -> bool:
+    return expression.startswith(CARD_DATA_SCAN_MARKER)
+
+
+def is_card_data_restore(expression: str) -> bool:
+    return expression.startswith(CARD_DATA_RESTORE_MARKER)
+
+
+def parse_card_data_scan(cdp_reply: dict[str, Any]) -> CardDataScan:
+    """The answer of ``CARD_DATA_SCAN_EXPR``; anything that is not a full answer is an error, never "nothing"."""
+    raw_value = cdp_reply.get("value")
+    if isinstance(raw_value, str):
+        try:
+            data = json.loads(raw_value)
+        except json.JSONDecodeError as exc:
+            raise CdpError(f"card data scan returned non-JSON string: {exc}") from exc
+    elif isinstance(raw_value, dict):
+        data = raw_value
+    else:
+        raise CdpError(f"unexpected card data scan value type: {type(raw_value).__name__}")
+
+    counts: list[int] = []
+    for key in ("hidden", "remaining"):
+        value = data.get(key)
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise CdpError(f"card data scan did not report {key}: {value!r}")
+        counts.append(value)
+    return CardDataScan(visibility=str(data.get("visibility") or ""), hidden=counts[0], remaining=counts[1])
+
+
 class PhoneTransport(ABC):
     """Transport abstraction for driving adb and CDP (real SSH+adb or fake script)."""
 
@@ -666,20 +798,37 @@ class SshAdbTransport(PhoneTransport):
 
 
 class ScriptedPhoneTransport(PhoneTransport):
-    """In-memory scripted transport for deterministic fake-driven tests."""
+    """In-memory scripted transport for deterministic fake-driven tests.
+
+    The two card-data expressions (``CARD_DATA_SCAN_EXPR``, ``CARD_DATA_RESTORE_EXPR``) are answered by
+    `card_data_handler` and recorded in `card_data_calls`, apart from `cdp_calls`: they are not page-state
+    reads, so the page-state handler keeps its numbering.
+    """
 
     def __init__(
         self,
         adb_handler: Callable[[str, tuple[str, ...], bool], CommandResult],
         cdp_handler: Callable[[int, str, str | None], dict[str, Any]] | None = None,
         cdp_op_handler: Callable[[int, str, dict[str, Any]], dict[str, Any]] | None = None,
+        card_data_handler: Callable[[int, str, str | None], dict[str, Any]] | None = None,
     ) -> None:
         self._adb_handler = adb_handler
         self._cdp_handler = cdp_handler
         self._cdp_op_handler = cdp_op_handler
+        self._card_data_handler = card_data_handler
         self.adb_calls: list[tuple[str, tuple[str, ...]]] = []
         self.cdp_calls: list[tuple[int, str, str | None]] = []
         self.cdp_ops: list[tuple[int, str, dict[str, Any]]] = []
+        self.card_data_calls: list[tuple[int, str, str | None]] = []
+
+    @staticmethod
+    def _default_card_data_reply(expression: str) -> dict[str, Any]:
+        """A page that is the visible tab and shows nothing of a card."""
+        if is_card_data_scan(expression):
+            value: Any = {"visibility": "visible", "hidden": 0, "remaining": 0}
+        else:
+            value = {"restored": True}
+        return {"url": "", "value": json.dumps(value)}
 
     def run_adb(
         self,
@@ -703,6 +852,11 @@ class ScriptedPhoneTransport(PhoneTransport):
         timeout: float = 15.0,
     ) -> dict[str, Any]:
         del timeout
+        if is_card_data_scan(expression) or is_card_data_restore(expression):
+            self.card_data_calls.append((cdp_port, expression, url_prefix))
+            if self._card_data_handler is not None:
+                return self._card_data_handler(cdp_port, expression, url_prefix)
+            return self._default_card_data_reply(expression)
         self.cdp_calls.append((cdp_port, expression, url_prefix))
         if self._cdp_handler is None:
             raise CdpError("no CDP handler configured in ScriptedPhoneTransport")
@@ -879,6 +1033,18 @@ class Phone:
     ) -> PageState:
         reply = self.transport.eval_cdp(cdp_port, expression, url_prefix=url_prefix, timeout=timeout)
         return parse_page_state(reply)
+
+    def scan_card_data(self, cdp_port: int, *, url_prefix: str, timeout: float = 15.0) -> CardDataScan:
+        """Hide what the page shows of the card, for the capture that follows; what is still shown is `remaining`.
+
+        `PhoneError`/`CdpError` when the page could not be asked: the caller then writes no image.
+        """
+        reply = self.transport.eval_cdp(cdp_port, CARD_DATA_SCAN_EXPR, url_prefix=url_prefix, timeout=timeout)
+        return parse_card_data_scan(reply)
+
+    def restore_card_data(self, cdp_port: int, *, url_prefix: str, timeout: float = 15.0) -> None:
+        """Show again what `scan_card_data` hid; the page is left as it was."""
+        self.transport.eval_cdp(cdp_port, CARD_DATA_RESTORE_EXPR, url_prefix=url_prefix, timeout=timeout)
 
     def close_stale_tabs(self, cdp_port: int, *, url_prefix: str, timeout: float = cdp.PROBE_TIMEOUT_S) -> int:
         """Close the tabs earlier runs left at the harness's own address; how many were closed.
