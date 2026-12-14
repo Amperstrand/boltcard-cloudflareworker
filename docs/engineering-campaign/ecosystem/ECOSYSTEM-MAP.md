@@ -1,7 +1,7 @@
-# Ecosystem map: what each Amperstrand boltcard project is, and where it is verified
+# Ecosystem map: the boltcard projects on record, and where each is verified
 
-Written 2026-12-14 (campaign window 4, unit W4-U2). Every statement below carries where it
-comes from. Status words mean exactly this:
+Written 2026-12-14 (campaign window 4, unit W4-U2), corrected the same day after its review
+(unit U2B). Every statement below carries where it comes from. Status words mean exactly this:
 
 - **proven by run on 2026-12-14**: this unit executed the named test and read its verdict.
 - **by reading**: this unit read the cited file. Nothing was executed.
@@ -17,14 +17,19 @@ as a file citation (`tests/journeys/ecosystemDocs.test.ts:20`).
 
 ## 1. The projects
 
-`AGENTS.md` calls this a six-repo line whose canon is `ntag424-vectors:AGENTS.md`. The table
-lists those six and four further first-party projects that meet the line only on the bench;
-the last row is third-party.
+`AGENTS.md` ("Boltcard line canon") calls this a six-repo line. The canon's own table names
+those six (`ntag424-vectors:AGENTS.md:23`) and, next to them, two hardware consumers that are
+not part of it (`ntag424-vectors:AGENTS.md:30`). The table below lists those eight, four
+further projects of the owner's account that meet the line only on a phone or a bench, and the
+rig; the last row is third-party. First-party means here: a repository under the owner's
+GitHub account, owned or forked (the parent is named where it is a fork). What is left out,
+and why, stands under the table.
 
 | Project | Role in a card's journey | Read at | Licence (by reading the checkout) | Verified where |
 |---|---|---|---|---|
 | **boltcard-cloudflareworker** (this repository) | The read path and the settlement hub: verifies a tap's CMAC, answers the LNURL-withdraw request, settles against its own ledger (`fakewallet`), a Lightning node (`clnrest`), or a backend (`proxy`, `cashu`) | this branch | No licence file at the repository root | unit, Durable Object, integration and browser tiers (`AGENTS.md`, "Test Baseline") |
 | **bolt-card-programmer** | The Android/React Native app that writes the keys the Worker's keys endpoint delivers into an NTAG 424 DNA over IsoDep | `561e3e9` (2026-10-19, `master`) | No licence file at the repository root | its own `tests/ntag424Vectors.test.ts`; in this repository only as a model (section 3) |
+| **bolt-nfc-android-app** (fork of boltcard/bolt-nfc-android-app) | The original Android provisioning app (React Native): writes keys and NDEF onto an NTAG 424 DNA. Its own note calls it read-mostly and sends new write-path work to bolt-card-programmer (`bolt-nfc-android-app:AGENTS.md:22`) | `3bd58b5` (2026-10-19, `master`) | MIT (`bolt-nfc-android-app:LICENSE.md:1`) | its conformance suite over the vendored vectors, by hand: it has no CI (`bolt-nfc-android-app:AGENTS.md:37`); nothing in this repository |
 | **bolty-rs** | Rust workspace: ESP32 firmware and the desktop `bolty-cli` over PC/SC; a native programming and diagnostic peer of the Worker, never a runtime dependency (`docs/engineering-campaign/DECISIONS.md:61`, D-037) | `476ac34` (2026-11-27, `main`) | GNU GPL version 3 (`bolty-rs:LICENSE:1`) | software interop over a virtual card: `docs/BOLTY-RS-INTEROP.md` |
 | **ntag424** (fork of jannschu/ntag424) | The Rust crate both `bolty-rs` and `ccid-firmware-rs` use for EV2, SDM and file operations; a staging area whose changes are meant for upstream (`ntag424:AGENTS.md:16`) | `02f23f5` (2026-10-19, `ai-experiments`) | `LICENSES` directory present; terms not read | through its two consumers |
 | **ntag424-vectors** | The oracle: one canonical `ntag424-vectors:vectors.json` consumed by independent implementations (`ntag424-vectors:AGENTS.md:14`) | `78410f8` (2026-10-19, `main`) | Not read | the Worker's vendored copy: `tests/ntag424Vectors.test.ts:41` |
@@ -33,7 +38,20 @@ the last row is third-party.
 | **nucula** | ESP32 Cashu wallet firmware with NFC card emulation on a PN7160 (`nucula:AGENTS.md:3`); on the bench it is the card stand-in and the target of the wallet interop matrix | `36c5f98` (2026-10-30, `research/mcu-money-safety`; 11 ahead of and 7 behind `origin/main`, by `git rev-list`) | No licence file at the repository root | bench, by its own rig |
 | **boltcard-hce** | Android host-card-emulation app: a phone that presents a boltcard | not a git repository on this host | No licence file | bench, 2026-10-25 (`boltcard-hce:AGENTS.md:58`), reported there, not re-run |
 | **cashu-nfc-matrix** (checkout directory `wallet-matrix`) | The NFC interop matrix: Android Cashu wallets with NFC against nucula firmware (`wallet-matrix:README.md:3`) | `ff89d93` (2026-11-17, `main`) | Not read | by hand, with phones |
+| **VirtualBoltcardApp** (checkout directory `virtualboltcard`; fork of bitcoin-ring/VirtualBoltcardApp) | Android host-card-emulation app: a phone that presents a boltcard to a point-of-sale reader. Configuring cards over NFC is not supported (`virtualboltcard:README.md:2`) | `5eb1bf1` (2026-10-19, `amperstrand/parity-vectors`) | MIT (`virtualboltcard:LICENSE:1`) | its crypto parity report against the vectors, written on this branch (`virtualboltcard:parity/PARITY.md:37`); reported there, not re-run; nothing in this repository |
+| **boltcard-rig** | The vertical test rig: a card stand-in, `bolty-rs` as the read path and a local Worker (`boltcard-rig:RUNBOOK.md:3`). Two directories carry the name, neither a git repository: the October rig on this host (`/root/src/boltcard-rig`) and, on the bench host, the emulator rig that also runs the Worker the bench phone's page talks to (`docs/research/VIRTUALIZED-RIG.md:663`) | October rig: runbook dated 2026-10-17 to 2026-10-19 (`boltcard-rig:RUNBOOK.md:53`). Bench rig: listed over ssh on 2026-12-14 | No licence file in either directory (bench directories, not repositories) | bench rig: the emulator and the virtual-reader proofs, reported there, not re-run (`docs/research/VIRTUALIZED-RIG.md:690`, `docs/research/VIRTUALIZED-RIG.md:748`). October rig: by reading only |
 | ntag424-applet, ntag424-upstream | Third-party mirrors (not Amperstrand projects) | n/a | third-party terms | reference only; cite, do not import |
+
+Left out of the table, and why (by the repository list of the owner's account, 2026-12-14):
+
+- **lnforward**, the Cashu backend this Worker proxies to for a `cashu` card (`AGENTS.md`, "Cashu
+  Payment Method"). It is a private repository; this map says nothing about it beyond what this
+  repository already says.
+- **Public repositories of the account with a boltcard name and no checkout on this host**:
+  `boltcard`, `boltcard-proxy`, `boltcards`, `Bolty`, `Adafruit-PN532-NTAG424`. Not read: their
+  roles are not established here.
+- **No repository of the name boltcard-rig** appears in that list; the rig is on record above
+  through its two directories only.
 
 Two findings a reader should not trip over:
 
@@ -52,7 +70,7 @@ Two findings a reader should not trip over:
 | ACS ACR1252 USB reader | The PC/SC reader the bench and the USB test provider use | `docs/HARDWARE-TESTING.md:29`; `tests/e2e/providers/usb-provider.ts:24` (through the `pcscd` bridge) |
 | NTAG 424 DNA cards | The real card; the ACR1252 presents one in Type 4 Tag mode | reported, not re-run: campaign handoff `handoff:NIGHT3-REPORT.md` (2026-12-13) |
 | Nucula board (ESP32 XIAO-C3 + PN7160) | A card emulator that presents NDEF; `nfc url` and `nfc ndef` commands and the sleep re-select fix are on `origin/main` only (`nucula` commits `346fd91`, `95ca3cf`), not in the local branch | by reading the nucula checkout, 2026-12-14 |
-| Android phone | Host-card emulation (boltcard-hce) and the phone-as-reader bench harness | `tests/hil/README.md:1` |
+| Android phone | A phone as the card, by host-card emulation (boltcard-hce, VirtualBoltcardApp); and as the reader, in the bench harness | `tests/hil/README.md:1`; `virtualboltcard:README.md:2` |
 | labgrid places | Hardware is reached only through labgrid places, acquired and released per run (`nucula:AGENTS.md:123`); the place `nucula-c3` is named in the boltcard-hce provenance note (`boltcard-hce:AGENTS.md:58`); this harness takes a bench lock before any place (`tests/hil/README.md:31`) | by reading |
 | A virtual NTAG 424 DNA | `tools/vpcsc/` (a virtual card behind a lane-private `pcscd`) for software-only PC/SC work | `docs/BOLTY-RS-INTEROP.md:3` |
 | A local Lightning node | Docker regtest, opt-in and local only | `tests/regtest/run-clnrest-contract.sh` |
@@ -75,6 +93,9 @@ reader, opposite rules. Whoever shares a bench between them resolves this first.
 | this repository | `tests/regtest/` | yes (Docker) | no, opt-in | the `clnrest` adapter against a real Core Lightning | mainnet |
 | this repository | `tests/hil/` — phone-as-reader harness; fake suite and, by hand, hardware | fake suite: yes | fake suite only | the bench procedure itself, under fakes; with hardware, a real card and a real reader | the harness refuses nucula as a card source by design (`tests/hil/card_source.py:22`) |
 | bolt-card-programmer | `tests/ntag424Vectors.test.ts`, `tests/conformance/` | yes | not verified | the app's crypto against the vectors | the NFC write path (needs a phone) |
+| bolt-nfc-android-app | its vectors test over the vendored oracle suite (`bolt-nfc-android-app:AGENTS.md:42`) | yes | no (`bolt-nfc-android-app:AGENTS.md:37`) | the app's crypto against the vectors | the NFC write path, which needs a phone and a card |
+| VirtualBoltcardApp | its crypto parity harness over the vectors (`virtualboltcard:parity/PARITY.md:3`) | not verified | not verified | the app's card cryptography against the vectors, at the commit read | a point-of-sale reader accepting its emulated card; anything about this Worker |
+| boltcard-rig | the October rig's scripts (`boltcard-rig:sun.py`, `boltcard-rig:virtual-boltcard.py`, `boltcard-rig:roundtrip.py`) and the bench rig's two proof scripts | yes | no, by hand | the vertical on stand-ins: a card emulator and a virtual NTAG 424 behind a virtual PC/SC reader, read by `bolty-rs` (`boltcard-rig:RUNBOOK.md:3`); on the bench host, the emulator and the virtual reader (`docs/research/VIRTUALIZED-RIG.md:690`, `docs/research/VIRTUALIZED-RIG.md:748`) | a physical card in a physical reader; the deployed Worker |
 | bolty-rs, ccid-firmware-rs, nucula, boltcard-hce, cashu-nfc-matrix | their own tests and rigs | partly | not verified | their own behaviour | their interoperation with this Worker, except through the assets above |
 
 ## 4. What is proven on hardware today
