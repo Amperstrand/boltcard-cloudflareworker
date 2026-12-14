@@ -207,17 +207,23 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
   // `use.launchOptions` and ignores a bare `use.args`.
   it("cuts the browser off from every host but the Worker's own name and localhost", () => {
     expect(loopbackOnlyUseOptions("127.0.0.1")).toEqual({
-      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"] },
+      launchOptions: {
+        args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1"],
+      },
     });
     // Exclusions match without brackets, and an address literal is subject to the rule.
     expect(loopbackOnlyUseOptions("[::1]")).toEqual({
-      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE ::1"] },
+      launchOptions: {
+        args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE ::1"],
+      },
     });
     expect(loopbackOnlyUseOptions("127.0.0.2")).toEqual({
-      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.2"] },
+      launchOptions: {
+        args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.2"],
+      },
     });
     expect(loopbackOnlyUseOptions("localhost")).toEqual({
-      launchOptions: { args: ["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] },
+      launchOptions: { args: ["--no-proxy-server", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"] },
     });
   });
 
@@ -237,14 +243,14 @@ describe("resolvePlaywrightTarget — port of the local server", () => {
 
   it("names the Worker by the host the target reaches it by", () => {
     expect(buildWebServer(8890, "localhost").command).toContain("--host localhost:8890");
-    expect(buildWebServer(8890, "127.0.0.2").command).toContain("--host 127.0.0.2:8890");
+    expect(buildWebServer(8890, "127.0.0.1").command).toContain("--host 127.0.0.1:8890");
     expect(buildWebServer(8890).command).toContain("--host 127.0.0.1:8890");
   });
 
-  it("refuses to start a Worker for a target it cannot name on the address it listens on", () => {
-    expect(() => buildWebServer(8890, "::1")).toThrow(PlaywrightTargetError);
-    expect(() => buildWebServer(8890, "[::1]")).toThrow(PlaywrightTargetError);
-    expect(() => buildWebServer(8890, "--evil")).toThrow();
+  it("refuses to start a Worker for a target that cannot reach the address it listens on", () => {
+    for (const hostname of ["::1", "[::1]", "127.0.0.2", "example.com", "", "--evil", 42]) {
+      expect(() => buildWebServer(8890, hostname)).toThrow(/listens on 127\.0\.0\.1/);
+    }
   });
 
   it("tells the caller which loopback host the target names", () => {

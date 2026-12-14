@@ -116,3 +116,8 @@ npm test && npm run test:do && npm run test:integration && npm run vectors:check
 npx wrangler dev --ip 127.0.0.1 --port 8891 --persist-to .wrangler/baseline --show-interactive-dev-session false
 PLAYWRIGHT_BASE_URL=http://127.0.0.1:8891 npx playwright test   # webServer block hard-codes 8787: use an override config with webServer disabled
 ```
+
+These are the commands as they were run at that commit. A Worker started this way names the
+production route in its pages (issue #157), and that commit's browser suite has no cut-off, so
+do not repeat the last two lines against a Worker on this machine that you did not start
+yourself; on a current checkout `npm run dev` and `npm run test:e2e:local` do both safely.

@@ -90,21 +90,23 @@ const BYPASS_INTERPOLATION = /\$\{\s*(?:safe\s*\(|jsString\s*\()/g;
 
 /**
  * The attributes of a template source that carry such a value, as `<file> <attribute>`.
- * Read line by line: an interpolation is inside an attribute value when the nearest `=` before
- * it opens a quoted value that is still open at the interpolation.
+ * Read line by line: an interpolation is inside an attribute value when an `=` before it opens a
+ * quoted value that is still open at the interpolation. An `=` inside a value (`/api?uid=`) is
+ * passed over until the one that opens it is reached.
  */
 function attributeBypassSites(file: string, source: string): string[] {
   const sites: string[] = [];
   for (const line of source.split("\n")) {
     for (const match of line.matchAll(BYPASS_INTERPOLATION)) {
       const before = line.slice(0, match.index);
-      const equals = before.lastIndexOf("=");
-      if (equals === -1) continue;
-      const quote = before[equals + 1];
-      if (quote !== '"' && quote !== "'") continue;
-      if (before.slice(equals + 2).includes(quote)) continue;
-      const name = before.slice(0, equals).trimEnd().match(/[\w:-]+$/)?.[0] ?? "?";
-      sites.push(`${file} ${name}`);
+      for (let equals = before.lastIndexOf("="); equals !== -1; equals = before.lastIndexOf("=", equals - 1)) {
+        const quote = before[equals + 1];
+        if (quote !== '"' && quote !== "'") continue;
+        if (before.slice(equals + 2).includes(quote)) continue;
+        const name = before.slice(0, equals).trimEnd().match(/[\w:-]+$/)?.[0] ?? "?";
+        sites.push(`${file} ${name}`);
+        break;
+      }
     }
   }
   return sites;
@@ -122,10 +124,20 @@ describe("attribute bypass detector self-check", () => {
         "<div data-b='${jsString(v)}'>",
         '<div class="x" data-c="prefix ${ safe(v) }">',
         '<button data-d="go(${jsString(v)})">go</button>',
+        // An `=` inside the value is not the one that opens it.
+        '<a href="/api?uid=${jsString(uid)}">keys</a>',
+        '<div data-e="x=y ${jsString(v)}">',
       ].join("\n"),
     );
-    expect(found).toEqual(["x.ts data-a", "x.ts data-b", "x.ts data-c", "x.ts data-d"]);
-  });
+    expect(found).toEqual([
+      "x.ts data-a",
+      "x.ts data-b",
+      "x.ts data-c",
+      "x.ts data-d",
+      "x.ts href",
+      "x.ts data-e",
+    ]);
+  }),
 
   it("leaves a JavaScript string or HTML outside an attribute alone", () => {
     const found = attributeBypassSites(
@@ -135,6 +147,8 @@ describe("attribute bypass detector self-check", () => {
         "const label = 'x ' + jsString(name);",
         'const html = safe(block) + "<p>" + text + "</p>";',
         "const value = `${a}` + `${jsString(b)}`.length;",
+        'const same = left === right ? `${jsString(a)}` : "";',
+        '<a href="/x">text ${jsString(name)}</a>',
       ].join("\n"),
     );
     expect(found).toEqual([]);

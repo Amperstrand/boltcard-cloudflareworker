@@ -46,6 +46,7 @@ describe("playwright.config.ts: what reaches the browser", () => {
       PLAYWRIGHT_WEB_SERVER: "none",
     });
     expect(config.use?.launchOptions?.args).toEqual([
+      "--no-proxy-server",
       "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1",
     ]);
     expect(config.use?.args).toBeUndefined();
@@ -56,7 +57,10 @@ describe("playwright.config.ts: what reaches the browser", () => {
     const config = await loadConfig({ PLAYWRIGHT_BASE_URL: "http://localhost:8890" });
     expect(config.webServer?.command).toContain("--host localhost:8890");
     expect(config.webServer?.command).toContain("--ip 127.0.0.1");
-    expect(config.use?.launchOptions?.args).toEqual(["--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost"]);
+    expect(config.use?.launchOptions?.args).toEqual([
+      "--no-proxy-server",
+      "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost",
+    ]);
   });
 
   it("starts nothing and adds nothing for a remote target an owner allowed", async () => {

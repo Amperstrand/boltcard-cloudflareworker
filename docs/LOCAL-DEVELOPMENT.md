@@ -98,8 +98,9 @@ When the Playwright suite runs against a loopback Worker, its browser can reach 
 name but the Worker's own and `localhost` resolves (`loopbackOnlyUseOptions()` in
 `scripts/dev/playwright-target.mjs`, passed as `use.launchOptions` in `playwright.config.ts`), so a
 page that names another host fails in the test instead of sending the suite's card taps and operator
-actions there. `tests/e2e/loopback-only.spec.ts` reads the rule back through the browser on every
-loopback run. A target on `localhost` names the Worker `localhost`; the Worker itself always listens
+actions there, and the browser ignores any proxy configured on the machine (through a proxy the
+name would be handed to the proxy, and the rule would not be consulted).
+`tests/e2e/loopback-only.spec.ts` reads the rule back through the browser on every loopback run. A target on `localhost` names the Worker `localhost`; the Worker itself always listens
 on `127.0.0.1`, so the suite does not start one for an IPv6 target.
 
 ## Playwright

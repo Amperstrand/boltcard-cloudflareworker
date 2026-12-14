@@ -183,9 +183,11 @@ export function buildWebServer(port, hostname = "127.0.0.1") {
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new PlaywrightTargetError(`buildWebServer: "${port}" is not a valid port.`);
   }
-  if (typeof hostname === "string" && hostname.includes(":")) {
+  // The Worker it starts listens on 127.0.0.1, so it can be reached by that name or by
+  // localhost, and by nothing else.
+  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
     throw new PlaywrightTargetError(
-      `buildWebServer: the Worker it starts listens on 127.0.0.1 and cannot be named "${hostname}". Target http://127.0.0.1:<port> or http://localhost:<port>.`
+      `buildWebServer: the Worker it starts listens on 127.0.0.1 and cannot be reached as "${hostname}". Target http://127.0.0.1:<port> or http://localhost:<port>, or start the Worker yourself and set PLAYWRIGHT_WEB_SERVER=none.`
     );
   }
   const args = wranglerDevArgs({ port, persistDir: ".wrangler/dev/playwright-webserver/persist", hostname });
@@ -213,6 +215,9 @@ export function buildWebServer(port, hostname = "127.0.0.1") {
  * The return value is shaped for `use` in playwright.config.ts: Playwright reads
  * browser flags from `use.launchOptions`, and ignores a bare `use.args`.
  *
+ * The browser also ignores every proxy configured on the machine: through a proxy a name is
+ * handed to the proxy to resolve, and the rule here would not be consulted.
+ *
  * @param {unknown} hostname The host of the loopback target, brackets allowed.
  * @returns {{ launchOptions: { args: string[] } }}
  */
@@ -223,7 +228,12 @@ export function loopbackOnlyUseOptions(hostname) {
   }
   const excluded = host === "localhost" ? ["localhost"] : ["localhost", host];
   return {
-    launchOptions: { args: [`--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${excluded.join(", EXCLUDE ")}`] },
+    launchOptions: {
+      args: [
+        "--no-proxy-server",
+        `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${excluded.join(", EXCLUDE ")}`,
+      ],
+    },
   };
 }
 
