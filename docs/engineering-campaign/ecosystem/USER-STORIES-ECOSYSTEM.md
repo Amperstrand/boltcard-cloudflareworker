@@ -94,13 +94,14 @@ difference is a finding and not a formatting accident.
   in `tests/journeys/ecosystemJourney.test.ts` (a wrong CMAC key, a refusing node, a backend on
   a host no stub answers, a missing rune).
 
-## Read, not run (by reading)
+## Read, not run
 
 ### ECO-06 `bolty-cli` programs a card this Worker verifies
 As a bench operator, I want the native programmer to write keys this Worker accepts, so that a
 card can be programmed without the Android app.
-- Status: by reading. `docs/BOLTY-RS-INTEROP.md` records what was verified over `tools/vpcsc/`
-  at `bolty-rs` commit `476ac34`, software only. This unit did not run it.
+- Status: reported, not re-run. `docs/BOLTY-RS-INTEROP.md` records a measured run over
+  `tools/vpcsc/` at `bolty-rs` commit `476ac34`, software only; this unit read that record and
+  did not run it.
 - Executor: the virtual card in `tools/vpcsc/`, by hand.
 
 ### ECO-07 A wipe is never run on a reusable card
@@ -127,4 +128,4 @@ disagreement is settled by provenance and not by vote.
 | **ECO-10** A nucula board is the card on the bench, and the Worker verifies its tap | On this branch the harness refuses nucula as a card source by design (`tests/hil/card_source.py:22`): the firmware has no NFC listen mode on the local branch, and the NDEF presentation commands are on `origin/main` only. The harness's own branch (pull request 163, not merged) has a board source; on 2026-12-14 it presented a real card's signed message through the board to the phone, the page read it and the Worker verified it (reported, not re-run: `handoff:W4/hardware-run7`). A tap of the board's own making, with the board's keys, verified by this Worker: not verified | Merge pull request 163, then one harness run in which the board presents its own tap |
 | **ECO-11** A phone running boltcard-hce is the card, and the Worker verifies its tap | No executor in this repository. What the cited note proves is the relay only: on 2026-10-25 a reader under test sent its commands through the phone, running boltcard-hce in relay mode, to a real card, and the host read the card's live message three times (`boltcard-hce:AGENTS.md:58`), reported there. No Worker is in that loop: the Worker half of this story is not verified | A `card_source` for the harness that presents an HCE phone, and one recorded run against a local Worker |
 | **ECO-12** An Android Cashu wallet reads a nucula-presented request and pays | Lives in `cashu-nfc-matrix`, with phones, by hand (`wallet-matrix:README.md:3`); nothing here drives it | Record one run of the matrix against a local Worker as evidence |
-| **ECO-13** A real reader presents a real card to the Worker | `TEST_PROVIDER=usb` exists (`tests/e2e/providers/usb-provider.ts`) but runs only by hand on a card the owner names | One by-hand run, recorded |
+| **ECO-13** A real reader presents a real card to the Worker | `TEST_PROVIDER=usb` exists (`tests/e2e/providers/usb-provider.ts`) but runs only by hand on a card the owner names; no run of it is on record, so the story is not verified | One by-hand run, recorded |

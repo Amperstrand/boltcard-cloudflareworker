@@ -13,9 +13,9 @@ the status says so; "missing" means no executor can run the story today.
 | node tier | model card, in-memory Durable Object | none | yes (`npm test`) | `tests/journeys/journeys.test.ts`, `tests/journeys/ecosystemJourney.test.ts` |
 | pipeline tier | model card, real Durable Object under `workerd` | none | yes (`npm run test:integration`) | `tests/integration/journeys.test.ts`, `tests/integration/ecosystemJourney.test.ts` |
 | browser, virtual card | Chromium, the page's own virtual card and fetch | none | yes (`e2e-local`) | `tests/e2e/journeys.spec.ts`, `tests/e2e/providers/virtual-provider.ts` |
-| virtual reader | `bolty-cli` over a software NTAG 424 DNA | none (a software reader) | no, by hand | `tools/vpcsc/`, `docs/BOLTY-RS-INTEROP.md` |
+| virtual reader | `bolty-cli` over a software NTAG 424 DNA | none (a software reader) | `bolty-cli` interop: no, by hand. The virtual reader's own round trip: a capability-gated nightly job (`.github/workflows/ci-extended.yml:146`) | `tools/vpcsc/`, `docs/BOLTY-RS-INTEROP.md` |
 | regtest node | real Core Lightning in Docker, local | none | no, opt-in | `tests/regtest/run-clnrest-contract.sh` |
-| bench harness | phone as reader, labgrid places, by hand | yes | no (fake suite only) | `tests/hil/` |
+| bench harness | phone as reader, labgrid places, by hand | yes | no: local only, nothing in CI runs it (`tests/hil/README.md:8`) | `tests/hil/` |
 | USB provider | `pcscd` bridge to an ACR1252 | yes | no, by hand | `tests/e2e/providers/usb-provider.ts` |
 
 ## The matrix
@@ -29,14 +29,14 @@ Status words and citation forms are those of ECOSYSTEM-MAP.md. "CI" is whether a
 | ECO-03 Cashu card settles at its backend | exists | exists | missing | n/a | missing | yes | proven by run on 2026-12-14 against the stub; the real backend: not verified |
 | ECO-04 Lightning card pays once | exists | exists | missing | n/a | missing (regtest executor exists, not run) | yes | proven by run on 2026-12-14 against the stub |
 | ECO-05 one verdict on every executor | exists | exists | **missing** | n/a | n/a | yes | proven by run on 2026-12-14 on two of three software tiers |
-| ECO-06 `bolty-cli` programs a card the Worker verifies | n/a | n/a | n/a | exists (by reading) | missing | no | not run by this unit |
+| ECO-06 `bolty-cli` programs a card the Worker verifies | n/a | n/a | n/a | exists (`docs/BOLTY-RS-INTEROP.md`); a run is recorded there at `476ac34` | missing | no | reported, not re-run: this unit read the record and did not run it |
 | ECO-07 no wipe on a reusable card | n/a | n/a | n/a | n/a | `tests/e2e/hardware-lifecycle.spec.ts` is skipped in the virtual mode | no | by reading; a prohibition, not a flow |
 | ECO-08 the oracle agrees across projects | exists (`tests/ntag424Vectors.test.ts`) | n/a | n/a | n/a | n/a | yes | the Worker's half proven by the gate; other repositories: by reading |
 | ECO-09 the programmer app on a phone | n/a | n/a | n/a | n/a | missing | no | no executor |
 | ECO-10 nucula as the card on the bench | n/a | n/a | n/a | n/a | on this branch: missing (refused by design, `tests/hil/card_source.py:22`). On the harness's own branch: ran on 2026-12-14, relaying a real card's message | no | no executor on this branch; the relay of a real card's tap: reported, not re-run (`handoff:W4/hardware-run7`) |
 | ECO-11 boltcard-hce phone as the card | n/a | n/a | n/a | n/a | missing | no | no executor |
 | ECO-12 an Android Cashu wallet pays a nucula-presented request | n/a | n/a | n/a | n/a | missing (lives in `cashu-nfc-matrix`) | no | no executor |
-| ECO-13 a real reader presents a real card | n/a | n/a | n/a | n/a | executor exists (`tests/e2e/providers/usb-provider.ts`), not run | no | reported, not re-run |
+| ECO-13 a real reader presents a real card | n/a | n/a | n/a | n/a | executor exists (`tests/e2e/providers/usb-provider.ts`); no run of it is on record | no | not verified |
 
 ## What the matrix says
 
