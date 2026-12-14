@@ -18,7 +18,9 @@ from typing import Any
 from .bench import DEFAULT_BENCH_HOST, RESERVED_HOST_PORTS
 from .phone import CommandResult, Phone, PhoneError
 
-DEFAULT_WORKER_PORT: int | None = None
+# The port the harness module asks the dev script for. The NFC permission belongs to the address, so the
+# address of the Worker does not move from run to run; the class itself still lets the dev script choose.
+PINNED_WORKER_PORT = 8890
 DEFAULT_DEV_ENV = "hil-phone"
 DEFAULT_REMOTE_REPO_ROOT = "/root/boltcard-rig/boltcard-cloudflareworker"
 _ENV_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
@@ -279,14 +281,16 @@ class LocalWorkerSite:
     """Start/stop the loopback dev Worker via scripts/dev/worker.mjs and wire adb reverse.
 
     `port=None` (the default) lets the dev script pick a free port from its own pool and
-    reads it back from the `WORKER_URL=` line, so the harness never assumes a port.
+    reads it back from the `WORKER_URL=` line, so the harness never assumes a port. The harness
+    module passes `PINNED_WORKER_PORT` instead, because the phone's NFC permission is bound to
+    the address; `--worker-port 0` asks for this automatic choice.
     """
 
     def __init__(
         self,
         *,
         repo_root: str | Path,
-        port: int | None = DEFAULT_WORKER_PORT,
+        port: int | None = None,
         dev_env: str = DEFAULT_DEV_ENV,
         phone: Phone | None = None,
         runner: SiteCommandRunner | None = None,

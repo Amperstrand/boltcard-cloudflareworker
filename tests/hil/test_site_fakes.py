@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import stat
 import textwrap
@@ -12,8 +13,11 @@ from pathlib import Path
 
 import pytest
 
+from .bench import RESERVED_HOST_PORTS
+from .conftest import REPO_ROOT
 from .phone import CommandResult, Phone, ScriptedPhoneTransport
 from .site import (
+    PINNED_WORKER_PORT,
     LocalSiteRunner,
     LocalWorkerSite,
     SiteError,
@@ -197,6 +201,15 @@ def test_site_rejects_reserved_ports_and_bad_env(tmp_path: Path) -> None:
         LocalWorkerSite(repo_root=tmp_path, port=70000)
     with pytest.raises(ValueError, match="invalid DEV_ENV"):
         LocalWorkerSite(repo_root=tmp_path, port=8895, dev_env="../escape")
+
+
+def test_the_pinned_port_is_the_first_of_the_dev_scripts_pool_and_is_not_reserved() -> None:
+    dev_lib = (REPO_ROOT / "scripts" / "dev" / "lib.mjs").read_text(encoding="utf-8")
+    pool = re.search(r"DEFAULT_PORT_RANGE = Object\.freeze\(\{ start: (\d+), end: (\d+) \}\)", dev_lib)
+
+    assert pool is not None
+    assert int(pool.group(1)) == PINNED_WORKER_PORT == 8890
+    assert PINNED_WORKER_PORT not in RESERVED_HOST_PORTS
 
 
 def test_site_auto_port_lets_dev_script_choose_and_reads_it_back(tmp_path: Path) -> None:

@@ -57,7 +57,7 @@ from .phone import (
     parse_nfc_logcat,
     parse_page_state,
 )
-from .site import LocalWorkerSite, SiteCommandRunner, WorkerRequest
+from .site import PINNED_WORKER_PORT, LocalWorkerSite, SiteCommandRunner, WorkerRequest
 from .verdicts import (
     HarnessConfig,
     HarnessRunResult,
@@ -661,6 +661,7 @@ class _FakeStack:
         board: dict[str, Any] | None = None,
         card: dict[str, Any] | None = None,
         holders: dict[str, list[str]] | None = None,
+        busy_port: int = 0,
     ) -> None:
         self.root = root
         self.worker_origin = f"http://127.0.0.1:{auto_port}"
@@ -711,6 +712,7 @@ class _FakeStack:
             calls_path=self.node_calls,
             worker_log_path=self.worker_log,
             auto_port=auto_port,
+            busy_port=busy_port,
         )
         self.worker_log.write_text("[wrangler:info] GET /login 200 OK\n", encoding="utf-8")
 
@@ -898,6 +900,9 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
             proc = _run_hil_module(
                 stack,
                 "--hil",
+                # 0 asks for the dev script's own choice. The default asks for the pinned port, which a test
+                # here may neither bind nor find busy; test_the_worker_is_asked_for_the_pinned_port covers it.
+                "--worker-port=0",
                 "--hold-seconds",
                 "0.2",
                 "--sample-interval",
@@ -1009,6 +1014,7 @@ def test_end_to_end_hil_run_with_a_stale_frozen_tab_and_a_permission_still_to_gr
             proc = _run_hil_module(
                 stack,
                 "--hil",
+                "--worker-port=0",  # the dev script's own choice; the default is the pinned port (full-stack run)
                 "--hold-seconds",
                 "0.2",
                 "--sample-interval",
@@ -1066,6 +1072,11 @@ def _stack_with_status(tmp_path: Path, **kwargs: Any) -> tuple[_FakeStack, Statu
     return _FakeStack(tmp_path, auto_port=status.port, **kwargs), status
 
 
+def _worker_port(stack: _FakeStack) -> str:
+    """The port of a fake stack's Worker, for a run to name: the option's default asks for the pinned port."""
+    return stack.worker_origin.rsplit(":", 1)[1]
+
+
 def _run_board_run(tmp_path: Path, stack: _FakeStack, *extra: str) -> tuple[subprocess.CompletedProcess[str], Path]:
     ev_base = tmp_path / "evidence"
     with _opened_page(stack, _fake_page_after_mark(stack)) as cdp:
@@ -1083,6 +1094,7 @@ def _run_board_run(tmp_path: Path, stack: _FakeStack, *extra: str) -> tuple[subp
             f"--evidence-dir={ev_base}",
             "--bench-lock=" + str(tmp_path / "lock"),
             *_board_cli(stack),
+            f"--worker-port={_worker_port(stack)}",
             *extra,
             *_local_cli(stack),
         )
@@ -1180,6 +1192,32 @@ def test_card_message_with_no_card_on_the_reader_stops_before_the_board_is_opene
     assert _opens(stack) == 0, "the board was never opened"
     node_subs = [entry["args"][1] for entry in read_jsonl(stack.node_calls)]
     assert node_subs[0] == "start" and node_subs[-1] == "stop"
+
+
+def test_the_worker_is_asked_for_the_pinned_port_and_a_taken_one_stops_the_run(tmp_path: Path) -> None:
+    """The option's default is the port the phone's NFC permission was granted to. A run never moves to another."""
+    stack, status = _stack_with_status(tmp_path, busy_port=PINNED_WORKER_PORT)
+    try:
+        proc = _run_hil_module(
+            stack,
+            "--hil",
+            f"--evidence-dir={tmp_path / 'evidence'}",
+            "--bench-lock=" + str(tmp_path / "lock"),
+            *_local_cli(stack),
+        )
+    finally:
+        status.close()
+
+    assert proc.returncode != 0
+    assert "3 errors" in proc.stdout
+    assert f"local Worker (DEV_ENV=hil-phone) failed to start: PORT={PINNED_WORKER_PORT} is already in use" in proc.stdout
+    assert "With PORT set the dev tool never falls back to another port" in proc.stdout
+    node_calls = read_jsonl(stack.node_calls)
+    assert node_calls[0]["args"][1] == "start"
+    assert {entry["args"][1] for entry in node_calls} <= {"start", "stop"}, "no logs were asked of a Worker that is not the harness's"
+    assert node_calls[0]["PORT"] == "8890" and node_calls[0]["DEV_PORTS"] == "8890"
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
 
 
 def test_busy_board_place_skips_names_the_holder_and_never_touches_the_board(tmp_path: Path) -> None:

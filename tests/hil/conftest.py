@@ -46,6 +46,7 @@ from .phone import LocalAdbTransport, Phone, PhoneTransport, SshAdbTransport
 from .site import (
     DEFAULT_DEV_ENV,
     DEFAULT_REMOTE_REPO_ROOT,
+    PINNED_WORKER_PORT,
     LocalSiteRunner,
     LocalWorkerSite,
     SshSiteRunner,
@@ -259,8 +260,10 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--worker-port",
         action="store",
         type=int,
-        default=_env_int("HIL_WORKER_PORT", 0),
-        help="Loopback port for the local Worker; 0 lets scripts/dev/worker.mjs pick a free pool port.",
+        default=_env_int("HIL_WORKER_PORT", PINNED_WORKER_PORT),
+        help=f"Loopback port for the local Worker. The default, {PINNED_WORKER_PORT}, keeps its address still: "
+        "the phone's NFC permission is granted per address. 0 lets scripts/dev/worker.mjs pick a free pool "
+        "port instead, and a moved address needs the grant again.",
     )
     group.addoption(
         "--cdp-port",
