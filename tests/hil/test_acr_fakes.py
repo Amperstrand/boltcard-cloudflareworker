@@ -303,3 +303,136 @@ def test_the_page_decodes_with_this_table_and_accepts_these_schemes() -> None:
     assert "prefixes: ['lnurlw://', 'lnurlp://', 'https://']," in login
     assert f"'{PAGE_REFUSAL_MARKER}: ' + summary" in page
     assert "'nfc.js:extractNdefUrl'" in page
+
+
+def test_card_that_is_not_type_4_is_reported_not_worked_around(tmp_path: Path) -> None:
+    reader, state_path = _reader(tmp_path, t4t=False)
+
+    with pytest.raises(CardReadError, match=r"did not select its NDEF application \(SW 6A82\)"):
+        reader.read(message=True)
+
+    assert _apdus(state_path) == [GET_VERSION, MORE_DATA, MORE_DATA, SELECT_APPLICATION]
+
+
+@pytest.mark.parametrize(
+    "apdu",
+    [
+        [0xFF, 0xCA, 0x00, 0x00, 0x00],
+        [0xFF, 0xB0, 0x04, 0x01],
+        [0xFF, 0x00, 0x00, 0x00, 0x02, 0xD4, 0x42, 0x30, 0x00],
+        SELECT_APPLICATION + [0x00],
+        [0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01, 0x22],
+        [0x00, 0xA4, 0x00, 0x00, 0x02, 0xE1, 0x03, 0x01],
+        [0x00, 0x82, 0x00, 0x00, 0x06, 1, 2, 3, 4, 5, 6, 0x00],
+        [0x00, 0x82, 0x30, 0x00, 0x06, 1, 2, 3, 4, 5, 6, 0x00],
+        [0x00, 0xD6, 0x00, 0x00, 0x04, 1, 2, 3, 4, 0x00],
+        [0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01],
+        _read_binary(0, 17),
+        [0x90, 0xAF, 0x00, 0x00, 0x01],
+        [0x90, 0x60, 0x00, 0x00, 0x01],
+        [],
+    ],
+)
+def test_allow_list_refuses_every_other_apdu_including_the_two_rejected_by_hand(apdu: list[int]) -> None:
+    with pytest.raises(RefusedApduError):
+        guard_read_only(apdu)
+
+
+def test_allow_list_accepts_exactly_the_read_commands() -> None:
+    for apdu in (SELECT_APPLICATION, SELECT_CC, SELECT_NDEF, GET_VERSION, MORE_DATA, _read_binary(2, 1), _read_binary(66, 16)):
+        assert guard_read_only(apdu) is None
+
+
+def test_no_card_on_the_field_is_reported_and_nothing_is_sent(tmp_path: Path) -> None:
+    reader, state_path = _reader(tmp_path, present=False)
+
+    with pytest.raises(NoCardError, match="no card on the ACR1252"):
+        reader.read()
+
+    assert _apdus(state_path) == []
+
+
+def test_missing_pyscard_on_the_bench_host_is_reported(tmp_path: Path) -> None:
+    reader, state_path = _reader(tmp_path, pyscard=False)
+
+    with pytest.raises(AcrUnavailableError, match="pyscard is not installed"):
+        reader.read()
+
+    assert _apdus(state_path) == []
+
+
+def test_two_contactless_readers_are_ambiguous_not_guessed(tmp_path: Path) -> None:
+    reader, state_path = _reader(
+        tmp_path,
+        readers=["ACS ACR1252 1S CL Reader PICC 00", "ACS ACR1252 1S CL Reader PICC 01"],
+    )
+
+    with pytest.raises(ReaderAmbiguousError, match="two contactless readers match"):
+        reader.read()
+
+    assert _apdus(state_path) == []
+
+
+def test_reader_place_held_by_another_lane_stops_the_read_before_ssh(tmp_path: Path) -> None:
+    reader, state_path = _reader(tmp_path)
+    labgrid = fakes.write_fake_labgrid(
+        tmp_path / "labgrid",
+        state_path=tmp_path / "lg-state.json",
+        log_path=tmp_path / "lg-calls.jsonl",
+        show_map={DEFAULT_ACR_PLACE: f"Place '{DEFAULT_ACR_PLACE}':\n  acquired: None\n"},
+        holders={DEFAULT_ACR_PLACE: ["bolty-lane", "bench-x"]},
+    )
+    reader.labgrid_client = LabgridClient(binary=str(labgrid), env={"LG_USERNAME": "boltcard-hil"})
+
+    with pytest.raises(PlaceBusyError) as exc_info:
+        reader.read()
+
+    assert exc_info.value.holder == "bolty-lane@bench-x"
+    assert not (tmp_path / "ssh-calls.jsonl").exists()
+    assert _apdus(state_path) == []
+
+
+def test_identifiers_file_is_optional_protected_and_outside_the_checkout(tmp_path: Path) -> None:
+    reader, _ = _reader(tmp_path)
+    assert reader.read().uid_hex == fakes.FAKE_CARD_UID
+
+    outside = tmp_path / "outside-the-checkout" / "card-identifiers.txt"
+    reader.identifiers_file = outside
+    reader.read()
+    assert outside.stat().st_mode & 0o777 == 0o600
+    lines = outside.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1 and lines[0].endswith(f"{fakes.FAKE_CARD_UID}  04aa..80")
+
+    inside = REPO_ROOT / "tests" / "hil" / "synthetic-identifiers.txt"
+    reader.identifiers_file = inside
+    with pytest.raises(AcrReadError, match="outside the checkout"):
+        reader.read()
+    assert not inside.exists()
+
+
+@pytest.mark.parametrize(
+    ("card", "message"),
+    [
+        ({"nlen": False, "message_hex": "0000"}, "is empty"),
+        ({"message_hex": "ab" * (MAX_MESSAGE_BYTES + 1)}, "longer than"),
+    ],
+)
+def test_stored_message_that_is_empty_or_too_long_is_an_error(tmp_path: Path, card: dict[str, Any], message: str) -> None:
+    reader, _ = _reader(tmp_path, **card)
+
+    with pytest.raises(AcrReadError, match=message):
+        reader.read(message=True)
+
+
+def test_fake_ssh_refuses_a_remote_program_that_differs_by_one_byte(tmp_path: Path) -> None:
+    reader, _ = _reader(tmp_path)
+    honest = fakes.write_fake_ssh_bench(
+        tmp_path / "ssh-other",
+        fixture=tmp_path / "hil_fake_bench.py",
+        log_path=tmp_path / "ssh-calls.jsonl",
+        scripts=[remote_acr_script().replace("READ BINARY", "READ MEMORY")],
+    )
+    reader.ssh_bin = str(honest)
+
+    with pytest.raises(AcrReadError, match=r"ssh exit 98"):
+        reader.read()
