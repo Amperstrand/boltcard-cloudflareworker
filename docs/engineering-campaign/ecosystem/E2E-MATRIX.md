@@ -33,7 +33,7 @@ Status words and citation forms are those of ECOSYSTEM-MAP.md. "CI" is whether a
 | ECO-07 no wipe on a reusable card | n/a | n/a | n/a | n/a | `tests/e2e/hardware-lifecycle.spec.ts` is skipped in the virtual mode | no | by reading; a prohibition, not a flow |
 | ECO-08 the oracle agrees across projects | exists (`tests/ntag424Vectors.test.ts`) | n/a | n/a | n/a | n/a | yes | the Worker's half proven by the gate; other repositories: by reading |
 | ECO-09 the programmer app on a phone | n/a | n/a | n/a | n/a | missing | no | no executor |
-| ECO-10 nucula as the card on the bench | n/a | n/a | n/a | n/a | missing (refused by design, `tests/hil/card_source.py:22`) | no | no executor |
+| ECO-10 nucula as the card on the bench | n/a | n/a | n/a | n/a | on this branch: missing (refused by design, `tests/hil/card_source.py:22`). On the harness's own branch: ran on 2026-12-14, relaying a real card's message | no | no executor on this branch; the relay of a real card's tap: reported, not re-run (`handoff:W4/hardware-run7`) |
 | ECO-11 boltcard-hce phone as the card | n/a | n/a | n/a | n/a | missing | no | no executor |
 | ECO-12 an Android Cashu wallet pays a nucula-presented request | n/a | n/a | n/a | n/a | missing (lives in `cashu-nfc-matrix`) | no | no executor |
 | ECO-13 a real reader presents a real card | n/a | n/a | n/a | n/a | executor exists (`tests/e2e/providers/usb-provider.ts`), not run | no | reported, not re-run |
@@ -43,9 +43,11 @@ Status words and citation forms are those of ECOSYSTEM-MAP.md. "CI" is whether a
 1. **The software spine is closed and in CI.** ECO-01 to ECO-05 and ECO-08 run on every push
    with no hardware: model card, real Durable Object, and (for 01 and 02) a real browser.
 2. **Every hardware story is a person's run.** ECO-09 to ECO-13 have no executor that CI can
-   start, and three of the five have no executor at all. That is the owner's standing rule
-   (hardware runs by hand, from the session), so the gap is not "automate it" but "name the card,
-   run it once, and record the verdict".
+   start, and two of the five (ECO-09, ECO-11) have no executor anywhere. ECO-10 has one on the
+   harness's own branch (pull request 163, not merged) and ECO-13 one in this repository; this
+   unit ran neither. That is the owner's standing rule (hardware runs by hand, from the
+   session), so the gap is not "automate it" but "name the card, run it once, and record the
+   verdict".
 3. **The browser tier cannot run ECO-03, ECO-04 or ECO-05 yet, and wiring alone will not change
    that.** On the node and the pipeline tier the two settlement stubs are not processes: each
    test installs them as the `fetch` of the process its Worker runs in

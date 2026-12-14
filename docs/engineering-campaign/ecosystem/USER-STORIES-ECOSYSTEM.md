@@ -12,6 +12,7 @@ story is tested — and its **status**:
 - **proven by run on 2026-12-14**: executed by this unit; the verdict is in the evidence.
 - **by reading**: read in the cited file, not executed by this unit.
 - **reported, not re-run**: another lane's evidence.
+- **not verified**: no evidence either way.
 - **no executor**: nothing can run this story today.
 
 Citations follow `docs/engineering-campaign/ecosystem/ECOSYSTEM-MAP.md`: `path:line` is this
@@ -53,7 +54,10 @@ As the operator, I want the Worker to verify each tap's CMAC, so that a forged t
   is the card's CMAC; when the same tap is presented with one digit of its CMAC flipped, then
   the Worker answers 403.
 - Proven by: same leg, step `tap-is-verified` and observation `tampered-cmac-refused: 403`.
-- Executor: model card. Reported on a real card, not re-run: campaign handoff `handoff:NIGHT3-REPORT.md`.
+- Executor: model card. The Worker's own half is `CH-08` and `IN-15` in `docs/USER-STORIES.md`;
+  what this story adds is that a card programmed by the programmer's sequence yields a CMAC the
+  Worker accepts. On a real card, reported, not re-run: the card under the bench phone, read by
+  the phone, a tampered tap refused 403 by a local Worker (`handoff:NIGHT3-REPORT.md`).
 
 ### ECO-03 A Cashu card settles at its backend, and the Worker keeps no ledger for it
 As a Cashu cardholder, I want my tap passed to the Cashu backend, so that the mint settles it.
@@ -115,12 +119,12 @@ disagreement is settled by provenance and not by vote.
   vendored `tests/conformance/ntag424-vectors/vectors.json` by SHA-256); the other consumers' half is by reading
   (`ntag424-vectors:AGENTS.md:14`). This unit did not run another repository's drift check.
 
-## No executor today
+## No executor in this repository today
 
 | Story | Why there is none | The cheapest executor that would close it |
 |---|---|---|
 | **ECO-09** The programmer app on a phone writes keys; the Worker accepts the card's first tap | Needs a phone with NFC and a card. On the bench the app builds but its NFC reader does not start (reported, not re-run: `handoff:NIGHT3-REPORT.md`). `docs/PROGRAMMER-APP-ON-EMULATOR.md:3` is a plan, never run | Run that plan once, or name the bench phone and card and run the app by hand |
-| **ECO-10** A nucula board is the card on the bench, and the Worker verifies its tap | The harness refuses nucula as a card source by design (`tests/hil/card_source.py:22`): the firmware has no NFC listen mode on the local branch; the NDEF presentation commands are on `origin/main` only | A labgrid run of the harness on `origin/main` firmware, on a card-less bench |
+| **ECO-10** A nucula board is the card on the bench, and the Worker verifies its tap | On this branch the harness refuses nucula as a card source by design (`tests/hil/card_source.py:22`): the firmware has no NFC listen mode on the local branch, and the NDEF presentation commands are on `origin/main` only. The harness's own branch (pull request 163, not merged) has a board source; on 2026-12-14 it presented a real card's signed message through the board to the phone, the page read it and the Worker verified it (reported, not re-run: `handoff:W4/hardware-run7`). A tap of the board's own making, with the board's keys, verified by this Worker: not verified | Merge pull request 163, then one harness run in which the board presents its own tap |
 | **ECO-11** A phone running boltcard-hce is the card, and the Worker verifies its tap | No executor in this repository; proven once on the bench on 2026-10-25 (`boltcard-hce:AGENTS.md:58`), reported there | A `card_source` for the harness that presents an HCE phone |
 | **ECO-12** An Android Cashu wallet reads a nucula-presented request and pays | Lives in `cashu-nfc-matrix`, with phones, by hand (`wallet-matrix:README.md:3`); nothing here drives it | Record one run of the matrix against a local Worker as evidence |
 | **ECO-13** A real reader presents a real card to the Worker | `TEST_PROVIDER=usb` exists (`tests/e2e/providers/usb-provider.ts`) but runs only by hand on a card the owner names | One by-hand run, recorded |

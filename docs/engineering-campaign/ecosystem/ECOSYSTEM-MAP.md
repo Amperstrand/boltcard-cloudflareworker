@@ -100,10 +100,43 @@ reader, opposite rules. Whoever shares a bench between them resolves this first.
 
 ## 4. What is proven on hardware today
 
-- **Reported, not re-run** (campaign handoff `handoff:NIGHT3-REPORT.md`, 2026-12-13): a real NTAG 424 card
-  on the ACR1252 logs in against a local Worker with an issuer key; a tampered tap is refused 403;
-  the card is an NTAG 424 DNA in Type 4 Tag mode; the programmer app builds but its NFC reader does
-  not start on the bench phone; the card signing with its own key and the relay to the deployed
-  service are not proven.
-- **Not verified**: every hardware story in `docs/engineering-campaign/ecosystem/USER-STORIES-ECOSYSTEM.md`
-  that this unit lists as hardware-only. This unit ran no hardware and wrote to no card.
+Every run below was made by another lane of the campaign against a **local** Worker (the rig's
+Worker on the bench host, on a loopback address), never against a deployment. This unit ran no
+hardware and wrote to no card: all of it is **reported, not re-run**, read in the campaign's
+handoff records on 2026-12-14.
+
+- **Night of 2026-12-13** (`handoff:NIGHT3-REPORT.md`). A real NTAG 424 card lying under the
+  bench phone logged in four times: the phone's browser read the card (the phone as the reader),
+  and the local Worker, holding a test issuer key, accepted each tap as valid. The taps were
+  signed in software and written onto the card from the phone; the card did not sign by itself.
+  A tampered tap was refused with 403 on both routes. A second card on the ACR1252 reader was
+  identified and read in full (an NTAG 424 DNA in Type 4 Tag mode); no tap went from that reader
+  to any Worker that night. The programmer app was built and installed, but its own NFC reader
+  does not start.
+- **2026-12-14, by hand, by run** (`handoff:RUNBOOK-WINDOW4.md`, progress log). In the morning
+  a tap signed in software was written to the card through the reader and read back by the
+  reader; the Worker accepted it (200). The same message, presented by the board under the
+  phone, logged the page in, and the Worker's log shows that login as CMAC-valid (counter 1;
+  `handoff:W4/relay-run1-worker-log-line-20261214T0919Z.json`). At 11:33Z `bolty-cli` burned
+  the card on the reader with the local issuer key and a signing template: two reads through the
+  reader differ, and the Worker answers a read with a full withdraw request (200), so the card
+  signs by itself now. Two minutes later a fresh tap read from the card through the reader (its
+  own signature, counter 3) was presented by the board under the phone: the page read it and
+  logged in, and the Worker's log shows that login as CMAC-valid
+  (`handoff:W4/relay-run2-worker-log-line-20261214T1135Z.json`).
+- **2026-12-14, by the harness, unattended** (`handoff:W4/hardware-run7`). The harness ran the
+  whole circuit on real hardware on its own branch (pull request 163, not merged): it read the
+  card on the ACR1252, the board presented the card's message under the phone, the page held the
+  reader for the whole window (11 of 11 samples over 60 seconds), read the tag and sent the
+  login to its own Worker, which answered 200 and logged the tap as CMAC-valid; the browser
+  stayed in the foreground in every sample. The run's third verdict, that no tag dispatch
+  reached another app, rests on an **empty witness**: the log the harness took from the phone is
+  a 0-byte file, and that verdict passes whenever a tap was seen and no dispatch event is in the
+  log. It is a known finding against the harness (the review of pull request 163). The run
+  therefore proves that the page received the tap and the Worker verified it, and nothing about
+  what else the phone did with the tag.
+- **Not verified**: that the programmer app writes a card on a phone (ECO-09); that a tap
+  presented by a boltcard-hce phone is verified by this Worker (ECO-11); that an Android Cashu
+  wallet pays a nucula-presented request (ECO-12); the USB provider of this repository (ECO-13);
+  a tap of the board's own making, with the board's keys, verified by this Worker (ECO-10, beyond
+  the relay of a real card's message above); and anything against a deployed Worker.
