@@ -64,7 +64,7 @@ finally:
 
 
 class SiteError(RuntimeError):
-    """Raised when starting, probing, or stopping the local Worker fails."""
+    """Raised when starting, probing, or stopping the local Worker fails, or when its request log cannot be read."""
 
 
 @dataclass(frozen=True)
@@ -400,6 +400,11 @@ class LocalWorkerSite:
             time.sleep(self.poll_interval_s)
 
     def read_request_log(self, lines: int = 500) -> str:
+        """The Worker's request log, or `SiteError` when the dev script did not give it.
+
+        An empty answer is the log of a Worker that served nothing yet; it is never returned in place of
+        a log that could not be read, because a caller would then count every older request as new.
+        """
         res = self.runner.run(
             [self.node_bin, self.worker_script, "logs", str(lines)],
             cwd=self.repo_root,
@@ -407,7 +412,8 @@ class LocalWorkerSite:
             timeout=20.0,
         )
         if res.returncode != 0:
-            return ""
+            detail = (res.stderr or res.text).strip()[:240]
+            raise SiteError(f"the Worker's request log could not be read (exit {res.returncode}): {detail}")
         return res.text
 
     def stop(self) -> None:

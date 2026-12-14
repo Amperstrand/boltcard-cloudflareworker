@@ -17,7 +17,7 @@ verdicts. Each is `pass`, `fail`, or `inconclusive` with a reason and the eviden
 |---|---|---|
 | `reader_hold` | Does the page keep the Web NFC reader held? | every sample in the hold window shows the page visible, NDEF reader present, permission granted, hold state on, Chrome in the foreground, and the phone's NFC service not reporting reader mode off |
 | `tap_to_origin` | Did the card tap reach the local Worker from the page's own reader? | the page reports a tag read and the Worker request log gains a card submission |
-| `tag_leak` | Did the tag go anywhere it should not? | a tap was observed and Android logged no tag dispatch at all in the tap window |
+| `tag_leak` | Did the tag go anywhere it should not? | a tap was observed, Android's log was read, and its window after the mark holds at least one line about NFC and no tag dispatch |
 
 `tag_leak` is `fail` when Android dispatched the tag to another app, when it dispatched the
 tag to Chrome as an intent (the page did not hold the reader), or when the foreground left
@@ -25,6 +25,24 @@ Chrome with no dispatch line to explain it. It is `inconclusive`, never `pass`, 
 observed a tap: a card that was never presented proves nothing about leaks. A card that was
 not presented at all is that case, and the verdict says so; a page state that claims a tag
 read does not change it, while a dispatch Android logged anyway is still `fail`.
+
+It is also `inconclusive` when a tap was observed but Android's log witnessed nothing: the
+log could not be read, or the window after the mark was empty, or it held only lines that are
+not about NFC. A log that says nothing about NFC cannot show that nothing was dispatched.
+The bench phone is such a phone: in hardware run 7 the page read the tag and the Worker
+received it, the log window after the mark was empty, and the harness said `pass`. It now
+leaves the verdict `inconclusive`, and a run whose log stays that quiet ends with the leak
+test failed rather than green on nothing. `summary.json` says what the verdict rested on:
+`notes.tag_leak_witness` holds `logcat_read_ok`, `logcat_read_error`, `logcat_window_lines`,
+`logcat_nfc_lines`, `logcat_mark`, and `no_dispatch_witness` (the witness behind "no
+dispatch", which is `android logcat` and only on a `pass`). The verdict's evidence holds the
+same fields.
+
+`tap_to_origin` also rests on a log, the Worker's request log. When the dev script does not
+give it, before the tap or during the tap window, no request in it is counted as the tap's:
+a request older than the tap cannot be told from the tap's own without the log as it stood
+before. The verdict is then `inconclusive`, and `notes.worker_log_read_error` in
+`summary.json` says when the read failed.
 
 `tap_to_origin` is `fail`, with the cause, in two cases that used to end `inconclusive`. When
 the card source did not present the card, because the stored address is one the login page
@@ -152,7 +170,10 @@ never closed or closed behind an app, the NFC service witness ignored, a held pa
 again, a card presented although the page refuses its address, a refused address quoted in
 full, the `http` and `https` identifier codes swapped, only the first record of a message
 looked at, a card that was not presented counted as no tap, the page's refusal of the tag
-ignored, the page's reports read from the whole Worker log, the Worker port not pinned, and
+ignored, the page's reports read from the whole Worker log, a leak verdict passing on a log
+that says nothing about NFC, a Worker log that could not be read taken for an empty one, the
+summary naming a witness the verdict did not have, an unread log reported as one without NFC
+lines, the Worker port not pinned, and
 so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,

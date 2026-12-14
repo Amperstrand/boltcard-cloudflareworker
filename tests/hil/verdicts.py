@@ -9,7 +9,10 @@ Verdicts and their statuses:
   refuses), or the page itself reported that it refused the tag's address.
 - ``tag_leak``     pass / fail / inconclusive - Android logged no tag dispatch to any app.
   Any dispatch line is a leak from the page's point of view: to another app, or to Chrome
-  as an intent (which only happens when the page's reader is not holding the tag).
+  as an intent (which only happens when the page's reader is not holding the tag). The
+  verdict passes only on a log that was read and holds lines about NFC; a log that could
+  not be read, or that says nothing about NFC, witnessed nothing and leaves it
+  ``inconclusive``, never ``pass``.
 """
 
 from __future__ import annotations
@@ -34,11 +37,12 @@ from .phone import (
     PhoneError,
     parse_nfc_logcat,
 )
-from .site import LocalWorkerSite, WorkerRequest, extract_log_delta, find_card_requests, find_client_messages
+from .site import LocalWorkerSite, SiteError, WorkerRequest, extract_log_delta, find_card_requests, find_client_messages
 
 START_BUTTON_PATTERN = r"Start NFC"
 PERMISSION_ALLOW_PATTERN = r"^(Allow\b.*|While using (?:the )?(?:app|site).*)$"
-EMPTY_LOGCAT_REPORT = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_mode_lines=())
+UNREAD_LOGCAT_REPORT = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_mode_lines=(), read_error="Android's log was not read")
+"""The report of a log window that was never read: it witnessed nothing."""
 
 
 @dataclass(frozen=True)
@@ -224,9 +228,12 @@ def evaluate_tap_to_origin(
     expected_origin: str,
     client_messages: Sequence[str] = (),
     not_presented: str = "",
+    worker_log_read_error: str = "",
 ) -> VerdictRecord:
     """``client_messages`` are what the page reported to the Worker during the tap window, masked; ``not_presented``
-    is why the card source did not present the card."""
+    is why the card source did not present the card; ``worker_log_read_error`` is why the local Worker's request log
+    could not be read before or during the tap window. No request is then counted as new: without the log as it stood
+    before the tap, an older request cannot be told from the tap's."""
     page_saw_tag = bool(page_after_tap is not None and page_after_tap.saw_tag_read())
     worker_saw_card = len(new_card_requests) >= 1
     page_refused_tag = any(PAGE_REFUSAL_MARKER in message for message in client_messages)
@@ -235,6 +242,12 @@ def evaluate_tap_to_origin(
     if not_presented:
         status = "fail"
         reason = f"the card was not presented, so no tap could arrive: {not_presented}"
+    elif worker_log_read_error:
+        status = "inconclusive"
+        reason = (
+            f"the local Worker's ({expected_origin}) request log was not read {worker_log_read_error}, "
+            "so a card request of the tap cannot be told from the ones older than the tap"
+        )
     elif page_saw_tag and worker_saw_card:
         first_req = new_card_requests[0]
         status = "pass"
@@ -273,6 +286,8 @@ def evaluate_tap_to_origin(
             "page_saw_tag": page_saw_tag,
             "worker_saw_card": worker_saw_card,
             "page_refused_tag": page_refused_tag,
+            "worker_log_read_ok": not worker_log_read_error,
+            "worker_log_read_error": worker_log_read_error,
             "page_client_messages": list(client_messages),
             "not_presented": not_presented,
             "ndef_raw": page_after_tap.ndef_raw if page_after_tap else "",
@@ -281,6 +296,15 @@ def evaluate_tap_to_origin(
         },
         ts=_utc_now(),
     )
+
+
+def _unwitnessed_cause(logcat: NfcLogcatReport) -> str:
+    """Why Android's log cannot stand witness that no tag was dispatched to any app."""
+    if not logcat.read_ok:
+        return f"it could not be read ({logcat.read_error})"
+    if logcat.window_lines == 0:
+        return "nothing was logged after the mark"
+    return f"its {logcat.window_lines} line(s) after the mark are not about NFC"
 
 
 def evaluate_tag_leak(
@@ -320,9 +344,16 @@ def evaluate_tag_leak(
         # otherwise is not the harness's tap
         status = "inconclusive"
         reason = f"not judged, no tag was presented: {not_presented}"
-    elif tap_observed:
+    elif tap_observed and logcat.is_witness():
         status = "pass"
         reason = "page read the tag and Android logged no tag dispatch to any app"
+    elif tap_observed:
+        # A dispatch the log never wrote down cannot be ruled out: an empty or unread log is no witness
+        status = "inconclusive"
+        reason = (
+            "a tap was observed, but Android's log cannot witness that no tag was dispatched "
+            f"to any app: {_unwitnessed_cause(logcat)}"
+        )
     else:
         status = "inconclusive"
         reason = "no tap was observed by the page, the Worker, or Android; the leak check has nothing to judge"
@@ -341,6 +372,12 @@ def evaluate_tag_leak(
             "left_browser": left_browser,
             "not_presented": not_presented,
             "page_client_messages": list(client_messages),
+            "logcat_read_ok": logcat.read_ok,
+            "logcat_read_error": logcat.read_error,
+            "logcat_window_lines": logcat.window_lines,
+            "logcat_nfc_lines": len(logcat.raw_lines),
+            # the witness that produced "no dispatch": the Android log, and only on a pass
+            "no_dispatch_witness": "android logcat" if status == "pass" else "",
         },
         ts=_utc_now(),
     )
@@ -544,7 +581,13 @@ def run_phone_reader_hold_session(
         )
         notes["covering_tabs_closed"] = covering["closed"]
 
-        before_worker_log = site.read_request_log()
+        worker_log_error = ""
+        try:
+            before_worker_log = site.read_request_log()
+        except SiteError as exc:
+            # Without the log as it stood before the tap, no request in it can be told new: the log is left out.
+            before_worker_log = ""
+            worker_log_error = f"before the tap ({redact_report(str(exc), extra_tokens=evidence.redact_tokens)})"
         logcat_mark = phone.logcat_mark()
         not_presented = ""
         try:
@@ -561,11 +604,20 @@ def run_phone_reader_hold_session(
         page_after_tap: PageState | None = None
         fg_after_tap = ""
         logcat_text = ""
-        logcat_report = EMPTY_LOGCAT_REPORT
+        logcat_report = UNREAD_LOGCAT_REPORT
 
         while True:
-            after_worker_log = site.read_request_log()
-            new_card_reqs = find_card_requests(extract_log_delta(before_worker_log, after_worker_log))
+            if not worker_log_error:
+                try:
+                    after_worker_log = site.read_request_log()
+                except SiteError as exc:
+                    after_worker_log = before_worker_log
+                    worker_log_error = (
+                        f"during the tap window ({redact_report(str(exc), extra_tokens=evidence.redact_tokens)})"
+                    )
+            # nothing of a log that could not be read is counted as new
+            tap_window_log = "" if worker_log_error else extract_log_delta(before_worker_log, after_worker_log)
+            new_card_reqs = find_card_requests(tap_window_log)
             try:
                 fg_after_tap = phone.foreground_app()
             except PhoneError:
@@ -576,9 +628,12 @@ def run_phone_reader_hold_session(
                 page_after_tap = None
             try:
                 logcat_text = phone.read_logcat_since(logcat_mark)
-            except PhoneError:
+                logcat_read_error = ""
+            except PhoneError as exc:
+                # a log that could not be read witnessed nothing; that is not the same as one without a dispatch
                 logcat_text = ""
-            logcat_report = parse_nfc_logcat(logcat_text)
+                logcat_read_error = redact_report(str(exc), extra_tokens=evidence.redact_tokens)
+            logcat_report = parse_nfc_logcat(logcat_text, read_error=logcat_read_error)
 
             page_saw_tag = bool(page_after_tap and page_after_tap.saw_tag_read())
             left_browser = bool(fg_after_tap) and fg_after_tap != config.browser_package
@@ -605,6 +660,7 @@ def run_phone_reader_hold_session(
             expected_origin=site.base_url,
             client_messages=client_messages,
             not_presented=not_presented,
+            worker_log_read_error=worker_log_error,
         )
         verdict_leak = evaluate_tag_leak(
             logcat_report,
@@ -617,6 +673,17 @@ def run_phone_reader_hold_session(
         )
         evidence.record_verdict(verdict_tap.to_dict())
         evidence.record_verdict(verdict_leak.to_dict())
+        # What the leak verdict rested on: whether Android's log was read, what its window held, and which
+        # witness produced "no dispatch" (the Android log, and only on a pass).
+        notes["worker_log_read_error"] = worker_log_error
+        notes["tag_leak_witness"] = {
+            "logcat_read_ok": logcat_report.read_ok,
+            "logcat_read_error": logcat_report.read_error,
+            "logcat_window_lines": logcat_report.window_lines,
+            "logcat_nfc_lines": len(logcat_report.raw_lines),
+            "logcat_mark": logcat_mark,
+            "no_dispatch_witness": verdict_leak.evidence["no_dispatch_witness"],
+        }
 
         summary_path = evidence.write_summary(
             {

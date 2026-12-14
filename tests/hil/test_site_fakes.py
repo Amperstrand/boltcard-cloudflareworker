@@ -8,8 +8,10 @@ import socket
 import stat
 import textwrap
 import threading
+from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -20,6 +22,7 @@ from .site import (
     PINNED_WORKER_PORT,
     LocalSiteRunner,
     LocalWorkerSite,
+    SiteCommandRunner,
     SiteError,
     SshSiteRunner,
     extract_log_delta,
@@ -157,6 +160,38 @@ def test_site_start_reverse_logs_and_stop(tmp_path: Path) -> None:
         ("SYNTH000001", ("reverse", f"tcp:{port}", f"tcp:{port}")),
         ("SYNTH000001", ("reverse", "--remove", f"tcp:{port}")),
     ]
+
+
+def test_a_request_log_the_dev_script_does_not_give_is_an_error_not_an_empty_log(tmp_path: Path) -> None:
+    """Finding 1. An empty log in place of one that was not read makes every older card request count as new."""
+    answers = {"logs": CommandResult(1, "", "dev: cannot read the log file: permission denied\n")}
+
+    class AnsweringRunner(SiteCommandRunner):
+        def run(
+            self,
+            cmd: Sequence[str],
+            *,
+            cwd: str | None = None,
+            env: Mapping[str, str] | None = None,
+            timeout: float = 90.0,
+        ) -> CommandResult:
+            del cwd, env, timeout
+            return answers[cmd[2]]
+
+        def check_status(self, port: int, *, timeout: float = 5.0) -> tuple[int, dict[str, Any] | None]:
+            del port, timeout
+            return (200, {"status": "ok"})
+
+    site = LocalWorkerSite(repo_root=tmp_path, port=8895, runner=AnsweringRunner())
+    with pytest.raises(
+        SiteError,
+        match=r"the Worker's request log could not be read \(exit 1\): dev: cannot read the log file: permission denied",
+    ):
+        site.read_request_log()
+
+    # a Worker that served nothing yet has an empty log, and that is not an error
+    answers["logs"] = CommandResult(0, "", "")
+    assert site.read_request_log() == ""
 
 
 def test_site_stops_worker_when_adb_reverse_fails(tmp_path: Path) -> None:

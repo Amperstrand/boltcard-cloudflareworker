@@ -186,6 +186,20 @@ MUTATIONS = [
      [f"{H}::test_a_report_from_before_the_tap_window_is_not_blamed_on_the_tap"]),
     ("M49 leak judged a pass although no card was presented", "verdicts.py",
      '    elif not_presented:\n        # nothing was presented', '    elif False:\n        # nothing was presented', [H]),
+    ("M51 leak verdict passes on a log that says nothing about NFC", "verdicts.py",
+     "    elif tap_observed and logcat.is_witness():\n", "    elif tap_observed:\n", [H]),
+    ("M52 Worker log that could not be read taken for an empty one", "site.py",
+     "            raise SiteError(f\"the Worker's request log could not be read (exit {res.returncode}): {detail}\")\n",
+     '            return ""\n',
+     ["test_site_fakes.py", f"{H}::test_an_unread_worker_log_counts_no_card_request_as_the_tap"]),
+    ("M53 summary claims the Android log as witness of a verdict that did not pass", "verdicts.py",
+     '            "no_dispatch_witness": verdict_leak.evidence["no_dispatch_witness"],\n',
+     '            "no_dispatch_witness": "android logcat",\n',
+     [f"{H}::test_the_summary_says_what_the_leak_verdict_rested_on"]),
+    ("M54 log that could not be read reported as a log without NFC lines", "verdicts.py",
+     "            logcat_report = parse_nfc_logcat(logcat_text, read_error=logcat_read_error)\n",
+     "            logcat_report = parse_nfc_logcat(logcat_text)\n",
+     [H]),
 ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

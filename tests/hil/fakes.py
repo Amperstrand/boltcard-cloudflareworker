@@ -598,7 +598,11 @@ if cmd and cmd[0] == "shell":
         print("1765610399.900 1000 1001 I NfcService: disableReaderMode")
         print("1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f")
         if state.get("marked"):
-            print("1765610406.000 1000 1001 I NfcService: disableReaderMode")
+            # Android goes on logging other things after the mark; the state "nfc_log_quiet" is the phone of
+            # hardware run 7, whose log after the mark held no line about NFC although the page read the tag
+            print("1765610406.100 1000 999 I ActivityManager: Top process state change to TOP")
+            if not state.get("nfc_log_quiet"):
+                print("1765610406.000 1000 1001 I NfcService: disableReaderMode")
         sys.exit(0)
     sys.exit(0)
 sys.exit(0)

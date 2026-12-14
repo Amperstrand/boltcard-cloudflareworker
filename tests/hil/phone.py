@@ -208,15 +208,36 @@ class TagDispatchEvent:
 
 @dataclass(frozen=True)
 class NfcLogcatReport:
+    """What one read of Android's log after the mark holds.
+
+    ``raw_lines`` are the lines about NFC only; ``window_lines`` is every line the window held before
+    that filter, and ``read_error`` is why the log could not be read (empty when it was).
+    """
+
     raw_lines: tuple[str, ...]
     dispatch_events: tuple[TagDispatchEvent, ...]
     reader_mode_lines: tuple[str, ...]
+    window_lines: int = 0
+    read_error: str = ""
 
     def external_dispatches(self, browser_package: str = CHROME_PACKAGE) -> list[TagDispatchEvent]:
         return [ev for ev in self.dispatch_events if ev.target_package != browser_package]
 
     def has_any_tag_dispatch(self) -> bool:
         return bool(self.dispatch_events)
+
+    @property
+    def read_ok(self) -> bool:
+        """Whether Android's log was read at all."""
+        return not self.read_error
+
+    def is_witness(self) -> bool:
+        """Whether the log can stand witness that no tag was dispatched to any app.
+
+        It can when it was read and holds at least one line about NFC: a window without any says
+        nothing about what the NFC stack did, on a phone whose log is quiet it stays empty.
+        """
+        return self.read_ok and bool(self.raw_lines)
 
 
 def cdp_program() -> str:
@@ -301,7 +322,8 @@ def parse_ui_element_center(ui_output: str, pattern: str) -> tuple[int, int] | N
     return None
 
 
-def parse_nfc_logcat(logcat_text: str) -> NfcLogcatReport:
+def parse_nfc_logcat(logcat_text: str, *, read_error: str = "") -> NfcLogcatReport:
+    """The NFC lines and tag dispatches of a log window; `read_error` when the window could not be read."""
     lines = logcat_text.splitlines()
     raw_filtered: list[str] = []
     reader_mode_lines: list[str] = []
@@ -357,6 +379,8 @@ def parse_nfc_logcat(logcat_text: str) -> NfcLogcatReport:
         raw_lines=tuple(raw_filtered),
         dispatch_events=tuple(dispatch_events),
         reader_mode_lines=tuple(reader_mode_lines),
+        window_lines=len(lines),
+        read_error=read_error,
     )
 
 

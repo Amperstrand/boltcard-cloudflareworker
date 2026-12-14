@@ -88,6 +88,8 @@ PRE_TAP_LOGCAT = [
     OLD_DISPATCH_LINE,
     "1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f",
 ]
+QUIET_LOG_LINE = "1765610406.100 1000 999 I ActivityManager: Top process state change to TOP"
+LOG_READ_FAILURE = "logcat: Unable to open log device! Permission denied"
 POST_TAP_LOGCAT = {
     "happy": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
     "hold_dropped": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
@@ -105,6 +107,13 @@ POST_TAP_LOGCAT = {
     "page_refused": [],
     "old_report": [],
     "no_tap": [],
+    # hardware run 7: the tap arrived, and Android's log after the mark said nothing about NFC
+    "quiet_log": [QUIET_LOG_LINE],
+    "empty_log": [],
+    # the log the phone would have held; the read of it fails
+    "failed_log": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
+    "log_before_unreadable": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
+    "log_after_unreadable": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
 }
 PAGE_REFUSAL = "NDEF URL extraction failed: url (prefixes: lnurlw://,lnurlp://,https://)"
 
@@ -127,6 +136,8 @@ PAGE_REFUSAL_LOG = _client_error_log(PAGE_REFUSAL)
 # what the Worker's log holds before the tap window begins, per scenario
 PRE_TAP_WORKER_LOG = {
     "old_report": PAGE_REFUSAL_LOG,  # a refusal logged earlier (a tag tapped by hand, say) is not this run's tap
+    # a card request older than this run's tap: it may not be counted as the tap's when the log could not be read
+    "log_before_unreadable": "[wrangler:info] POST /login 200 OK (8ms)\n",
 }
 POST_TAP_WORKER_LOG = {
     "happy": "[wrangler:info] POST /login 200 OK (11ms)\n",
@@ -137,6 +148,11 @@ POST_TAP_WORKER_LOG = {
     "old_report": "",
     "leak_external": "",
     "no_tap": "",
+    "quiet_log": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "empty_log": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "failed_log": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "log_before_unreadable": "[wrangler:info] POST /login 200 OK (12ms)\n",
+    "log_after_unreadable": "[wrangler:info] POST /login 200 OK (12ms)\n",
 }
 EXPECTED_STATUSES = {
     "happy": ("pass", "pass", "pass"),
@@ -147,6 +163,29 @@ EXPECTED_STATUSES = {
     "page_refused": ("pass", "fail", "inconclusive"),
     "old_report": ("pass", "inconclusive", "inconclusive"),
     "no_tap": ("pass", "inconclusive", "inconclusive"),
+    # the tap arrived, but Android's log witnessed nothing about NFC: the leak verdict does not pass
+    "quiet_log": ("pass", "pass", "inconclusive"),
+    "empty_log": ("pass", "pass", "inconclusive"),
+    "failed_log": ("pass", "pass", "inconclusive"),
+    # the Worker's request log could not be read: no card request in it is counted as the tap's
+    "log_before_unreadable": ("pass", "inconclusive", "pass"),
+    "log_after_unreadable": ("pass", "inconclusive", "pass"),
+}
+# scenarios whose page shows the harness's tap (the reader read the tag)
+TAP_SEEN_BY_PAGE = {
+    "happy",
+    "hold_dropped",
+    "covered",
+    "quiet_log",
+    "empty_log",
+    "failed_log",
+    "log_before_unreadable",
+    "log_after_unreadable",
+}
+# which reads of the Worker's request log (counted from 1) the dev script fails to answer, per scenario
+UNANSWERED_LOG_READS = {
+    "log_before_unreadable": lambda n: n == 1,
+    "log_after_unreadable": lambda n: n >= 2,
 }
 # scenarios whose page arms itself on load (permission granted before the page was opened)
 SELF_ARMED = {"covered"}
@@ -164,9 +203,13 @@ class _Clock:
 
 
 class _InMemorySiteRunner(SiteCommandRunner):
-    def __init__(self, log_provider: Any) -> None:
+    """`fails` names the reads of the Worker's request log (counted from 1) that the dev script does not answer."""
+
+    def __init__(self, log_provider: Any, fails: Any = None) -> None:
         self._log_provider = log_provider
+        self._fails = fails
         self.commands: list[list[str]] = []
+        self.log_reads = 0
 
     def run(
         self,
@@ -183,6 +226,9 @@ class _InMemorySiteRunner(SiteCommandRunner):
         if sub == "start":
             return CommandResult(0, "dev: starting\nWORKER_URL=http://127.0.0.1:8895\n", "")
         if sub == "logs":
+            self.log_reads += 1
+            if self._fails is not None and self._fails(self.log_reads):
+                return CommandResult(1, "", "dev: cannot read the log file: permission denied\n")
             return CommandResult(0, self._log_provider(), "")
         if sub == "stop":
             return CommandResult(0, "dev: stopped\n", "")
@@ -264,6 +310,8 @@ def _run_scenario(
         if "logcat" in joined:
             if "-t" in args:
                 return CommandResult(0, PRE_TAP_LOGCAT[-1] + "\n", "")
+            if scenario == "failed_log":
+                return CommandResult(1, "", LOG_READ_FAILURE + "\n")
             lines = list(PRE_TAP_LOGCAT) + (POST_TAP_LOGCAT[scenario] if state["tapped"] else [])
             return CommandResult(0, "\n".join(lines) + "\n", "")
         return CommandResult(0, "", "")
@@ -275,7 +323,7 @@ def _run_scenario(
             return _page_reply(hold_state="lost", visibility="hidden")
         if scenario == "covered" and call_num == 2:
             return _page_reply(hold_state="released", visibility="hidden", scan_status="Starting NFC...")
-        if state["tapped"] and scenario in ("happy", "hold_dropped", "covered"):
+        if state["tapped"] and scenario in TAP_SEEN_BY_PAGE:
             return _page_reply(
                 ndef_raw="https://example.com/?p=0011223344556677&c=8899AABB",
                 scan_status="Card detected! Verifying...",
@@ -301,7 +349,12 @@ def _run_scenario(
         state["worker_log"] += POST_TAP_WORKER_LOG[scenario]
 
     phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler, cdp_op_handler_in))
-    site = LocalWorkerSite(repo_root=tmp_path, port=8895, phone=phone, runner=_InMemorySiteRunner(lambda: state["worker_log"]))
+    site = LocalWorkerSite(
+        repo_root=tmp_path,
+        port=8895,
+        phone=phone,
+        runner=_InMemorySiteRunner(lambda: state["worker_log"], UNANSWERED_LOG_READS.get(scenario)),
+    )
     source = card_source if card_source is not None else OperatorCardSource(on_prompt=on_prompt)
     if card_source is not None and hasattr(source, "on_present"):
         source.on_present = on_prompt
@@ -447,6 +500,90 @@ def test_no_tap_is_inconclusive_not_a_pass(tmp_path: Path) -> None:
     assert result.verdict_tag_leak.passed is False
 
 
+def test_a_log_that_witnessed_nothing_leaves_the_leak_verdict_unjudged_through_the_session(tmp_path: Path) -> None:
+    """Finding 1. The tap arrived (the page and the Worker saw it); Android's log said nothing about NFC."""
+    for scenario, cause in (
+        ("quiet_log", "its 1 line(s) after the mark are not about NFC"),
+        ("empty_log", "nothing was logged after the mark"),
+        ("failed_log", "it could not be read (adb ['shell', 'logcat', '-d', '-v'] failed (rc=1): " + LOG_READ_FAILURE + ")"),
+    ):
+        result, verdicts, evidence, _ = _run_scenario(tmp_path / scenario, scenario=scenario)
+
+        assert result.verdict_tap_to_origin.status == "pass", scenario
+        leak = result.verdict_tag_leak
+        assert leak.status == "inconclusive" and leak.passed is False, scenario
+        assert leak.reason == (
+            "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: " + cause
+        ), scenario
+        assert leak.evidence["no_dispatch_witness"] == "", scenario
+        summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+        assert summary["verdicts"]["tag_leak"] == "inconclusive", scenario
+        assert verdicts[2]["status"] == "inconclusive", scenario
+
+
+def test_an_unread_worker_log_counts_no_card_request_as_the_tap(tmp_path: Path) -> None:
+    """Finding 1. A card request older than the run sits in the Worker's log; the read of it fails."""
+    detail = "the Worker's request log could not be read (exit 1): dev: cannot read the log file: permission denied"
+
+    # the log could not be read before the tap: nothing in it can be told new, and nothing is written as the tap's
+    result, verdicts, evidence, _ = _run_scenario(tmp_path / "before", scenario="log_before_unreadable")
+    assert result.verdict_tap_to_origin.status == "inconclusive"
+    assert result.verdict_tap_to_origin.evidence["worker_saw_card"] is False
+    assert verdicts[1]["evidence"]["worker_card_requests"] == []
+    assert result.verdict_tap_to_origin.reason == (
+        f"the local Worker's ({ORIGIN}) request log was not read before the tap ({detail}), "
+        "so a card request of the tap cannot be told from the ones older than the tap"
+    )
+    assert evidence.worker_log_path.read_text(encoding="utf-8") == ""
+    # the page and a sound Android log still witness the tap
+    assert result.verdict_tag_leak.status == "pass"
+
+    # the log was read before the tap and could not be read again during the tap window
+    result, verdicts, evidence, _ = _run_scenario(tmp_path / "during", scenario="log_after_unreadable")
+    assert result.verdict_tap_to_origin.status == "inconclusive"
+    assert verdicts[1]["evidence"]["worker_card_requests"] == []
+    assert "was not read during the tap window (" in result.verdict_tap_to_origin.reason
+    assert "POST /login" not in evidence.worker_log_path.read_text(encoding="utf-8")
+    assert result.verdict_tag_leak.status == "pass"
+
+
+def test_the_summary_says_what_the_leak_verdict_rested_on(tmp_path: Path) -> None:
+    """Finding 1. Run 7's summary said "pass" and not that the log it rested on held no line about NFC."""
+    def summary(scenario: str) -> dict[str, Any]:
+        _, _, evidence, _ = _run_scenario(tmp_path / scenario, scenario=scenario)
+        return json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+
+    happy = summary("happy")["notes"]
+    assert happy["worker_log_read_error"] == ""
+    assert happy["tag_leak_witness"] == {
+        "logcat_read_ok": True,
+        "logcat_read_error": "",
+        "logcat_window_lines": 1,
+        "logcat_nfc_lines": 1,
+        "logcat_mark": 1765610400.0,
+        "no_dispatch_witness": "android logcat",
+    }
+
+    quiet = summary("quiet_log")
+    assert quiet["verdicts"]["tag_leak"] == "inconclusive"
+    assert quiet["notes"]["tag_leak_witness"] == {
+        "logcat_read_ok": True,
+        "logcat_read_error": "",
+        "logcat_window_lines": 1,
+        "logcat_nfc_lines": 0,
+        "logcat_mark": 1765610400.0,
+        "no_dispatch_witness": "",
+    }
+
+    failed = summary("failed_log")["notes"]["tag_leak_witness"]
+    assert failed["logcat_read_ok"] is False
+    assert failed["logcat_read_error"].endswith(LOG_READ_FAILURE)
+    assert failed["no_dispatch_witness"] == ""
+
+    assert "before the tap (" in summary("log_before_unreadable")["notes"]["worker_log_read_error"]
+    assert "during the tap window (" in summary("log_after_unreadable")["notes"]["worker_log_read_error"]
+
+
 def test_a_card_that_is_not_presented_fails_the_tap_and_leaves_the_leak_unjudged() -> None:
     cause = "the card's stored message carries a plain-http address, which the login page refuses"
 
@@ -462,9 +599,10 @@ def test_a_card_that_is_not_presented_fails_the_tap_and_leaves_the_leak_unjudged
     # a dispatch that Android logged anyway is a leak, whatever stopped the run
     leaked = evaluate_tag_leak(_logcat(*POST_TAP_LOGCAT["leak_external"]), None, [], foreground_after_tap="", not_presented=cause)
     assert leaked.status == "fail"
-    # a page state that claims a tag read is not the harness's tap when nothing was presented
-    claimed = evaluate_tag_leak(_logcat(), _page(saw_tag=True), [], foreground_after_tap="", not_presented=cause)
+    # a page state that claims a tag read is not the harness's tap when nothing was presented, even beside a sound log
+    claimed = evaluate_tag_leak(_logcat(*POST_TAP_LOGCAT["happy"]), _page(saw_tag=True), [], foreground_after_tap="", not_presented=cause)
     assert claimed.status == "inconclusive" and claimed.passed is False
+    assert claimed.reason == f"not judged, no tag was presented: {cause}"
 
 
 def test_a_tag_whose_address_the_page_refused_is_a_failed_tap_that_quotes_the_page() -> None:
@@ -732,7 +870,15 @@ def test_verdict_functions_status_table() -> None:
     def leak(report: NfcLogcatReport, page: PageState | None, reqs: list[WorkerRequest], fg: str) -> str:
         return evaluate_tag_leak(report, page, reqs, foreground_after_tap=fg).status
 
-    assert leak(empty, tag, [post], CHROME_PACKAGE) == "pass"
+    witness = _logcat(*POST_TAP_LOGCAT["happy"])  # a log that was read and holds a line about NFC
+    assert leak(witness, tag, [post], CHROME_PACKAGE) == "pass"
+    assert leak(witness, None, [post], CHROME_PACKAGE) == "pass", "the Worker's request alone observes the tap"
+    # a log that says nothing about NFC witnessed nothing: the verdict is inconclusive, never pass
+    assert leak(empty, tag, [post], CHROME_PACKAGE) == "inconclusive"
+    assert leak(_logcat(QUIET_LOG_LINE), tag, [post], CHROME_PACKAGE) == "inconclusive"
+    unread = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_mode_lines=(), read_error=LOG_READ_FAILURE)
+    assert leak(unread, tag, [post], CHROME_PACKAGE) == "inconclusive"
+    # a dispatch that Android logged is a leak whatever else the window holds
     assert leak(_logcat(to_wallet), no_tag, [], "com.example.wallet") == "fail"
     assert leak(_logcat(to_chrome), no_tag, [_req("GET", "/?p=A&c=B")], CHROME_PACKAGE) == "fail"
     assert leak(_logcat("1.0 1 1 I ActivityTaskManager: START u0 {act=android.nfc.action.TAG_DISCOVERED}"), tag, [post], "") == "fail"
@@ -744,6 +890,76 @@ def test_verdict_functions_status_table() -> None:
     assert background.status == "fail"
     assert background.evidence["external_targets"] == ["com.example.wallet"]
     assert background.reason.startswith("tag leaked to another app (com.example.wallet)")
+
+
+def test_leak_verdict_passes_only_on_a_log_that_witnessed_the_tap() -> None:
+    """Finding 1. Hardware run 7 passed on an empty log: the page read the tag, and the log window held no NFC line."""
+    tag = _page(saw_tag=True)
+    post = _req("POST", "/login")
+    unread = parse_nfc_logcat("", read_error="adb ['shell', 'logcat'] failed (rc=1): " + LOG_READ_FAILURE)
+
+    sound = evaluate_tag_leak(_logcat(*POST_TAP_LOGCAT["happy"]), tag, [post], foreground_after_tap=CHROME_PACKAGE)
+    assert sound.status == "pass"
+    assert sound.reason == "page read the tag and Android logged no tag dispatch to any app"
+    assert (sound.evidence["logcat_read_ok"], sound.evidence["logcat_window_lines"], sound.evidence["logcat_nfc_lines"]) == (
+        True,
+        1,
+        1,
+    )
+    assert sound.evidence["no_dispatch_witness"] == "android logcat"
+
+    hushed = evaluate_tag_leak(_logcat(QUIET_LOG_LINE), tag, [post], foreground_after_tap=CHROME_PACKAGE)
+    assert hushed.status == "inconclusive" and hushed.passed is False
+    assert hushed.reason == (
+        "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        "its 1 line(s) after the mark are not about NFC"
+    )
+    assert hushed.evidence["logcat_read_ok"] is True and hushed.evidence["logcat_nfc_lines"] == 0
+    assert hushed.evidence["no_dispatch_witness"] == ""
+
+    silent = evaluate_tag_leak(_logcat(), tag, [post], foreground_after_tap=CHROME_PACKAGE)
+    assert silent.status == "inconclusive"
+    assert silent.reason == (
+        "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        "nothing was logged after the mark"
+    )
+    assert silent.evidence["logcat_window_lines"] == 0
+
+    failed = evaluate_tag_leak(unread, tag, [post], foreground_after_tap=CHROME_PACKAGE)
+    assert failed.status == "inconclusive"
+    assert failed.reason == (
+        "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        "it could not be read (adb ['shell', 'logcat'] failed (rc=1): " + LOG_READ_FAILURE + ")"
+    )
+    assert failed.evidence["logcat_read_ok"] is False and failed.evidence["no_dispatch_witness"] == ""
+
+    # a log that was read, or not, and holds a dispatch line: that is a leak, never "nothing to judge"
+    logged = evaluate_tag_leak(_logcat(*POST_TAP_LOGCAT["leak_external"]), tag, [post], foreground_after_tap=CHROME_PACKAGE)
+    assert logged.status == "fail"
+    assert logged.evidence["no_dispatch_witness"] == ""
+
+
+def test_a_worker_log_that_could_not_be_read_leaves_the_tap_unjudged() -> None:
+    """Finding 1. A failed read of the Worker's log gave an empty log, and every older card request counted as the tap's."""
+    tag = _page(saw_tag=True)
+    cause = "before the tap (the Worker's request log could not be read (exit 1): dev: cannot read the log file: permission denied)"
+
+    verdict = evaluate_tap_to_origin(tag, [], expected_origin=ORIGIN, worker_log_read_error=cause)
+    assert verdict.status == "inconclusive" and verdict.passed is False
+    assert verdict.reason == (
+        f"the local Worker's ({ORIGIN}) request log was not read {cause}, "
+        "so a card request of the tap cannot be told from the ones older than the tap"
+    )
+    assert verdict.evidence["worker_log_read_ok"] is False
+    assert verdict.evidence["worker_log_read_error"] == cause
+    assert verdict.evidence["worker_card_requests"] == []
+
+    # a card that was not presented is still a failed tap, whatever the log did
+    stopped = evaluate_tap_to_origin(None, [], expected_origin=ORIGIN, not_presented="no card on the reader", worker_log_read_error=cause)
+    assert stopped.status == "fail"
+
+    # a log that was read leaves the field empty
+    assert evaluate_tap_to_origin(tag, [_req("POST", "/login")], expected_origin=ORIGIN).evidence["worker_log_read_error"] == ""
 
 
 def test_harness_config_rejects_values_that_hang_or_collide() -> None:
@@ -1398,7 +1614,58 @@ def test_a_tag_the_page_refuses_is_red_through_the_real_module(tmp_path: Path) -
     assert stack.guard_hits() == []
 
 
+def test_a_quiet_android_log_leaves_the_leak_verdict_unjudged_through_the_real_module(tmp_path: Path) -> None:
+    """Finding 1, the phone of hardware run 7: the tap reaches the Worker and Android's log says nothing about NFC.
 
+    Through the real module and the real DevTools program: the run is red (2 passed, 1 failed) and the summary
+    says what the log held.
+    """
+    stack, status = _stack_with_status(tmp_path)
+    (stack.root / "adb_state.json").write_text(json.dumps({"nfc_log_quiet": True}), encoding="utf-8")
+    ev_base = tmp_path / "evidence"
+
+    with _opened_page(stack, _fake_page_after_mark(stack)) as cdp:
+        try:
+            proc = _run_hil_module(
+                stack,
+                "--hil",
+                f"--worker-port={_worker_port(stack)}",
+                "--hold-seconds",
+                "0.2",
+                "--sample-interval",
+                "0.1",
+                "--tap-timeout",
+                "5",
+                "--cdp-port",
+                str(cdp.port),
+                f"--evidence-dir={ev_base}",
+                "--bench-lock=" + str(tmp_path / "lock"),
+                *_local_cli(stack),
+            )
+        finally:
+            status.close()
+
+    assert proc.returncode != 0, "a leak verdict that rests on an empty witness is not green"
+    assert "1 failed, 2 passed" in proc.stdout
+    assert "test_no_tag_dispatch_leak" in proc.stdout
+    run_dir = next(iter(ev_base.glob("run-*")))
+    verdicts = read_jsonl(run_dir / "verdicts.jsonl")
+    assert [(v["verdict"], v["status"]) for v in verdicts] == [
+        ("reader_hold", "pass"),
+        ("tap_to_origin", "pass"),
+        ("tag_leak", "inconclusive"),
+    ]
+    assert verdicts[2]["reason"] == (
+        "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        "its 1 line(s) after the mark are not about NFC"
+    )
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["verdicts"]["tag_leak"] == "inconclusive"
+    assert summary["notes"]["tag_leak_witness"]["no_dispatch_witness"] == ""
+    assert summary["notes"]["tag_leak_witness"]["logcat_nfc_lines"] == 0
+    assert "Top process state change" not in (run_dir / "logcat-nfc.txt").read_text(encoding="utf-8")
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
 
 
 def test_card_message_with_no_card_on_the_reader_stops_before_the_board_is_opened(tmp_path: Path) -> None:
