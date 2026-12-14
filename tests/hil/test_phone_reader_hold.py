@@ -11,6 +11,7 @@ import pytest
 
 from .bench import BenchLease
 from .card_source import CardSource
+from .conftest import resolved_hil_options
 from .evidence import EvidenceRun
 from .phone import Phone
 from .site import LocalWorkerSite
@@ -49,6 +50,7 @@ def phone_reader_run(
         evidence=hil_evidence_run,
         config=config,
         places=hil_bench_lease.places,
+        options=resolved_hil_options(request.config),
     )
 
 

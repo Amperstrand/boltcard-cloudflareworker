@@ -3,23 +3,32 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import stat
+import sys
 import textwrap
 import threading
+from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 
+from .bench import RESERVED_HOST_PORTS
+from .conftest import REPO_ROOT
 from .phone import CommandResult, Phone, ScriptedPhoneTransport
 from .site import (
+    PINNED_WORKER_PORT,
     LocalSiteRunner,
     LocalWorkerSite,
+    SiteCommandRunner,
     SiteError,
     SshSiteRunner,
     extract_log_delta,
     find_card_requests,
+    find_client_messages,
     parse_worker_requests,
 )
 
@@ -154,6 +163,38 @@ def test_site_start_reverse_logs_and_stop(tmp_path: Path) -> None:
     ]
 
 
+def test_a_request_log_the_dev_script_does_not_give_is_an_error_not_an_empty_log(tmp_path: Path) -> None:
+    """Finding 1. An empty log in place of one that was not read makes every older card request count as new."""
+    answers = {"logs": CommandResult(1, "", "dev: cannot read the log file: permission denied\n")}
+
+    class AnsweringRunner(SiteCommandRunner):
+        def run(
+            self,
+            cmd: Sequence[str],
+            *,
+            cwd: str | None = None,
+            env: Mapping[str, str] | None = None,
+            timeout: float = 90.0,
+        ) -> CommandResult:
+            del cwd, env, timeout
+            return answers[cmd[2]]
+
+        def check_status(self, port: int, *, timeout: float = 5.0) -> tuple[int, dict[str, Any] | None]:
+            del port, timeout
+            return (200, {"status": "ok"})
+
+    site = LocalWorkerSite(repo_root=tmp_path, port=8895, runner=AnsweringRunner())
+    with pytest.raises(
+        SiteError,
+        match=r"the Worker's request log could not be read \(exit 1\): dev: cannot read the log file: permission denied",
+    ):
+        site.read_request_log()
+
+    # a Worker that served nothing yet has an empty log, and that is not an error
+    answers["logs"] = CommandResult(0, "", "")
+    assert site.read_request_log() == ""
+
+
 def test_site_stops_worker_when_adb_reverse_fails(tmp_path: Path) -> None:
     port = _free_loopback_port()
     server = HTTPServer(("127.0.0.1", port), _FakeStatusHandler)
@@ -197,6 +238,15 @@ def test_site_rejects_reserved_ports_and_bad_env(tmp_path: Path) -> None:
         LocalWorkerSite(repo_root=tmp_path, port=70000)
     with pytest.raises(ValueError, match="invalid DEV_ENV"):
         LocalWorkerSite(repo_root=tmp_path, port=8895, dev_env="../escape")
+
+
+def test_the_pinned_port_is_the_first_of_the_dev_scripts_pool_and_is_not_reserved() -> None:
+    dev_lib = (REPO_ROOT / "scripts" / "dev" / "lib.mjs").read_text(encoding="utf-8")
+    pool = re.search(r"DEFAULT_PORT_RANGE = Object\.freeze\(\{ start: (\d+), end: (\d+) \}\)", dev_lib)
+
+    assert pool is not None
+    assert int(pool.group(1)) == PINNED_WORKER_PORT == 8890
+    assert PINNED_WORKER_PORT not in RESERVED_HOST_PORTS
 
 
 def test_site_auto_port_lets_dev_script_choose_and_reads_it_back(tmp_path: Path) -> None:
@@ -297,6 +347,34 @@ def test_ssh_site_runner_uses_fake_ssh_and_checks_status(tmp_path: Path) -> None
         server.server_close()
 
 
+def test_site_command_output_that_is_not_utf8_is_decoded_with_replacement(tmp_path: Path) -> None:
+    """As the `adb` reads already do: a byte that is not UTF-8 never stops a command's output from being read."""
+    fake_ssh = tmp_path / "fake-ssh-nonutf8"
+    fake_ssh.write_text(
+        r"""#!/usr/bin/env python3
+import sys
+sys.stdout.buffer.write(b"out \xff\xfe\n")
+sys.stderr.buffer.write(b"err \x80\n")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    fake_ssh.chmod(fake_ssh.stat().st_mode | stat.S_IXUSR)
+    local_cmd = [
+        sys.executable,
+        "-c",
+        r"import sys; sys.stdout.buffer.write(b'out \xff\xfe\n'); sys.stderr.buffer.write(b'err \x80\n')",
+    ]
+
+    over_ssh = SshSiteRunner(host="bench-small.example", user="root", ssh_bin=str(fake_ssh)).run(["echo", "x"])
+    local = LocalSiteRunner().run(local_cmd)
+
+    for result in (over_ssh, local):
+        assert result.returncode == 0
+        assert result.stdout == "out \ufffd\ufffd\n", "decoded with a replacement character, never a crash"
+        assert result.stderr == "err \ufffd\n"
+
+
 def test_worker_request_parsing_and_delta() -> None:
     before = "[wrangler:info] GET /status 200 OK\n[wrangler:info] GET /login 200 OK\n"
     after = (
@@ -310,3 +388,41 @@ def test_worker_request_parsing_and_delta() -> None:
     assert all(r.is_card_submission() for r in reqs)
     assert reqs[0].method == "POST" and reqs[0].path == "/login"
     assert reqs[1].method == "GET" and "p=AABBCC" in reqs[1].path
+
+
+def _client_error_report(message: str, *, stack_newlines: str) -> str:
+    """A report of the login page as the Worker logs it (handlers/clientErrorHandler.ts): a coloured WARNING
+    line, then one JSON object whose clientStack runs over several lines. Values are invented for this test."""
+    return (
+        "\x1b[90m2026-12-14T17:18:42.123Z\x1b[0m \x1b[33mWARNING\x1b[0m: {\n"
+        '  "level": "warn",\n  "message": "client-error",\n'
+        f'  "clientMessage": "{message}",\n'
+        '  "clientStack": "reportClientError@https://127.0.0.1:8890/static/js/client-error.js:1:1'
+        + stack_newlines
+        + 'extractNdefUrl@https://127.0.0.1:8890/static/js/nfc.js:79:9'
+        + stack_newlines
+        + 'async*",\n'
+        '  "clientSource": "nfc.js:extractNdefUrl",\n  "clientUrl": "/login"\n}\n'
+    )
+
+
+def test_client_messages_are_the_pages_reports_of_the_tap_window_in_order() -> None:
+    refusal = "NDEF URL extraction failed: url: (prefixes: lnurlw://,lnurlp://,https://)"
+    other = 'a "quoted" word, a backslash \\ and a line\nbreak'
+    before = "[wrangler:info] GET /status 200 OK (1ms)\n"
+    after = (
+        before
+        + _client_error_report(refusal, stack_newlines="\n")
+        + "[wrangler:info] POST /api/client-error 204 No Content (2ms)\n"
+        + _client_error_report(json.dumps(other)[1:-1], stack_newlines="\\n")
+    )
+
+    assert find_client_messages(extract_log_delta(before, after)) == [refusal, other]
+    assert find_card_requests(after) == [], "a report is not a card request"
+    assert find_client_messages(extract_log_delta(after, after)) == []
+    assert find_client_messages("") == []
+
+
+@pytest.mark.parametrize("log_text", ['{"clientMessage": "cut off', '{"clientMessage": "bad escape \\q"}', '{"clientMessage": 7}'])
+def test_a_report_that_is_not_complete_in_the_log_yields_nothing(log_text: str) -> None:
+    assert find_client_messages(log_text) == []

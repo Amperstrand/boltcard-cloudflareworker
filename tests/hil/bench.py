@@ -14,6 +14,7 @@ import os
 import re
 import socket
 import subprocess
+import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 DEFAULT_BENCH_LOCK_PATH = Path("/tmp/amperstrand-bench.lock")
+LOCK_HOLDER_SIDECAR_SUFFIX = ".holder"
 DEFAULT_BENCH_HOST = "ai-legion-small"
 DEFAULT_LG_USERNAME = "boltcard-hil"
 DEFAULT_PHONE_PLACE = "phone-s20"
@@ -118,13 +120,13 @@ def format_lock_holder(label: str | None = None, lg_username: str | None = None)
     return json.dumps(payload, sort_keys=True) + "\n"
 
 
-def read_lock_holder(lock_path: Path) -> str:
-    try:
-        raw = lock_path.read_text(encoding="utf-8", errors="replace").strip()
-    except OSError:
-        return "unknown holder"
-    if not raw:
-        return "unknown holder"
+def lock_holder_sidecar_path(lock_path: Path) -> Path:
+    """Writable sidecar next to `lock_path` recording this run's holder label."""
+    path = Path(lock_path)
+    return path.with_name(f"{path.name}{LOCK_HOLDER_SIDECAR_SUFFIX}")
+
+
+def _parse_lock_holder_text(raw: str) -> str:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
@@ -141,6 +143,91 @@ def read_lock_holder(lock_path: Path) -> str:
     return " ".join(parts)
 
 
+def _holder_candidate_paths(lock_path: Path) -> list[tuple[Path, bool]]:
+    path = Path(lock_path)
+    primary_sidecar = lock_holder_sidecar_path(path)
+    candidates: list[tuple[Path, bool]] = [(path, False), (primary_sidecar, True)]
+    prefix = f"{primary_sidecar.name}."
+    try:
+        for entry in path.parent.iterdir():
+            if entry.name.startswith(prefix) and entry.name[len(prefix) :].isdigit():
+                candidates.append((entry, True))
+    except OSError:
+        pass
+    return candidates
+
+
+def read_lock_holder(lock_path: Path) -> str:
+    best_key: tuple[int, int] | None = None
+    best_raw = ""
+    for candidate, is_sidecar in _holder_candidate_paths(lock_path):
+        try:
+            st = candidate.stat()
+            raw = candidate.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            continue
+        if not raw:
+            continue
+        key = (st.st_mtime_ns, 1 if is_sidecar else 0)
+        if best_key is None or key > best_key:
+            best_key = key
+            best_raw = raw
+    if not best_raw:
+        return "unknown holder"
+    return _parse_lock_holder_text(best_raw)
+
+
+def _open_lock_fd(path: Path) -> tuple[int, bool]:
+    """Open the lock file for flock; existing files open read-only so fs.protected_regular=2 cannot block."""
+    try:
+        return os.open(str(path), os.O_RDONLY), False
+    except FileNotFoundError:
+        pass
+    try:
+        return os.open(str(path), os.O_RDWR | os.O_CREAT | os.O_EXCL, 0o666), True
+    except (FileExistsError, PermissionError):
+        return os.open(str(path), os.O_RDONLY), False
+
+
+def _write_holder_sidecar(lock_path: Path, payload: str) -> Path | None:
+    """Write the holder JSON to a writable sidecar without opening another user's existing file for write."""
+    path = Path(lock_path)
+    primary = lock_holder_sidecar_path(path)
+    fallback = path.with_name(f"{primary.name}.{os.getuid()}")
+    tmp_path = path.with_name(f"{primary.name}.{os.getpid()}.{time.monotonic_ns()}.tmp")
+    data = payload.encode("utf-8")
+    fd = -1
+    try:
+        fd = os.open(str(tmp_path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+        os.write(fd, data)
+        try:
+            os.fsync(fd)
+        except OSError:
+            pass
+    except OSError:
+        if fd >= 0:
+            os.close(fd)
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        return None
+    os.close(fd)
+
+    for target in (primary, fallback):
+        try:
+            os.replace(str(tmp_path), str(target))
+            return target
+        except OSError:
+            continue
+
+    try:
+        tmp_path.unlink()
+    except OSError:
+        pass
+    return None
+
+
 @contextmanager
 def bench_lock(
     lock_path: Path = DEFAULT_BENCH_LOCK_PATH,
@@ -151,7 +238,7 @@ def bench_lock(
     """Acquire the non-blocking cross-project bench flock and release it on exit."""
     path = Path(lock_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(str(path), os.O_RDWR | os.O_CREAT, 0o666)
+    fd, writable = _open_lock_fd(path)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -162,16 +249,25 @@ def bench_lock(
         os.close(fd)
         raise
 
+    holder_payload = format_lock_holder(holder_label, lg_username)
+    sidecar_path: Path | None = None
     try:
-        os.lseek(fd, 0, os.SEEK_SET)
-        os.ftruncate(fd, 0)
-        os.write(fd, format_lock_holder(holder_label, lg_username).encode("utf-8"))
-        try:
-            os.fsync(fd)
-        except OSError:
-            pass
+        if writable:
+            try:
+                os.lseek(fd, 0, os.SEEK_SET)
+                os.ftruncate(fd, 0)
+                os.write(fd, holder_payload.encode("utf-8"))
+                os.fsync(fd)
+            except OSError:
+                pass
+        sidecar_path = _write_holder_sidecar(path, holder_payload)
         yield path
     finally:
+        if sidecar_path is not None:
+            try:
+                sidecar_path.unlink()
+            except OSError:
+                pass
         try:
             fcntl.flock(fd, fcntl.LOCK_UN)
         finally:
@@ -241,7 +337,8 @@ class LabgridClient:
             return subprocess.run(
                 [self.binary, *args],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout_s,
                 check=False,
                 env=run_env,
@@ -367,36 +464,54 @@ def verify_phone_identity(
     places: Sequence[str],
     report_serial_fn: Callable[[str], str],
 ) -> str:
-    """Verify the serial the live device reports equals the serial the acquired place(s) export."""
-    place_serials: dict[str, str] = {}
-    for place in places:
-        serials = parse_place_serials(client.show(place))
-        if len(serials) > 1:
-            raise IdentityMismatchError(place, None, None, f"ambiguous serial count: {len(serials)}")
-        if len(serials) == 1:
-            place_serials[place] = serials[0]
+    """Verify the serial the live device reports equals the serial the acquired place(s) export.
 
-    if not place_serials:
+    The first place (`places[0]`, the phone place) must export at most one serial.
+    Co-held compound seats (such as `f469-specter-film`, which can bundle another
+    board with the phone camera) satisfy the cross-check when they export either no
+    serials or a set of serials containing the primary place's phone serial.
+    """
+    place_serial_lists: list[tuple[str, list[str]]] = [
+        (place, parse_place_serials(client.show(place))) for place in places
+    ]
+    if not place_serial_lists:
+        raise IdentityMismatchError("", None, None, "no adb serial exported by acquired places")
+
+    primary_place, primary_serials = place_serial_lists[0]
+    if len(primary_serials) > 1:
+        raise IdentityMismatchError(
+            primary_place, None, None, f"ambiguous serial count: {len(primary_serials)}"
+        )
+
+    expected: str | None = primary_serials[0] if len(primary_serials) == 1 else None
+    resolved_place = primary_place if expected is not None else ""
+
+    for place, serials in place_serial_lists[1:]:
+        if not serials:
+            continue
+        if expected is None:
+            if len(serials) > 1:
+                raise IdentityMismatchError(place, None, None, f"ambiguous serial count: {len(serials)}")
+            expected = serials[0]
+            resolved_place = place
+        elif expected not in serials:
+            joined = f"{resolved_place},{place}"
+            raise IdentityMismatchError(joined, None, None, "acquired places disagree on device serial")
+
+    if expected is None:
         joined = ",".join(places)
         raise IdentityMismatchError(joined, None, None, "no adb serial exported by acquired places")
 
-    unique_expected = set(place_serials.values())
-    if len(unique_expected) != 1:
-        joined = ",".join(place_serials.keys())
-        raise IdentityMismatchError(joined, None, None, "acquired places disagree on device serial")
-
-    expected = next(iter(unique_expected))
-    primary_place = next(iter(place_serials.keys()))
     try:
         reported = report_serial_fn(expected).strip()
     except Exception as exc:
         raise IdentityMismatchError(
-            primary_place, expected, None, f"device serial probe raised {type(exc).__name__}"
+            resolved_place, expected, None, f"device serial probe raised {type(exc).__name__}"
         ) from exc
 
     if not reported or reported.lower() == "unknown" or reported != expected:
         raise IdentityMismatchError(
-            primary_place,
+            resolved_place,
             expected,
             reported or None,
             "device reported a different adb serial than the labgrid place",

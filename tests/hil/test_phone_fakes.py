@@ -4,13 +4,18 @@ from __future__ import annotations
 
 import json
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
 
-from .fakes import FakeCdpServer, write_executable
+from . import cdp, fakes
+from .fakes import FakeCdpServer, FakeTab, page_reply, write_executable
 from .phone import (
+    CARD_DATA_RESTORE_EXPR,
+    CARD_DATA_SCAN_EXPR,
     CHROME_PACKAGE,
+    DEFAULT_LOGCAT_UNMARKED_TAIL_LINES,
     PNG_MAGIC,
     CdpError,
     CommandResult,
@@ -23,9 +28,16 @@ from .phone import (
     SshAdbTransport,
     cdp_eval_local,
     filter_logcat_after,
+    format_logcat_since_arg,
     logcat_last_timestamp,
     parse_foreground_app,
     parse_nfc_logcat,
+    parse_nfc_reader_mode,
+    parse_page_state,
+    CardDataScan,
+    is_card_data_restore,
+    is_card_data_scan,
+    parse_card_data_scan,
     parse_screen_state,
     parse_ui_element_center,
 )
@@ -178,6 +190,7 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     assert any("input tap 200 230" in line for line in flat)
     assert any("uiautomator dump /dev/tty" in line for line in flat)
     assert not any("hil-ui.xml" in line for line in flat)
+    assert any("logcat -d -v epoch -T 1765610400.000" in line for line in flat)
     assert not any("logcat" in c and "-c" in c for c in calls)
     assert not any("getprop" in line and "imei" in line for line in flat)
 
@@ -353,3 +366,325 @@ def test_logcat_mark_and_window_keep_only_new_lines() -> None:
     assert report.dispatch_events[0].target_component == "com.other.app/.Main"
     assert filter_logcat_after(dump, 0.0) == dump
     assert filter_logcat_after(dump, 1765610406.0) == ""
+
+
+def test_adb_text_read_decodes_invalid_utf8_with_replacement_and_keeps_binary_exact(tmp_path: Path) -> None:
+    expected_png = PNG_MAGIC + b"\xa3\xff\x00\x80\r\nEXACTPNG"
+    fake_adb = write_executable(
+        tmp_path / "fake-adb-nonutf8",
+        textwrap.dedent(
+            f"""\
+            #!/usr/bin/env python3
+            import sys
+            args = sys.argv[1:]
+            cmd = args[2:] if len(args) >= 2 and args[0] == "-s" else args
+            if cmd[:2] == ["exec-out", "screencap"]:
+                sys.stdout.buffer.write({expected_png!r})
+                sys.exit(0)
+            if cmd and cmd[0] == "shell" and "logcat" in cmd:
+                sys.stdout.buffer.write(
+                    b"1765610400.000 1000 1001 I Old: before \\xa3 mark\\n"
+                    b"1765610405.100 1000 1001 I NfcService: enableReaderMode price=\\xa310 raw=\\xff\\x80\\n"
+                    b"1765610405.250 1000 1002 I ActivityTaskManager: START u0 "
+                    b"{{act=android.nfc.action.NDEF_DISCOVERED cmp=com.example.wallet/.MainActivity}}\\n"
+                )
+                sys.stderr.buffer.write(b"warn \\xa3\\n")
+                sys.exit(0)
+            sys.exit(0)
+            """
+        ),
+    )
+    fake_ssh, _ = _write_fake_ssh(tmp_path, fake_adb)
+
+    for idx, transport in enumerate(
+        (
+            LocalAdbTransport(adb_bin=str(fake_adb)),
+            SshAdbTransport(host="bench-small.example", user="root", ssh_bin=str(fake_ssh)),
+        )
+    ):
+        phone = Phone("SYNTH000001", transport)
+        window = phone.read_logcat_since(1765610400.0)
+        assert "before" not in window
+        assert "price=\ufffd10" in window
+        assert "raw=\ufffd\ufffd" in window
+        report = parse_nfc_logcat(window)
+        assert len(report.dispatch_events) == 1
+        assert report.dispatch_events[0].target_package == "com.example.wallet"
+
+        shot = phone.screenshot(tmp_path / f"shot-{idx}.png")
+        assert shot.read_bytes() == expected_png
+
+
+def test_read_logcat_since_bounds_the_adb_command_by_the_mark() -> None:
+    transport = ScriptedPhoneTransport(
+        lambda _s, _a, _b: CommandResult(
+            returncode=0,
+            stdout=(
+                "1765610400.000 1000 1001 I NfcService: at-mark\n"
+                "1765610405.500 1000 1001 I NfcService: after-mark\n"
+            ),
+            stderr="",
+        )
+    )
+    phone = Phone("SYNTH000001", transport)
+
+    window = phone.read_logcat_since(1765610400.0)
+    assert "at-mark" not in window
+    assert "after-mark" in window
+    assert transport.adb_calls[-1] == (
+        "SYNTH000001",
+        ("shell", "logcat", "-d", "-v", "epoch", "-T", "1765610400.000"),
+    )
+
+    phone.read_logcat_since(1765610405.25)
+    assert transport.adb_calls[-1] == (
+        "SYNTH000001",
+        ("shell", "logcat", "-d", "-v", "epoch", "-T", "1765610405.250"),
+    )
+
+    unmarked = phone.read_logcat_since(0.0)
+    assert "after-mark" in unmarked
+    _, unmarked_args = transport.adb_calls[-1]
+    assert "-T" in unmarked_args
+    t_value = unmarked_args[unmarked_args.index("-T") + 1]
+    assert t_value == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+    assert "-t" not in unmarked_args
+    assert "-c" not in unmarked_args
+    assert format_logcat_since_arg(1765610400.123) == "1765610400.123"
+    assert format_logcat_since_arg(-5.0) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+    assert format_logcat_since_arg(float("nan")) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+    assert format_logcat_since_arg(float("inf")) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
+
+
+
+# ---------------------------------------------------------------- the live tab, stale tabs, the permission
+
+ORIGIN_95 = "http://127.0.0.1:8895"
+LOGIN_95 = f"{ORIGIN_95}/login"
+
+
+def _state(**overrides: Any) -> str:
+    return str(page_reply(origin=ORIGIN_95, **overrides)["value"])
+
+
+def test_reader_takes_the_tab_that_is_visible_and_answers_and_skips_a_frozen_one() -> None:
+    """Defect 1 as the hand run met it: the newest listed tab of the address is a hidden one that never answers."""
+    fresh = FakeTab("fresh", LOGIN_95, _state())
+    stale = FakeTab("stale", LOGIN_95, visibility="hidden", frozen=True)
+    with FakeCdpServer("", tabs=[fresh, stale]) as server:
+        started = time.monotonic()
+        reply = cdp_eval_local(server.port, "1+1", url_prefix=ORIGIN_95, timeout=0.5)
+        elapsed = time.monotonic() - started
+
+    assert json.loads(reply["value"])["visibility"] == "visible"
+    assert reply["target_id"] == "fresh"
+    assert elapsed < 3, "a frozen tab is skipped within its short bound"
+    assert server.requests[-1] == "eval:fresh"
+
+
+def test_reader_prefers_the_visible_tab_over_a_hidden_tab_that_answers() -> None:
+    hidden = FakeTab("hidden", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
+    shown = FakeTab("shown", LOGIN_95, _state())
+    with FakeCdpServer("", tabs=[hidden, shown]) as server:
+        reply = cdp_eval_local(server.port, "1+1", url_prefix=ORIGIN_95, timeout=0.5)
+
+    assert reply["target_id"] == "shown"
+
+
+def test_reader_reports_a_hidden_page_as_hidden_rather_than_failing() -> None:
+    hidden = FakeTab("hidden", LOGIN_95, _state(visibility="hidden", hold_state="released"), visibility="hidden")
+    with FakeCdpServer("", tabs=[hidden]) as server:
+        page = parse_page_state(cdp_eval_local(server.port, "1+1", url_prefix=ORIGIN_95, timeout=0.5))
+
+    assert page is not None and page.visibility == "hidden"
+    assert page.is_reader_held() is False
+
+
+def test_reader_gives_up_within_bounds_when_no_tab_answers() -> None:
+    frozen = FakeTab("frozen", LOGIN_95, visibility="hidden", frozen=True)
+    with FakeCdpServer("", tabs=[frozen]) as server:
+        started = time.monotonic()
+        with pytest.raises(CdpError, match="no tab of the page answered"):
+            cdp_eval_local(server.port, "1+1", url_prefix=ORIGIN_95, timeout=0.3)
+        elapsed = time.monotonic() - started
+
+    # three attempts of 0.3 s and two pauses of 0.5 s: never the old fifteen-second wait
+    assert elapsed < 3.5
+
+
+def test_reader_retries_when_a_tab_answers_only_on_a_later_attempt() -> None:
+    tab = FakeTab("tab", LOGIN_95, _state(), frozen=True)
+    with FakeCdpServer("", tabs=[tab]) as server:
+        server.on_frozen = lambda stalled: setattr(stalled, "frozen", False)
+        reply = cdp_eval_local(server.port, "1+1", url_prefix=ORIGIN_95, timeout=0.3)
+
+    assert reply["attempt"] == 2
+    assert reply["tab_count"] == 1
+
+
+def test_the_bench_host_copy_of_the_reader_takes_the_live_tab_too(tmp_path: Path) -> None:
+    """The same program text runs over ssh: the stale tab is closed there and the live tab is read."""
+    fake_adb, _ = _write_fake_adb(tmp_path, locked=False)
+    fake_ssh, _ = _write_fake_ssh(tmp_path, fake_adb)
+    stale = FakeTab("stale", LOGIN_95, visibility="hidden", frozen=True)
+    older = FakeTab("older", LOGIN_95, visibility="hidden")
+    transport = SshAdbTransport(host="bench-small.example", user="root", ssh_bin=str(fake_ssh))
+    with FakeCdpServer("", tabs=[older, stale]) as server:
+        phone = Phone("SYNTH000001", transport)
+        assert phone.close_stale_tabs(server.port, url_prefix=ORIGIN_95) == 2, "both stale tabs, and the fresh one with them"
+        fresh = FakeTab("fresh", LOGIN_95, _state())
+        server.tabs.append(fresh)
+        page = phone.read_page_state(server.port, url_prefix=ORIGIN_95, timeout=0.5)
+        grant = phone.grant_nfc_permission(server.port, origin=ORIGIN_95)
+
+    assert server.tab_ids() == ["fresh"]
+    assert page is not None and page.is_reader_held() is True
+    assert grant == {"origin": ORIGIN_95, "granted": ["nfc"]}
+    assert server.grants == [{"origin": ORIGIN_95, "permissions": ["nfc"]}]
+
+
+def test_stale_tabs_of_the_harness_address_are_closed_and_nothing_else() -> None:
+    own_old = FakeTab("own-old", LOGIN_95, visibility="hidden", frozen=True)
+    own_root = FakeTab("own-root", f"{ORIGIN_95}/")
+    lookalike = FakeTab("lookalike", "http://127.0.0.1:88951/login")
+    other = FakeTab("other", "chrome://newtab/")
+    with FakeCdpServer("", tabs=[own_old, own_root, lookalike, other]) as server:
+        result = cdp.run(server.port, "close_tabs", {"url_prefix": ORIGIN_95})
+        with pytest.raises(ValueError, match="non-loopback"):
+            cdp.run(server.port, "close_tabs", {"url_prefix": "https://bench.example"})
+        with pytest.raises(CdpError, match="unknown CDP operation"):
+            cdp.run(server.port, "close_everything", {"url_prefix": ORIGIN_95})
+
+    assert result == {"closed": 2, "stale": 2}
+    assert server.closes == ["own-old", "own-root"], "only tabs of the whole origin, never a longer port"
+    assert server.tab_ids() == ["lookalike", "other"]
+
+
+def test_the_covering_tab_is_the_other_tab_that_says_it_is_visible() -> None:
+    ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
+    covering = FakeTab("covering", "http://127.0.0.1:8891/login")
+    background = FakeTab("background", "http://localhost:8892/login", visibility="hidden", frozen=True)
+    with FakeCdpServer("", tabs=[ours, covering, background]) as server:
+        first = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
+        again = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
+
+    assert first == {"closed": 1, "probed": 2}
+    assert again == {"closed": 0, "probed": 1}
+    assert server.closes == ["covering"]
+    assert server.tab_ids() == ["ours", "background"]
+
+
+def test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab() -> None:
+    """Review finding 3: only pages of this phone are looked for in front of the page, by any of its names."""
+    ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
+    newtab = FakeTab("newtab", "chrome://newtab/")
+    outside = FakeTab("outside", "https://example.org/")
+    lan = FakeTab("lan", "http://192.168.1.2:8890/login")
+    lookalike = FakeTab("lookalike", "http://127.0.0.1.evil.example:8890/login")
+    noport = FakeTab("noport", "http://127.0.0.1/")
+    v6 = FakeTab("v6", "http://[::1]:8893/login", visibility="hidden", frozen=True)
+    with FakeCdpServer("", tabs=[ours, v6, noport, lookalike, lan, outside, newtab]) as server:
+        # the phone's own page by its IPv6 name is the only candidate, and it is frozen, so it is left alone
+        result = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
+
+    assert result == {"closed": 0, "probed": 1}, "the other addresses are not candidates; the frozen own page is left alone"
+    assert server.requests == ["list", "eval:v6"], "one listing, and one evaluation: of the phone's own page only"
+    assert server.closes == []
+    assert server.tab_ids() == ["ours", "v6", "noport", "lookalike", "lan", "outside", "newtab"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:abc/login",  # a port that is not a number
+        "http://127.0.0.1:99999/login",  # a port out of range
+        "http://[::1/login",  # an address that cannot be parsed
+        "",
+    ],
+)
+def test_an_address_that_gives_no_port_makes_a_tab_no_candidate(url: str) -> None:
+    """Second review note N4: the port is read inside the guard, so such a tab is left alone instead of
+    stopping the look for the covering tab."""
+    assert cdp._is_own_page(url) is False
+
+    ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
+    odd = FakeTab("odd", url)
+    with FakeCdpServer("", tabs=[ours, odd]) as server:
+        result = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
+
+    assert result == {"closed": 0, "probed": 0}
+    assert server.requests == ["list"], "one listing, and no evaluation"
+    assert server.closes == []
+    assert server.tab_ids() == ["ours", "odd"]
+
+
+def test_a_permission_is_granted_to_the_harness_origin_through_the_browser_socket() -> None:
+    with FakeCdpServer("") as server:
+        granted = cdp.run(server.port, "grant", {"origin": ORIGIN_95, "permissions": ["nfc"]})
+        with pytest.raises(ValueError, match="non-loopback"):
+            cdp.run(server.port, "grant", {"origin": "https://bench.example", "permissions": ["nfc"]})
+
+    assert granted == {"origin": ORIGIN_95, "granted": ["nfc"]}
+    assert server.grants == [{"origin": ORIGIN_95, "permissions": ["nfc"]}]
+    assert "eval:1" not in server.requests
+
+
+def test_a_refused_permission_grant_is_an_error_that_names_the_refusal() -> None:
+    with FakeCdpServer("", grant_refusal="Browser.grantPermissions wasn't found") as server:
+        with pytest.raises(CdpError, match="was refused: Browser.grantPermissions wasn't found"):
+            cdp.run(server.port, "grant", {"origin": ORIGIN_95, "permissions": ["nfc"]})
+
+    assert server.grants == [{"origin": ORIGIN_95, "permissions": ["nfc"]}]
+
+
+def test_nfc_service_reader_mode_is_read_from_the_line_the_hand_run_greps() -> None:
+    assert parse_nfc_reader_mode("mState=On\nmEnableReader: true\n") is True
+    assert parse_nfc_reader_mode("mEnableReader: false\n") is False
+    assert parse_nfc_reader_mode("mState=On\n") is None
+    assert parse_nfc_reader_mode("") is None
+
+
+def test_the_fake_browser_knows_the_card_data_expressions_by_their_markers() -> None:
+    """Finding 2. The markers are pinned in two places on purpose: a change in `phone.py` must fail here."""
+    assert fakes.CARD_DATA_SCAN_MARKER == "/* boltcard-hil: card-data scan */"
+    assert fakes.CARD_DATA_RESTORE_MARKER == "/* boltcard-hil: card-data restore */"
+    assert CARD_DATA_SCAN_EXPR.startswith(fakes.CARD_DATA_SCAN_MARKER)
+    assert CARD_DATA_RESTORE_EXPR.startswith(fakes.CARD_DATA_RESTORE_MARKER)
+    assert is_card_data_scan(CARD_DATA_SCAN_EXPR) and is_card_data_restore(CARD_DATA_RESTORE_EXPR)
+    assert not is_card_data_scan("1+1") and not is_card_data_restore("document.visibilityState")
+
+
+def test_card_data_scan_answer_is_parsed_and_an_incomplete_one_is_refused() -> None:
+    """Finding 2: an answer that does not say what is still shown is an error, never "nothing"."""
+    good = parse_card_data_scan({"url": "", "value": json.dumps({"visibility": "visible", "hidden": 3, "remaining": 0})})
+    assert good == CardDataScan(visibility="visible", hidden=3, remaining=0)
+
+    for bad in (
+        {"visibility": "visible", "hidden": 3},
+        {"visibility": "visible", "hidden": 3, "remaining": -1},
+        {"visibility": "visible", "hidden": True, "remaining": 0},
+        {"visibility": "visible", "hidden": 3, "remaining": "0"},
+        {},
+    ):
+        with pytest.raises(CdpError, match="card data scan did not report"):
+            parse_card_data_scan({"url": "", "value": json.dumps(bad)})
+    with pytest.raises(CdpError, match="non-JSON"):
+        parse_card_data_scan({"url": "", "value": "not json"})
+    with pytest.raises(CdpError, match="value type"):
+        parse_card_data_scan({"url": "", "result": {}})
+
+
+def test_scan_and_restore_go_through_the_transport_apart_from_the_page_state_reads() -> None:
+    """Finding 2: the two expressions do not count as page-state reads, which tests number."""
+    transport = ScriptedPhoneTransport(lambda _s, _a, _b: CommandResult(0, "", ""), lambda _p, _e, _u: {"url": "", "value": "{}"})
+    phone = Phone("SYNTH000001", transport)
+
+    assert phone.scan_card_data(9222, url_prefix="http://127.0.0.1:8895") == CardDataScan("visible", 0, 0)
+    phone.restore_card_data(9222, url_prefix="http://127.0.0.1:8895")
+
+    assert transport.cdp_calls == []
+    assert [call[1].split("*/")[0] for call in transport.card_data_calls] == [
+        "/* boltcard-hil: card-data scan ",
+        "/* boltcard-hil: card-data restore ",
+    ]
+

@@ -1,4 +1,4 @@
-"""Run-directory evidence writer with automatic redaction of serials, MACs, and non-loopback IPs."""
+"""Run-directory evidence writer with automatic redaction of card data, serials, MACs, and non-loopback IPs."""
 
 from __future__ import annotations
 
@@ -21,11 +21,14 @@ _IPV6_RE = re.compile(
     r"(?:%[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)?"
     r"(?![0-9A-Za-z_:])"
 )
+_CARD_PARAM_RE = re.compile(r"(?<![A-Za-z0-9_])([pc])=([0-9A-Fa-f]{16,})(?![A-Za-z0-9_])")
 _MAC_RE = re.compile(
     r"(?<![0-9A-Fa-f:])(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f:])"
     r"|(?<![0-9A-Fa-f-])(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f-])"
 )
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+# A run of hex as long as a card identifier, a key or a stored message.
+_HEX_RUN_RE = re.compile(r"\b[0-9A-Fa-f]{14,}\b")
 
 
 def _replace_non_loopback_ip(match: re.Match[str]) -> str:
@@ -51,8 +54,14 @@ def _replace_non_loopback_ipv6(match: re.Match[str]) -> str:
     return "<REDACTED_IP>"
 
 
+def _replace_card_param(match: re.Match[str]) -> str:
+    return f"{match.group(1)}=<REDACTED_CARD_DATA>"
+
+
 def redact_text(text: str, *, extra_tokens: Sequence[str] = ()) -> str:
-    out = _IPV6_RE.sub(_replace_non_loopback_ipv6, text)
+    """Masks card tap parameters (``p=``/``c=`` hex values), MACs, non-loopback IPs and the given tokens."""
+    out = _CARD_PARAM_RE.sub(_replace_card_param, text)
+    out = _IPV6_RE.sub(_replace_non_loopback_ipv6, out)
     out = _MAC_RE.sub("<REDACTED_MAC>", out)
     out = _IPV4_RE.sub(_replace_non_loopback_ip, out)
     for token in extra_tokens:
@@ -60,6 +69,16 @@ def redact_text(text: str, *, extra_tokens: Sequence[str] = ()) -> str:
         if len(clean) >= 4:
             out = out.replace(clean, "<REDACTED_SERIAL>")
     return out
+
+
+def redact_report(text: str, *, extra_tokens: Sequence[str] = (), limit: int = 300) -> str:
+    """Text that came from elsewhere (the page's own error report) on its way into a verdict.
+
+    ``redact_text``, and no run of hex as long as a card identifier, a key or a stored message; on one
+    line, and cut with a mark when longer than ``limit``.
+    """
+    out = " ".join(_HEX_RUN_RE.sub("<hex redacted>", redact_text(text, extra_tokens=extra_tokens)).split())
+    return out if len(out) <= limit else out[:limit].rstrip() + " ..."
 
 
 def redact_obj(obj: Any, *, extra_tokens: Sequence[str] = ()) -> Any:
@@ -85,9 +104,25 @@ class EvidenceRun:
         self.logcat_path = self.run_dir / "logcat-nfc.txt"
         self.worker_log_path = self.run_dir / "worker-requests.log"
         self.summary_path = self.run_dir / "summary.json"
-        self._redact_tokens = tuple(t for t in redact_tokens if t and t.strip())
+        self._redact_tokens = list(t for t in redact_tokens if t and t.strip())
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.screenshots_dir.mkdir(parents=True, exist_ok=True)
+
+    def trace_path(self, name: str) -> Path:
+        """Path of a text trace an instrument writes itself (one file per instrument in the run directory)."""
+        clean = _SAFE_NAME_RE.sub("_", Path(name).name)
+        if not clean.endswith(".txt"):
+            clean = f"{clean}.txt"
+        return self.run_dir / clean
+
+    def add_redact_token(self, token: str) -> None:
+        """A serial learned during the run (the board's USB serial): masked in everything written afterwards."""
+        if token and token.strip() and token not in self._redact_tokens:
+            self._redact_tokens.append(token)
+
+    @property
+    def redact_tokens(self) -> tuple[str, ...]:
+        return tuple(self._redact_tokens)
 
     @classmethod
     def create_default(
