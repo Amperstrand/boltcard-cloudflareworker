@@ -69,7 +69,8 @@ show everything again after each capture. The rule is by content, so an element 
 later is covered without a list to maintain. The looks are made while a capture is prepared:
 they do not see a page that renders card data after the last of them, so each image is a check
 made at the time of its capture, not a promise about the page. The check with the second look
-is proved by the fakes and by reading; no capture on hardware has run it yet.
+is proved by the fakes and by reading; no capture on hardware has run it. Run 8 (below) wrote
+its images under the rule with one look.
 
 Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
 service says whether a reader-mode client exists at all (`mEnableReader: true|false` in
@@ -250,7 +251,7 @@ the real Chrome build, the real Android logcat format on the day, or the real la
 coordinator under contention. Those need a hardware run.
 
 The hardware runs of 2026-12-14 are in the campaign's handoff directory, `evidence/W4`
-(`hardware-run3` to `hardware-run7`, each with its `pytest.out` and its run directory):
+(`hardware-run3` to `hardware-run8`, each with its `pytest.out` and its run directory):
 
 - **Run 3**: the page never held the reader (the start button was not found, and no manual
   coordinates were given). `reader_hold` failed, `tag_leak` failed, `tap_to_origin` was
@@ -265,12 +266,28 @@ The hardware runs of 2026-12-14 are in the campaign's handoff directory, `eviden
   ACR1252 and presented by the board; the Worker answered the page's request with HTTP 200.
   Android's log window was empty. The harness of that day passed the leak verdict on it; it
   now leaves that verdict `inconclusive` (above, under `tag_leak`).
+- **Run 8**: all three verdicts passed with the stored message of the real card, read on the
+  ACR1252 and presented by the board, as in run 7 (`--card-source=nucula --card-message=card`).
+  The page held the reader for all 11 samples; the Worker answered the page's card request
+  with HTTP 200. Android's log window after the mark was read: 526 lines, five of them of the
+  NFC service, and no dispatch line. This is the first run under the screenshot rule, as it was
+  that day (one look before the settle): all four images were written, with 13 elements of card
+  data hidden before the after-tap capture. The after-tap image was checked by a scan of its
+  rows of ink, not by eye: the five key rows keep their labels (`K0` to `K4`) with nothing
+  beside them.
 
-These runs showed, on this phone and this board: that this Chrome build accepts
-`Browser.grantPermissions` on its DevTools socket and the page then holds the reader for the
-whole window; that `nfc url` and `nfc ndef` on the board make the phone's Chrome read the tag
-and send the card request to the Worker; and that the real card's stored message is read back
-and presented. No run has shown:
+These runs showed, on this phone and this board:
+
+- that `nfc url` and `nfc ndef` on the board make the phone's Chrome read the tag and send the
+  card request to the Worker (runs 6 to 8);
+- that the real card's stored message is read back and presented (runs 7 and 8);
+- that `Browser.grantPermissions` is accepted on this Chrome build without a refusal (every
+  run). In run 3 the page did not hold the reader afterwards. The page held the reader for the
+  whole window in runs 4 to 8, after a manual `Allow` on that address (issue #128): from run 4
+  on the harness found no prompt to answer and the page already held the reader. The grant
+  alone arming the page is not shown.
+
+No run has shown:
 
 - that a tag dispatched to another app, or to Chrome as an intent, is recognised in the log:
   no run has produced a dispatch line for the parser to match (the parser accepts
@@ -280,10 +297,12 @@ and presented. No run has shown:
 - that a hidden tab of this Chrome build stops answering the way the fake frozen tab does, and
   how long a freshly opened tab takes to answer on the day;
 - that closing a covering tab makes the page visible and armed again: no run has met one (the
-  stale tabs of runs 4 to 7 were closed before the page was opened);
-- the screenshot rule above, which no run has exercised since it was written;
+  stale tabs of runs 4 to 8 were closed before the page was opened);
+- the screenshot rule with its second look: run 8 wrote its images under the rule with one
+  look;
 - real timing: how long after the tap the Worker logs the request;
-- any card other than the one on the bench that day.
+- any card other than the one on the bench that day, and any card whose address is an
+  absolute-URI record.
 
 ## Hardware run (by hand, from the coordinator host)
 
@@ -513,8 +532,9 @@ path of the boltwipe driver (design only; no code was copied) and of this reposi
 commands and where each comes from are cited beside the constants in `card_source_acr.py`.
 Two other read forms were tried by hand on this reader and are not sent: the direct
 passthrough with a reader-to-tag prefix, and the block read by page. The stored-message read
-was proved on hardware once, in run 7 (`evidence/W4/hardware-run7`): the reader read the
-card's message over ISO-DEP and the board presented it. That is one card. For any other the
+was proved on hardware twice, in runs 7 and 8 (`evidence/W4/hardware-run7`,
+`evidence/W4/hardware-run8`): the reader read the card's message over ISO-DEP and the board
+presented it. That is one card. For any other the
 fakes prove the command sequence, the allow-list and the parsing, not the card's answer.
 
 - Every APDU passes a read-only allow-list before it is transmitted; a card that does not
