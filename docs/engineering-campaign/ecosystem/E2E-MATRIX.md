@@ -46,10 +46,14 @@ Status words and citation forms are those of ECOSYSTEM-MAP.md. "CI" is whether a
    start, and three of the five have no executor at all. That is the owner's standing rule
    (hardware runs by hand, from the session), so the gap is not "automate it" but "name the card,
    run it once, and record the verdict".
-3. **One cheap gap inside the software spine**: ECO-05 does not yet run in the browser tier.
-   `tests/journeys/ecosystem.json` is data and `tests/journeys/browser.ts` already drives a
-   journey in the page; wiring the legs there would close it without hardware. Not done in this
-   unit (time); listed as a follow-up.
+3. **The browser tier cannot run ECO-03, ECO-04 or ECO-05 yet, and wiring alone will not change
+   that.** The browser executor's HTTP port is the page's own `fetch`, paths only
+   (`tests/journeys/browser.ts:41`), and the suite plays against a Worker in its own process
+   (`scripts/dev/e2e-local.mjs:4`). Nothing on the page's side can answer that Worker's outbound
+   call to `cashu.example.com` or `cln.example.com`. Closing the gap is a decision for the owner:
+   a loopback stand-in the local Worker is pointed at (the journey's declared hosts then change),
+   or a development-only outbound hook in the Worker. Not done in this unit (by reading, not by
+   a failed run).
 4. **Stubs prove the Worker's half only.** ECO-03 and ECO-04 prove what this Worker sends and how
    it reads the answer. The behaviour of the real backend and the real node is proven by the
    adapter contract tests against documented shapes (`tests/adapters/`), by the regtest run for
