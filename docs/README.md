@@ -36,7 +36,7 @@ run and test the Worker lives in the [README](../README.md).
 |---|---|
 | [`HARDWARE-TESTING.md`](HARDWARE-TESTING.md) | End-to-end testing with physical NTAG424 cards through a USB reader |
 | [`PHYSICAL-CARD-TESTING.md`](PHYSICAL-CARD-TESTING.md) | Record of a completed physical card test session (all 9 endpoints) |
-| [`VIRTUAL-NTAG424-MODEL.md`](VIRTUAL-NTAG424-MODEL.md) | The pure-APDU TypeScript model of the NTAG 424 DNA in `tools/ntag424/` |
+| [`VIRTUAL-NTAG424-MODEL.md`](VIRTUAL-NTAG424-MODEL.md) | The pure-APDU TypeScript model of the NTAG 424 DNA in `tools/ntag424/`, and its static tap renderer `tools/ntag424/render-taps.mjs` |
 | [`BOLTY-RS-INTEROP.md`](BOLTY-RS-INTEROP.md) | Software-only `bolty-rs` (`bolty-cli`) interoperability over `tools/vpcsc/`: verified lifecycle, version-rotation behavior and CLI quirks |
 | [`PROGRAMMER-APP-ON-EMULATOR.md`](PROGRAMMER-APP-ON-EMULATOR.md) | A plan, never run: what it takes to run the Bolt Card programmer app on an Android emulator with no phone and no card |
 

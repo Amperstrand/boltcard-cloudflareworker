@@ -30,6 +30,12 @@ state; the full account of a change is in the pull request.
 - `tests/docsLinks.test.ts` holds the relative links of `AGENTS.md`, the two READMEs, the architecture and
   design documents and the user-story, lifecycle and protocol documents to the files in the tree (pull request from branch
   `w3/docs-architecture`).
+- `tools/ntag424/render-taps.mjs` renders the taps a bolt-card-personalised NTAG 424 presents over a range
+  of SDM read counters for a static card on the bench, and verifies each tap with the Worker's own
+  primitives. The issuer key is read only from a file; the output is a new file with mode `0600` outside
+  any git working tree and is never overwritten; every refusal is one line and prints no key. The rules and
+  the usage are in `docs/VIRTUAL-NTAG424-MODEL.md`, held by `tests/ntag424/renderTaps.test.ts` (pull
+  request from branch `w3/N1B-render-taps`).
 
 ### Fixed
 
