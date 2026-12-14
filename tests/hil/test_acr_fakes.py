@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -97,6 +98,30 @@ def test_read_sends_only_the_read_commands_in_the_proven_order(tmp_path: Path) -
         _read_binary(50, 16),
         _read_binary(66, 14),
     ]
+
+
+def test_reader_answer_over_ssh_that_is_not_utf8_is_still_read(tmp_path: Path) -> None:
+    """As the `adb` reads already do: the answer is read although ssh printed bytes that are not UTF-8."""
+    ssh = tmp_path / "ssh-nonutf8"
+    ssh.write_text(
+        r"""#!/usr/bin/env python3
+import json, sys
+sys.stdin.read()
+sys.stdout.buffer.write(b"\xff\xfe banner\n")
+sys.stdout.buffer.write(
+    json.dumps({"ok": True, "reader": "ACS ACR122u", "uid_hex": "04aabbccdd"}).encode("ascii") + b"\n"
+)
+sys.stderr.buffer.write(b"warning \x80\n")
+""",
+        encoding="utf-8",
+    )
+    ssh.chmod(ssh.stat().st_mode | stat.S_IXUSR)
+    reader = AcrCardReader(host="bench.invalid", ssh_bin=str(ssh), python_bin="python3")
+
+    read = reader.read()
+
+    assert read.uid_hex == "04aabbccdd", "synthetic: invented for this test"
+    assert read.message_hex == ""
 
 
 def test_identifier_is_masked_and_the_address_carries_fingerprints_not_values(tmp_path: Path) -> None:

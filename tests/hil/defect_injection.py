@@ -223,6 +223,22 @@ MUTATIONS = [
       '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(parsed.port)\n',
       '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS\n',
       [f"{P}::test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab"]),
+     ("M61 Worker command output over ssh that is not UTF-8 crashes the read", "site.py",
+      '                [*self._ssh_base(), full_cmd],\n                capture_output=True,\n                encoding="utf-8",\n                errors="replace",\n',
+      '                [*self._ssh_base(), full_cmd],\n                capture_output=True,\n                text=True,\n',
+      ["test_site_fakes.py::test_site_command_output_that_is_not_utf8_is_decoded_with_replacement"]),
+     ("M62 a local Worker command's output that is not UTF-8 crashes the read", "site.py",
+      '                list(cmd),\n                cwd=cwd,\n                env=run_env,\n                capture_output=True,\n                encoding="utf-8",\n                errors="replace",\n',
+      '                list(cmd),\n                cwd=cwd,\n                env=run_env,\n                capture_output=True,\n                text=True,\n',
+      ["test_site_fakes.py::test_site_command_output_that_is_not_utf8_is_decoded_with_replacement"]),
+     ("M63 card reader answer over ssh that is not UTF-8 crashes the read", "card_source_acr.py",
+      '                input=json.dumps(request) + "\\n",\n                capture_output=True,\n                encoding="utf-8",\n                errors="replace",\n',
+      '                input=json.dumps(request) + "\\n",\n                capture_output=True,\n                text=True,\n',
+      ["test_acr_fakes.py::test_reader_answer_over_ssh_that_is_not_utf8_is_still_read"]),
+     ("M64 relay bridge read over ssh that is not UTF-8 crashes the health check", "card_source.py",
+      '                capture_output=True,\n                encoding="utf-8",\n                errors="replace",\n                timeout=timeout,\n',
+      '                capture_output=True,\n                text=True,\n                timeout=timeout,\n',
+      ["test_card_source_fakes.py::test_relay_ssh_output_that_is_not_utf8_is_decoded_with_replacement"]),
 ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

@@ -6,6 +6,7 @@ import json
 import re
 import socket
 import stat
+import sys
 import textwrap
 import threading
 from collections.abc import Mapping, Sequence
@@ -344,6 +345,34 @@ def test_ssh_site_runner_uses_fake_ssh_and_checks_status(tmp_path: Path) -> None
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_site_command_output_that_is_not_utf8_is_decoded_with_replacement(tmp_path: Path) -> None:
+    """As the `adb` reads already do: a byte that is not UTF-8 never stops a command's output from being read."""
+    fake_ssh = tmp_path / "fake-ssh-nonutf8"
+    fake_ssh.write_text(
+        r"""#!/usr/bin/env python3
+import sys
+sys.stdout.buffer.write(b"out \xff\xfe\n")
+sys.stderr.buffer.write(b"err \x80\n")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    fake_ssh.chmod(fake_ssh.stat().st_mode | stat.S_IXUSR)
+    local_cmd = [
+        sys.executable,
+        "-c",
+        r"import sys; sys.stdout.buffer.write(b'out \xff\xfe\n'); sys.stderr.buffer.write(b'err \x80\n')",
+    ]
+
+    over_ssh = SshSiteRunner(host="bench-small.example", user="root", ssh_bin=str(fake_ssh)).run(["echo", "x"])
+    local = LocalSiteRunner().run(local_cmd)
+
+    for result in (over_ssh, local):
+        assert result.returncode == 0
+        assert result.stdout == "out \ufffd\ufffd\n", "decoded with a replacement character, never a crash"
+        assert result.stderr == "err \ufffd\n"
 
 
 def test_worker_request_parsing_and_delta() -> None:

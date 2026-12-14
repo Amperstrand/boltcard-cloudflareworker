@@ -188,7 +188,8 @@ class LocalSiteRunner(SiteCommandRunner):
                 cwd=cwd,
                 env=run_env,
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 check=False,
             )
@@ -261,7 +262,8 @@ class SshSiteRunner(SiteCommandRunner):
             proc = subprocess.run(
                 [*self._ssh_base(), full_cmd],
                 capture_output=True,
-                text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout,
                 check=False,
                 env=run_env,

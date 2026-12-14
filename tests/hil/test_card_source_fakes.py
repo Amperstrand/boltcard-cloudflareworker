@@ -170,6 +170,30 @@ def test_relay_start_health_stop_order_with_fake_ssh(tmp_path: Path) -> None:
     assert is_active_idx < start_idx < ss_idx < stop_idx
 
 
+def test_relay_ssh_output_that_is_not_utf8_is_decoded_with_replacement(tmp_path: Path) -> None:
+    """As the `adb` reads already do: a warning line that is not UTF-8 never stops a read."""
+    fake_ssh = tmp_path / "fake-ssh-relay-nonutf8"
+    fake_ssh.write_text(
+        rf"""#!/usr/bin/env python3
+import sys
+sys.stderr.buffer.write(b"warning \xff\xfe\n")
+if sys.argv[-1].startswith("systemctl is-active "):
+    print("active")
+else:
+    print("LISTEN 0 5 0.0.0.0:{DEFAULT_RELAY_PORT} 0.0.0.0:*")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    fake_ssh.chmod(fake_ssh.stat().st_mode | stat.S_IXUSR)
+    src = RelayCardSource(host="bench-small.example", user="root", ssh_bin=str(fake_ssh))
+
+    health = src.health()
+
+    assert health.ok is True
+    assert health.active is True
+
+
 def test_relay_refuses_to_hijack_or_stop_preexisting_unit(tmp_path: Path) -> None:
     fake_ssh, state_file, log_file = _write_fake_ssh_for_relay(tmp_path, initially_active=True)
     src = RelayCardSource(host="bench-small.example", ssh_bin=str(fake_ssh))

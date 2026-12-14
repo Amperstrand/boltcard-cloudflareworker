@@ -128,7 +128,9 @@ The suite passes in about half a minute with every bench tool replaced by a fake
 - the logcat window: reads are bounded on the phone with `-T <mark>` (or a bounded tail when
   unmarked), lines at or before the mark are never counted, the buffer is never cleared, and
   text `adb` reads decode with UTF-8 replacement while binary reads (`screencap -p`) stay
-  byte-exact;
+  byte-exact. Every other command output read as text decodes the same way (the Worker
+  commands over `ssh` and local, the card reader's answer, the relay bridge's status), so a
+  byte that is not UTF-8 never stops a read;
 - redaction: card tap parameters (`p=`, `c=`), serials, MAC addresses, and non-loopback
   IPv4/IPv6 addresses never reach an evidence file (loopback addresses stay readable);
 - a stored address the login page would refuse: the message's records are decoded with the
@@ -183,7 +185,8 @@ again, a card presented although the page refuses its address, a refused address
 full, the `http` and `https` identifier codes swapped, only the first record of a message
 looked at, a card that was not presented counted as no tap, the page's refusal of the tag
 ignored, the page's reports read from the whole Worker log, a leak verdict passing on a log
-that says nothing about NFC, a Worker log that could not be read taken for an empty one, the
+that says nothing about NFC, a Worker log that could not be read taken for an empty one,
+command output that is not UTF-8 crashing a read, the
 summary naming a witness the verdict did not have, an unread log reported as one without NFC
 lines, an image written although the page is hidden, still shows card data, or could not be
 read, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
