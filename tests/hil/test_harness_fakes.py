@@ -21,7 +21,14 @@ import pytest
 from . import fakes
 from . import test_nucula_fakes as nucula_bench
 from .bench import DEFAULT_ACR_PLACE, LabgridClient
-from .card_source_acr import GET_VERSION, MORE_DATA, SELECT_APPLICATION, SELECT_CC, SELECT_NDEF
+from .card_source_acr import (
+    GET_VERSION,
+    MORE_DATA,
+    SELECT_APPLICATION,
+    SELECT_CC,
+    SELECT_NDEF,
+    CardAddressRefusedError,
+)
 from .card_source_nucula import NuculaCardSource, remote_console_script
 from .card_source import CardSource, OperatorCardSource, PresentationResult
 from .card_source_acr import remote_acr_script
@@ -57,7 +64,7 @@ from .phone import (
     parse_nfc_logcat,
     parse_page_state,
 )
-from .site import LocalWorkerSite, SiteCommandRunner, WorkerRequest
+from .site import PINNED_WORKER_PORT, LocalWorkerSite, SiteCommandRunner, WorkerRequest
 from .verdicts import (
     HarnessConfig,
     HarnessRunResult,
@@ -95,13 +102,39 @@ POST_TAP_LOGCAT = {
         "cmp=ComponentInfo{com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity} (has extras)}",
     ],
     "covered": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
+    "page_refused": [],
+    "old_report": [],
     "no_tap": [],
+}
+PAGE_REFUSAL = "NDEF URL extraction failed: url (prefixes: lnurlw://,lnurlp://,https://)"
+
+
+def _client_error_log(message: str) -> str:
+    """The Worker's log of one report of the login page (handlers/clientErrorHandler.ts): a coloured WARNING
+    line and one JSON object whose clientStack runs over lines. The shape is that of the run-4 log; values are invented."""
+    return (
+        "\x1b[90m2026-12-14T17:18:42.123Z\x1b[0m \x1b[33mWARNING\x1b[0m: {\n"
+        '  "level": "warn",\n  "message": "client-error",\n'
+        f'  "clientMessage": "{message}",\n'
+        '  "clientStack": "reportClientError@https://127.0.0.1:8895/static/js/client-error.js:1:1\n'
+        "extractNdefUrl@https://127.0.0.1:8895/static/js/nfc.js:79:9\nasync*\",\n"
+        '  "clientSource": "nfc.js:extractNdefUrl",\n  "clientUrl": "/login"\n}\n'
+        "[wrangler:info] POST /api/client-error 204 No Content (2ms)\n"
+    )
+
+
+PAGE_REFUSAL_LOG = _client_error_log(PAGE_REFUSAL)
+# what the Worker's log holds before the tap window begins, per scenario
+PRE_TAP_WORKER_LOG = {
+    "old_report": PAGE_REFUSAL_LOG,  # a refusal logged earlier (a tag tapped by hand, say) is not this run's tap
 }
 POST_TAP_WORKER_LOG = {
     "happy": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "hold_dropped": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "covered": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "os_dispatch": "[wrangler:info] GET /?p=AABB&c=CCDD 200 OK (9ms)\n",
+    "page_refused": PAGE_REFUSAL_LOG,
+    "old_report": "",
     "leak_external": "",
     "no_tap": "",
 }
@@ -111,6 +144,8 @@ EXPECTED_STATUSES = {
     "leak_external": ("pass", "inconclusive", "fail"),
     "os_dispatch": ("pass", "fail", "fail"),
     "covered": ("fail", "pass", "pass"),
+    "page_refused": ("pass", "fail", "inconclusive"),
+    "old_report": ("pass", "inconclusive", "inconclusive"),
     "no_tap": ("pass", "inconclusive", "inconclusive"),
 }
 # scenarios whose page arms itself on load (permission granted before the page was opened)
@@ -178,7 +213,7 @@ def _run_scenario(
     state: dict[str, Any] = {
         "tapped": False,
         "cdp_calls": 0,
-        "worker_log": "[wrangler:info] GET /login 200 OK\n",
+        "worker_log": "[wrangler:info] GET /login 200 OK\n" + PRE_TAP_WORKER_LOG.get(scenario, ""),
         "taps": [],
         "adb_calls": [],
         "order": order if order is not None else [],
@@ -410,6 +445,110 @@ def test_no_tap_is_inconclusive_not_a_pass(tmp_path: Path) -> None:
     assert result.verdict_tap_to_origin.status == "inconclusive"
     assert result.verdict_tag_leak.status == "inconclusive"
     assert result.verdict_tag_leak.passed is False
+
+
+def test_a_card_that_is_not_presented_fails_the_tap_and_leaves_the_leak_unjudged() -> None:
+    cause = "the card's stored message carries a plain-http address, which the login page refuses"
+
+    tap = evaluate_tap_to_origin(None, [], expected_origin=ORIGIN, not_presented=cause)
+    assert tap.status == "fail" and tap.passed is False
+    assert tap.reason == f"the card was not presented, so no tap could arrive: {cause}"
+    assert tap.evidence["not_presented"] == cause
+
+    leak = evaluate_tag_leak(_logcat(), None, [], foreground_after_tap="", not_presented=cause)
+    assert leak.status == "inconclusive" and leak.passed is False
+    assert leak.reason == f"not judged, no tag was presented: {cause}"
+    # a dispatch that Android logged anyway is a leak, whatever stopped the run
+    # a dispatch that Android logged anyway is a leak, whatever stopped the run
+    leaked = evaluate_tag_leak(_logcat(*POST_TAP_LOGCAT["leak_external"]), None, [], foreground_after_tap="", not_presented=cause)
+    assert leaked.status == "fail"
+    # a page state that claims a tag read is not the harness's tap when nothing was presented
+    claimed = evaluate_tag_leak(_logcat(), _page(saw_tag=True), [], foreground_after_tap="", not_presented=cause)
+    assert claimed.status == "inconclusive" and claimed.passed is False
+
+
+def test_a_tag_whose_address_the_page_refused_is_a_failed_tap_that_quotes_the_page() -> None:
+    tap = evaluate_tap_to_origin(None, [], expected_origin=ORIGIN, client_messages=[PAGE_REFUSAL])
+    assert tap.status == "fail"
+    assert tap.reason == (
+        f"the page read the tag and refused its address, so no tap reached the local Worker ({ORIGIN}); "
+        f'it reported: "{PAGE_REFUSAL}"'
+    )
+    assert tap.evidence["page_refused_tag"] is True
+    assert tap.evidence["page_client_messages"] == [PAGE_REFUSAL]
+
+    other = "TypeError: cannot read properties of undefined (reading 'serialNumber')"
+    tap_other = evaluate_tap_to_origin(None, [], expected_origin=ORIGIN, client_messages=[other])
+    assert tap_other.status == "inconclusive", "another report does not decide the verdict"
+    assert tap_other.reason == f"neither the page nor the local Worker ({ORIGIN}) observed a card tap; the page reported: \"{other}\""
+    assert tap_other.evidence["page_refused_tag"] is False
+
+    # a tap that arrived is a pass; a report beside it is kept as evidence and does not colour the reason
+    tap_pass = evaluate_tap_to_origin(_page(saw_tag=True), [_req("POST", "/login")], expected_origin=ORIGIN, client_messages=[other])
+    assert tap_pass.status == "pass" and "reported" not in tap_pass.reason
+    assert tap_pass.evidence["page_client_messages"] == [other]
+
+
+def test_the_run_stops_when_the_cards_address_would_be_refused_and_names_the_cause(tmp_path: Path) -> None:
+    cause = CardAddressRefusedError(
+        "the card's stored message carries a plain-http address (http://plain.example/login?p(len=32, sha256=1a2b3c4d)"
+        "&c(len=16, sha256=5e6f7a8b)), which the login page refuses; reburn the card with an https template",
+        address="http://plain.example/login?p(len=32, sha256=1a2b3c4d)&c(len=16, sha256=5e6f7a8b)",
+    )
+
+    class NeverPresented(OperatorCardSource):
+        def present_card(self, timeout_s: float = 45.0) -> PresentationResult:
+            raise cause
+
+    result, verdicts, evidence, state = _run_scenario(tmp_path, scenario="no_tap", card_source=NeverPresented())
+
+    assert result.verdict_reader_hold.status == "pass", "the hold window is over before the card is looked at"
+    assert result.verdict_tap_to_origin.status == "fail"
+    assert result.verdict_tap_to_origin.reason == f"the card was not presented, so no tap could arrive: {cause}"
+    assert result.verdict_tag_leak.status == "inconclusive"
+    assert result.verdict_tag_leak.reason == f"not judged, no tag was presented: {cause}"
+    assert [v["status"] for v in verdicts] == ["pass", "fail", "inconclusive"]
+    summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+    assert summary["verdicts"] == {"reader_hold": "pass", "tap_to_origin": "fail", "tag_leak": "inconclusive"}
+    assert summary["run_stopped"] == "card_address_refused"
+    assert summary["notes"]["card_presentation"] == f"NOT presented: {cause}"
+    assert "reburn the card with an https template" in result.verdict_tap_to_origin.reason
+
+
+def test_a_run_that_is_not_stopped_says_so_in_its_summary(tmp_path: Path) -> None:
+    _, _, evidence, _ = _run_scenario(tmp_path, scenario="happy")
+
+    assert json.loads(evidence.summary_path.read_text(encoding="utf-8"))["run_stopped"] == ""
+
+
+def test_a_tag_the_page_refused_ends_the_session_as_a_failed_tap_with_the_pages_report(tmp_path: Path) -> None:
+    result, verdicts, evidence, _ = _run_scenario(tmp_path, scenario="page_refused")
+
+    assert result.verdict_tap_to_origin.status == "fail"
+    assert result.verdict_tap_to_origin.reason == (
+        f"the page read the tag and refused its address, so no tap reached the local Worker ({ORIGIN}); "
+        f'it reported: "{PAGE_REFUSAL}"'
+    )
+    assert result.verdict_tag_leak.status == "inconclusive"
+    assert result.verdict_tag_leak.reason == (
+        "no tap was observed by the page, the Worker, or Android; the leak check has nothing to judge; "
+        f'the page reported: "{PAGE_REFUSAL}"'
+    )
+    assert verdicts[1]["evidence"]["page_client_messages"] == [PAGE_REFUSAL]
+    # the report stays in the evidence whole, with the page's stack
+    worker_log = evidence.worker_log_path.read_text(encoding="utf-8")
+    assert "nfc.js:extractNdefUrl" in worker_log and PAGE_REFUSAL in worker_log
+
+
+def test_a_report_from_before_the_tap_window_is_not_blamed_on_the_tap(tmp_path: Path) -> None:
+    result, _, _, _ = _run_scenario(tmp_path, scenario="old_report")
+
+    assert result.verdict_tap_to_origin.status == "inconclusive"
+    assert result.verdict_tap_to_origin.reason == f"neither the page nor the local Worker ({ORIGIN}) observed a card tap"
+    assert result.verdict_tap_to_origin.evidence["page_client_messages"] == []
+    assert result.verdict_tag_leak.reason == (
+        "no tap was observed by the page, the Worker, or Android; the leak check has nothing to judge"
+    )
 
 
 def test_reader_that_never_holds_fails_after_the_start_timeout(tmp_path: Path) -> None:
@@ -661,6 +800,7 @@ class _FakeStack:
         board: dict[str, Any] | None = None,
         card: dict[str, Any] | None = None,
         holders: dict[str, list[str]] | None = None,
+        busy_port: int = 0,
     ) -> None:
         self.root = root
         self.worker_origin = f"http://127.0.0.1:{auto_port}"
@@ -711,6 +851,7 @@ class _FakeStack:
             calls_path=self.node_calls,
             worker_log_path=self.worker_log,
             auto_port=auto_port,
+            busy_port=busy_port,
         )
         self.worker_log.write_text("[wrangler:info] GET /login 200 OK\n", encoding="utf-8")
 
@@ -898,6 +1039,9 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
             proc = _run_hil_module(
                 stack,
                 "--hil",
+                # 0 asks for the dev script's own choice. The default asks for the pinned port, which a test
+                # here may neither bind nor find busy; test_the_worker_is_asked_for_the_pinned_port covers it.
+                "--worker-port=0",
                 "--hold-seconds",
                 "0.2",
                 "--sample-interval",
@@ -1009,6 +1153,7 @@ def test_end_to_end_hil_run_with_a_stale_frozen_tab_and_a_permission_still_to_gr
             proc = _run_hil_module(
                 stack,
                 "--hil",
+                "--worker-port=0",  # the dev script's own choice; the default is the pinned port (full-stack run)
                 "--hold-seconds",
                 "0.2",
                 "--sample-interval",
@@ -1066,6 +1211,11 @@ def _stack_with_status(tmp_path: Path, **kwargs: Any) -> tuple[_FakeStack, Statu
     return _FakeStack(tmp_path, auto_port=status.port, **kwargs), status
 
 
+def _worker_port(stack: _FakeStack) -> str:
+    """The port of a fake stack's Worker, for a run to name: the option's default asks for the pinned port."""
+    return stack.worker_origin.rsplit(":", 1)[1]
+
+
 def _run_board_run(tmp_path: Path, stack: _FakeStack, *extra: str) -> tuple[subprocess.CompletedProcess[str], Path]:
     ev_base = tmp_path / "evidence"
     with _opened_page(stack, _fake_page_after_mark(stack)) as cdp:
@@ -1083,6 +1233,7 @@ def _run_board_run(tmp_path: Path, stack: _FakeStack, *extra: str) -> tuple[subp
             f"--evidence-dir={ev_base}",
             "--bench-lock=" + str(tmp_path / "lock"),
             *_board_cli(stack),
+            f"--worker-port={_worker_port(stack)}",
             *extra,
             *_local_cli(stack),
         )
@@ -1166,6 +1317,90 @@ def test_end_to_end_hil_run_presents_the_stored_message_of_the_card(tmp_path: Pa
     assert fakes.FAKE_CARD_UID not in evidence_text
 
 
+def test_a_card_with_a_plain_http_address_ends_the_run_before_it_is_presented(tmp_path: Path) -> None:
+    """Through the real module and the real remote programs: the board is never told to present the card."""
+    plain_http = fakes.uri_record_hex(f"plain.example/login?p={nucula_bench.CARD_P}&c={nucula_bench.CARD_C}", code=0x03)
+    stack, status = _stack_with_status(tmp_path, card={"message_hex": plain_http})
+    try:
+        proc, run_dir = _run_board_run(tmp_path, stack, "--card-message=card")
+    finally:
+        status.close()
+
+    assert proc.returncode != 0, "the run is red, not inconclusive"
+    assert "2 failed, 1 passed" in proc.stdout, "the hold passed; the tap and the leak verdicts did not"
+    assert "the card was not presented, so no tap could arrive: the card's stored message carries a plain-http address" in proc.stdout
+    assert "reburn the card with an https template (bolty-cli burn" in proc.stdout
+    assert stack.holders() == {}
+    bench = _board_bench_state(stack)
+    assert bench["commands"] == ["nfc"], "the status query of the start; no presentation, no stop"
+    assert bench["connections"] == 2, "the identifier at start, the stored message for the refused presentation"
+    assert len(read_jsonl(stack.ssh_calls)) == 3
+
+    verdicts = read_jsonl(run_dir / "verdicts.jsonl")
+    assert [v["status"] for v in verdicts] == ["pass", "fail", "inconclusive"]
+    assert "the card's stored message carries a plain-http address" in verdicts[1]["reason"]
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["run_stopped"] == "card_address_refused"
+    assert summary["notes"]["card_presentation"].startswith("NOT presented: the card's stored message carries a plain-http address")
+    assert summary["verdicts"] == {"reader_hold": "pass", "tap_to_origin": "fail", "tag_leak": "inconclusive"}
+    evidence_text = "".join(path.read_text(encoding="utf-8") for path in run_dir.rglob("*.txt")) + (run_dir / "summary.json").read_text(
+        encoding="utf-8"
+    ) + (run_dir / "verdicts.jsonl").read_text(encoding="utf-8")
+    for value in (nucula_bench.CARD_P, nucula_bench.CARD_C, plain_http, fakes.FAKE_CARD_UID, fakes.DEFAULT_FAKE_BOARD["serial"]):
+        assert value not in evidence_text and value not in proc.stdout, value
+    assert "nfc ndef" not in (run_dir / "nucula-console.txt").read_text(encoding="utf-8")
+
+
+def test_a_tag_the_page_refuses_is_red_through_the_real_module(tmp_path: Path) -> None:
+    """The page reads the tag, refuses its address and reports that; no tap reaches the Worker."""
+    stack, status = _stack_with_status(tmp_path)
+    ev_base = tmp_path / "evidence"
+    reported = {"done": False}
+
+    def cdp_value(_expression: str) -> str:
+        if any("logcat" in call and "-t" in call for call in read_jsonl(stack.adb_log)) and not reported["done"]:
+            reported["done"] = True
+            with stack.worker_log.open("a", encoding="utf-8") as fh:
+                fh.write(PAGE_REFUSAL_LOG)
+        return _page_reply()["value"]  # the page never shows a tag read
+
+    with _opened_page(stack, cdp_value) as cdp:
+        try:
+            proc = _run_hil_module(
+                stack,
+                "--hil",
+                f"--worker-port={_worker_port(stack)}",
+                "--hold-seconds",
+                "0.2",
+                "--sample-interval",
+                "0.1",
+                "--tap-timeout",
+                "3",
+                "--cdp-port",
+                str(cdp.port),
+                f"--evidence-dir={ev_base}",
+                "--bench-lock=" + str(tmp_path / "lock"),
+                *_local_cli(stack),
+            )
+        finally:
+            status.close()
+
+    assert proc.returncode != 0
+    assert "2 failed, 1 passed" in proc.stdout, "the hold passed; the tap and the leak verdicts did not"
+    run_dir = next(iter(ev_base.glob("run-*")))
+    verdicts = read_jsonl(run_dir / "verdicts.jsonl")
+    assert [v["status"] for v in verdicts] == ["pass", "fail", "inconclusive"]
+    assert f'the page read the tag and refused its address, so no tap reached the local Worker ({stack.worker_origin}); it reported: "{PAGE_REFUSAL}"' == (
+        verdicts[1]["reason"]
+    )
+    assert "nfc.js:extractNdefUrl" in (run_dir / "worker-requests.log").read_text(encoding="utf-8")
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
+
+
+
+
+
 def test_card_message_with_no_card_on_the_reader_stops_before_the_board_is_opened(tmp_path: Path) -> None:
     stack, status = _stack_with_status(tmp_path, card={"present": False})
     try:
@@ -1180,6 +1415,32 @@ def test_card_message_with_no_card_on_the_reader_stops_before_the_board_is_opene
     assert _opens(stack) == 0, "the board was never opened"
     node_subs = [entry["args"][1] for entry in read_jsonl(stack.node_calls)]
     assert node_subs[0] == "start" and node_subs[-1] == "stop"
+
+
+def test_the_worker_is_asked_for_the_pinned_port_and_a_taken_one_stops_the_run(tmp_path: Path) -> None:
+    """The option's default is the port the phone's NFC permission was granted to. A run never moves to another."""
+    stack, status = _stack_with_status(tmp_path, busy_port=PINNED_WORKER_PORT)
+    try:
+        proc = _run_hil_module(
+            stack,
+            "--hil",
+            f"--evidence-dir={tmp_path / 'evidence'}",
+            "--bench-lock=" + str(tmp_path / "lock"),
+            *_local_cli(stack),
+        )
+    finally:
+        status.close()
+
+    assert proc.returncode != 0
+    assert "3 errors" in proc.stdout
+    assert f"local Worker (DEV_ENV=hil-phone) failed to start: PORT={PINNED_WORKER_PORT} is already in use" in proc.stdout
+    assert "With PORT set the dev tool never falls back to another port" in proc.stdout
+    node_calls = read_jsonl(stack.node_calls)
+    assert node_calls[0]["args"][1] == "start"
+    assert {entry["args"][1] for entry in node_calls} <= {"start", "stop"}, "no logs were asked of a Worker that is not the harness's"
+    assert node_calls[0]["PORT"] == "8890" and node_calls[0]["DEV_PORTS"] == "8890"
+    assert stack.holders() == {}
+    assert stack.guard_hits() == []
 
 
 def test_busy_board_place_skips_names_the_holder_and_never_touches_the_board(tmp_path: Path) -> None:

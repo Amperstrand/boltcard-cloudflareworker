@@ -17,6 +17,11 @@ the card's lockout counter, and no key is ever sent.
 
 Full card identifiers never reach evidence. They are masked by this module; a run that wants
 them kept can name a protected file outside the checkout.
+
+This module also carries the login page's rule for a tag's address (``static/js/nfc.js``,
+``extractNdefUrl``): the page keeps an address only when it starts with ``https://``,
+``lnurlw://`` or ``lnurlp://``. ``check_tap_address`` decodes a stored message with that rule
+before the board presents the card, and refuses the card when the page would drop its address.
 """
 
 from __future__ import annotations
@@ -54,8 +59,58 @@ SELECT_NDEF = (0x00, 0xA4, 0x00, 0x00, 0x02) + NDEF_FILE_ID + (0x00,)
 GET_VERSION = (0x90, 0x60, 0x00, 0x00, 0x00)
 MORE_DATA = (0x90, 0xAF, 0x00, 0x00, 0x00)
 READ_BINARY = (0x00, 0xB0)
-# NFC Forum URI record identifier codes 0..4; codes above 4 are decoded without their prefix.
-URI_PREFIXES = ("", "http://www.", "https://www.", "http://", "https://")
+# NFC Forum URI record identifier codes, the table the page decodes with (static/js/nfc.js). A code outside it
+# leaves the whole payload as the address.
+URI_PREFIXES = (
+    "",
+    "http://www.",
+    "https://www.",
+    "http://",
+    "https://",
+    "tel:",
+    "mailto:",
+    "ftp://anonymous:anonymous@",
+    "ftp://ftp.",
+    "ftps://",
+    "sftp://",
+    "smb://",
+    "nfs://",
+    "ftp://",
+    "dav://",
+    "news:",
+    "telnet://",
+    "imap:",
+    "rtsp://",
+    "urn:",
+    "pop:",
+    "sip:",
+    "sips:",
+    "tftp:",
+    "btspp://",
+    "btl2cap://",
+    "btgoep://",
+    "tcpobex://",
+    "irdaobex://",
+    "file://",
+    "urn:epc:id:",
+    "urn:epc:tag:",
+    "urn:epc:pat:",
+    "urn:epc:raw:",
+    "urn:epc:",
+    "urn:nfc:",
+)
+# What the login page accepts at the start of a tap's address (static/js/login.js, extractNdefUrl), without case.
+ACCEPTED_TAP_SCHEMES = ("https://", "lnurlw://", "lnurlp://")
+# The same three, as a sentence gives them.
+ACCEPTED_TAP_SCHEMES_TEXT = "https://, lnurlw:// and lnurlp://"
+# What the page reports to the Worker when no record's address starts with one of them.
+PAGE_REFUSAL_MARKER = "NDEF URL extraction failed"
+# The fix for a card whose address the page refuses: the burn command of the real-card mode, with its placeholders.
+TAP_ADDRESS_FIX = (
+    "reburn the card with an https template (bolty-cli burn --issuer-key <key> "
+    "--url 'https://<host>/?p={picc:uid+ctr}&c={mac}' --confirm-uid <uid>)"
+)
+_NAMED_TYPE_RE = re.compile(r"\A[A-Za-z0-9.+-/]{1,32}\Z")
 
 CHECKOUT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -88,6 +143,20 @@ class RefusedApduError(AcrReadError):
 
 class AcrUnavailableError(AcrReadError):
     reason = "no_pyscard"
+
+
+class CardAddressRefusedError(AcrReadError):
+    """The card's stored message carries an address the page refuses, so no tap can arrive.
+
+    The sentence names the cause and the fix. The address itself is never in it: ``address`` is
+    its description for evidence (origin and path kept, every query value a length and a fingerprint).
+    """
+
+    reason = "card_address_refused"
+
+    def __init__(self, message: str, *, address: str = "") -> None:
+        super().__init__(message)
+        self.address = address
 
 
 _ERROR_CLASSES = {
@@ -158,42 +227,153 @@ def read_stored_message(conn):
     return bytes(message)
 
 
-def parse_ndef_uri(raw):
-    """URI of the first URI record of an NDEF message, or None when there is none or it is cut short."""
+def _ndef_records(raw):
+    """(format, type name, identifier, payload) of every record of an NDEF message, in order.
+
+    The list ends at the record marked as the last of the message, or at the first record that is cut short.
+    """
     data = bytes(raw)
+    records = []
     offset = 0
     while offset + 2 <= len(data):
         header = data[offset]
         type_length = data[offset + 1]
         if header & 0x10:
             if offset + 3 > len(data):
-                return None
+                break
             payload_length = data[offset + 2]
             offset += 3
         else:
             if offset + 6 > len(data):
-                return None
+                break
             payload_length = int.from_bytes(data[offset + 2:offset + 6], "big")
             offset += 6
         id_length = 0
         if header & 0x08:
             if offset >= len(data):
-                return None
+                break
             id_length = data[offset]
             offset += 1
         end = offset + type_length + id_length + payload_length
         if end > len(data):
-            return None
-        type_name = data[offset:offset + type_length]
-        payload = data[offset + type_length + id_length:end]
+            break
+        start = offset + type_length
+        records.append(
+            (
+                header & 0x07,
+                data[offset:offset + type_length],
+                data[start:start + id_length],
+                data[start + id_length:end],
+            )
+        )
         offset = end
-        if (header & 0x07) == 0x01 and type_name == b"U" and payload:
-            code = payload[0]
-            prefix = URI_PREFIXES[code] if code < len(URI_PREFIXES) else ""
-            return prefix + payload[1:].decode("utf-8", "replace")
         if header & 0x40:
             break
+    return records
+
+
+def _utf8(data):
+    """Bytes as the page's TextDecoder gives them: UTF-8 with what cannot be decoded replaced, a leading mark left out."""
+    return data.decode("utf-8", "replace").removeprefix("\ufeff")
+
+
+def _decode_uri_record(payload):
+    """A URI record's payload as the page decodes it: the prefix of its identifier code, or all of it for an unknown code."""
+    code = payload[0]
+    if code < len(URI_PREFIXES):
+        return URI_PREFIXES[code] + _utf8(payload[1:])
+    return _utf8(payload)
+
+
+def parse_ndef_uri(raw):
+    """Address of the first URI record of an NDEF message, or None when there is none before a record cut short."""
+    for tnf, type_name, _record_id, payload in _ndef_records(raw):
+        if tnf == 0x01 and type_name == b"U" and payload:
+            return _decode_uri_record(payload)
     return None
+
+
+def _page_record_text(tnf, type_name, record_id, payload):
+    """What the page makes of one record: a URI record by its code, an absolute URL as it is, a text record's text."""
+    if tnf == 0x01 and type_name == b"U":
+        return _decode_uri_record(payload) if payload else ""
+    if tnf == 0x03 and type_name == b"absolute-url":
+        return _utf8(record_id or payload)
+    if tnf == 0x01 and type_name == b"T" and payload:
+        language_length = payload[0] & 0x3F
+        if len(payload) > language_length + 1:
+            text = _utf8(payload[language_length + 1 :])
+            if "://" in text:
+                return text
+        return _utf8(payload)
+    return ""
+
+
+def _page_candidates(raw):
+    """(kind, text) of every record the login page looks at, decoded as its extractNdefUrl does, in order."""
+    found = []
+    for tnf, type_name, record_id, payload in _ndef_records(raw):
+        if tnf == 0x01 and type_name == b"U" and payload:
+            kind = "url"
+        elif tnf == 0x03 and type_name == b"absolute-url":
+            kind = "absolute-url"
+        elif tnf == 0x01 and type_name == b"T" and payload:
+            kind = "text"
+        else:
+            continue
+        found.append((kind, _page_record_text(tnf, type_name, record_id, payload)))
+    return found
+
+
+def page_tap_addresses(raw):
+    """The addresses the login page would look at in an NDEF message, in order."""
+    return [text for _kind, text in _page_candidates(raw) if text]
+
+
+def _record_kinds(raw):
+    """The records of a message for a sentence: type names that read as names; nothing else of the card."""
+    kinds = []
+    for _tnf, type_name, _record_id, payload in _ndef_records(raw):
+        name = type_name.decode("ascii", "replace")
+        if not type_name:
+            name = "no type"
+        elif not _NAMED_TYPE_RE.match(name):
+            name = "unnamed"
+        if not payload:
+            name += " (empty)"
+        kinds.append(name)
+    return ", ".join(kinds) if kinds else "none that could be read"
+
+
+def check_tap_address(raw):
+    """The address the login page would act on, or ``CardAddressRefusedError``: the cause and the fix, never the address.
+
+    A card whose address starts with anything but https://, lnurlw:// or lnurlp:// reaches the page, which
+    reports "NDEF URL extraction failed" and sends no tap; such a run can only end "no tap observed". It is
+    stopped here instead, before the card is presented.
+    """
+    candidates = _page_candidates(raw)
+    for _kind, address in candidates:
+        if address.lower().startswith(ACCEPTED_TAP_SCHEMES):
+            return address
+    rule = f"it accepts {ACCEPTED_TAP_SCHEMES_TEXT} only, reports '{PAGE_REFUSAL_MARKER}' and sends no tap"
+    if not candidates:
+        raise CardAddressRefusedError(
+            "the card's stored message carries no address the login page could read "
+            f"(records: {_record_kinds(raw)}); {TAP_ADDRESS_FIX}"
+        )
+    kind, first = candidates[0]
+    if kind == "text":
+        raise CardAddressRefusedError(
+            "the card's stored message carries a text record without an address the login page accepts "
+            f"({rule}); {TAP_ADDRESS_FIX}"
+        )
+    described = describe_url(first)
+    cause = "a plain-http address" if first.lower().startswith("http://") else "an address the login page does not accept"
+    raise CardAddressRefusedError(
+        f"the card's stored message carries {cause} ({described}), which the login page refuses: {rule}; {TAP_ADDRESS_FIX}",
+        address=described,
+    )
 
 
 def mask_identifier(uid_hex):
@@ -296,6 +476,8 @@ _SHIPPED = (
     _exchange,
     read_identifier,
     read_stored_message,
+    _ndef_records,
+    _decode_uri_record,
     parse_ndef_uri,
     _remote_acr_main,
 )

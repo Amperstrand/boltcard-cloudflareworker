@@ -18,7 +18,9 @@ from typing import Any
 from .bench import DEFAULT_BENCH_HOST, RESERVED_HOST_PORTS
 from .phone import CommandResult, Phone, PhoneError
 
-DEFAULT_WORKER_PORT: int | None = None
+# The port the harness module asks the dev script for. The NFC permission belongs to the address, so the
+# address of the Worker does not move from run to run; the class itself still lets the dev script choose.
+PINNED_WORKER_PORT = 8890
 DEFAULT_DEV_ENV = "hil-phone"
 DEFAULT_REMOTE_REPO_ROOT = "/root/boltcard-rig/boltcard-cloudflareworker"
 _ENV_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$")
@@ -26,6 +28,8 @@ _WORKER_URL_RE = re.compile(r"^WORKER_URL=(http://127\.0\.0\.1:(\d+))\s*$", re.M
 _REQUEST_LOG_RE = re.compile(
     r"\b(GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS)\s+(/\S*)\s+(\d{3})\b"
 )
+# The ``clientMessage`` of a report the Worker logs for POST /api/client-error (handlers/clientErrorHandler.ts).
+_CLIENT_MESSAGE_RE = re.compile(r'"clientMessage"\s*:\s*"((?:[^"\\]|\\.)*)"')
 _CARD_ENDPOINT_PREFIXES = (
     "/api/verify-identity",
     "/api/identify-card",
@@ -107,6 +111,24 @@ def parse_worker_requests(log_text: str) -> list[WorkerRequest]:
 
 def find_card_requests(log_text: str) -> list[WorkerRequest]:
     return [req for req in parse_worker_requests(log_text) if req.is_card_submission()]
+
+
+def find_client_messages(log_text: str) -> list[str]:
+    """What the page reported to the Worker (``POST /api/client-error``) in a request log, in order and as written.
+
+    The Worker logs each report as one JSON object whose ``clientStack`` holds line breaks, so the log is
+    not line-parseable. The ``clientMessage`` of every report is taken with its escapes resolved; a report
+    cut short at the end of the log has none to take. The text is the page's own: mask it before it is shown.
+    """
+    messages: list[str] = []
+    for match in _CLIENT_MESSAGE_RE.finditer(log_text):
+        try:
+            value = json.loads('"' + match.group(1) + '"')
+        except ValueError:
+            continue
+        if isinstance(value, str):
+            messages.append(value)
+    return messages
 
 
 def extract_log_delta(before_log: str, after_log: str) -> str:
@@ -279,14 +301,16 @@ class LocalWorkerSite:
     """Start/stop the loopback dev Worker via scripts/dev/worker.mjs and wire adb reverse.
 
     `port=None` (the default) lets the dev script pick a free port from its own pool and
-    reads it back from the `WORKER_URL=` line, so the harness never assumes a port.
+    reads it back from the `WORKER_URL=` line, so the harness never assumes a port. The harness
+    module passes `PINNED_WORKER_PORT` instead, because the phone's NFC permission is bound to
+    the address; `--worker-port 0` asks for this automatic choice.
     """
 
     def __init__(
         self,
         *,
         repo_root: str | Path,
-        port: int | None = DEFAULT_WORKER_PORT,
+        port: int | None = None,
         dev_env: str = DEFAULT_DEV_ENV,
         phone: Phone | None = None,
         runner: SiteCommandRunner | None = None,

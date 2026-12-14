@@ -136,8 +136,12 @@ DEFAULT_FAKE_CARD = {
 }
 
 
-def uri_record_hex(body: str, *, code: int = 0x04) -> str:
-    """One short NDEF URI record as hex (the pcscd bridge's `_build_ndef_url_record` without the 2-byte length)."""
+def uri_record_hex(body: str, *, code: int) -> str:
+    """One short NDEF URI record as hex (the pcscd bridge's `_build_ndef_url_record` without the 2-byte length).
+
+    `body` is the address without its scheme; `code` is the URI identifier code, never defaulted: 0x03 is
+    http:// and 0x04 is https://, and a default would turn a plain-http address into an https one silently.
+    """
     payload = bytes([code]) + body.encode("utf-8")
     return (bytes([0xD1, 0x01, len(payload), 0x55]) + payload).hex()
 
@@ -626,6 +630,12 @@ with Path(__CALLS__).open("a", encoding="utf-8") as fh:
 
 if sub == "start":
     port = os.environ.get("PORT") or str(__AUTO_PORT__)
+    if port == str(__BUSY_PORT__):
+        sys.stderr.write(
+            f"PORT={port} is already in use. With PORT set the dev tool never falls back to another port: "
+            f"free it, pick another PORT, or unset PORT to auto-select from {__BUSY_PORT__}-{__BUSY_PORT__ + 8}.\\n"
+        )
+        sys.exit(1)
     print(f"WORKER_URL=http://127.0.0.1:{port}")
     sys.exit(0)
 if sub == "logs":
@@ -637,8 +647,14 @@ sys.exit(1)
 """
 
 
-def write_fake_node(path: Path, *, calls_path: Path, worker_log_path: Path, auto_port: int) -> Path:
-    """A fake `node scripts/dev/worker.mjs` start / logs / stop."""
+def write_fake_node(
+    path: Path, *, calls_path: Path, worker_log_path: Path, auto_port: int, busy_port: int = 0
+) -> Path:
+    """A fake `node scripts/dev/worker.mjs` start / logs / stop.
+
+    `busy_port`, when not 0, is a port the fake answers for as taken, in the words and with the exit of the
+    real dev script (scripts/dev/lib.mjs, selectPort): with PORT set it never falls back to another port.
+    """
     return write_executable(
         path,
         script_source(
@@ -646,6 +662,7 @@ def write_fake_node(path: Path, *, calls_path: Path, worker_log_path: Path, auto
             calls=str(calls_path),
             worker_log=str(worker_log_path),
             auto_port=int(auto_port),
+            busy_port=int(busy_port),
         ),
     )
 
