@@ -220,7 +220,7 @@ MUTATIONS = [
       '_COVERING_TAB_HOSTS = ("127.0.0.1", "localhost")\n',
       [f"{P}::test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab"]),
      ("M60 a page without a port taken for this phone's", "cdp.py",
-      '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(parsed.port)\n',
+      '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(port)\n',
       '    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS\n',
       [f"{P}::test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab"]),
      ("M61 Worker command output over ssh that is not UTF-8 crashes the read", "site.py",
@@ -265,6 +265,10 @@ MUTATIONS = [
       "            grew = again.hidden > scan.hidden\n", "            grew = False\n",
       [f"{H}::test_keys_the_page_renders_inside_the_settle_are_hidden_before_the_image_is_written",
        f"{H}::test_no_image_is_written_while_the_page_keeps_showing_new_card_data"]),
+     ("M73 the port of a listed address read outside the guard", "cdp.py",
+      '        parsed = urllib.parse.urlparse(url or "")\n        port = parsed.port\n    except ValueError:\n        return False\n',
+      '        parsed = urllib.parse.urlparse(url or "")\n    except ValueError:\n        return False\n    port = parsed.port\n',
+      [f"{P}::test_an_address_that_gives_no_port_makes_a_tab_no_candidate"]),
  ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

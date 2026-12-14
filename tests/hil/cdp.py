@@ -118,13 +118,15 @@ def _is_own_page(url: str) -> bool:
     """Whether a tab is a page served from this phone: http(s) on a loopback address, with an explicit port.
 
     Only such a tab is a candidate for the tab in front of the harness's page. A tab of any other
-    address is not the harness's to touch: it is neither evaluated in nor closed.
+    address is not the harness's to touch: it is neither evaluated in nor closed. An address that
+    cannot be parsed, or whose port is not a number, makes the tab no candidate.
     """
     try:
         parsed = urllib.parse.urlparse(url or "")
+        port = parsed.port
     except ValueError:
         return False
-    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(parsed.port)
+    return parsed.scheme in ("http", "https") and parsed.hostname in _COVERING_TAB_HOSTS and bool(port)
 
 
 def _is_of(url: str, url_prefix: str | None) -> bool:

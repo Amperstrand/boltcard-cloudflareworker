@@ -593,6 +593,31 @@ def test_a_tab_of_another_address_is_neither_probed_nor_closed_as_a_covering_tab
     assert server.tab_ids() == ["ours", "v6", "noport", "lookalike", "lan", "outside", "newtab"]
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1:abc/login",  # a port that is not a number
+        "http://127.0.0.1:99999/login",  # a port out of range
+        "http://[::1/login",  # an address that cannot be parsed
+        "",
+    ],
+)
+def test_an_address_that_gives_no_port_makes_a_tab_no_candidate(url: str) -> None:
+    """Second review note N4: the port is read inside the guard, so such a tab is left alone instead of
+    stopping the look for the covering tab."""
+    assert cdp._is_own_page(url) is False
+
+    ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
+    odd = FakeTab("odd", url)
+    with FakeCdpServer("", tabs=[ours, odd]) as server:
+        result = cdp.run(server.port, "close_covering_tabs", {"url_prefix": ORIGIN_95, "timeout": 0.3})
+
+    assert result == {"closed": 0, "probed": 0}
+    assert server.requests == ["list"], "one listing, and no evaluation"
+    assert server.closes == []
+    assert server.tab_ids() == ["ours", "odd"]
+
+
 def test_a_permission_is_granted_to_the_harness_origin_through_the_browser_socket() -> None:
     with FakeCdpServer("") as server:
         granted = cdp.run(server.port, "grant", {"origin": ORIGIN_95, "permissions": ["nfc"]})
