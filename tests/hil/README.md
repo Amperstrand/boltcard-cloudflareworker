@@ -22,7 +22,17 @@ verdicts. Each is `pass`, `fail`, or `inconclusive` with a reason and the eviden
 `tag_leak` is `fail` when Android dispatched the tag to another app, when it dispatched the
 tag to Chrome as an intent (the page did not hold the reader), or when the foreground left
 Chrome with no dispatch line to explain it. It is `inconclusive`, never `pass`, when nothing
-observed a tap: a card that was never presented proves nothing about leaks.
+observed a tap: a card that was never presented proves nothing about leaks. A card that was
+not presented at all is that case, and the verdict says so; a page state that claims a tag
+read does not change it, while a dispatch Android logged anyway is still `fail`.
+
+`tap_to_origin` is `fail`, with the cause, in two cases that used to end `inconclusive`. When
+the card source did not present the card, because the stored address is one the login page
+refuses. And when the page read the tag and refused its address: the login page keeps a tag's
+address only when it starts with `https://`, `lnurlw://` or `lnurlp://`, and reports
+`NDEF URL extraction failed` to the Worker otherwise. The harness reads that report from the
+Worker's log for the tap window only; a report logged before the window is not this tap's.
+Other reports of the page are quoted in the reason and do not decide the verdict.
 
 Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
 service says whether a reader-mode client exists at all (`mEnableReader: true|false` in
@@ -37,10 +47,10 @@ service says reader mode is off is not held. A service that prints nothing of th
 | `bench.py` | bench lock (`flock`, non-blocking), labgrid places, device identity probe |
 | `phone.py` | `Phone` over a transport: screen state, Chrome, CDP page state, UI taps, logcat |
 | `cdp.py` | the one DevTools program: lists and closes tabs, reads the live tab, grants the permission; run in-process or, as `python3 -c <this file>`, on the bench host |
-| `site.py` | local Worker on a loopback port through `scripts/dev/worker.mjs`, `adb reverse` |
+| `site.py` | local Worker on a loopback port through `scripts/dev/worker.mjs`, `adb reverse`; the page's reports in the Worker's log |
 | `card_source.py` | how the card is presented: `operator`, `relay`, or `nucula` (the factory) |
 | `card_source_nucula.py` | the Nucula board as the tag: one serial console session over `ssh` |
-| `card_source_acr.py` | read-only reader of the real card through the bench's ACR1252 |
+| `card_source_acr.py` | read-only reader of the real card through the bench's ACR1252; the login page's address rule, applied to the stored message before it is presented |
 | `verdicts.py` | verdict rules and the session that produces them |
 | `evidence.py` | per-run evidence directory with redaction |
 | `conftest.py` | `--hil` and the bench fixtures |
@@ -92,6 +102,20 @@ The suite passes in about half a minute with every bench tool replaced by a fake
   byte-exact;
 - redaction: card tap parameters (`p=`, `c=`), serials, MAC addresses, and non-loopback
   IPv4/IPv6 addresses never reach an evidence file (loopback addresses stay readable);
+- a stored address the login page would refuse: the message's records are decoded with the
+  page's own rule, and the page's prefix table, its accepted schemes and its refusal sentence
+  are read from `static/js/nfc.js` and `static/js/login.js` by a test, so a change there fails
+  here. An accepted address is returned. A refused one stops the run naming the cause and the
+  fix, describing the address by its origin, path and the fingerprints of its query values.
+  This is proved on the reader, on the board with the real remote program (nothing is sent to
+  the board), and through the real module end to end (`tap_to_origin` `fail`, `tag_leak`
+  `inconclusive`, no card value in any evidence file);
+- the page's own report of a refused tag, in the shape the Worker logs it (a coloured warning
+  line and JSON that runs over several lines), fails the tap verdict and names the report. A
+  report from before the tap window is not blamed on the tap;
+- the Worker port: the harness asks for the pinned port by default, and a dev script that
+  reports it taken, as the real one does, stops the run before anything is asked of whatever
+  listens there;
 - the board as the card source, with the module's real remote program run by a fake `ssh`
   against a fake pyserial board: the port is found by USB identity and never by device
   number; an identity mismatch, a missing board, or two boards stop the run before the port
@@ -125,8 +149,14 @@ tests running without `--hil`, board opened with data-terminal-ready asserted, c
 redacted, card APDU allow-list disabled, stale tabs never closed, the permission never
 granted, a refused grant ignored, a frozen tab preferred over a visible one, a covering tab
 never closed or closed behind an app, the NFC service witness ignored, a held page tapped
-again, and so on), and requires a test to fail for each. A mutated copy that cannot be
-imported does not count as a kill.
+again, a card presented although the page refuses its address, a refused address quoted in
+full, the `http` and `https` identifier codes swapped, only the first record of a message
+looked at, a card that was not presented counted as no tap, the page's refusal of the tag
+ignored, the page's reports read from the whole Worker log, the Worker port not pinned, and
+so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+count as a kill. The copy includes the few repository files a test reads as an outside
+oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
+`scripts/dev/lib.mjs`).
 
 ## How a session prepares the browser
 
@@ -174,7 +204,8 @@ coordinator under contention. Those need a hardware run:
 - the real card: that its stored message is read back over ISO-DEP, byte for byte. The fake
   proves the command sequence and the parsing, not the card's answer. The read path is the
   one `scripts/pcscd-bridge.py` reads a card with (the same design as the boltwipe driver; no
-  code was copied). It has not been run against the real card for this change.
+  code was copied). It was run against the real card on the bench on 2026-12-14; the fakes
+  say nothing about the next card.
 
 ## Hardware run (by hand, from the coordinator host)
 
@@ -231,7 +262,7 @@ such a run before any fixture executes.
 | `--hold-seconds` / `--sample-interval` | 60 / 5 | hold window and sampling period |
 | `--start-timeout` / `--tap-timeout` | 10 / 45 | wait for the reader to be held; wait for the tap |
 | `--manual-nfc-tap` | unset | `X,Y` used only when the start button is not found |
-| `--worker-port` | 0 (auto) | loopback port of the local Worker; the dev script picks one |
+| `--worker-port` | 8890 | loopback port of the local Worker: the first of the dev script's pool (`scripts/dev/lib.mjs`). The NFC permission belongs to this address. `0` lets the dev script pick; the address then moves with the pool and needs a grant of its own. A taken port stops the run: with `PORT` set the dev script never falls back to another port |
 | `--cdp-port` | 9222 | loopback port forwarded to Chrome DevTools |
 | `--remote-repo-root` | see `site.DEFAULT_REMOTE_REPO_ROOT` | checkout on `--bench-host` that serves the Worker |
 | `--evidence-dir` | `/tmp/boltcard-hil-runs` | base directory; each run gets its own `run-<stamp>-<pid>` |
@@ -274,8 +305,9 @@ Evidence is written under the run directory: `verdicts.jsonl`, `samples.jsonl`,
 as the card source, `nucula-console.txt` (every line the console printed, seconds since the
 open in the first column; card data, MACs and the board's serial are masked, command echoes
 are replaced by `<command echo redacted>`). `summary.json` names the card source, the
-presentation the board confirmed (`notes.card_presentation`), and the trace file
-(`artifacts.card_source_trace`).
+presentation the board confirmed (`notes.card_presentation`), the trace file
+(`artifacts.card_source_trace`), and `run_stopped`: empty, or `card_address_refused` when the
+run stopped before the card was presented.
 
 ### The board as the card (`--card-source=nucula`)
 
@@ -316,9 +348,11 @@ What the card source does, in order:
    stops the run, and so does no answer within 60 seconds of the open. The session keeps the
    console open for the whole run: one open, one close.
 6. At presentation time sends `nfc url <address>` (`bench` mode) or `nfc ndef <message>`
-   (`card` mode, after reading the stored message again), and takes the board's
-   `presenting ...` line as the only confirmation. `error:` stops the run; `usage:` means the
-   board's firmware has no presentation verb and stops the run saying so.
+   (`card` mode, after reading the stored message again and decoding it with the login page's
+   address rule; an address the page would refuse stops the run here and nothing is sent to
+   the board), and takes the board's `presenting ...` line as the only confirmation. `error:`
+   stops the run; `usage:` means the board's firmware has no presentation verb and stops the
+   run saying so.
 7. At the end sends `nfc stop`, closes the console, and gives the board's place back.
 
 The console-holder check scans `/proc/*/fd` on the bench host and needs the `root` ssh user
@@ -329,6 +363,59 @@ Python named by `--python-bin`; `card` mode also needs `pyscard` there.
 The bench address carries a synthetic signature, so the Worker is expected to reject the
 login; `tap_to_origin` asks only that the page read the tag and the Worker logged the card
 request.
+
+### Real cards (`--card-message=card`): three preconditions
+
+Three conditions have to hold before a real card can produce a tap, and each one fails
+silently: without it the run ends `inconclusive` with `no tap observed`, and nothing on the
+bench says why. They were found on 2026-12-14, in runs 3 to 7.
+
+1. **The card's stored address starts with `https://`, `lnurlw://` or `lnurlp://`.** The login
+   page keeps a tag's address only then (`static/js/nfc.js`, `extractNdefUrl`, compared
+   without regard to case). Anything else is read and dropped, and the page reports
+   `NDEF URL extraction failed` to the Worker. The harness decodes the stored message with the
+   page's own rule before every presentation and stops the run when the page would refuse: the
+   board is never told to present, `tap_to_origin` is `fail` with the cause and the fix,
+   `tag_leak` is `inconclusive`, and `summary.json` says `run_stopped: card_address_refused`.
+   The cause names the kind of address (plain `http`, another scheme, no address record). The
+   address itself is given as origin, path and the fingerprints of its query values, never as
+   its values. To burn a card with an accepted address:
+
+   ```bash
+   bolty-cli burn --issuer-key <key> --url 'https://<host>/?p={picc:uid+ctr}&c={mac}' --confirm-uid <uid>
+   ```
+
+   In an NDEF URI record the identifier code `0x04` means `https://` and `0x03` means
+   `http://`, which the page refuses. The run that passed on the bench used a card with an
+   `https://` address, and its tap reached the local Worker.
+
+2. **The NFC permission is granted for the Worker's address.** The permission belongs to the
+   address, not to the phone, which is why `--worker-port` defaults to `8890`. On this Chrome
+   build a DevTools grant (`Browser.grantPermissions`) did not make the page arm by itself
+   (run 3; issue #128). Open the page once by hand on that address and answer `Allow`: the
+   grant then holds for that address. With another port the page asks again. When the port is
+   taken the run stops, because with `PORT` set the dev script never moves to another one.
+
+3. **The Worker knows the card's issuer key.** The harness's Worker runs `wrangler dev` in the
+   checkout on `--bench-host` (`--remote-repo-root`). It takes `ISSUER_KEY` from that
+   checkout's `.dev.vars`, which is placed by hand: the harness neither sets it nor checks it.
+   A card has to be burned for exactly that key. When it is not, the Worker still answers the
+   tap, with `POST /login 400` and no matching issuer key. `tap_to_origin` passes then,
+   because it asks only that the tap arrived; the status of the request is in
+   `worker-requests.log`. There is no `--issuer-key-file`: no way was found to hand a key to
+   `wrangler dev` on the bench host that keeps it out of the process list and out of the
+   checkout other lanes share. A check that compares key fingerprints before the run is the
+   open question this change records.
+
+A real-card run, in the form that passed on the bench on 2026-12-14. The exact command line
+of that run was not kept:
+
+```bash
+cd <checkout with this branch>
+PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/test_phone_reader_hold.py -v -rs \
+  --hil --card-source=nucula --card-message=card --worker-port=8890 \
+  --evidence-dir=/tmp/boltcard-hil-runs
+```
 
 **The real card is only read.** The card message mode reads the stored message of the card
 lying on the ACR1252 contactless field. The reader selects the NDEF application, the capability container and the NDEF file over ISO-DEP, then
@@ -379,5 +466,7 @@ board's port is opened.
 - If a run is killed, the Worker stays up on `--bench-host`. Stop it in that checkout with
   `DEV_ENV=hil-phone npm run dev:stop`, and release any place from the coordinator host by
   hand with `labgrid-client -p <place> release`.
-- In `--card-message=card` mode the stored message of the real card has not been read back on
-  hardware yet: check `pyscard` and the read path by hand first.
+- In `--card-message=card` mode check the three preconditions under *Real cards* first: the
+  card's address, the permission for the pinned address, the issuer key in the remote
+  checkout's `.dev.vars`. When a run ends without a tap, read `run_stopped` and
+  `notes.card_presentation` in `summary.json` first.
