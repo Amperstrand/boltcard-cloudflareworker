@@ -394,6 +394,19 @@ def filter_logcat_after(logcat_text: str, boundary: float) -> str:
     return "\n".join(kept)
 
 
+_NFC_READER_MODE_RE = re.compile(r"\bmEnableReader:\s*(true|false)\b", re.IGNORECASE)
+
+
+def parse_nfc_reader_mode(dumpsys_text: str) -> bool | None:
+    """`mEnableReader: true|false` out of `dumpsys nfc`, the line the NFC service prints for reader mode.
+
+    `None` when the service does not print it, so an Android build that words it differently
+    reports "not reported" instead of a wrong answer.
+    """
+    match = _NFC_READER_MODE_RE.search(dumpsys_text)
+    return None if match is None else match.group(1).lower() == "true"
+
+
 def parse_page_state(cdp_reply: dict[str, Any]) -> PageState:
     raw_value = cdp_reply.get("value")
     if isinstance(raw_value, str):
@@ -451,8 +464,19 @@ class PhoneTransport(ABC):
         url_prefix: str | None = None,
         timeout: float = 15.0,
     ) -> dict[str, Any]:
-        """Evaluate JavaScript in Chrome over the forwarded DevTools port."""
-        return self.cdp(cdp_port, "eval", {"url_prefix": url_prefix, "expression": expression, "timeout": timeout})
+        """Evaluate JavaScript in the tab of `url_prefix` that is visible and answers (bounded, retried)."""
+        return self.cdp(
+            cdp_port,
+            "eval",
+            {
+                "url_prefix": url_prefix,
+                "expression": expression,
+                "timeout": min(float(timeout), cdp.PROBE_TIMEOUT_S),
+                "attempts": cdp.LIVE_PAGE_ATTEMPTS,
+                "pause_s": cdp.LIVE_PAGE_PAUSE_S,
+                "max_candidates": cdp.MAX_CANDIDATES,
+            },
+        )
 
 
 class LocalAdbTransport(PhoneTransport):
@@ -582,7 +606,7 @@ class SshAdbTransport(PhoneTransport):
         return CommandResult(returncode=proc.returncode, stdout=proc.stdout, stderr=stderr)
 
     def cdp(self, cdp_port: int, operation: str, params: dict[str, Any]) -> dict[str, Any]:
-        bound = float(params.get("timeout", cdp.PROBE_TIMEOUT_S))
+        bound = cdp.operation_bound(operation, params)
         payload = json.dumps({"port": cdp_port, "operation": operation, "params": params})
         remote_cmd = shlex.join([self.python_bin, "-c", cdp_program()])
         run_env = os.environ.copy()
@@ -831,6 +855,50 @@ class Phone:
     ) -> PageState:
         reply = self.transport.eval_cdp(cdp_port, expression, url_prefix=url_prefix, timeout=timeout)
         return parse_page_state(reply)
+
+    def close_stale_tabs(self, cdp_port: int, *, url_prefix: str, timeout: float = cdp.PROBE_TIMEOUT_S) -> int:
+        """Close the tabs earlier runs left at the harness's own address; how many were closed.
+
+        Only tabs of that whole loopback origin are touched. One login tab is left per run, and a
+        hidden one stops answering after a while, which is what the reader then picked.
+        """
+        result = self.transport.cdp(cdp_port, "close_tabs", {"url_prefix": url_prefix, "timeout": timeout})
+        return int(result.get("closed", 0))
+
+    def close_covering_tabs(self, cdp_port: int, *, url_prefix: str, timeout: float = cdp.PROBE_TIMEOUT_S) -> int:
+        """Close the tab in front of the harness's page: the other tab that reports itself visible.
+
+        For a page that is hidden while Chrome is the foreground app. A hidden page holds no
+        reader; with the covering tab gone the page is visible again and arms itself again.
+        """
+        result = self.transport.cdp(cdp_port, "close_covering_tabs", {"url_prefix": url_prefix, "timeout": timeout})
+        return int(result.get("closed", 0))
+
+    def grant_nfc_permission(
+        self,
+        cdp_port: int,
+        *,
+        origin: str,
+        permissions: Sequence[str] = ("nfc",),
+        timeout: float = cdp.PROBE_TIMEOUT_S,
+    ) -> dict[str, Any]:
+        """Grant the NFC permission to the harness's address before the page is opened.
+
+        The permission belongs to the address: on an address where it is still "prompt" the page
+        never arms by itself. A refused grant raises `CdpError` naming the refusal.
+        """
+        reply = self.transport.cdp(
+            cdp_port, "grant", {"origin": origin, "permissions": list(permissions), "timeout": timeout}
+        )
+        return {
+            "origin": str(reply.get("origin") or origin),
+            "granted": [str(name) for name in reply.get("granted") or permissions],
+        }
+
+    def nfc_reader_mode(self) -> bool | None:
+        """What the phone's NFC service says about reader mode: True, False, or None when it does not say."""
+        out = self._adb("shell", "dumpsys nfc | grep -aE 'mEnableReader'", check=False, timeout=15.0).text
+        return parse_nfc_reader_mode(out)
 
     def logcat_mark(self) -> float:
         """Timestamp of the newest log line right now; the log buffer itself is never cleared."""

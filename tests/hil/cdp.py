@@ -304,18 +304,6 @@ def read_live_page(
     )
 
 
-def read_newest_page(port: int, url_prefix: str | None, expression: str, *, timeout: float = PROBE_TIMEOUT_S) -> dict[str, Any]:
-    """Evaluate in the newest tab of `url_prefix`: the reader as it was before tabs were chosen by being alive."""
-    pages = [t for t in list_targets(port, timeout=timeout) if t.is_page]
-    if url_prefix:
-        matching = [t for t in pages if t.url.startswith(url_prefix)]
-        if matching:
-            pages = matching
-    if not pages:
-        raise CdpError("no debuggable Chrome page tab found")
-    return evaluate(port, pages[-1], expression, timeout=timeout)
-
-
 def close_tabs(port: int, url_prefix: str, *, timeout: float = PROBE_TIMEOUT_S, limit: int = MAX_STALE_CLOSES) -> dict[str, Any]:
     """Close every tab of `url_prefix`: the stale tabs of earlier runs at the harness's own address."""
     _require_loopback_origin(url_prefix)
@@ -385,7 +373,15 @@ def run(port: int, operation: str, params: dict[str, Any]) -> dict[str, Any]:
     """One named operation; `params` carries the bounds, so both paths share them."""
     timeout = float(params.get("timeout", PROBE_TIMEOUT_S))
     if operation == "eval":
-        return read_newest_page(port, params.get("url_prefix") or None, str(params["expression"]), timeout=timeout)
+        return read_live_page(
+            port,
+            params.get("url_prefix") or None,
+            str(params["expression"]),
+            timeout=timeout,
+            attempts=int(params.get("attempts", LIVE_PAGE_ATTEMPTS)),
+            pause_s=float(params.get("pause_s", LIVE_PAGE_PAUSE_S)),
+            max_candidates=int(params.get("max_candidates", MAX_CANDIDATES)),
+        )
     if operation == "close_tabs":
         return close_tabs(port, str(params["url_prefix"]), timeout=timeout)
     if operation == "close_covering_tabs":
@@ -393,6 +389,20 @@ def run(port: int, operation: str, params: dict[str, Any]) -> dict[str, Any]:
     if operation == "grant":
         return grant_permissions(port, str(params["origin"]), tuple(params.get("permissions") or ("nfc",)), timeout=timeout)
     raise CdpError(f"unknown CDP operation: {operation}")
+
+
+def operation_bound(operation: str, params: dict[str, Any]) -> float:
+    """The worst-case seconds one operation can take: the caller's own wait is set from this."""
+    timeout = float(params.get("timeout", PROBE_TIMEOUT_S))
+    if operation == "eval":
+        rounds = int(params.get("attempts", LIVE_PAGE_ATTEMPTS))
+        return (
+            rounds * (1 + int(params.get("max_candidates", MAX_CANDIDATES))) * timeout
+            + (rounds - 1) * max(0.0, float(params.get("pause_s", LIVE_PAGE_PAUSE_S)))
+        )
+    if operation == "close_covering_tabs":
+        return (2 * MAX_COVERING_CLOSES + MAX_CANDIDATES + 1) * timeout
+    return (MAX_STALE_CLOSES + 1) * timeout
 
 
 def main() -> None:

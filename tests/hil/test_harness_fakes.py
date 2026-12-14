@@ -30,11 +30,13 @@ from .evidence import EvidenceRun, redact_text
 from .fakes import (
     FAKE_BOARD_PLACE,
     FakeCdpServer,
+    FakeTab,
     StatusServer,
     guarded_env,
     labgrid_show_board,
     labgrid_show_camera,
     labgrid_show_phone,
+    page_reply,
     read_jsonl,
     write_fake_adb,
     write_fake_bench,
@@ -45,6 +47,7 @@ from .fakes import (
 )
 from .phone import (
     CHROME_PACKAGE,
+    CdpError,
     PNG_MAGIC,
     CommandResult,
     NfcLogcatReport,
@@ -58,6 +61,7 @@ from .site import LocalWorkerSite, SiteCommandRunner, WorkerRequest
 from .verdicts import (
     HarnessConfig,
     HarnessRunResult,
+    HoldSample,
     evaluate_tag_leak,
     evaluate_tap_to_origin,
     run_phone_reader_hold_session,
@@ -90,11 +94,13 @@ POST_TAP_LOGCAT = {
         "dat=http://127.0.0.1:8895/?p=AABB&c=CCDD flg=0x10000000 "
         "cmp=ComponentInfo{com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity} (has extras)}",
     ],
+    "covered": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
     "no_tap": [],
 }
 POST_TAP_WORKER_LOG = {
     "happy": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "hold_dropped": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "covered": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "os_dispatch": "[wrangler:info] GET /?p=AABB&c=CCDD 200 OK (9ms)\n",
     "leak_external": "",
     "no_tap": "",
@@ -104,8 +110,11 @@ EXPECTED_STATUSES = {
     "hold_dropped": ("fail", "pass", "fail"),
     "leak_external": ("pass", "inconclusive", "fail"),
     "os_dispatch": ("pass", "fail", "fail"),
+    "covered": ("fail", "pass", "pass"),
     "no_tap": ("pass", "inconclusive", "inconclusive"),
 }
+# scenarios whose page arms itself on load (permission granted before the page was opened)
+SELF_ARMED = {"covered"}
 
 
 class _Clock:
@@ -149,30 +158,8 @@ class _InMemorySiteRunner(SiteCommandRunner):
         return (200, {"status": "ok"})
 
 
-def _page_reply(
-    *,
-    hold_state: str = "held",
-    visibility: str = "visible",
-    ndef_raw: str = "",
-    scan_status: str = "Scanning... tap your card",
-    views: tuple[str, ...] = ("login-view",),
-) -> dict[str, Any]:
-    page = {
-        "url": f"{ORIGIN}/login",
-        "visibility": visibility,
-        "hasFocus": visibility == "visible",
-        "ndefReader": "function",
-        "nfcPermission": "granted",
-        "holdState": hold_state,
-        "holdReason": "",
-        "holdEnabled": True,
-        "barAttrState": hold_state,
-        "barText": f"NFC: {hold_state}",
-        "scanStatus": scan_status,
-        "ndefRaw": ndef_raw,
-        "visibleViews": list(views),
-    }
-    return {"url": f"{ORIGIN}/login", "value": json.dumps(page)}
+def _page_reply(**kwargs: Any) -> dict[str, Any]:
+    return page_reply(origin=ORIGIN, **kwargs)
 
 
 def _run_scenario(
@@ -183,7 +170,10 @@ def _run_scenario(
     config: HarnessConfig | None = None,
     card_source: CardSource | None = None,
     evidence: EvidenceRun | None = None,
+    cdp_op_handler: Any = None,
+    order: list[str] | None = None,
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
+    """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open)."""
     clock = _Clock()
     state: dict[str, Any] = {
         "tapped": False,
@@ -191,10 +181,15 @@ def _run_scenario(
         "worker_log": "[wrangler:info] GET /login 200 OK\n",
         "taps": [],
         "adb_calls": [],
+        "order": order if order is not None else [],
     }
 
     def adb_handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
         state["adb_calls"].append(args)
+        if args[:1] == ("forward",):
+            state["order"].append("unforward" if "--remove" in args else "forward")
+        if args[:2] == ("shell", "am") and "start" in args:
+            state["order"].append("open")
         if args[:2] == ("exec-out", "screencap"):
             return CommandResult(0, PNG_MAGIC + b"IMG", "")
         if args[:1] != ("shell",):
@@ -207,12 +202,17 @@ def _run_scenario(
             return CommandResult(0, "mWakefulness=Awake\nmStayOn=false\nisKeyguardShowing=false\n", "")
         if "settings get secure nfc_on" in joined:
             return CommandResult(0, "1\n", "")
+        if "dumpsys nfc" in joined:
+            # the page hidden means no reader-mode client: the NFC service reports reader mode off
+            # (the NFC service is asked after the page, so the hidden page was call 2 and this sees 3)
+            covered = scenario == "covered" and state["cdp_calls"] == 3
+            return CommandResult(0, f"mState=On\nmEnableReader: {'false' if covered else 'true'}\n", "")
         if "getprop" in joined:
             return CommandResult(0, FAKE_SERIAL + "\n", "")
         if "dumpsys activity activities" in joined:
             if scenario == "leak_external" and state["tapped"]:
                 component = "com.example.wallet/.MainActivity"
-            elif scenario == "hold_dropped" and state["cdp_calls"] >= 1:
+            elif scenario == "hold_dropped" and state["cdp_calls"] >= 2:
                 component = "com.example.launcher/.Home"
             else:
                 component = f"{CHROME_PACKAGE}/org.chromium.chrome.browser.ChromeTabbedActivity"
@@ -236,21 +236,36 @@ def _run_scenario(
     def cdp_handler(_port: int, _expr: str, _prefix: str | None) -> dict[str, Any]:
         call_num = state["cdp_calls"]
         state["cdp_calls"] += 1
-        if scenario == "hold_dropped" and call_num == 1:
+        if scenario == "hold_dropped" and call_num == 2:
             return _page_reply(hold_state="lost", visibility="hidden")
-        if state["tapped"] and scenario in ("happy", "hold_dropped"):
+        if scenario == "covered" and call_num == 2:
+            return _page_reply(hold_state="released", visibility="hidden", scan_status="Starting NFC...")
+        if state["tapped"] and scenario in ("happy", "hold_dropped", "covered"):
             return _page_reply(
                 ndef_raw="https://example.com/?p=0011223344556677&c=8899AABB",
                 scan_status="Card detected! Verifying...",
                 views=("public-view",),
             )
+        # until the start button (and the Allow prompt, when there is one) was answered, the page shows the prompt
+        if scenario not in SELF_ARMED and not armed():
+            return _page_reply(hold_state="idle", nfc_permission="prompt", scan_status="Starting NFC...")
         return _page_reply()
+
+    def armed() -> bool:
+        """The start button was tapped, and the Allow prompt answered when there is one."""
+        return bool(state["taps"]) and (not permission_prompt or len(state["taps"]) >= 2)
+
+    def cdp_op_handler_in(_port: int, operation: str, params: dict[str, Any]) -> dict[str, Any]:
+        state["order"].append(operation)
+        if cdp_op_handler is not None:
+            return cdp_op_handler(operation, params)
+        return {"closed": 1, "stale": 1, "probed": 2} if operation == "close_covering_tabs" else {"closed": 0, "stale": 0}
 
     def on_prompt(_msg: str) -> None:
         state["tapped"] = True
         state["worker_log"] += POST_TAP_WORKER_LOG[scenario]
 
-    phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler))
+    phone = Phone(FAKE_SERIAL, ScriptedPhoneTransport(adb_handler, cdp_handler, cdp_op_handler_in))
     site = LocalWorkerSite(repo_root=tmp_path, port=8895, phone=phone, runner=_InMemorySiteRunner(lambda: state["worker_log"]))
     source = card_source if card_source is not None else OperatorCardSource(on_prompt=on_prompt)
     if card_source is not None and hasattr(source, "on_present"):
@@ -298,7 +313,12 @@ def test_scenario_produces_the_expected_three_verdicts(tmp_path: Path, scenario:
     for verdict in verdicts:
         assert verdict["reason"], verdict
 
-    assert state["taps"] == [("tap", "200", "230")]
+    # a page that armed itself (its permission was granted before it was opened) is never tapped again
+    assert state["taps"] == ([] if scenario in SELF_ARMED else [("tap", "200", "230")])
+    # the browser is prepared (stale tabs closed, permission granted) before the page is opened
+    assert state["order"] == ["forward", "close_tabs", "grant", "open"] + (
+        ["close_covering_tabs"] if scenario in SELF_ARMED else []
+    ) + ["unforward"]
     assert not any("logcat" in c and "-c" in c for c in state["adb_calls"]), "the harness must never clear logcat"
     assert not any("input" in c and "text" in c for c in state["adb_calls"])
     assert any("uiautomator" in c and c[-1] == "/dev/tty" for c in state["adb_calls"])
@@ -312,6 +332,8 @@ def test_scenario_produces_the_expected_three_verdicts(tmp_path: Path, scenario:
     assert summary["worker_origin"] == ORIGIN
     assert summary["places"] == [PHONE_PLACE, CAMERA_PLACE]
     assert summary["card_source"] == "operator"
+    assert summary["notes"]["stale_tabs_closed"] == 0
+    assert summary["notes"]["nfc_permission_grant"] == "nfc granted for the site's address before the page was opened"
     assert FAKE_SERIAL not in json.dumps(summary)
 
 
@@ -432,7 +454,109 @@ def test_reader_that_never_holds_fails_after_the_start_timeout(tmp_path: Path) -
     phases = [s["phase"] for s in read_jsonl(evidence.samples_path)]
     assert phases.count("await-hold") == 4
     assert phases.count("hold") == 3
-    assert cdp_calls["n"] == phases.count("await-hold") + phases.count("hold") + 2
+    # the extra three reads: one before the start button is looked for, two in the tap window
+    assert cdp_calls["n"] == phases.count("await-hold") + phases.count("hold") + phases.count("before-presentation") + 3
+    assert phases.count("before-presentation") > 0, "a page that does not hold the reader is waited for before the card is presented"
+
+
+def test_stale_tabs_are_closed_and_the_permission_granted_before_the_page_is_opened(tmp_path: Path) -> None:
+    order: list[str] = []
+    seen: list[tuple[str, str]] = []
+
+    def op_handler(operation: str, params: dict[str, Any]) -> dict[str, Any]:
+        seen.append((operation, str(params.get("url_prefix") or params.get("origin"))))
+        return {"closed": 2, "stale": 2} if operation == "close_tabs" else {"origin": ORIGIN, "granted": ["nfc"]}
+
+    _, _, evidence, _ = _run_scenario(tmp_path, scenario="happy", cdp_op_handler=op_handler, order=order)
+
+    assert order == ["forward", "close_tabs", "grant", "open", "unforward"]
+    assert seen == [("close_tabs", ORIGIN), ("grant", ORIGIN)]
+    notes = json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]
+    assert notes["stale_tabs_closed"] == 2
+    assert notes["nfc_permission_grant"] == "nfc granted for the site's address before the page was opened"
+
+
+def test_a_refused_permission_grant_stops_the_run_before_the_page_is_opened(tmp_path: Path) -> None:
+    """Defect 2: on an address where the permission is still a prompt the page can never arm itself."""
+    order: list[str] = []
+
+    def op_handler(operation: str, _params: dict[str, Any]) -> dict[str, Any]:
+        if operation == "grant":
+            raise CdpError("Browser.grantPermissions was refused: not allowed")
+        return {"closed": 0, "stale": 0}
+
+    with pytest.raises(CdpError, match="was refused: not allowed"):
+        _run_scenario(tmp_path, scenario="happy", cdp_op_handler=op_handler, order=order)
+
+    assert order == ["forward", "close_tabs", "grant", "unforward"], "nothing is opened once the grant is refused"
+    assert not list(tmp_path.rglob("samples.jsonl"))
+
+
+def test_a_page_on_a_fresh_address_holds_only_after_the_permission_is_granted(tmp_path: Path) -> None:
+    """The permission belongs to the address: with it granted first, the page arms itself on load."""
+    order: list[str] = []
+    grants: list[dict[str, Any]] = []
+
+    def op_handler(operation: str, params: dict[str, Any]) -> dict[str, Any]:
+        if operation == "grant":
+            grants.append(dict(params))
+        return {"closed": 0, "stale": 0}
+
+    result, _, evidence, state = _run_scenario(tmp_path, scenario="covered", cdp_op_handler=op_handler, order=order)
+
+    assert [(g["origin"], g["permissions"]) for g in grants] == [(ORIGIN, ["nfc"])]
+    assert order.index("grant") < order.index("open")
+    assert result.verdict_reader_hold.status == "fail" and result.verdict_reader_hold.evidence["samples_held"] == 2
+    assert state["taps"] == [], "a page that armed itself is not tapped"
+    notes = json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]
+    assert notes["start_tap"] == "none (the page already holds the reader)"
+
+
+def test_a_covering_tab_is_closed_and_the_drop_is_still_reported(tmp_path: Path) -> None:
+    """Defect 1: a tab in front of the page hides it, the reader drops, the page comes back."""
+    closes: list[dict[str, Any]] = []
+
+    def op_handler(operation: str, params: dict[str, Any]) -> dict[str, Any]:
+        if operation == "close_covering_tabs":
+            assert params["url_prefix"] == ORIGIN
+            closes.append(dict(params))
+            return {"closed": 1, "probed": 2}
+        return {"closed": 0, "stale": 0}
+
+    result, verdicts, evidence, _ = _run_scenario(tmp_path, scenario="covered", cdp_op_handler=op_handler)
+
+    assert len(closes) == 1, "the covering tab is looked for once, when the page is hidden and Chrome is in front"
+    failure = verdicts[0]["evidence"]["first_failure"]
+    assert failure["elapsed_s"] == 5.0
+    assert failure["foreground_app"] == CHROME_PACKAGE
+    assert failure["page"]["visibility"] == "hidden"
+    assert failure["page"]["hold_state"] == "released"
+    samples = read_jsonl(evidence.samples_path)
+    assert [s["held"] for s in samples] == [True, False, True], "the drop is reported, and so is the recovery"
+    assert samples[1]["covering_tabs_closed"] == 1
+    assert samples[1]["nfc_reader_mode"] is False
+    assert samples[2]["nfc_reader_mode"] is True
+    assert result.verdict_tap_to_origin.status == "pass"
+    assert json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["covering_tabs_closed"] == 1
+
+
+def test_nothing_is_closed_when_the_page_is_hidden_behind_an_app(tmp_path: Path) -> None:
+    """An app in front of Chrome is not a covering tab: it is reported, never closed."""
+    order: list[str] = []
+    _result, verdicts, _, _ = _run_scenario(tmp_path, scenario="hold_dropped", order=order)
+
+    assert "close_covering_tabs" not in order
+    assert verdicts[0]["evidence"]["first_failure"]["foreground_app"] == "com.example.launcher"
+
+
+def test_sample_is_held_only_while_the_nfc_service_does_not_say_reader_mode_is_off(tmp_path: Path) -> None:
+    page = parse_page_state(_page_reply())
+    held = HoldSample(elapsed_s=0.0, foreground_app=CHROME_PACKAGE, page=page)
+
+    assert HoldSample(elapsed_s=0.0, foreground_app=CHROME_PACKAGE, page=page, nfc_reader_mode=True).is_held()
+    assert HoldSample(elapsed_s=0.0, foreground_app=CHROME_PACKAGE, page=page).is_held()
+    assert not HoldSample(elapsed_s=0.0, foreground_app=CHROME_PACKAGE, page=page, nfc_reader_mode=False).is_held()
+    assert "nfc_reader_mode" in held.to_dict()
 
 
 def _page(*, saw_tag: bool) -> PageState:
@@ -539,6 +663,7 @@ class _FakeStack:
         holders: dict[str, list[str]] | None = None,
     ) -> None:
         self.root = root
+        self.worker_origin = f"http://127.0.0.1:{auto_port}"
         root.mkdir(parents=True, exist_ok=True)
         self.bin_dir = root / "bin"
         self.bin_dir.mkdir(exist_ok=True)
@@ -768,7 +893,7 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
             return _page_reply(ndef_raw="https://example.com/?p=AABB&c=CCDD", scan_status="Card detected! Verifying...", views=("public-view",))["value"]
         return _page_reply()["value"]
 
-    with FakeCdpServer(f"{ORIGIN}/login", cdp_value) as cdp:
+    with _opened_page(stack, cdp_value) as cdp:
         try:
             proc = _run_hil_module(
                 stack,
@@ -826,6 +951,95 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
     assert lg_users == {"boltcard-hil"}
 
 
+def _page_opened(stack: _FakeStack) -> bool:
+    """The fake browser's view of the harness: the page was opened once `am start` was sent."""
+    return stack.adb_log.exists() and any(call[2:5] == ["shell", "am", "start"] for call in read_jsonl(stack.adb_log))
+
+
+def _opened_page(stack: _FakeStack, eval_value: Any = None, **kwargs: Any) -> FakeCdpServer:
+    """The fake browser of an end-to-end run: one tab, at the Worker's real address, listed only after the open.
+
+    The reader takes only tabs of that address, and a tab that exists before the page is opened
+    is a stale one that the harness closes first.
+    """
+    return FakeCdpServer("", tabs=[FakeTab("1", f"{stack.worker_origin}/login", eval_value, after_open=True)], is_opened=lambda: _page_opened(stack), **kwargs)
+
+
+def test_end_to_end_hil_run_with_a_stale_frozen_tab_and_a_permission_still_to_grant(tmp_path: Path) -> None:
+    """Both defects of the hand runs in one fake, through the real module and the real DevTools program.
+
+    The browser holds a stale tab of the same address, hidden and frozen, and the fresh tab's
+    address still has the NFC permission at "prompt" until the harness grants it.
+    """
+    status = StatusServer()
+    status.start()
+    stack = _FakeStack(tmp_path, auto_port=status.port)
+    ev_base = tmp_path / "evidence"
+    origin = stack.worker_origin
+    adb_state = tmp_path / "adb_state.json"
+    adb_state.write_text(json.dumps({"nfc_reader_mode": "false"}), encoding="utf-8")
+    granted = {"yes": False}
+    tapped = {"yes": False}
+
+    def cdp_value(_expression: str) -> str:
+        if tapped["yes"]:
+            return page_reply(origin=origin, ndef_raw="https://example.com/?p=AABB&c=CCDD", views=("public-view",))["value"]
+        if not granted["yes"]:
+            return page_reply(origin=origin, hold_state="idle", nfc_permission="prompt", scan_status="Starting NFC...")["value"]
+        return page_reply(origin=origin)["value"]
+
+    def on_grant(record: dict[str, Any]) -> None:
+        granted["yes"] = True
+        assert record["origin"] == origin
+        # the phone's NFC service: reader mode on only once the page, now permitted, holds the reader
+        adb_state.write_text(json.dumps({"nfc_reader_mode": "true"}), encoding="utf-8")
+
+    def on_eval(_tab: FakeTab, _expression: str) -> None:
+        if any("logcat" in call and "-t" in call for call in read_jsonl(stack.adb_log)):
+            tapped["yes"] = True
+            with stack.worker_log.open("a", encoding="utf-8") as fh:
+                fh.write("[wrangler:info] POST /login 200 OK (9ms)\n")
+
+    stale = FakeTab("stale", f"{origin}/login", visibility="hidden", frozen=True)
+    fresh = FakeTab("fresh", f"{origin}/login", cdp_value, after_open=True)
+    with FakeCdpServer("", tabs=[stale, fresh], is_opened=lambda: _page_opened(stack)) as cdp:
+        cdp.on_grant = on_grant
+        cdp.on_eval = on_eval
+        try:
+            proc = _run_hil_module(
+                stack,
+                "--hil",
+                "--hold-seconds",
+                "0.2",
+                "--sample-interval",
+                "0.1",
+                "--tap-timeout",
+                "5",
+                "--cdp-port",
+                str(cdp.port),
+                f"--evidence-dir={ev_base}",
+                "--bench-lock=" + str(tmp_path / "lock"),
+                *_local_cli(stack),
+            )
+        finally:
+            status.close()
+
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    assert "3 passed" in proc.stdout
+    assert cdp.closes == ["stale"], "the stale tab of the address is closed, and nothing else"
+    assert cdp.grants == [{"origin": origin, "permissions": ["nfc"]}]
+    assert cdp.requests.index("close:stale") < cdp.requests.index("Browser.grantPermissions") < cdp.requests.index("eval:fresh")
+    assert "eval:stale" not in cdp.requests, "the reader never waits on the frozen tab"
+    run_dir = next(iter(ev_base.glob("run-*")))
+    summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
+    assert summary["notes"]["stale_tabs_closed"] == 1
+    assert summary["notes"]["nfc_permission_grant"] == "nfc granted for the site's address before the page was opened"
+    assert summary["notes"]["start_tap"] == "none (the page already holds the reader)"
+    assert summary["verdicts"] == {"reader_hold": "pass", "tap_to_origin": "pass", "tag_leak": "pass"}
+    samples = read_jsonl(run_dir / "samples.jsonl")
+    assert samples and all(s["held"] is True and s["nfc_reader_mode"] is True for s in samples), samples
+
+
 def _fake_page_after_mark(stack: _FakeStack) -> Any:
     """A DevTools answer that turns into a 'card detected' page once the harness has marked logcat."""
     marked = False
@@ -854,7 +1068,7 @@ def _stack_with_status(tmp_path: Path, **kwargs: Any) -> tuple[_FakeStack, Statu
 
 def _run_board_run(tmp_path: Path, stack: _FakeStack, *extra: str) -> tuple[subprocess.CompletedProcess[str], Path]:
     ev_base = tmp_path / "evidence"
-    with FakeCdpServer(f"{ORIGIN}/login", _fake_page_after_mark(stack)) as cdp:
+    with _opened_page(stack, _fake_page_after_mark(stack)) as cdp:
         proc = _run_hil_module(
             stack,
             "--hil",

@@ -10,12 +10,14 @@ import base64
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import struct
 import sys
 import threading
-from collections.abc import Mapping, Sequence
+import time
+from collections.abc import Callable, Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
@@ -567,6 +569,11 @@ if cmd and cmd[0] == "shell":
     if "settings get secure nfc_on" in joined:
         print("1")
         sys.exit(0)
+    if "dumpsys nfc" in joined:
+        # the line the hand run greps for: on only while a reader-mode client (the page) exists
+        print("State: on")
+        print(f"mEnableReader: {str(state.get('nfc_reader_mode', 'true')).lower()}")
+        sys.exit(0)
     if "getprop ro.serialno" in joined:
         print(__REPORTED_SERIAL__ or serial)
         sys.exit(0)
@@ -654,24 +661,105 @@ def _resolve(spec: Any, expression: str) -> Any:
     return spec(expression) if callable(spec) else spec
 
 
-class FakeCdpServer:
-    """Minimal loopback HTTP + RFC 6455 WebSocket server standing in for Chrome DevTools.
+VISIBILITY_PROBE = "document.visibilityState"
 
-    Serves `GET /json` and one `Runtime.evaluate` per socket. `page_url`, `eval_value` and
-    `exception_text` may be callables taking the evaluated expression, so a test can change
-    the fake page state between calls.
+
+class FakeTab:
+    """One tab of the fake browser: what it answers, whether it is hidden, and whether it is frozen.
+
+    A frozen tab completes the socket handshake and then never answers, which is what a hidden
+    tab of the real Chrome does after a while. `visibility` is what the tab answers when it is
+    asked for `document.visibilityState`. A tab with `after_open` is listed only once the server's
+    `is_opened` says the harness has opened the page: the page does not exist before that.
     """
 
-    def __init__(self, page_url: str, eval_value: object = None, *, exception_text: str | None = None) -> None:
-        self.page_url = page_url
+    def __init__(
+        self,
+        tab_id: str,
+        url: str,
+        eval_value: Any = None,
+        *,
+        visibility: str = "visible",
+        frozen: bool = False,
+        exception_text: str | None = None,
+        after_open: bool = False,
+    ) -> None:
+        self.id = tab_id
+        self.url = url
         self.eval_value = eval_value
+        self.visibility = visibility
+        self.frozen = frozen
         self.exception_text = exception_text
+        self.after_open = after_open
+
+
+def page_reply(
+    *,
+    origin: str,
+    hold_state: str = "held",
+    visibility: str = "visible",
+    nfc_permission: str = "granted",
+    ndef_raw: str = "",
+    scan_status: str = "Scanning... tap your card",
+    views: tuple[str, ...] = ("login-view",),
+) -> dict[str, Any]:
+    """What the harness's state expression reads from the login page, as a DevTools reply."""
+    page = {
+        "url": f"{origin}/login",
+        "visibility": visibility,
+        "hasFocus": visibility == "visible",
+        "ndefReader": "function",
+        "nfcPermission": nfc_permission,
+        "holdState": hold_state,
+        "holdReason": "",
+        "holdEnabled": True,
+        "barAttrState": hold_state,
+        "barText": f"NFC: {hold_state}",
+        "scanStatus": scan_status,
+        "ndefRaw": ndef_raw,
+        "visibleViews": list(views),
+    }
+    return {"url": f"{origin}/login", "value": json.dumps(page)}
+
+
+class FakeCdpServer:
+    """Loopback HTTP + RFC 6455 WebSocket server standing in for Chrome DevTools.
+
+    Serves `GET /json` (every tab), `GET /json/version` (the browser socket),
+    `GET /json/close/<id>`, one `Runtime.evaluate` per page socket, and `Browser.grantPermissions`
+    on the browser socket. `tabs` is the tab list (one visible answering tab by default);
+    `eval_value` and `exception_text` may be callables taking the evaluated expression, so a test
+    can change the fake page state between calls. `grants`, `closes` and `requests` (in arrival
+    order) record what the harness asked for; `on_frozen`, `on_eval` and `on_grant` are hooks.
+    """
+
+    def __init__(
+        self,
+        page_url: str,
+        eval_value: object = None,
+        *,
+        exception_text: str | None = None,
+        tabs: Sequence[FakeTab] | None = None,
+        grant_refusal: str | None = None,
+        is_opened: Callable[[], bool] | None = None,
+    ) -> None:
+        single = [FakeTab("1", page_url, eval_value, exception_text=exception_text)]
+        self.tabs: list[FakeTab] = list(tabs) if tabs is not None else single
+        self.grant_refusal = grant_refusal
+        self.grants: list[dict[str, Any]] = []
+        self.closes: list[str] = []
+        self.requests: list[str] = []
         self.received_expressions: list[str] = []
+        self.on_frozen: Callable[[FakeTab], None] | None = None
+        self.on_eval: Callable[[FakeTab, str], None] | None = None
+        self.on_grant: Callable[[dict[str, Any]], None] | None = None
+        self.is_opened = is_opened
+        self._lock = threading.Lock()
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self._sock.bind(("127.0.0.1", 0))
         self.port = int(self._sock.getsockname()[1])
-        self._sock.listen(5)
+        self._sock.listen(8)
         self._sock.settimeout(0.1)
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
@@ -695,7 +783,16 @@ class FakeCdpServer:
         del exc
         self.close()
 
+    def tab_ids(self) -> list[str]:
+        with self._lock:
+            return [tab.id for tab in self.tabs]
+
+    def _tab(self, tab_id: str) -> FakeTab | None:
+        with self._lock:
+            return next((tab for tab in self.tabs if tab.id == tab_id), None)
+
     def _serve(self) -> None:
+        # one thread per connection: a frozen tab must not hold up the next listing
         while not self._stop.is_set():
             try:
                 conn, _ = self._sock.accept()
@@ -703,12 +800,15 @@ class FakeCdpServer:
                 continue
             except OSError:
                 break
-            with conn:
-                conn.settimeout(5.0)
-                try:
-                    self._handle(conn)
-                except (OSError, EOFError, KeyError, ValueError):
-                    pass
+            threading.Thread(target=self._connection, args=(conn,), daemon=True).start()
+
+    def _connection(self, conn: socket.socket) -> None:
+        with conn:
+            conn.settimeout(8.0)
+            try:
+                self._handle(conn)
+            except (OSError, EOFError, KeyError, ValueError):
+                pass
 
     def _read_request_head(self, conn: socket.socket) -> tuple[list[str], bytes]:
         raw = b""
@@ -728,24 +828,68 @@ class FakeCdpServer:
             return
         req_line = lines[0]
         if req_line.startswith("GET /json "):
-            payload = json.dumps(
-                [
+            opened = self.is_opened() if (self.is_opened is not None and any(t.after_open for t in self.tabs)) else True
+            with self._lock:
+                targets = [
                     {
+                        "id": tab.id,
                         "type": "page",
-                        "url": _resolve(self.page_url, ""),
-                        "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/page/1",
+                        "url": tab.url,
+                        "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/page/{tab.id}",
                     }
+                    for tab in self.tabs
+                    if opened or not tab.after_open
                 ]
-            ).encode("utf-8")
-            resp = (
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n"
-            ).encode("ascii") + payload
-            conn.sendall(resp)
+            self.requests.append("list")
+            self._respond(conn, json.dumps(targets).encode("utf-8"))
             return
-        if not req_line.startswith("GET /devtools/page/1 "):
+        if req_line.startswith("GET /json/version "):
+            version = {"Browser": "fake", "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/browser/1"}
+            self._respond(conn, json.dumps(version).encode("utf-8"))
             return
+        if req_line.startswith("GET /json/close/"):
+            target_id = req_line.split(" ")[1].rsplit("/", 1)[-1]
+            self.requests.append(f"close:{target_id}")
+            with self._lock:
+                before = len(self.tabs)
+                self.tabs = [tab for tab in self.tabs if tab.id != target_id]
+            if len(self.tabs) == before:
+                self._respond(conn, b"No such target id", status="404 Not Found")
+                return
+            self.closes.append(target_id)
+            self._respond(conn, b"Target is closing")
+            return
+        page = re.match(r"GET /devtools/page/([A-Za-z0-9._-]+) ", req_line)
+        if page:
+            self._upgrade(conn, lines)
+            self._page_socket(conn, rest, self._tab(page.group(1)))
+            return
+        if req_line.startswith("GET /devtools/browser/"):
+            self._upgrade(conn, lines)
+            req_obj = json.loads(self._read_frame(conn, rest)[0].decode("utf-8"))
+            self.requests.append(req_obj.get("method", "browser"))
+            if req_obj.get("method") != "Browser.grantPermissions":
+                self._send_frame(conn, {"id": req_obj.get("id"), "error": {"code": -32601, "message": "Method not found"}})
+                return
+            params = req_obj.get("params") or {}
+            self.grants.append({"origin": params.get("origin"), "permissions": list(params.get("permissions") or [])})
+            if self.grant_refusal:
+                self._send_frame(conn, {"id": req_obj.get("id"), "error": {"code": -32601, "message": self.grant_refusal}})
+                return
+            if self.on_grant is not None:
+                self.on_grant(dict(self.grants[-1]))
+            self._send_frame(conn, {"id": req_obj.get("id"), "result": {}})
 
+    def _respond(self, conn: socket.socket, body: bytes, status: str = "200 OK") -> None:
+        conn.sendall(
+            (
+                f"HTTP/1.1 {status}\r\nContent-Type: application/json\r\n"
+                f"Content-Length: {len(body)}\r\nConnection: close\r\n\r\n"
+            ).encode("ascii")
+            + body
+        )
+
+    def _upgrade(self, conn: socket.socket, lines: list[str]) -> None:
         hdrs: dict[str, str] = {}
         for line in lines[1:]:
             if ":" in line:
@@ -762,6 +906,7 @@ class FakeCdpServer:
             ).encode("ascii")
         )
 
+    def _read_frame(self, conn: socket.socket, rest: bytes) -> tuple[bytes, bytes]:
         def recv_exact(count: int) -> bytes:
             nonlocal rest
             while len(rest) < count:
@@ -769,13 +914,12 @@ class FakeCdpServer:
                 if not chunk:
                     raise EOFError
                 rest += chunk
-            out = rest[:count]
-            rest = rest[count:]
+            out, rest = rest[:count], rest[count:]
             return out
 
-        head2 = recv_exact(2)
-        masked = bool(head2[1] & 0x80)
-        plen = head2[1] & 0x7F
+        head = recv_exact(2)
+        masked = bool(head[1] & 0x80)
+        plen = head[1] & 0x7F
         if plen == 126:
             plen = struct.unpack("!H", recv_exact(2))[0]
         elif plen == 127:
@@ -784,20 +928,10 @@ class FakeCdpServer:
         data = recv_exact(plen)
         if masked:
             data = bytes(b ^ mask[i % 4] for i, b in enumerate(data))
-        req_obj = json.loads(data.decode("utf-8"))
-        expression = str(req_obj["params"]["expression"])
-        self.received_expressions.append(expression)
+        return data, rest
 
-        exception_text = _resolve(self.exception_text, expression)
-        reply_body: dict[str, Any]
-        if exception_text:
-            reply_body = {"id": req_obj["id"], "result": {"exceptionDetails": {"text": exception_text}}}
-        else:
-            reply_body = {
-                "id": req_obj["id"],
-                "result": {"result": {"type": "string", "value": _resolve(self.eval_value, expression)}},
-            }
-        body = json.dumps(reply_body).encode("utf-8")
+    def _send_frame(self, conn: socket.socket, message: dict[str, Any]) -> None:
+        body = json.dumps(message).encode("utf-8")
         frame = bytearray([0x81])
         if len(body) < 126:
             frame.append(len(body))
@@ -809,6 +943,40 @@ class FakeCdpServer:
             frame.extend(struct.pack("!Q", len(body)))
         frame.extend(body)
         conn.sendall(bytes(frame))
+
+    def _page_socket(self, conn: socket.socket, rest: bytes, tab: FakeTab | None) -> None:
+        req_obj = json.loads(self._read_frame(conn, rest)[0].decode("utf-8"))
+        expression = str(req_obj["params"]["expression"])
+        if tab is None:
+            self._send_frame(conn, {"id": req_obj["id"], "error": {"code": -32000, "message": "No such target"}})
+            return
+        self.requests.append(f"eval:{tab.id}")
+        self.received_expressions.append(expression)
+        if tab.frozen:
+            if self.on_frozen is not None:
+                self.on_frozen(tab)
+            self._wait_for_client_to_leave(conn)
+            return
+        if self.on_eval is not None:
+            self.on_eval(tab, expression)
+        if tab.exception_text:
+            self._send_frame(conn, {"id": req_obj["id"], "result": {"exceptionDetails": {"text": tab.exception_text}}})
+            return
+        value = tab.visibility if expression == VISIBILITY_PROBE else _resolve(tab.eval_value, expression)
+        self._send_frame(conn, {"id": req_obj["id"], "result": {"result": {"type": "string", "value": value}}})
+
+    def _wait_for_client_to_leave(self, conn: socket.socket) -> None:
+        """Stand still like a frozen tab until the client gives up (it must, within its bound)."""
+        conn.settimeout(0.1)
+        deadline = time.monotonic() + 8.0
+        while not self._stop.is_set() and time.monotonic() < deadline:
+            try:
+                if not conn.recv(1024):
+                    return
+            except (socket.timeout, TimeoutError):
+                continue
+            except OSError:
+                return
 
 
 class _StatusHandler(BaseHTTPRequestHandler):

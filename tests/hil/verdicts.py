@@ -40,10 +40,18 @@ EMPTY_LOGCAT_REPORT = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_m
 
 @dataclass(frozen=True)
 class HoldSample:
+    """One look at the phone: which app is in front, what the page says, and what the NFC service says.
+
+    `nfc_reader_mode` is the second witness: `True`/`False` when `dumpsys nfc` prints
+    `mEnableReader: true|false`, `None` when it prints nothing of the kind. A page that says it
+    holds the reader while the NFC service says reader mode is off is not held.
+    """
+
     elapsed_s: float
     foreground_app: str
     page: PageState | None
     error: str = ""
+    nfc_reader_mode: bool | None = None
 
     def is_held(self, browser_package: str = CHROME_PACKAGE) -> bool:
         return (
@@ -51,6 +59,7 @@ class HoldSample:
             and self.foreground_app == browser_package
             and self.page is not None
             and self.page.is_reader_held()
+            and self.nfc_reader_mode is not False
         )
 
     def to_dict(self, browser_package: str = CHROME_PACKAGE) -> dict[str, Any]:
@@ -60,6 +69,7 @@ class HoldSample:
             "held": self.is_held(browser_package),
             "error": self.error,
             "page": self.page.to_dict() if self.page is not None else None,
+            "nfc_reader_mode": self.nfc_reader_mode,
         }
 
 
@@ -310,6 +320,7 @@ def _capture_sample(
 ) -> HoldSample:
     fg = ""
     page: PageState | None = None
+    reader_mode: bool | None = None
     err = ""
     try:
         fg = phone.foreground_app()
@@ -319,7 +330,41 @@ def _capture_sample(
         page = phone.read_page_state(cdp_port, url_prefix=url_prefix)
     except (PhoneError, CdpError) as exc:
         err = err or str(exc)
-    return HoldSample(elapsed_s=elapsed_s, foreground_app=fg, page=page, error=err)
+    try:
+        reader_mode = phone.nfc_reader_mode()
+    except PhoneError as exc:
+        err = err or str(exc)
+    return HoldSample(elapsed_s=elapsed_s, foreground_app=fg, page=page, error=err, nfc_reader_mode=reader_mode)
+
+
+def _uncover_page(phone: Phone, *, cdp_port: int, url_prefix: str, sample: HoldSample, browser_package: str) -> int:
+    """Close the tab in front of the page; how many were closed (0 when nothing points at a covering tab).
+
+    Only when Chrome is the foreground app and the page is hidden or does not answer: then what
+    covers it is another tab of the same window. An app in front of Chrome is not a tab and is
+    never touched; the sample that saw it stands as it is.
+    """
+    if sample.foreground_app != browser_package:
+        return 0
+    if sample.page is not None and sample.page.visibility == "visible":
+        return 0
+    try:
+        return phone.close_covering_tabs(cdp_port, url_prefix=url_prefix)
+    except (PhoneError, CdpError):
+        return 0
+
+
+def _page_holds_reader(phone: Phone, *, cdp_port: int, url_prefix: str) -> bool:
+    """Whether the page already holds the reader when the harness first looks at it."""
+    try:
+        page = phone.read_page_state(cdp_port, url_prefix=url_prefix)
+    except (PhoneError, CdpError):
+        return False
+    return page.hold_state == "held"
+
+
+def _reader_mode_text(sample: HoldSample) -> str:
+    return "not reported" if sample.nfc_reader_mode is None else ("on" if sample.nfc_reader_mode else "off")
 
 
 def _best_effort_screenshot(phone: Phone, evidence: EvidenceRun, filename: str, taken: list[Path]) -> None:
@@ -351,6 +396,15 @@ def run_phone_reader_hold_session(
     phone.setup_cdp_forward(config.cdp_port)
     try:
         page_url = f"{site.base_url}{config.page_path}"
+        # The browser is prepared before the page is opened. One login tab is left per run; a
+        # hidden one stops answering after a while, and the reader used to pick exactly that tab.
+        notes["stale_tabs_closed"] = phone.close_stale_tabs(config.cdp_port, url_prefix=site.base_url)
+        # The NFC permission belongs to the address. With it still a prompt the page never arms
+        # by itself, so it is granted here; a refused grant stops the run before anything is opened.
+        grant = phone.grant_nfc_permission(config.cdp_port, origin=site.base_url)
+        notes["nfc_permission_grant"] = (
+            f"{', '.join(grant['granted'])} granted for the site's address before the page was opened"
+        )
         phone.open_url(page_url)
         if config.settle_after_open_s > 0:
             sleep_fn(config.settle_after_open_s)
@@ -360,8 +414,12 @@ def run_phone_reader_hold_session(
                 sleep_fn(config.settle_after_open_s)
         _best_effort_screenshot(phone, evidence, "00-initial.png", screenshots)
 
-        start_xy = phone.find_ui_element_center(config.start_button_pattern)
-        if start_xy is not None:
+        # With the permission granted the page arms itself on load, and the button then shows the
+        # opposite action ("Hold off"): it is never tapped while the hold is already on.
+        start_xy = None
+        if _page_holds_reader(phone, cdp_port=config.cdp_port, url_prefix=site.base_url):
+            notes["start_tap"] = "none (the page already holds the reader)"
+        elif (start_xy := phone.find_ui_element_center(config.start_button_pattern)) is not None:
             notes["start_tap"] = "page start button"
             phone.tap(start_xy[0], start_xy[1])
         elif config.manual_nfc_tap_xy is not None:
@@ -382,10 +440,27 @@ def run_phone_reader_hold_session(
             notes["permission_prompt"] = "no Allow prompt found (permission already decided)"
         _best_effort_screenshot(phone, evidence, "01-after-permission.png", screenshots)
 
+        def record(sample: HoldSample, *, phase: str) -> None:
+            """Write one sample to evidence; a page hidden behind Chrome gets its covering tab closed."""
+            entry = {**sample.to_dict(config.browser_package), "phase": phase}
+            if not sample.is_held(config.browser_package):
+                closed = _uncover_page(
+                    phone,
+                    cdp_port=config.cdp_port,
+                    url_prefix=site.base_url,
+                    sample=sample,
+                    browser_package=config.browser_package,
+                )
+                if closed:
+                    covering["closed"] += closed
+                    entry["covering_tabs_closed"] = closed
+            evidence.record_sample(entry)
+
+        covering: dict[str, int] = {"closed": 0}
         first = _capture_sample(phone, cdp_port=config.cdp_port, url_prefix=site.base_url, elapsed_s=0.0)
         start_deadline = monotonic_fn() + config.start_timeout_s
         while not first.is_held(config.browser_package) and monotonic_fn() < start_deadline:
-            evidence.record_sample({**first.to_dict(config.browser_package), "phase": "await-hold"})
+            record(first, phase="await-hold")
             sleep_fn(config.start_poll_interval_s)
             first = _capture_sample(phone, cdp_port=config.cdp_port, url_prefix=site.base_url, elapsed_s=0.0)
 
@@ -405,7 +480,7 @@ def run_phone_reader_hold_session(
                 elapsed_s=monotonic_fn() - hold_start,
             )
             samples.append(sample)
-            evidence.record_sample({**sample.to_dict(config.browser_package), "phase": "hold"})
+            record(sample, phase="hold")
 
         _best_effort_screenshot(phone, evidence, "02-hold-end.png", screenshots)
         verdict_hold = evaluate_reader_hold(
@@ -414,6 +489,25 @@ def run_phone_reader_hold_session(
             target_duration_s=config.hold_seconds,
         )
         evidence.record_verdict(verdict_hold.to_dict())
+        notes["covering_tabs_closed"] = covering["closed"]
+        notes["nfc_service_reader_mode"] = _reader_mode_text(samples[-1])
+
+        # A hidden page holds no reader and the system dispatches a tag lying in the field, so
+        # the page is waited for before anything is presented. The hold verdict above stands.
+        live = samples[-1]
+        live_deadline = monotonic_fn() + config.start_timeout_s
+        while not live.is_held(config.browser_package) and monotonic_fn() < live_deadline:
+            sleep_fn(config.tap_poll_interval_s)
+            live = _capture_sample(
+                phone, cdp_port=config.cdp_port, url_prefix=site.base_url, elapsed_s=monotonic_fn() - hold_start
+            )
+            record(live, phase="before-presentation")
+        notes["page_before_presentation"] = (
+            f"held, reader mode {_reader_mode_text(live)}"
+            if live.is_held(config.browser_package)
+            else "NOT held: the card is presented anyway, and a tag is then dispatched by the system, not by the page"
+        )
+        notes["covering_tabs_closed"] = covering["closed"]
 
         before_worker_log = site.read_request_log()
         logcat_mark = phone.logcat_mark()
