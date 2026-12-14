@@ -19,7 +19,13 @@ import pytest
 from . import fakes
 from .bench import DEFAULT_ACR_PLACE, LabgridClient
 from .card_source import CardSourceError
-from .card_source_acr import AcrCardReader, NoCardError, ReaderNotFoundError, remote_acr_script
+from .card_source_acr import (
+    AcrCardReader,
+    CardAddressRefusedError,
+    NoCardError,
+    ReaderNotFoundError,
+    remote_acr_script,
+)
 from .card_source_nucula import (
     DEFAULT_BENCH_URL,
     TRACE_NAME,
@@ -328,6 +334,32 @@ def test_card_message_presents_what_the_reader_reads_fresh_each_time(tmp_path: P
     trace = (tmp_path / "run" / "nucula-console.txt").read_text(encoding="utf-8")
     assert fakes.DEFAULT_FAKE_CARD["message_hex"] not in trace
     assert "04aa..80" in trace and fakes.FAKE_CARD_UID not in trace
+
+
+def test_card_whose_address_the_page_refuses_is_never_presented(tmp_path: Path) -> None:
+    """A card with a plain-http address: the board gets no presentation command; the run gets the cause and the fix."""
+    plain_http = fakes.uri_record_hex(f"plain.example/login?p={CARD_P}&c={CARD_C}", code=0x03)
+    bench = _bench(tmp_path, card={"message_hex": plain_http})
+    evidence = EvidenceRun(tmp_path / "run")
+    source = _source(bench, evidence=evidence, message="card", card_reader=_reader(bench))
+
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        with source:
+            source.present_card()
+            pytest.fail("the card was presented although the page refuses its address")
+
+    assert "carries a plain-http address" in str(exc_info.value)
+    assert "reburn the card with an https template" in str(exc_info.value)
+    state = _state(bench)
+    assert state["commands"] == ["nfc"], "the status query of the start, and no presentation and no stop command"
+    assert state["connections"] == 2, "the identifier at start, the stored message for the presentation that was refused"
+    assert not source.health().active
+    assert _holders(bench) == {}, "the board's place is released"
+    trace = (tmp_path / "run" / "nucula-console.txt").read_text(encoding="utf-8")
+    assert "card not presented, its address refused: the card's stored message carries a plain-http address" in trace
+    assert "p(len=32, sha256=" in trace and "c(len=16, sha256=" in trace
+    for value in (CARD_P, CARD_C, plain_http, fakes.FAKE_CARD_UID, fakes.FAKE_BOARD_SERIAL):
+        assert value not in trace
 
 
 def test_card_message_with_no_card_on_the_reader_stops_before_the_board_is_opened(tmp_path: Path) -> None:

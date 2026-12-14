@@ -4,7 +4,9 @@ Verdicts and their statuses:
 
 - ``reader_hold``  pass / fail   - the page's NFC reader stayed held for the whole window.
 - ``tap_to_origin`` pass / fail / inconclusive - the page read the tag and the local Worker
-  logged the card request. ``inconclusive`` means no tap was observed anywhere.
+  logged the card request. ``inconclusive`` means no tap was observed anywhere. It is ``fail``
+  when the cause is known: the card was not presented (its stored address is one the login page
+  refuses), or the page itself reported that it refused the tag's address.
 - ``tag_leak``     pass / fail / inconclusive - Android logged no tag dispatch to any app.
   Any dispatch line is a leak from the page's point of view: to another app, or to Chrome
   as an intent (which only happens when the page's reader is not holding the tag).
@@ -21,7 +23,8 @@ from typing import Any
 
 from .bench import RESERVED_HOST_PORTS
 from .card_source import CardSource
-from .evidence import EvidenceRun
+from .card_source_acr import PAGE_REFUSAL_MARKER, CardAddressRefusedError
+from .evidence import EvidenceRun, redact_report, redact_text
 from .phone import (
     CHROME_PACKAGE,
     CdpError,
@@ -31,7 +34,7 @@ from .phone import (
     PhoneError,
     parse_nfc_logcat,
 )
-from .site import LocalWorkerSite, WorkerRequest, extract_log_delta, find_card_requests
+from .site import LocalWorkerSite, WorkerRequest, extract_log_delta, find_card_requests, find_client_messages
 
 START_BUTTON_PATTERN = r"Start NFC"
 PERMISSION_ALLOW_PATTERN = r"^(Allow\b.*|While using (?:the )?(?:app|site).*)$"
@@ -219,15 +222,24 @@ def evaluate_tap_to_origin(
     new_card_requests: Sequence[WorkerRequest],
     *,
     expected_origin: str,
+    client_messages: Sequence[str] = (),
+    not_presented: str = "",
 ) -> VerdictRecord:
+    """``client_messages`` are what the page reported to the Worker during the tap window, masked; ``not_presented``
+    is why the card source did not present the card."""
     page_saw_tag = bool(page_after_tap is not None and page_after_tap.saw_tag_read())
     worker_saw_card = len(new_card_requests) >= 1
+    page_refused_tag = any(PAGE_REFUSAL_MARKER in message for message in client_messages)
+    quoted = False
 
-    if page_saw_tag and worker_saw_card:
+    if not_presented:
+        status = "fail"
+        reason = f"the card was not presented, so no tap could arrive: {not_presented}"
+    elif page_saw_tag and worker_saw_card:
         first_req = new_card_requests[0]
         status = "pass"
         reason = (
-            f"page read tag and sent card request {first_req.method} {first_req.path} "
+            f"page read tag and sent card request {first_req.method} {redact_text(first_req.path)} "
             f"(HTTP {first_req.status}) to {expected_origin}"
         )
     elif page_saw_tag:
@@ -239,9 +251,18 @@ def evaluate_tap_to_origin(
             f"local Worker ({expected_origin}) logged a card request, but the page state shows no tag read "
             "(the request did not come from the page's reader)"
         )
+    elif page_refused_tag:
+        status = "fail"
+        quoted = True
+        reason = (
+            "the page read the tag and refused its address, so no tap reached the local Worker "
+            f'({expected_origin}); it reported: "{client_messages[-1]}"'
+        )
     else:
         status = "inconclusive"
         reason = f"neither the page nor the local Worker ({expected_origin}) observed a card tap"
+    if status != "pass" and client_messages and not quoted:
+        reason += f'; the page reported: "{client_messages[-1]}"'
 
     return VerdictRecord(
         verdict="tap_to_origin",
@@ -251,6 +272,9 @@ def evaluate_tap_to_origin(
             "expected_origin": expected_origin,
             "page_saw_tag": page_saw_tag,
             "worker_saw_card": worker_saw_card,
+            "page_refused_tag": page_refused_tag,
+            "page_client_messages": list(client_messages),
+            "not_presented": not_presented,
             "ndef_raw": page_after_tap.ndef_raw if page_after_tap else "",
             "visible_views": list(page_after_tap.visible_views) if page_after_tap else [],
             "worker_card_requests": [req.to_dict() for req in new_card_requests],
@@ -266,6 +290,8 @@ def evaluate_tag_leak(
     *,
     foreground_after_tap: str,
     browser_package: str = CHROME_PACKAGE,
+    not_presented: str = "",
+    client_messages: Sequence[str] = (),
 ) -> VerdictRecord:
     external = logcat.external_dispatches(browser_package)
     to_browser = [ev for ev in logcat.dispatch_events if ev.target_package == browser_package]
@@ -289,12 +315,19 @@ def evaluate_tag_leak(
     elif left_browser:
         status = "fail"
         reason = f"foreground left {browser_package} for {foreground_after_tap} during the tap window"
+    elif not_presented:
+        # nothing was presented, so there is no tap whose dispatch could be judged: a page state that says
+        # otherwise is not the harness's tap
+        status = "inconclusive"
+        reason = f"not judged, no tag was presented: {not_presented}"
     elif tap_observed:
         status = "pass"
         reason = "page read the tag and Android logged no tag dispatch to any app"
     else:
         status = "inconclusive"
         reason = "no tap was observed by the page, the Worker, or Android; the leak check has nothing to judge"
+        if client_messages:
+            reason += f'; the page reported: "{client_messages[-1]}"'
 
     return VerdictRecord(
         verdict="tag_leak",
@@ -306,6 +339,8 @@ def evaluate_tag_leak(
             "tap_observed": tap_observed,
             "foreground_after_tap": foreground_after_tap,
             "left_browser": left_browser,
+            "not_presented": not_presented,
+            "page_client_messages": list(client_messages),
         },
         ts=_utc_now(),
     )
@@ -511,8 +546,14 @@ def run_phone_reader_hold_session(
 
         before_worker_log = site.read_request_log()
         logcat_mark = phone.logcat_mark()
-        presentation = card_source.present_card(timeout_s=config.tap_timeout_s)
-        notes["card_presentation"] = presentation.detail
+        not_presented = ""
+        try:
+            presentation = card_source.present_card(timeout_s=config.tap_timeout_s)
+            notes["card_presentation"] = presentation.detail
+        except CardAddressRefusedError as exc:
+            # Nothing was presented, so no tap can arrive: the run is not left to end "no tap observed".
+            not_presented = redact_text(str(exc))
+            notes["card_presentation"] = f"NOT presented: {not_presented}"
 
         tap_start = monotonic_fn()
         after_worker_log = before_worker_log
@@ -541,7 +582,7 @@ def run_phone_reader_hold_session(
 
             page_saw_tag = bool(page_after_tap and page_after_tap.saw_tag_read())
             left_browser = bool(fg_after_tap) and fg_after_tap != config.browser_package
-            if (page_saw_tag and new_card_reqs) or logcat_report.has_any_tag_dispatch() or left_browser:
+            if not_presented or (page_saw_tag and new_card_reqs) or logcat_report.has_any_tag_dispatch() or left_browser:
                 break
             if (monotonic_fn() - tap_start) >= config.tap_timeout_s:
                 break
@@ -550,16 +591,29 @@ def run_phone_reader_hold_session(
         _best_effort_screenshot(phone, evidence, "03-after-tap.png", screenshots)
         logcat_path = evidence.write_logcat(logcat_report.raw_lines)
         worker_log_path = evidence.write_worker_log(after_worker_log)
+        # What the page reported during the tap window; a refusal it logs there is the cause of a missing tap.
+        client_messages = [
+            redact_report(message, extra_tokens=evidence.redact_tokens)
+            for message in find_client_messages(extract_log_delta(before_worker_log, after_worker_log))
+        ]
 
         trace_name = trace_path.name if (trace_path := getattr(card_source, "trace_path", None)) else ""
 
-        verdict_tap = evaluate_tap_to_origin(page_after_tap, new_card_reqs, expected_origin=site.base_url)
+        verdict_tap = evaluate_tap_to_origin(
+            page_after_tap,
+            new_card_reqs,
+            expected_origin=site.base_url,
+            client_messages=client_messages,
+            not_presented=not_presented,
+        )
         verdict_leak = evaluate_tag_leak(
             logcat_report,
             page_after_tap,
             new_card_reqs,
             foreground_after_tap=fg_after_tap,
             browser_package=config.browser_package,
+            not_presented=not_presented,
+            client_messages=client_messages,
         )
         evidence.record_verdict(verdict_tap.to_dict())
         evidence.record_verdict(verdict_leak.to_dict())
@@ -571,6 +625,8 @@ def run_phone_reader_hold_session(
                 "card_source": card_source.name,
                 "worker_origin": site.base_url,
                 "page_url": page_url,
+                # set when the run stopped before the card was presented: the reason code of what stopped it
+                "run_stopped": "card_address_refused" if not_presented else "",
                 "screen_initial": {
                     "wakefulness": screen.wakefulness,
                     "unlocked": screen.unlocked,

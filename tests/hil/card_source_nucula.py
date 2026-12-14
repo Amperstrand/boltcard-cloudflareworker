@@ -39,6 +39,7 @@ from typing import Any, Protocol
 
 from .bench import DEFAULT_BENCH_HOST, LabgridClient
 from .card_source import CardSource, CardSourceError, CardSourceHealth, PresentationResult
+from .card_source_acr import CardAddressRefusedError, check_tap_address
 from .evidence import EvidenceRun, redact_text
 
 DEFAULT_BOARD_PLACE = "ccid-nucula"
@@ -865,15 +866,23 @@ class NuculaCardSource(CardSource):
             if self.card_reader is None:
                 raise CardSourceError("card message mode needs the ACR1252 reader")
             message_hex = self.card_reader.read_stored_message_hex()
+            check_tap_address(bytes.fromhex(message_hex))
             return f"nfc ndef {message_hex}"
         return f"nfc url {self.settings.bench_url}"
 
     def present_card(self, timeout_s: float = 45.0) -> PresentationResult:
-        """Present the tag for the board's 120-second lifetime (or until ``stop``)."""
+        """Present the tag for the board's 120-second lifetime (or until ``stop``).
+
+        A card whose stored address the login page refuses is not presented: the run stops with that cause.
+        """
         del timeout_s
         if not self._started:
             raise CardSourceError("the nucula card source is not started")
-        line = self._presentation_line()
+        try:
+            line = self._presentation_line()
+        except CardAddressRefusedError as exc:
+            self._trace(None, f"card not presented, its address refused: {exc}")
+            raise
         lines = self.console.send(line, until=_is_presentation_answer, timeout_s=self.settings.answer_wait_s)
         answer = next((text for text in lines if text.startswith("presenting ")), None)
         if answer is None:

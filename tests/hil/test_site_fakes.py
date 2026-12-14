@@ -24,6 +24,7 @@ from .site import (
     SshSiteRunner,
     extract_log_delta,
     find_card_requests,
+    find_client_messages,
     parse_worker_requests,
 )
 
@@ -323,3 +324,41 @@ def test_worker_request_parsing_and_delta() -> None:
     assert all(r.is_card_submission() for r in reqs)
     assert reqs[0].method == "POST" and reqs[0].path == "/login"
     assert reqs[1].method == "GET" and "p=AABBCC" in reqs[1].path
+
+
+def _client_error_report(message: str, *, stack_newlines: str) -> str:
+    """A report of the login page as the Worker logs it (handlers/clientErrorHandler.ts): a coloured WARNING
+    line, then one JSON object whose clientStack runs over several lines. Values are invented for this test."""
+    return (
+        "\x1b[90m2026-12-14T17:18:42.123Z\x1b[0m \x1b[33mWARNING\x1b[0m: {\n"
+        '  "level": "warn",\n  "message": "client-error",\n'
+        f'  "clientMessage": "{message}",\n'
+        '  "clientStack": "reportClientError@https://127.0.0.1:8890/static/js/client-error.js:1:1'
+        + stack_newlines
+        + 'extractNdefUrl@https://127.0.0.1:8890/static/js/nfc.js:79:9'
+        + stack_newlines
+        + 'async*",\n'
+        '  "clientSource": "nfc.js:extractNdefUrl",\n  "clientUrl": "/login"\n}\n'
+    )
+
+
+def test_client_messages_are_the_pages_reports_of_the_tap_window_in_order() -> None:
+    refusal = "NDEF URL extraction failed: url: (prefixes: lnurlw://,lnurlp://,https://)"
+    other = 'a "quoted" word, a backslash \\ and a line\nbreak'
+    before = "[wrangler:info] GET /status 200 OK (1ms)\n"
+    after = (
+        before
+        + _client_error_report(refusal, stack_newlines="\n")
+        + "[wrangler:info] POST /api/client-error 204 No Content (2ms)\n"
+        + _client_error_report(json.dumps(other)[1:-1], stack_newlines="\\n")
+    )
+
+    assert find_client_messages(extract_log_delta(before, after)) == [refusal, other]
+    assert find_card_requests(after) == [], "a report is not a card request"
+    assert find_client_messages(extract_log_delta(after, after)) == []
+    assert find_client_messages("") == []
+
+
+@pytest.mark.parametrize("log_text", ['{"clientMessage": "cut off', '{"clientMessage": "bad escape \\q"}', '{"clientMessage": 7}'])
+def test_a_report_that_is_not_complete_in_the_log_yields_nothing(log_text: str) -> None:
+    assert find_client_messages(log_text) == []

@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from .evidence import EvidenceRun, redact_obj, redact_text
+from .evidence import EvidenceRun, redact_obj, redact_report, redact_text
 
 CARD_P = "00112233445566778899aabbccddeeff"
 CARD_C = "0011223344556677"
@@ -67,3 +67,25 @@ def test_trace_path_and_redact_tokens_learned_during_the_run(tmp_path: Path) -> 
     assert "SYNTHBOARD01" not in written
     assert "<REDACTED_SERIAL>" in written
     assert json.loads(written)["port"].startswith("by-id/usb-_unit_<REDACTED_SERIAL>")
+
+
+def test_a_report_from_the_page_is_masked_put_on_one_line_and_bounded() -> None:
+    key_hex = "a1b2c3d4e5f60718293a4b5c6d7e8f90"  # invented for this test
+    text = f"  tap {CARD_P} key {key_hex} at /?p={CARD_P}&c={CARD_C}\n\tfrom 203.0.113.7, phone SYNTHPHONE01  "
+
+    out = redact_report(text, extra_tokens=("SYNTHPHONE01",))
+
+    assert out == "tap <hex redacted> key <hex redacted> at /?p=<REDACTED_CARD_DATA>&c=<REDACTED_CARD_DATA> from <REDACTED_IP>, phone <REDACTED_SERIAL>"
+    assert CARD_P not in out and key_hex not in out and "\n" not in out
+    # what is not card data stays: the page's own words, a short word of hex letters, a loopback address
+    assert redact_report("NDEF URL extraction failed: url (prefixes: lnurlw://) at 127.0.0.1:8890, facade, deadbeef") == (
+        "NDEF URL extraction failed: url (prefixes: lnurlw://) at 127.0.0.1:8890, facade, deadbeef"
+    )
+
+
+def test_a_long_report_is_cut_with_a_mark() -> None:
+    out = redact_report("x" * 400 + " y", limit=300)
+
+    assert out == "x" * 300 + " ..."
+    assert redact_report("x" * 300) == "x" * 300
+

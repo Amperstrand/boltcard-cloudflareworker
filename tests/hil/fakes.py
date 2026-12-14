@@ -136,8 +136,12 @@ DEFAULT_FAKE_CARD = {
 }
 
 
-def uri_record_hex(body: str, *, code: int = 0x04) -> str:
-    """One short NDEF URI record as hex (the pcscd bridge's `_build_ndef_url_record` without the 2-byte length)."""
+def uri_record_hex(body: str, *, code: int) -> str:
+    """One short NDEF URI record as hex (the pcscd bridge's `_build_ndef_url_record` without the 2-byte length).
+
+    `body` is the address without its scheme; `code` is the URI identifier code, never defaulted: 0x03 is
+    http:// and 0x04 is https://, and a default would turn a plain-http address into an https one silently.
+    """
     payload = bytes([code]) + body.encode("utf-8")
     return (bytes([0xD1, 0x01, len(payload), 0x55]) + payload).hex()
 

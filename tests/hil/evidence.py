@@ -27,6 +27,8 @@ _MAC_RE = re.compile(
     r"|(?<![0-9A-Fa-f-])(?:[0-9A-Fa-f]{2}-){5}[0-9A-Fa-f]{2}(?![0-9A-Fa-f-])"
 )
 _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+# A run of hex as long as a card identifier, a key or a stored message.
+_HEX_RUN_RE = re.compile(r"\b[0-9A-Fa-f]{14,}\b")
 
 
 def _replace_non_loopback_ip(match: re.Match[str]) -> str:
@@ -67,6 +69,16 @@ def redact_text(text: str, *, extra_tokens: Sequence[str] = ()) -> str:
         if len(clean) >= 4:
             out = out.replace(clean, "<REDACTED_SERIAL>")
     return out
+
+
+def redact_report(text: str, *, extra_tokens: Sequence[str] = (), limit: int = 300) -> str:
+    """Text that came from elsewhere (the page's own error report) on its way into a verdict.
+
+    ``redact_text``, and no run of hex as long as a card identifier, a key or a stored message; on one
+    line, and cut with a mark when longer than ``limit``.
+    """
+    out = " ".join(_HEX_RUN_RE.sub("<hex redacted>", redact_text(text, extra_tokens=extra_tokens)).split())
+    return out if len(out) <= limit else out[:limit].rstrip() + " ..."
 
 
 def redact_obj(obj: Any, *, extra_tokens: Sequence[str] = ()) -> Any:

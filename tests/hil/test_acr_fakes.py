@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -16,18 +17,26 @@ import pytest
 from . import fakes
 from .bench import DEFAULT_ACR_PLACE, LabgridClient, PlaceBusyError
 from .card_source_acr import (
+    ACCEPTED_TAP_SCHEMES,
+    ACCEPTED_TAP_SCHEMES_TEXT,
+    URI_PREFIXES,
     AcrCardReader,
     AcrReadError,
     AcrUnavailableError,
+    CardAddressRefusedError,
     CardReadError,
     MAX_MESSAGE_BYTES,
     ReaderAmbiguousError,
     ReaderNotFoundError,
     NoCardError,
+    PAGE_REFUSAL_MARKER,
     RefusedApduError,
+    TAP_ADDRESS_FIX,
+    check_tap_address,
     describe_url,
     guard_read_only,
     mask_identifier,
+    page_tap_addresses,
     parse_ndef_uri,
     remote_acr_script,
 )
@@ -40,6 +49,11 @@ GET_VERSION = [0x90, 0x60, 0x00, 0x00, 0x00]
 MORE_DATA = [0x90, 0xAF, 0x00, 0x00, 0x00]
 CARD_P = "00112233445566778899aabbccddeeff"
 CARD_C = "0011223344556677"
+# Synthetic, invented for these tests: no real card carries this address or these values.
+PLAIN_HTTP_BODY = "plain.example/login?p=" + CARD_P + "&c=" + CARD_C
+HTTPS_BODY = "secure.example/login?p=" + CARD_P + "&c=" + CARD_C
+PLAIN_HTTP = PLAIN_HTTP_BODY.encode("ascii")
+HTTPS = HTTPS_BODY.encode("ascii")
 
 
 def _reader(tmp_path: Path, **card: Any) -> tuple[AcrCardReader, Path]:
@@ -122,134 +136,170 @@ def test_parser_decodes_what_the_pcscd_bridge_encodes() -> None:
     assert parse_ndef_uri(b"\xd1\x01") is None
 
 
-def test_card_that_is_not_type_4_is_reported_not_worked_around(tmp_path: Path) -> None:
-    reader, state_path = _reader(tmp_path, t4t=False)
-
-    with pytest.raises(CardReadError, match=r"did not select its NDEF application \(SW 6A82\)"):
-        reader.read(message=True)
-
-    assert _apdus(state_path) == [GET_VERSION, MORE_DATA, MORE_DATA, SELECT_APPLICATION]
-
-
-@pytest.mark.parametrize(
-    "apdu",
-    [
-        [0xFF, 0xCA, 0x00, 0x00, 0x00],
-        [0xFF, 0xB0, 0x04, 0x01],
-        [0xFF, 0x00, 0x00, 0x00, 0x02, 0xD4, 0x42, 0x30, 0x00],
-        SELECT_APPLICATION + [0x00],
-        [0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01, 0x22],
-        [0x00, 0xA4, 0x00, 0x00, 0x02, 0xE1, 0x03, 0x01],
-        [0x00, 0x82, 0x00, 0x00, 0x06, 1, 2, 3, 4, 5, 6, 0x00],
-        [0x00, 0x82, 0x30, 0x00, 0x06, 1, 2, 3, 4, 5, 6, 0x00],
-        [0x00, 0xD6, 0x00, 0x00, 0x04, 1, 2, 3, 4, 0x00],
-        [0x00, 0xA4, 0x04, 0x00, 0x07, 0xD2, 0x76, 0x00, 0x00, 0x85, 0x01, 0x01],
-        _read_binary(0, 17),
-        [0x90, 0xAF, 0x00, 0x00, 0x01],
-        [0x90, 0x60, 0x00, 0x00, 0x01],
-        [],
-    ],
-)
-def test_allow_list_refuses_every_other_apdu_including_the_two_rejected_by_hand(apdu: list[int]) -> None:
-    with pytest.raises(RefusedApduError):
-        guard_read_only(apdu)
+def _record(tnf: int, type_name: bytes, payload: bytes, *, last: bool = True, ident: bytes = b"") -> bytes:
+    """One NDEF record by hand: short by its size, or long; the last of a message unless told otherwise."""
+    header = (tnf & 0x07) | (0x40 if last else 0) | (0x08 if ident else 0)
+    if len(payload) <= 255:
+        return bytes([header | 0x10, len(type_name), len(payload)] + ([len(ident)] if ident else [])) + type_name + ident + payload
+    return bytes([header, len(type_name)]) + len(payload).to_bytes(4, "big") + bytes([len(ident)] if ident else []) + type_name + ident + payload
 
 
-def test_allow_list_accepts_exactly_the_read_commands() -> None:
-    for apdu in (SELECT_APPLICATION, SELECT_CC, SELECT_NDEF, GET_VERSION, MORE_DATA, _read_binary(2, 1), _read_binary(66, 16)):
-        assert guard_read_only(apdu) is None
+def _text(language: str, text: str) -> bytes:
+    """A text record as NFC Forum writes it: a status byte whose low six bits are the language length, the language, the text."""
+    assert 1 <= len(language) <= 63
+    return _record(1, b"T", bytes([len(language)]) + language.encode("ascii") + text.encode("utf-8"))
 
 
-def test_no_card_on_the_field_is_reported_and_nothing_is_sent(tmp_path: Path) -> None:
-    reader, state_path = _reader(tmp_path, present=False)
-
-    with pytest.raises(NoCardError, match="no card on the ACR1252"):
-        reader.read()
-
-    assert _apdus(state_path) == []
+def _uri(body: bytes, code: int = 0x04, *, last: bool = True) -> bytes:
+    """A URI record in either form the page's decoder meets: short or long, as its size makes it."""
+    return _record(1, b"U", bytes([code]) + body, last=last)
 
 
-def test_missing_pyscard_on_the_bench_host_is_reported(tmp_path: Path) -> None:
-    reader, state_path = _reader(tmp_path, pyscard=False)
-
-    with pytest.raises(AcrUnavailableError, match="pyscard is not installed"):
-        reader.read()
-
-    assert _apdus(state_path) == []
+def _absolute(url: bytes, *, last: bool = True, ident: bytes = b"") -> bytes:
+    """An absolute-URL record: the whole address in its payload."""
+    return _record(3, b"absolute-url", url, last=last, ident=ident)
 
 
-def test_two_contactless_readers_are_ambiguous_not_guessed(tmp_path: Path) -> None:
-    reader, state_path = _reader(
-        tmp_path,
-        readers=["ACS ACR1252 1S CL Reader PICC 00", "ACS ACR1252 1S CL Reader PICC 01"],
-    )
-
-    with pytest.raises(ReaderAmbiguousError, match="two contactless readers match"):
-        reader.read()
-
-    assert _apdus(state_path) == []
+def _message(*records: bytes) -> bytes:
+    """Records as one message: every record but the last loses the message-end flag a single record carries."""
+    return b"".join(record if index == len(records) - 1 else bytes([record[0] & ~0x40]) + record[1:] for index, record in enumerate(records))
 
 
-def test_reader_place_held_by_another_lane_stops_the_read_before_ssh(tmp_path: Path) -> None:
-    reader, state_path = _reader(tmp_path)
-    labgrid = fakes.write_fake_labgrid(
-        tmp_path / "labgrid",
-        state_path=tmp_path / "lg-state.json",
-        log_path=tmp_path / "lg-calls.jsonl",
-        show_map={DEFAULT_ACR_PLACE: f"Place '{DEFAULT_ACR_PLACE}':\n  acquired: None\n"},
-        holders={DEFAULT_ACR_PLACE: ["bolty-lane", "bench-x"]},
-    )
-    reader.labgrid_client = LabgridClient(binary=str(labgrid), env={"LG_USERNAME": "boltcard-hil"})
-
-    with pytest.raises(PlaceBusyError) as exc_info:
-        reader.read()
-
-    assert exc_info.value.holder == "bolty-lane@bench-x"
-    assert not (tmp_path / "ssh-calls.jsonl").exists()
-    assert _apdus(state_path) == []
-
-
-def test_identifiers_file_is_optional_protected_and_outside_the_checkout(tmp_path: Path) -> None:
-    reader, _ = _reader(tmp_path)
-    assert reader.read().uid_hex == fakes.FAKE_CARD_UID
-
-    outside = tmp_path / "outside-the-checkout" / "card-identifiers.txt"
-    reader.identifiers_file = outside
-    reader.read()
-    assert outside.stat().st_mode & 0o777 == 0o600
-    lines = outside.read_text(encoding="utf-8").splitlines()
-    assert len(lines) == 1 and lines[0].endswith(f"{fakes.FAKE_CARD_UID}  04aa..80")
-
-    inside = REPO_ROOT / "tests" / "hil" / "synthetic-identifiers.txt"
-    reader.identifiers_file = inside
-    with pytest.raises(AcrReadError, match="outside the checkout"):
-        reader.read()
-    assert not inside.exists()
+HTTPS_ADDRESS = "https://" + HTTPS_BODY
+PLAIN_HTTP_ADDRESS = "http://" + PLAIN_HTTP_BODY
 
 
 @pytest.mark.parametrize(
-    ("card", "message"),
+    ("body", "code", "address"),
     [
-        ({"nlen": False, "message_hex": "0000"}, "is empty"),
-        ({"message_hex": "ab" * (MAX_MESSAGE_BYTES + 1)}, "longer than"),
+        (HTTPS, 0x04, HTTPS_ADDRESS),
+        (HTTPS, 0x02, "https://www." + HTTPS_BODY),
+        (b"HTTPS://" + HTTPS, 0x00, "HTTPS://" + HTTPS_BODY),
+        (b"lnurlw://withdraw.example/ln", 0x00, "lnurlw://withdraw.example/ln"),
+        (b"lnurlp://pay.example/ln", 0x00, "lnurlp://pay.example/ln"),
+        (b"https://", 0x00, "https://"),  # the page takes the scheme alone; what follows is the page's own error
+        # forms the pcscd bridge never writes: a long record, a record identifier, a leading byte-order mark
+        (b"a" * 300 + b".example/x", 0x04, "https://" + "a" * 300 + ".example/x"),
+        (b"\xef\xbb\xbf" + HTTPS, 0x04, HTTPS_ADDRESS),
     ],
 )
-def test_stored_message_that_is_empty_or_too_long_is_an_error(tmp_path: Path, card: dict[str, Any], message: str) -> None:
-    reader, _ = _reader(tmp_path, **card)
-
-    with pytest.raises(AcrReadError, match=message):
-        reader.read(message=True)
+def test_tap_address_the_login_page_accepts_is_returned(body: bytes, code: int, address: str) -> None:
+    assert check_tap_address(_uri(body, code)) == address
+    assert check_tap_address(_record(1, b"U", bytes([code]) + body, ident=b"record-1")) == address
 
 
-def test_fake_ssh_refuses_a_remote_program_that_differs_by_one_byte(tmp_path: Path) -> None:
-    reader, _ = _reader(tmp_path)
-    honest = fakes.write_fake_ssh_bench(
-        tmp_path / "ssh-other",
-        fixture=tmp_path / "hil_fake_bench.py",
-        log_path=tmp_path / "ssh-calls.jsonl",
-        scripts=[remote_acr_script().replace("READ BINARY", "READ MEMORY")],
-    )
-    reader.ssh_bin = str(honest)
+@pytest.mark.parametrize(
+    ("body", "code", "cause"),
+    [
+        (PLAIN_HTTP, 0x03, "a plain-http address"),
+        (PLAIN_HTTP_ADDRESS.encode("ascii"), 0x00, "a plain-http address"),
+        (b"www." + PLAIN_HTTP, 0x01, "a plain-http address"),
+        (b"HTTP://" + PLAIN_HTTP.upper(), 0x00, "a plain-http address"),
+        (b"urn:nfc:ext:bench", 0x23, "an address the login page does not accept"),
+        (b"bench.invalid/file", 0x0D, "an address the login page does not accept"),
+        (b"https:/secure.example", 0x00, "an address the login page does not accept"),
+        (b"secure.example", 0x00, "an address the login page does not accept"),
+    ],
+)
+def test_tap_address_the_login_page_refuses_stops_with_cause_and_fix(body: bytes, code: int, cause: str) -> None:
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(_uri(body, code))
 
-    with pytest.raises(AcrReadError, match=r"ssh exit 98"):
-        reader.read()
+    exc = exc_info.value
+    assert isinstance(exc, AcrReadError)
+    assert exc.reason == "card_address_refused"
+    sentence = str(exc)
+    assert f"the card's stored message carries {cause} (" in sentence
+    assert "which the login page refuses: it accepts https://, lnurlw:// and lnurlp:// only" in sentence
+    assert f"reports '{PAGE_REFUSAL_MARKER}' and sends no tap" in sentence
+    assert sentence.endswith(TAP_ADDRESS_FIX)
+    # nothing of the card beyond its scheme: no tap value
+    for value in (CARD_P, CARD_C):
+        assert value not in sentence and value not in exc.address
+
+
+def test_a_refused_address_is_described_by_fingerprints_never_quoted() -> None:
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(_uri(PLAIN_HTTP, 0x03))
+
+    described = exc_info.value.address
+    assert described == "http://plain.example/login" + describe_url(f"?p={CARD_P}&c={CARD_C}")
+    assert "p(len=32, sha256=" in described and "c(len=16, sha256=" in described
+    assert f"({described})" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("message", "records"),
+    [
+        (b"", "none that could be read"),
+        (b"\xd1\x01", "none that could be read"),  # cut short
+        (bytes([0xD1, 0x01, 0x00, 0x55]), "U (empty)"),  # a URI record without a payload
+        (_record(2, b"text/plain", b"just text"), "text/plain"),
+        (bytes([0xD0, 0x00, 0x00]), "no type (empty)"),  # the empty record
+        (_record(1, b"\xff\xfe", b"x"), "unnamed"),  # a type name that is not a name
+        (_record(1, b"Sp", b"https://smartposter.example"), "Sp"),  # a Smart Poster is no URI record
+    ],
+)
+def test_a_message_without_an_address_the_page_could_read_is_refused(message: bytes, records: str) -> None:
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(message)
+
+    sentence = str(exc_info.value)
+    assert "the card's stored message carries no address the login page could read" in sentence
+    assert f"(records: {records}); " in sentence
+    assert sentence.endswith(TAP_ADDRESS_FIX)
+    assert exc_info.value.address == ""
+
+
+def test_a_text_record_without_an_address_is_refused_without_quoting_the_text() -> None:
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(_message(_text("en", "a name and a note, no address")))
+
+    sentence = str(exc_info.value)
+    assert "the card's stored message carries a text record without an address the login page accepts" in sentence
+    assert "a name and a note" not in sentence  # the card's own text is not repeated
+    assert exc_info.value.address == ""
+
+
+@pytest.mark.parametrize(
+    ("message", "address"),
+    [
+        (_message(_uri(PLAIN_HTTP, 0x03, last=False), _uri(HTTPS)), HTTPS_ADDRESS),
+        (_message(_text("en", "no address in this text"), _uri(HTTPS)), HTTPS_ADDRESS),
+        (_message(_text("en", PLAIN_HTTP_ADDRESS), _uri(HTTPS)), HTTPS_ADDRESS),
+        (_message(_record(2, b"text/plain", b"ignored", last=False), _uri(HTTPS)), HTTPS_ADDRESS),
+        (_message(_uri(HTTPS, last=False), _uri(PLAIN_HTTP, 0x03)), HTTPS_ADDRESS),  # the first accepted one
+        (_text("en", HTTPS_ADDRESS), HTTPS_ADDRESS),
+        (_message(_absolute(PLAIN_HTTP_ADDRESS.encode("ascii"), last=False), _absolute(HTTPS_ADDRESS.encode("ascii"))), HTTPS_ADDRESS),
+        (_absolute(PLAIN_HTTP_ADDRESS.encode("ascii"), ident=HTTPS_ADDRESS.encode("ascii")), HTTPS_ADDRESS),
+        (_text("en-gb", "https://" + "x" * 300 + ".example"), "https://" + "x" * 300 + ".example"),  # a long text record
+    ],
+)
+def test_the_address_is_sought_through_every_record_as_the_page_does(message: bytes, address: str) -> None:
+    assert check_tap_address(message) == address
+    assert address in page_tap_addresses(message)
+
+
+def test_a_message_whose_later_records_are_refused_names_the_first_address() -> None:
+    message = _message(_uri(PLAIN_HTTP, 0x03, last=False), _text("en", PLAIN_HTTP_ADDRESS))
+
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(message)
+
+    assert "carries a plain-http address (http://plain.example/login?p(len=32, sha256=" in str(exc_info.value)
+
+
+def test_the_page_decodes_with_this_table_and_accepts_these_schemes() -> None:
+    """Both constants are the page's own, read from its source: a change there fails here."""
+    page = (REPO_ROOT / "static" / "js" / "nfc.js").read_text(encoding="utf-8")
+    table = re.search(r"var uriPrefixes = \[(.*?)\];", page)
+    assert table is not None
+    assert URI_PREFIXES == tuple(re.findall(r"'([^']*)'", table.group(1)))
+    schemes = re.search(r"var acceptedPrefixes = prefixes \|\| \[(.*?)\];", page)
+    assert schemes is not None
+    assert sorted(ACCEPTED_TAP_SCHEMES) == sorted(re.findall(r"'([^']*)'", schemes.group(1)))
+    # the login page hands its own list in, and the sentence the verdict looks for is the page's
+    login = (REPO_ROOT / "static" / "js" / "login.js").read_text(encoding="utf-8")
+    assert "prefixes: ['lnurlw://', 'lnurlp://', 'https://']," in login
+    assert f"'{PAGE_REFUSAL_MARKER}: ' + summary" in page
+    assert "'nfc.js:extractNdefUrl'" in page

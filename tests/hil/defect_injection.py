@@ -157,7 +157,44 @@ MUTATIONS = [
      "        while not live.is_held(config.browser_package) and monotonic_fn() < live_deadline:\n",
      "        while False:\n",
      [f"{H}::test_reader_that_never_holds_fails_after_the_start_timeout"]),
+    ("M40 card presented although the page refuses its address", "card_source_nucula.py",
+     "            check_tap_address(bytes.fromhex(message_hex))\n", "            pass\n",
+     ["test_nucula_fakes.py", H]),
+    ("M41 refused card address quoted in full", "card_source_acr.py",
+     "    described = describe_url(first)\n", "    described = first\n", ["test_acr_fakes.py"]),
+    ("M42 http and https identifier codes swapped", "card_source_acr.py",
+     '    "http://",\n    "https://",\n', '    "https://",\n    "http://",\n', ["test_acr_fakes.py"]),
+    ("M43 only the first record of a message is looked at", "card_source_acr.py",
+     "    for tnf, type_name, record_id, payload in _ndef_records(raw):\n",
+     "    for tnf, type_name, record_id, payload in _ndef_records(raw)[:1]:\n", ["test_acr_fakes.py"]),
+    ("M44 address scheme matched with its case", "card_source_acr.py",
+     "        if address.lower().startswith(ACCEPTED_TAP_SCHEMES):\n", "        if address.startswith(ACCEPTED_TAP_SCHEMES):\n",
+     ["test_acr_fakes.py"]),
+    ("M45 the page's own refusal sentence not pinned to the page", "card_source_acr.py",
+     'PAGE_REFUSAL_MARKER = "NDEF URL extraction failed"', 'PAGE_REFUSAL_MARKER = "NDEF extraction failed"',
+     ["test_acr_fakes.py", H]),
+    ("M46 a card that was not presented counted as no tap", "verdicts.py",
+     '    if not_presented:\n        status = "fail"\n        reason = f"the card was not presented, so no tap could arrive: {not_presented}"\n',
+     '    if False:\n        status = "fail"\n        reason = f"the card was not presented, so no tap could arrive: {not_presented}"\n',
+     [H]),
+    ("M47 the page's refusal of the tag ignored", "verdicts.py",
+     "    page_refused_tag = any(PAGE_REFUSAL_MARKER in message for message in client_messages)\n", "    page_refused_tag = False\n",
+     [H]),
+    ("M48 the page's reports read from the whole Worker log, not the tap window", "verdicts.py",
+     "            for message in find_client_messages(extract_log_delta(before_worker_log, after_worker_log))\n",
+     "            for message in find_client_messages(after_worker_log)\n",
+     [f"{H}::test_a_report_from_before_the_tap_window_is_not_blamed_on_the_tap"]),
+    ("M49 leak judged a pass although no card was presented", "verdicts.py",
+     '    elif not_presented:\n        # nothing was presented', '    elif False:\n        # nothing was presented', [H]),
 ]
+
+# repository files outside tests/hil that a test reads as an outside oracle
+READ_FROM_REPO = (
+    "scripts/pcscd-bridge.py",  # the outside encoder of a stored message
+    "static/js/nfc.js",  # the login page's address rule and its refusal sentence
+    "static/js/login.js",  # the schemes the login page accepts
+    "scripts/dev/lib.mjs",  # the dev script's port pool
+)
 
 
 SCRATCH = Path(tempfile.mkdtemp(prefix="hil-defect-injection-"))
@@ -168,9 +205,9 @@ def run(label: str, mutation: tuple | None) -> int:
     if work.exists():
         shutil.rmtree(work)
     (work / "tests").mkdir(parents=True)
-    # the one file outside tests/hil a test reads: the pcscd bridge, as the outside encoder of a stored message
-    (work / "scripts").mkdir()
-    shutil.copy2(HIL_DIR.parents[1] / "scripts" / "pcscd-bridge.py", work / "scripts" / "pcscd-bridge.py")
+    for relative in READ_FROM_REPO:
+        (work / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(HIL_DIR.parents[1] / relative, work / relative)
     shutil.copytree(HIL_DIR, work / "tests" / "hil", ignore=shutil.ignore_patterns("__pycache__"))
     tests = [
         "test_bench_fakes.py", "test_phone_fakes.py", "test_site_fakes.py", "test_card_source_fakes.py",
