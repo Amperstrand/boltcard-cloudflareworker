@@ -25,7 +25,7 @@ Status words and citation forms are those of ECOSYSTEM-MAP.md. "CI" is whether a
 | Story | Node tier | Pipeline tier | Browser, virtual card | Virtual reader | Bench (labgrid) | CI | Status |
 |---|---|---|---|---|---|---|---|
 | ECO-01 keys endpoint serves the programmer | exists | exists | exists (programming page + model, `tests/e2e/journeys.spec.ts:6`) | by reading | missing | yes | proven by run on 2026-12-14 (node, pipeline); the real app: no executor |
-| ECO-02 tap verifies, tampered tap refused | exists | exists | exists | by reading | reported, not re-run (`handoff:NIGHT3-REPORT.md`) | yes | proven by run on 2026-12-14 (node, pipeline) |
+| ECO-02 tap verifies, tampered tap refused | exists | exists | exists: a tap verifies (`tests/e2e/journeys.spec.ts:4`); a tampered tap is refused (`tests/e2e/identity-2fa.spec.ts:171`, `tests/e2e/pos-keyboard-wedge.spec.ts:147`) | by reading | reported, not re-run (`handoff:NIGHT3-REPORT.md`) | yes | proven by run on 2026-12-14 (node, pipeline) |
 | ECO-03 Cashu card settles at its backend | exists | exists | missing | n/a | missing | yes | proven by run on 2026-12-14 against the stub; the real backend: not verified |
 | ECO-04 Lightning card pays once | exists | exists | missing | n/a | missing (regtest executor exists, not run) | yes | proven by run on 2026-12-14 against the stub |
 | ECO-05 one verdict on every executor | exists | exists | **missing** | n/a | n/a | yes | proven by run on 2026-12-14 on two of three software tiers |
