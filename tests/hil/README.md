@@ -15,7 +15,7 @@ verdicts. Each is `pass`, `fail`, or `inconclusive` with a reason and the eviden
 
 | Verdict | Question | `pass` when |
 |---|---|---|
-| `reader_hold` | Does the page keep the Web NFC reader held? | every sample in the hold window shows the page visible, NDEF reader present, permission granted, hold state on, and Chrome in the foreground |
+| `reader_hold` | Does the page keep the Web NFC reader held? | every sample in the hold window shows the page visible, NDEF reader present, permission granted, hold state on, Chrome in the foreground, and the phone's NFC service not reporting reader mode off |
 | `tap_to_origin` | Did the card tap reach the local Worker from the page's own reader? | the page reports a tag read and the Worker request log gains a card submission |
 | `tag_leak` | Did the tag go anywhere it should not? | a tap was observed and Android logged no tag dispatch at all in the tap window |
 
@@ -24,12 +24,19 @@ tag to Chrome as an intent (the page did not hold the reader), or when the foreg
 Chrome with no dispatch line to explain it. It is `inconclusive`, never `pass`, when nothing
 observed a tap: a card that was never presented proves nothing about leaks.
 
+Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
+service says whether a reader-mode client exists at all (`mEnableReader: true|false` in
+`dumpsys nfc`, recorded as `nfc_reader_mode`). A page that says it holds the reader while the
+service says reader mode is off is not held. A service that prints nothing of the kind reports
+`null`, which does not count against the sample.
+
 ## Layout
 
 | File | Role |
 |---|---|
 | `bench.py` | bench lock (`flock`, non-blocking), labgrid places, device identity probe |
 | `phone.py` | `Phone` over a transport: screen state, Chrome, CDP page state, UI taps, logcat |
+| `cdp.py` | the one DevTools program: lists and closes tabs, reads the live tab, grants the permission; run in-process or, as `python3 -c <this file>`, on the bench host |
 | `site.py` | local Worker on a loopback port through `scripts/dev/worker.mjs`, `adb reverse` |
 | `card_source.py` | how the card is presented: `operator`, `relay`, or `nucula` (the factory) |
 | `card_source_nucula.py` | the Nucula board as the tag: one serial console session over `ssh` |
@@ -64,7 +71,21 @@ The suite passes in about half a minute with every bench tool replaced by a fake
   `labgrid-client`, `adb` and `node` executables and loopback-only fake Worker and DevTools
   servers, in a subprocess whose `PATH` holds only decoys for the real tools;
 - each verdict scenario: held, hold dropped, tag dispatched to another app, tag dispatched to
-  Chrome as an intent, no tap;
+  Chrome as an intent, no tap, and a page covered by another tab (the drop is reported, the
+  covering tab is closed, the page comes back);
+- the browser as the hand runs of 2026-12-13 left it, both defects in fakes that were red
+  before their fix. A stale tab of the harness's own address, hidden and frozen (it completes
+  the socket handshake and never answers): the harness closes every tab of that address before
+  it opens the page, never a tab of another address nor one of a longer port. A reader that
+  finds a frozen tab: it takes the tab that is visible and answers, skips the frozen one
+  within a short bound, reports a page that answers while hidden as hidden, retries a bounded
+  number of times when nothing answers, and gives up with a reason instead of waiting. A fresh
+  address whose NFC permission is still a prompt: the harness grants it for its origin before
+  the page is opened and the page then arms itself (it is not tapped again); a refused grant
+  stops the run before anything is opened and gives the port forward back. A page that is not
+  holding the reader at the end of the hold window is waited for before the card is presented
+  (the hold verdict stands as recorded). The same program text is exercised over a fake `ssh`
+  as runs on the bench host;
 - the logcat window: reads are bounded on the phone with `-T <mark>` (or a bounded tail when
   unmarked), lines at or before the mark are never counted, the buffer is never cleared, and
   text `adb` reads decode with UTF-8 replacement while binary reads (`screencap -p`) stay
@@ -101,8 +122,34 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/hil/defect_injection.py
 It copies `tests/hil` to a scratch directory, applies one code mutation at a time (places
 never released, identity mismatch accepted, leak verdict ignoring external dispatch, hardware
 tests running without `--hil`, board opened with data-terminal-ready asserted, card data not
-redacted, card APDU allow-list disabled, and so on), and requires a test to fail for each. A
-mutated copy that cannot be imported does not count as a kill.
+redacted, card APDU allow-list disabled, stale tabs never closed, the permission never
+granted, a refused grant ignored, a frozen tab preferred over a visible one, a covering tab
+never closed or closed behind an app, the NFC service witness ignored, a held page tapped
+again, and so on), and requires a test to fail for each. A mutated copy that cannot be
+imported does not count as a kill.
+
+## How a session prepares the browser
+
+In this order, each step bounded and each failure recorded in `summary.json` under `notes`:
+
+1. `adb forward` of `--cdp-port` to Chrome's DevTools socket.
+2. **Stale tabs are closed.** One login tab is left per run. Every tab of the harness's own
+   loopback origin goes (`/json`, then `/json/close/<id>`); nothing of another address is
+   touched. The count is `stale_tabs_closed`.
+3. **The NFC permission is granted** for the harness's origin (`Browser.grantPermissions` on
+   the browser-level socket). The permission belongs to the address: with it still a prompt
+   the page never arms by itself. A refusal stops the run here (`nfc_permission_grant`).
+4. The page is opened and read once. A page that already holds the reader is left alone: the
+   button shows the opposite action while the hold is on, and tapping it would release the
+   reader (`start_tap`). Only a page that does not hold it gets the start button, then the
+   `Allow` prompt when there is one.
+5. Hold window. A sample that shows the page hidden while Chrome is the foreground app has a
+   covering tab: the other tab that reports itself visible. It is closed (`covering_tabs_closed`,
+   and on the sample). The sample that saw the drop stands: the verdict reports it.
+6. Before the card is presented, a page that is not holding the reader is waited for, up to
+   `--start-timeout` (`page_before_presentation`). A hidden page holds no reader, and the
+   system then dispatches a tag lying in the field. If the page still does not hold, the card
+   is presented anyway and the note says so.
 
 ## What the fakes cannot prove
 
@@ -115,6 +162,11 @@ coordinator under contention. Those need a hardware run:
 - whether the tag dispatch lines on this Android build match the parser (the parser accepts
   `cmp=pkg/class` and `cmp=ComponentInfo{pkg/class}`, and epoch or threadtime timestamps);
 - whether the `Start NFC Scan` button and the `Allow` prompt are where the UI dump says;
+- whether this Chrome build accepts `Browser.grantPermissions` on its DevTools socket and
+  really arms the page by itself afterwards (the fake server only echoes the protocol);
+- whether a hidden tab of this Chrome build stops answering the way the fake frozen tab does,
+  and how long a freshly opened tab takes to answer on the day;
+- whether closing a covering tab really makes the page visible and armed again, and how fast;
 - real timing: how long after the tap the Worker logs the request;
 - the board: that the real console echoes and answers as the fake does, that the prompt
   comes up within the settle and probe windows, that `nfc url` / `nfc ndef` make the phone's
@@ -314,6 +366,14 @@ board's port is opened.
   device serial`).
 - Confirm that the phone's `logcat` accepts `-d -v epoch -T <sssss.mmm>`, keeps each read
   bounded, and decodes non-UTF-8 bytes with replacement instead of stopping the run.
+- Read `summary.json` `notes` of the next run first: `stale_tabs_closed`, `nfc_permission_grant`,
+  `covering_tabs_closed`, `nfc_service_reader_mode`, `page_before_presentation`. If the grant
+  is refused, the run stops before the page is opened; open the page once by hand on that
+  address, answer `Allow`, and report the refusal with the Chrome build number.
+- Confirm that `adb shell dumpsys nfc | grep -aE 'mEnableReader'` prints `mEnableReader: true`
+  while the page holds the reader and `false` while it does not. A sample with
+  `nfc_reader_mode: null` means the service printed nothing of the kind: the witness was
+  missing, not positive.
 - Check the checkout on `--bench-host` named by `--remote-repo-root`, its Node.js version,
   and `scripts/dev/worker.mjs` by hand if the remote checkout changes.
 - If a run is killed, the Worker stays up on `--bench-host`. Stop it in that checkout with
