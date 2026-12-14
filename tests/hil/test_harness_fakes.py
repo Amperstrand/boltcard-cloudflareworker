@@ -28,7 +28,9 @@ from .card_source_acr import (
     SELECT_APPLICATION,
     SELECT_CC,
     SELECT_NDEF,
+    TAP_ADDRESS_FIX,
     CardAddressRefusedError,
+    check_tap_address,
 )
 from .card_source_nucula import NuculaCardSource, remote_console_script
 from .card_source import CardSource, OperatorCardSource, PresentationResult
@@ -909,6 +911,33 @@ def test_the_run_stops_when_the_cards_address_would_be_refused_and_names_the_cau
     assert summary["run_stopped"] == "card_address_refused"
     assert summary["notes"]["card_presentation"] == f"NOT presented: {cause}"
     assert "reburn the card with an https template" in result.verdict_tap_to_origin.reason
+
+
+def test_a_refused_cards_address_reaches_the_verdict_masked_and_whole(tmp_path: Path) -> None:
+    """Second review note: the cause carries the address's origin and path, so it is masked like text from
+    elsewhere (a run of hex in the path does not survive), and it is not cut before the fix."""
+    hex_run = "ab" * 10
+    address = f"http://plain.example/{hex_run}/login?p=00112233445566778899aabbccddeeff&c=0011223344556677"
+    payload = b"\x03" + address.removeprefix("http://").encode("ascii")  # identifier code 3 is http://
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(bytes([0xD1, 0x01, len(payload)]) + b"U" + payload)
+    cause = exc_info.value
+    assert str(cause).endswith(TAP_ADDRESS_FIX), "the real sentence, with its fix"
+    assert len(str(cause)) > 300, "longer than a report's usual bound"
+
+    class NeverPresented(OperatorCardSource):
+        def present_card(self, timeout_s: float = 45.0) -> PresentationResult:
+            raise cause
+
+    result, _, evidence, _ = _run_scenario(tmp_path, scenario="no_tap", card_source=NeverPresented())
+
+    reason = result.verdict_tap_to_origin.reason
+    assert result.verdict_tap_to_origin.status == "fail"
+    assert "plain.example/<hex redacted>/login?p(len=32, sha256=" in reason, "the origin and the shape of the path stay, the run of hex does not"
+    assert reason.endswith(TAP_ADDRESS_FIX), "whole: the fix is not cut off"
+    written = evidence.summary_path.read_text(encoding="utf-8") + (evidence.run_dir / "verdicts.jsonl").read_text(encoding="utf-8")
+    for value in (hex_run, "00112233445566778899aabbccddeeff", "0011223344556677"):
+        assert value not in written
 
 
 def test_a_run_that_is_not_stopped_says_so_in_its_summary(tmp_path: Path) -> None:

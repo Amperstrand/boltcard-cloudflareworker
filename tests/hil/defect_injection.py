@@ -269,6 +269,14 @@ MUTATIONS = [
       '        parsed = urllib.parse.urlparse(url or "")\n        port = parsed.port\n    except ValueError:\n        return False\n',
       '        parsed = urllib.parse.urlparse(url or "")\n    except ValueError:\n        return False\n    port = parsed.port\n',
       [f"{P}::test_an_address_that_gives_no_port_makes_a_tab_no_candidate"]),
+     ("M74 a refused card address masked like plain text, a run of hex in its path kept", "verdicts.py",
+      "            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens, limit=REFUSED_ADDRESS_REPORT_LIMIT)\n",
+      "            not_presented = redact_text(str(exc))\n",
+      [f"{H}::test_a_refused_cards_address_reaches_the_verdict_masked_and_whole"]),
+     ("M75 a refused card address cut at a report's usual bound, the fix lost", "verdicts.py",
+      "            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens, limit=REFUSED_ADDRESS_REPORT_LIMIT)\n",
+      "            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens)\n",
+      [f"{H}::test_a_refused_cards_address_reaches_the_verdict_masked_and_whole"]),
  ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

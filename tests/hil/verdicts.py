@@ -43,6 +43,11 @@ START_BUTTON_PATTERN = r"Start NFC"
 PERMISSION_ALLOW_PATTERN = r"^(Allow\b.*|While using (?:the )?(?:app|site).*)$"
 UNREAD_LOGCAT_REPORT = NfcLogcatReport(raw_lines=(), dispatch_events=(), reader_mode_lines=(), read_error="Android's log was not read")
 """The report of a log window that was never read: it witnessed nothing."""
+REFUSED_ADDRESS_REPORT_LIMIT = 1000
+"""How much of the cause of a refused card address reaches a verdict. The cause, the address given by the
+fingerprints of its query values, and the fix are 386 to 438 characters for the template's address, longer
+than a report's usual bound of 300, which would cut the fix off. An address with a path of about 700
+characters still fits whole; beyond that the sentence is cut with a mark, like every report."""
 
 
 @dataclass(frozen=True)
@@ -716,7 +721,8 @@ def run_phone_reader_hold_session(
             notes["card_presentation"] = presentation.detail
         except CardAddressRefusedError as exc:
             # Nothing was presented, so no tap can arrive: the run is not left to end "no tap observed".
-            not_presented = redact_text(str(exc))
+            # The cause carries the address's origin and path, so it is masked like text from elsewhere.
+            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens, limit=REFUSED_ADDRESS_REPORT_LIMIT)
             notes["card_presentation"] = f"NOT presented: {not_presented}"
 
         tap_start = monotonic_fn()
