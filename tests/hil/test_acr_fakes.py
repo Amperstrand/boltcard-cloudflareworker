@@ -191,9 +191,13 @@ def _uri(body: bytes, code: int = 0x04, *, last: bool = True) -> bytes:
     return _record(1, b"U", bytes([code]) + body, last=last)
 
 
-def _absolute(url: bytes, *, last: bool = True, ident: bytes = b"") -> bytes:
-    """An absolute-URL record: the whole address in its payload."""
-    return _record(3, b"absolute-url", url, last=last, ident=ident)
+def _absolute(url: bytes, *, last: bool = True, payload: bytes = b"") -> bytes:
+    """An absolute-URI record as a card carries it (type name format 3): the whole address is the record's TYPE.
+
+    Web NFC gives the page `recordType "absolute-url"`, `id` = that type and `data` = the payload, and the
+    page reads `record.id || <data as text>`.
+    """
+    return _record(3, url, payload, last=last)
 
 
 def _message(*records: bytes) -> bytes:
@@ -274,6 +278,7 @@ def test_a_refused_address_is_described_by_fingerprints_never_quoted() -> None:
         (bytes([0xD0, 0x00, 0x00]), "no type (empty)"),  # the empty record
         (_record(1, b"\xff\xfe", b"x"), "unnamed"),  # a type name that is not a name
         (_record(1, b"Sp", b"https://smartposter.example"), "Sp"),  # a Smart Poster is no URI record
+        (_record(3, b"", b""), "no type (empty)"),  # an absolute-URI record without a type or a payload
     ],
 )
 def test_a_message_without_an_address_the_page_could_read_is_refused(message: bytes, records: str) -> None:
@@ -307,13 +312,66 @@ def test_a_text_record_without_an_address_is_refused_without_quoting_the_text() 
         (_message(_uri(HTTPS, last=False), _uri(PLAIN_HTTP, 0x03)), HTTPS_ADDRESS),  # the first accepted one
         (_text("en", HTTPS_ADDRESS), HTTPS_ADDRESS),
         (_message(_absolute(PLAIN_HTTP_ADDRESS.encode("ascii"), last=False), _absolute(HTTPS_ADDRESS.encode("ascii"))), HTTPS_ADDRESS),
-        (_absolute(PLAIN_HTTP_ADDRESS.encode("ascii"), ident=HTTPS_ADDRESS.encode("ascii")), HTTPS_ADDRESS),
+        (_absolute(b"", payload=HTTPS_ADDRESS.encode("ascii")), HTTPS_ADDRESS),  # no type: its payload is the address
         (_text("en-gb", "https://" + "x" * 300 + ".example"), "https://" + "x" * 300 + ".example"),  # a long text record
     ],
 )
 def test_the_address_is_sought_through_every_record_as_the_page_does(message: bytes, address: str) -> None:
     assert check_tap_address(message) == address
     assert address in page_tap_addresses(message)
+
+
+@pytest.mark.parametrize(
+    ("uri", "payload", "address"),
+    [
+        (b"https://secure.example/login?p=" + CARD_P.encode("ascii") + b"&c=" + CARD_C.encode("ascii"), b"", HTTPS_ADDRESS),
+        (b"HTTPS://SECURE.EXAMPLE/w", b"", "HTTPS://SECURE.EXAMPLE/w"),  # compared without case, returned as it is
+        (b"lnurlw://withdraw.example/ln", b"", "lnurlw://withdraw.example/ln"),
+        (b"lnurlp://pay.example/ln", b"", "lnurlp://pay.example/ln"),
+        (b"\xef\xbb\xbfhttps://secure.example/mark", b"", "https://secure.example/mark"),  # a leading byte-order mark
+        (b"", b"https://secure.example/payload", "https://secure.example/payload"),  # no type: the payload is the address
+        (b"https://" + b"a" * 200, b"x" * 300, "https://" + "a" * 200),  # a long record
+    ],
+)
+def test_an_absolute_uri_record_is_read_from_its_type_as_the_page_reads_it(uri: bytes, payload: bytes, address: str) -> None:
+    """The address of such a record is its TYPE, which is where the page reads it (`record.id`): the page accepts it."""
+    message = _absolute(uri, payload=payload)
+
+    assert check_tap_address(message) == address
+    assert page_tap_addresses(message) == [address]
+
+
+@pytest.mark.parametrize(
+    ("uri", "payload", "cause"),
+    [
+        (PLAIN_HTTP_ADDRESS.encode("ascii"), b"", "a plain-http address"),
+        (b"HTTP://" + PLAIN_HTTP.upper(), b"", "a plain-http address"),
+        (b"", b"http://" + PLAIN_HTTP, "a plain-http address"),  # no type: its payload is the address
+        (b"www.plain.example", b"", "an address the login page does not accept"),
+        (b"urn:nfc:ext:bench", b"", "an address the login page does not accept"),
+        (b"absolute-url", b"", "an address the login page does not accept"),  # the type is an address here, never a type name
+        (b"\xff\xfehttps://secure.example", b"", "an address the login page does not accept"),  # what cannot be decoded is replaced
+    ],
+)
+def test_an_absolute_uri_record_the_page_refuses_stops_with_cause_and_fix(uri: bytes, payload: bytes, cause: str) -> None:
+    with pytest.raises(CardAddressRefusedError) as exc_info:
+        check_tap_address(_absolute(uri, payload=payload))
+
+    exc = exc_info.value
+    sentence = str(exc)
+    assert exc.reason == "card_address_refused"
+    assert f"the card's stored message carries {cause} (" in sentence
+    assert sentence.endswith(TAP_ADDRESS_FIX)
+    # nothing of the card beyond its scheme: no tap value
+    for value in (CARD_P, CARD_C):
+        assert value not in sentence and value not in exc.address
+
+
+def test_an_absolute_uri_record_is_read_from_its_type_before_its_payload() -> None:
+    """The page reads `record.id || data`, and Web NFC puts the TYPE in `id`: the type decides, the payload is the fallback."""
+    with pytest.raises(CardAddressRefusedError, match="carries a plain-http address"):
+        check_tap_address(_absolute(PLAIN_HTTP_ADDRESS.encode("ascii"), payload=HTTPS_ADDRESS.encode("ascii")))
+    assert check_tap_address(_absolute(b"", payload=HTTPS_ADDRESS.encode("ascii"))) == HTTPS_ADDRESS
 
 
 def test_a_message_whose_later_records_are_refused_names_the_first_address() -> None:

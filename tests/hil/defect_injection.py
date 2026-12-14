@@ -250,7 +250,13 @@ MUTATIONS = [
       [H]),
      ("M68 an option left out of the names kept in a run's evidence", "conftest.py",
       '    "--board-place",\n    "--board-serial",\n', '    "--board-place",\n', [H]),
-]
+     ("M69 an absolute-URI record read only when its type is the literal name of its kind", "card_source_acr.py",
+      "        elif tnf == 0x03 and (type_name or payload):\n", '        elif tnf == 0x03 and type_name == b"absolute-url":\n',
+      ["test_acr_fakes.py"]),
+     ("M70 an absolute-URI record read from its payload before its type", "card_source_acr.py",
+      "        return _utf8(type_name or payload)\n", "        return _utf8(payload or type_name)\n",
+      ["test_acr_fakes.py"]),
+ ]
 
 # repository files outside tests/hil that a test reads as an outside oracle
 READ_FROM_REPO = (

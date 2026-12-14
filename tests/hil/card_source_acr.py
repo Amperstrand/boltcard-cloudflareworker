@@ -23,6 +23,8 @@ This module also carries the login page's rule for a tag's address (``static/js/
 ``extractNdefUrl``): the page keeps an address only when it starts with ``https://``,
 ``lnurlw://`` or ``lnurlp://``. ``check_tap_address`` decodes a stored message with that rule
 before the board presents the card, and refuses the card when the page would drop its address.
+The rule reads what the page reads: URI records, absolute-URI records (whose TYPE is the
+address) and text records.
 """
 
 from __future__ import annotations
@@ -311,12 +313,18 @@ def parse_ndef_uri(raw):
     return None
 
 
-def _page_record_text(tnf, type_name, record_id, payload):
-    """What the page makes of one record: a URI record by its code, an absolute URL as it is, a text record's text."""
+# An absolute-URI record (type name format 3) carries the address in its TYPE: the NFC Forum's rule for that
+# record, so its type is not a type name. Web NFC hands it to the page as recordType "absolute-url" with
+# `id` = TYPE, and the page reads `record.id || <payload as text>` (static/js/nfc.js). A card whose address
+# is such a record is read by the page, and is read the same way here. The mapping is the Web NFC
+# specification's and is what the parity run uses; Chrome itself was not run against it.
+def _page_record_text(tnf, type_name, _record_id, payload):
+    """What the page makes of one record: a URI record by its code, an absolute-URI record by its type with its
+    payload as the fallback, a text record's text."""
     if tnf == 0x01 and type_name == b"U":
         return _decode_uri_record(payload) if payload else ""
-    if tnf == 0x03 and type_name == b"absolute-url":
-        return _utf8(record_id or payload)
+    if tnf == 0x03:
+        return _utf8(type_name or payload)
     if tnf == 0x01 and type_name == b"T" and payload:
         language_length = payload[0] & 0x3F
         if len(payload) > language_length + 1:
@@ -333,7 +341,7 @@ def _page_candidates(raw):
     for tnf, type_name, record_id, payload in _ndef_records(raw):
         if tnf == 0x01 and type_name == b"U" and payload:
             kind = "url"
-        elif tnf == 0x03 and type_name == b"absolute-url":
+        elif tnf == 0x03 and (type_name or payload):
             kind = "absolute-url"
         elif tnf == 0x01 and type_name == b"T" and payload:
             kind = "text"

@@ -136,8 +136,10 @@ The suite passes in about half a minute with every bench tool replaced by a fake
 - a stored address the login page would refuse: the message's records are decoded with the
   page's own rule, and the page's prefix table, its accepted schemes and its refusal sentence
   are read from `static/js/nfc.js` and `static/js/login.js` by a test, so a change there fails
-  here. An accepted address is returned. A refused one stops the run naming the cause and the
-  fix, describing the address by its origin, path and the fingerprints of its query values.
+  here. URI records, absolute-URI records (type name format 3, whose TYPE is the
+  address) and text records are read as the page reads them. An accepted address is
+  returned. A refused one stops the run naming the cause and the fix, describing the
+  address by its origin, path and the fingerprints of its query values.
   This is proved on the reader, on the board with the real remote program (nothing is sent to
   the board), and through the real module end to end (`tap_to_origin` `fail`, `tag_leak`
   `inconclusive`, no card value in any evidence file);
@@ -193,6 +195,19 @@ read, the Worker port not pinned, and so on), and requires a test to fail for ea
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
 `scripts/dev/lib.mjs`).
+
+The address decoder has a parity run of its own, by hand: the page's own `extractNdefUrl`,
+taken out of `static/js/nfc.js` as it is and run under `node`, against the Python decoder on a
+corpus of synthetic messages. The two must agree on every message, refused or accepted, and on
+the address. The corpus and the script (`corpus.py`, `page.mjs`:
+`python3 corpus.py && node page.mjs`, with `HIL_TREE` naming the checkout under test) are kept
+with the campaign's evidence, in `evidence/W4H2D/page-parity`, not in this directory. The
+corpus covers URI records with every identifier code, absolute-URI records, text records and
+hand-built multi-record messages. The fake suite pins the page's constants but cannot run this
+comparison: it does not need a real `node`. The run does not prove two things: the mapping of
+an NDEF record to a Web NFC record is the Web NFC specification's, written out in `page.mjs`,
+and Chrome itself is not run; and no card with an absolute-URI record has been read on the
+bench.
 
 ## How a session prepares the browser
 
