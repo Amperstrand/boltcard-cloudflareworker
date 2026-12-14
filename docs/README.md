@@ -40,6 +40,14 @@ run and test the Worker lives in the [README](../README.md).
 | [`BOLTY-RS-INTEROP.md`](BOLTY-RS-INTEROP.md) | Software-only `bolty-rs` (`bolty-cli`) interoperability over `tools/vpcsc/`: verified lifecycle, version-rotation behavior and CLI quirks |
 | [`PROGRAMMER-APP-ON-EMULATOR.md`](PROGRAMMER-APP-ON-EMULATOR.md) | A plan, never run: what it takes to run the Bolt Card programmer app on an Android emulator with no phone and no card |
 
+## Across the projects (ecosystem)
+
+| Document | What it holds |
+|---|---|
+| [`engineering-campaign/ecosystem/ECOSYSTEM-MAP.md`](engineering-campaign/ecosystem/ECOSYSTEM-MAP.md) | Every Amperstrand boltcard project: its role in a card's journey, licence, hardware and bench assets, test assets and what each can and cannot prove, each statement cited |
+| [`engineering-campaign/ecosystem/USER-STORIES-ECOSYSTEM.md`](engineering-campaign/ecosystem/USER-STORIES-ECOSYSTEM.md) | The stories that cross a project boundary (`ECO-`), each with its executor and status; the executable ones are the legs of `tests/journeys/ecosystem.json` |
+| [`engineering-campaign/ecosystem/E2E-MATRIX.md`](engineering-campaign/ecosystem/E2E-MATRIX.md) | Story × executor: node tier, pipeline tier, browser with the virtual card, virtual reader, bench, CI — what exists, what is missing |
+
 ## Security
 
 | Document | What it holds |
