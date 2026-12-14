@@ -1,0 +1,128 @@
+{
+  "pullPaymentId": "fUDXsnySxvb5LYZ1bSLiWzLjVuT",
+  "backends": {
+    "cashu": { "backend_url": "https://cashu.example.com/boltcard" },
+    "lightning": { "host": "https://cln.example.com", "rune": "journey-rune" }
+  },
+  "legs": [
+    {
+      "id": "ecosystem-program-and-verify",
+      "title": "The keys endpoint serves the programmer; the programmed card taps and the Worker verifies the tap",
+      "needs": ["card.provision", "card.tap", "http"],
+      "posture": "default-off (REPLAY_ENFORCE unset)",
+      "crosses": ["bolt-card-programmer", "boltcard-cloudflareworker"],
+      "settlement": "fakewallet",
+      "steps": [
+        {
+          "id": "keys-endpoint-serves-the-programmer",
+          "provision": true,
+          "needs": ["card.provision", "http"],
+          "expect": {
+            "status": 200,
+            "json": {
+              "PROTOCOL_NAME": "NEW_BOLT_CARD_RESPONSE",
+              "Version": 1,
+              "K0": { "shape": "hex32" },
+              "K1": { "shape": "hex32" },
+              "K2": { "shape": "hex32" },
+              "K3": { "shape": "hex32" },
+              "K4": { "shape": "hex32" }
+            }
+          }
+        },
+        {
+          "id": "tap-is-verified",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t1.p}&c={t1.c}",
+            "tap": "t1"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": {
+            "status": 200,
+            "json": { "tag": "withdrawRequest", "k1": "{t1.c}", "callback": { "contains": "/boltcards/api/v1/lnurl/cb/{t1.p}" } }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ecosystem-cashu-withdraw",
+      "title": "A Cashu card taps; the Worker hands the tap to the Cashu backend and passes its withdraw request to the wallet",
+      "needs": ["card.tap", "http"],
+      "posture": "default-off: the backend's own k1 passes through; boltcard issues none for a Cashu card",
+      "crosses": ["boltcard-cloudflareworker", "lnforward", "cashu-mint"],
+      "settlement": "cashu",
+      "steps": [
+        {
+          "id": "tap-is-relayed-to-the-mint",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t1.p}&c={t1.c}",
+            "tap": "t1"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": {
+            "status": 200,
+            "json": {
+              "tag": "withdrawRequest",
+              "k1": "0123456789abcdef0123456789abcdef",
+              "callback": { "contains": "/withdraw/alice/callback" },
+              "minWithdrawable": 1000,
+              "maxWithdrawable": 50000
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "ecosystem-lightning-withdraw",
+      "title": "A Lightning card taps; the callback pays the wallet's invoice through the Lightning node, once",
+      "needs": ["card.tap", "http"],
+      "posture": "default-off (K1_FRESH unset: k1 is the card's CMAC; REPLAY_ENFORCE unset: step 1 answers a repeated tap again, the callback refuses it)",
+      "crosses": ["boltcard-cloudflareworker", "core-lightning-rest"],
+      "settlement": "lightning",
+      "steps": [
+        {
+          "id": "tap-asks-the-worker",
+          "http": {
+            "method": "GET",
+            "path": "/?p={t1.p}&c={t1.c}",
+            "tap": "t1",
+            "as": "withdraw"
+          },
+          "needs": ["card.tap", "http"],
+          "expect": {
+            "status": 200,
+            "json": { "tag": "withdrawRequest", "k1": "{t1.c}", "callback": { "contains": "/boltcards/api/v1/lnurl/cb/{t1.p}" } }
+          }
+        },
+        {
+          "id": "wallet-holds-an-invoice",
+          "http": { "method": "GET", "path": "/api/fake-invoice?amount=100", "as": "invoice" },
+          "needs": ["http"],
+          "expect": { "status": 200, "json": { "pr": { "shape": "bolt11" } } }
+        },
+        {
+          "id": "callback-pays-through-the-node",
+          "http": {
+            "method": "GET",
+            "path": "{withdraw.callback}?k1={t1.c}&pr={invoice.pr}&amount=100",
+            "reuse": "t1"
+          },
+          "needs": ["http"],
+          "expect": { "status": 200, "json": { "status": "OK" } }
+        },
+        {
+          "id": "same-callback-again-is-refused",
+          "http": {
+            "method": "GET",
+            "path": "{withdraw.callback}?k1={t1.c}&pr={invoice.pr}&amount=100",
+            "reuse": "t1"
+          },
+          "needs": ["http"],
+          "expect": { "status": 409, "json": { "status": "ERROR", "reason": "Tap already claimed" } }
+        }
+      ]
+    }
+  ]
+}
