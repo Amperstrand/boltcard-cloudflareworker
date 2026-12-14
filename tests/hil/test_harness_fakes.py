@@ -621,14 +621,43 @@ def _shots(evidence: EvidenceRun) -> list[dict[str, Any]]:
     return json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["screenshots"]
 
 
+def _look(*, hidden: int = 0, remaining: int = 0, visibility: str = "visible", fails: bool = False) -> dict[str, Any]:
+    """What a page answers to one look of a capture; `fails` is a page that cannot be asked at that look."""
+    return {"visibility": visibility, "hidden": hidden, "remaining": remaining, "fails": fails}
+
+
+def _card_data_by_look(answer_of_look: Any) -> Any:
+    """A page whose answer to the harness's card-data scan depends on the look.
+
+    `answer_of_look(look)` is the answer to the look of a capture, counted from 1; a capture's looks start
+    after the restore that ended the last one.
+    """
+
+    def handler(_port: int, expression: str, _prefix: str | None) -> dict[str, Any]:
+        if is_card_data_restore(expression):
+            looks[:] = [0]
+            return {"url": "", "value": json.dumps({"restored": True})}
+        looks[0] += 1
+        answer = answer_of_look(looks[0])
+        if answer.get("fails"):
+            raise CdpError("no live page tab under http://127.0.0.1:8895 (probed 2)")
+        return {"url": "", "value": json.dumps(answer)}
+
+    looks = [0]
+    return handler
+
+
 def test_every_capture_hides_what_the_page_shows_of_the_card_first(tmp_path: Path) -> None:
     """Finding 2. The login page shows a card's keys after a tap; a screenshot keeps pixels."""
     result, _, evidence, state = _run_scenario(tmp_path, scenario="happy", card_data_handler=_card_data(hidden=3))
 
     assert [p.name for p in result.screenshots] == SCREENSHOT_NAMES
-    assert _shots(evidence) == [{"name": name, "written": True, "card_data_hidden": 3} for name in SCREENSHOT_NAMES]
-    # each capture is bracketed on both sides: the page is asked to hide, the screen is captured, it is asked to show
-    assert state["captures"] == ["scan", "capture", "restore"] * 4
+    assert _shots(evidence) == [
+        {"name": name, "written": True, "card_data_hidden": 3, "card_data_scans": 2} for name in SCREENSHOT_NAMES
+    ]
+    # each capture: the page is asked to hide, the harness settles, the page is asked again, the screen is
+    # captured, and the page is asked to show again
+    assert state["captures"] == ["scan", "scan", "capture", "restore"] * 4
     assert state["taps"] == [("tap", "200", "230")]
 
 
@@ -678,11 +707,104 @@ def test_a_failed_capture_is_said_and_the_page_is_still_asked_to_show_again(tmp_
         {"name": name, "written": False, "reason": "the screen could not be captured: screencap did not return a PNG image (got 7 bytes)"}
         for name in SCREENSHOT_NAMES
     ]
-    assert state["captures"] == ["scan", "capture", "restore"] * 4
+    assert state["captures"] == ["scan", "scan", "capture", "restore"] * 4
+
+
+def test_keys_the_page_renders_inside_the_settle_are_hidden_before_the_image_is_written(tmp_path: Path) -> None:
+    """Second review finding 2. The page renders its keys after the Worker's answer, which the harness does not
+    wait for: they can land between the first look and the capture, so the page is looked at again after the
+    settle, and what it shows by then is hidden before a third look lets the capture through."""
+
+    def page(look: int) -> dict[str, Any]:
+        return _look(hidden=1) if look == 1 else _look(hidden=6)
+
+    result, _, evidence, state = _run_scenario(tmp_path, scenario="happy", card_data_handler=_card_data_by_look(page))
+
+    assert [p.name for p in result.screenshots] == SCREENSHOT_NAMES
+    assert _shots(evidence) == [
+        {"name": name, "written": True, "card_data_hidden": 6, "card_data_scans": 3} for name in SCREENSHOT_NAMES
+    ]
+    # looked at, settled, looked at again (new data, hidden), settled again, looked at once more, captured
+    assert state["captures"] == ["scan", "scan", "scan", "capture", "restore"] * 4
+
+
+def test_no_image_is_written_while_the_page_keeps_showing_new_card_data(tmp_path: Path) -> None:
+    """Second review finding 2: a page that shows new card data at every look is not captured, and the summary
+    says why; the verdicts do not rest on the images."""
+    result, verdicts, evidence, state = _run_scenario(
+        tmp_path, scenario="happy", card_data_handler=_card_data_by_look(lambda look: _look(hidden=5 * look - 4))
+    )
+
+    assert result.screenshots == ()
+    assert not list(evidence.run_dir.rglob("*.png"))
+    assert _shots(evidence) == [
+        {
+            "name": name,
+            "written": False,
+            "reason": "the page kept showing new card data at every look before the capture "
+            "(1, 6 and 11 element(s) hidden): no image is written",
+        }
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan", "scan", "scan", "restore"] * 4, "three looks, no capture, and the page is asked to show again"
+    assert [v["status"] for v in verdicts] == ["pass", "pass", "pass"]
+
+
+@pytest.mark.parametrize("second", [_look(hidden=5, remaining=1), _look(hidden=1, remaining=1)])
+def test_card_data_that_appears_inside_the_settle_and_cannot_be_hidden_is_not_captured(tmp_path: Path, second: dict[str, Any]) -> None:
+    """Second review finding 2: the second look is judged like the first, whether or not the count grew."""
+
+    def page(look: int) -> dict[str, Any]:
+        return _look(hidden=1) if look == 1 else second
+
+    result, _, evidence, state = _run_scenario(tmp_path, scenario="happy", card_data_handler=_card_data_by_look(page))
+
+    assert result.screenshots == ()
+    assert _shots(evidence) == [
+        {"name": name, "written": False, "reason": "1 element(s) with card data could not be hidden"} for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan", "scan", "restore"] * 4
+
+
+def test_no_image_is_written_when_the_page_cannot_be_looked_at_again_after_the_settle(tmp_path: Path) -> None:
+    """Second review finding 2: without the page's second answer the harness does not know what the screen shows."""
+    result, _, evidence, state = _run_scenario(
+        tmp_path, scenario="happy", card_data_handler=_card_data_by_look(lambda look: _look(hidden=1, fails=look == 2))
+    )
+
+    assert result.screenshots == ()
+    assert _shots(evidence) == [
+        {
+            "name": name,
+            "written": False,
+            "reason": "the page could not be read again before the capture: no live page tab under http://127.0.0.1:8895 (probed 2)",
+        }
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == ["scan", "scan", "restore"] * 4
+
+
+@pytest.mark.parametrize(("gone_at", "captures"), [(2, ["scan", "scan", "restore"]), (3, ["scan", "scan", "scan", "restore"])])
+def test_no_image_is_written_when_the_page_stopped_being_the_visible_tab_inside_the_settle(
+    tmp_path: Path, gone_at: int, captures: list[str]
+) -> None:
+    """Second review finding 2: something else came in front after the first look, at the second look or at the third."""
+
+    def page(look: int) -> dict[str, Any]:
+        return _look(hidden=2 * look, visibility="hidden" if look == gone_at else "visible")
+
+    result, _, evidence, state = _run_scenario(tmp_path, scenario="happy", card_data_handler=_card_data_by_look(page))
+
+    assert result.screenshots == ()
+    assert _shots(evidence) == [
+        {"name": name, "written": False, "reason": "the page is not the visible tab, and the harness does not know what is in front of it"}
+        for name in SCREENSHOT_NAMES
+    ]
+    assert state["captures"] == captures * 4
 
 
 def test_screenshots_of_the_fake_stack_are_hidden_before_capture_through_the_real_module(tmp_path: Path) -> None:
-    """Finding 2, through the real module and the real DevTools program: the scan is asked before each capture."""
+    """Finding 2, through the real module and the real DevTools program: the page is looked at twice before each capture."""
     stack, status = _stack_with_status(tmp_path)
     ev_base = tmp_path / "evidence"
 
@@ -714,10 +836,10 @@ def test_screenshots_of_the_fake_stack_are_hidden_before_capture_through_the_rea
     assert len(list((run_dir / "screenshots").glob("*.png"))) == 4
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["notes"]["screenshots"] == [
-        {"name": name, "written": True, "card_data_hidden": 2} for name in SCREENSHOT_NAMES
+        {"name": name, "written": True, "card_data_hidden": 2, "card_data_scans": 2} for name in SCREENSHOT_NAMES
     ]
     tab = cdp.tabs[0]
-    assert (tab.card_data_scans, tab.card_data_restores) == (4, 4)
+    assert (tab.card_data_scans, tab.card_data_restores) == (8, 4), "two looks at the page for each of the four captures"
 
 
 def test_a_card_that_is_not_presented_fails_the_tap_and_leaves_the_leak_unjudged() -> None:

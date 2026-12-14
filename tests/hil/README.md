@@ -55,13 +55,21 @@ Other reports of the page are quoted in the reason and do not decide the verdict
 **Screenshots never hold a card's keys or identifier.** The login page shows them after a tap,
 and a screenshot keeps pixels. Before each of the four captures the harness asks the page to
 hide everything of the kind (`CARD_DATA_SCAN_EXPR` in `phone.py`: text holding a hex run as long
-as a key, an identifier or a CMAC, a tap parameter, every canvas, and form values) and waits a
-moment (`screenshot_settle_s`, 0.3 s). The image is written only when the page answered, is the
-visible tab, and nothing of the kind remains shown. Otherwise no image is written and
-`notes.screenshots` in `summary.json` says which capture was skipped and why (one entry per
-capture). The page is asked to show everything again after each capture. The rule is by
-content, so an element the page adds later is covered without a list to maintain; the check
-is proved by the fakes and by reading, not yet by a capture on hardware.
+as a key, an identifier or a CMAC, a tap parameter, every canvas, and form values). The page
+renders its keys after the Worker's answer, which the harness does not wait for, so one look is
+not enough: the page is looked at, the harness waits a moment (`screenshot_settle_s`, 0.3 s),
+and the page is looked at again. When the second look finds card data that was not there
+before, it is hidden, the wait is taken again, and the page is looked at once more. The image
+is written only when the page answered at every look, is the visible tab, nothing of the kind
+remains shown, and nothing new of it appeared at the last look. Otherwise no image is written
+and `notes.screenshots` in `summary.json` says which capture was skipped and why (one entry
+per capture). An entry for a written image says how many looks it rested on (`card_data_scans`)
+and how many elements were hidden at the last one (`card_data_hidden`). The page is asked to
+show everything again after each capture. The rule is by content, so an element the page adds
+later is covered without a list to maintain. The looks are made while a capture is prepared:
+they do not see a page that renders card data after the last of them, so each image is a check
+made at the time of its capture, not a promise about the page. The check with the second look
+is proved by the fakes and by reading; no capture on hardware has run it yet.
 
 Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
 service says whether a reader-mode client exists at all (`mEnableReader: true|false` in

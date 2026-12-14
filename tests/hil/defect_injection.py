@@ -200,16 +200,16 @@ MUTATIONS = [
      "            logcat_report = parse_nfc_logcat(logcat_text, read_error=logcat_read_error)\n",
      "            logcat_report = parse_nfc_logcat(logcat_text)\n",
      [H]),
-    ("M55 image written although the page is not the visible tab", "verdicts.py",
-     '        if scan.visibility != "visible":\n', "        if False:\n", [H]),
-    ("M56 image written although card data is still shown", "verdicts.py",
-     "        elif scan.remaining:\n", "        elif False:\n", [H]),
-    ("M57 image written although the page could not be read", "verdicts.py",
-     '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
-     "        )\n        shots.append(entry)\n        return\n",
-     '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
+     ("M55 image written although the page is not the visible tab", "verdicts.py",
+      '            if scan.visibility != "visible":\n', "            if False:\n", [H]),
+     ("M56 image written although card data is still shown", "verdicts.py",
+      "            if scan.remaining:\n", "            if False:\n", [H]),
+     ("M57 image written although the page could not be read", "verdicts.py",
+      '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
+      "        )\n        shots.append(entry)\n        return\n",
+      '            reason=f"the page could not be read before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",\n'
       "        )\n        sleep_fn(settle_s)\n        taken.append(phone.screenshot(evidence.screenshot_path(filename)))\n"
-      "        entry.update(written=True, card_data_hidden=0)\n        shots.append(entry)\n        return\n",
+      "        entry.update(written=True, card_data_hidden=0, card_data_scans=1)\n        shots.append(entry)\n        return\n",
       [H]),
      ("M58 a tab of another address closed as a covering tab", "cdp.py",
       "        if t.is_page and not _is_of(t.url, url_prefix) and _is_own_page(t.url)\n",
@@ -256,6 +256,15 @@ MUTATIONS = [
      ("M70 an absolute-URI record read from its payload before its type", "card_source_acr.py",
       "        return _utf8(type_name or payload)\n", "        return _utf8(payload or type_name)\n",
       ["test_acr_fakes.py"]),
+     ("M71 the page not looked at again after the settle", "verdicts.py",
+      "            again = phone.scan_card_data(cdp_port, url_prefix=url_prefix)\n", "            again = scan\n",
+      [f"{H}::test_keys_the_page_renders_inside_the_settle_are_hidden_before_the_image_is_written",
+       f"{H}::test_no_image_is_written_when_the_page_cannot_be_looked_at_again_after_the_settle",
+       f"{H}::test_screenshots_of_the_fake_stack_are_hidden_before_capture_through_the_real_module"]),
+     ("M72 new card data found after the settle ignored", "verdicts.py",
+      "            grew = again.hidden > scan.hidden\n", "            grew = False\n",
+      [f"{H}::test_keys_the_page_renders_inside_the_settle_are_hidden_before_the_image_is_written",
+       f"{H}::test_no_image_is_written_while_the_page_keeps_showing_new_card_data"]),
  ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

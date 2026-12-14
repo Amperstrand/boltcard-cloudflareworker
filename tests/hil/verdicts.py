@@ -446,6 +446,11 @@ def _reader_mode_text(sample: HoldSample) -> str:
     return "not reported" if sample.nfc_reader_mode is None else ("on" if sample.nfc_reader_mode else "off")
 
 
+CARD_DATA_LOOKS = 3
+"""The looks one capture takes at the page for card data, at most: one before the settle, and one more after
+every settle for as long as the page shows new data of the kind."""
+
+
 def _capture_hiding_card_data(
     phone: Phone,
     evidence: EvidenceRun,
@@ -462,8 +467,12 @@ def _capture_hiding_card_data(
 
     The login page shows a card's keys, identifier and tap parameters after a tap, and a screenshot
     keeps pixels. Before every capture the page is asked to hide everything of the kind
-    (`CARD_DATA_SCAN_EXPR`). An image is written only when the page was read, is the visible tab, and
-    nothing of the kind remains shown; anything else is recorded in `shots`, one entry per capture.
+    (`CARD_DATA_SCAN_EXPR`). It renders them after the Worker's answer, which the harness does not
+    wait for, so the page is looked at again after the settle, and once more when card data appeared
+    meanwhile. An image is written only when the page was read at every look, is the visible tab,
+    nothing of the kind remains shown and nothing new of it appeared at the last look. Anything
+    else is recorded in `shots`, one entry per capture, with the reason. The looks are made while the
+    capture is prepared: they do not see a page that renders card data after the last of them.
     """
     entry: dict[str, Any] = {"name": filename}
     try:
@@ -475,23 +484,46 @@ def _capture_hiding_card_data(
         )
         shots.append(entry)
         return
+    hidden_at = [scan.hidden]
+    grew = True
     try:
-        if scan.visibility != "visible":
-            entry.update(
-                written=False,
-                reason="the page is not the visible tab, and the harness does not know what is in front of it",
-            )
-        elif scan.remaining:
-            entry.update(written=False, reason=f"{scan.remaining} element(s) with card data could not be hidden")
-        else:
+        for look in range(1, CARD_DATA_LOOKS + 1):
+            if scan.visibility != "visible":
+                entry.update(
+                    written=False,
+                    reason="the page is not the visible tab, and the harness does not know what is in front of it",
+                )
+                break
+            if scan.remaining:
+                entry.update(written=False, reason=f"{scan.remaining} element(s) with card data could not be hidden")
+                break
+            if look > 1 and not grew:
+                path = phone.screenshot(evidence.screenshot_path(filename))
+                taken.append(path)
+                entry.update(written=True, card_data_hidden=scan.hidden, card_data_scans=look)
+                break
+            if look == CARD_DATA_LOOKS:
+                counts = ", ".join(str(count) for count in hidden_at[:-1]) + f" and {hidden_at[-1]}"
+                entry.update(
+                    written=False,
+                    reason=f"the page kept showing new card data at every look before the capture "
+                    f"({counts} element(s) hidden): no image is written",
+                )
+                break
             sleep_fn(settle_s)
             try:
-                path = phone.screenshot(evidence.screenshot_path(filename))
-            except PhoneError as exc:
-                entry.update(written=False, reason=f"the screen could not be captured: {redact_report(str(exc))}")
-            else:
-                taken.append(path)
-                entry.update(written=True, card_data_hidden=scan.hidden)
+                again = phone.scan_card_data(cdp_port, url_prefix=url_prefix)
+            except (PhoneError, CdpError) as exc:
+                entry.update(
+                    written=False,
+                    reason=f"the page could not be read again before the capture: {redact_report(str(exc), extra_tokens=evidence.redact_tokens)}",
+                )
+                break
+            grew = again.hidden > scan.hidden
+            scan = again
+            hidden_at.append(scan.hidden)
+    except PhoneError as exc:
+        entry.update(written=False, reason=f"the screen could not be captured: {redact_report(str(exc))}")
     finally:
         try:
             phone.restore_card_data(cdp_port, url_prefix=url_prefix)
