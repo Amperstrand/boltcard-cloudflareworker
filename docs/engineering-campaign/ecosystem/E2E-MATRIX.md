@@ -1,6 +1,7 @@
 # End-to-end matrix: every story against every executor
 
-Written 2026-12-14 (campaign window 4, unit W4-U2). Companion of
+Written 2026-12-14 (campaign window 4, unit W4-U2), corrected the same day after its review
+(unit U2B). Companion of
 [USER-STORIES-ECOSYSTEM.md](USER-STORIES-ECOSYSTEM.md): each story is listed against the
 executors that can run it, with whether the run is virtual, on hardware, and in continuous
 integration. "Exists" means the executor file is in the tree and ran green on 2026-12-14 where

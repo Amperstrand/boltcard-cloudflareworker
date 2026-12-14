@@ -20,10 +20,11 @@ as a file citation (`tests/journeys/ecosystemDocs.test.ts:20`).
 `AGENTS.md` ("Boltcard line canon") calls this a six-repo line. The canon's own table names
 those six (`ntag424-vectors:AGENTS.md:23`) and, next to them, two hardware consumers that are
 not part of it (`ntag424-vectors:AGENTS.md:30`). The table below lists those eight, four
-further projects of the owner's account that meet the line only on a phone or a bench, and the
-rig; the last row is third-party. First-party means here: a repository under the owner's
-GitHub account, owned or forked (the parent is named where it is a fork). What is left out,
-and why, stands under the table.
+further first-party projects that meet the line only on a phone or a bench, and the rig; the
+last row is third-party. First-party means here: made in the owner's line. For a repository
+that is a GitHub account of the owner's, owned or forked (the parent is named where it is a
+fork); boltcard-hce and the rig are directories, not repositories, and no repository of their
+name appears in the account's list. What is left out, and why, stands under the table.
 
 | Project | Role in a card's journey | Read at | Licence (by reading the checkout) | Verified where |
 |---|---|---|---|---|
@@ -48,10 +49,10 @@ Left out of the table, and why (by the repository list of the owner's account, 2
   Payment Method"). It is a private repository; this map says nothing about it beyond what this
   repository already says.
 - **Public repositories of the account with a boltcard name and no checkout on this host**:
-  `boltcard`, `boltcard-proxy`, `boltcards`, `Bolty`, `Adafruit-PN532-NTAG424`. Not read: their
-  roles are not established here.
-- **No repository of the name boltcard-rig** appears in that list; the rig is on record above
-  through its two directories only.
+  `boltcard`, `boltcard-proxy`, `boltcards`, `Bolty`, `Adafruit-PN532-NTAG424`; and
+  `nucula-enclosure`, a companion of nucula. Not read: their roles are not established here.
+- **No repository of the names boltcard-hce or boltcard-rig** appears in that list; both are on
+  record above through their directories only.
 
 Two findings a reader should not trip over:
 
@@ -106,10 +107,10 @@ reader, opposite rules. Whoever shares a bench between them resolves this first.
 
 ## 4. What is proven on hardware today
 
-Every run below was made by another lane of the campaign against a **local** Worker (the rig's
-Worker on the bench host, on a loopback address), never against a deployment. This unit ran no
-hardware and wrote to no card: all of it is **reported, not re-run**, read in the campaign's
-handoff records on 2026-12-14.
+Every run below was made elsewhere in the campaign, by its lanes or its orchestrator, against a
+**local** Worker (the rig's Worker on the bench host, on a loopback address), never against a
+deployment. This unit ran no hardware and wrote to no card: all of it is **reported, not
+re-run**, read in the campaign's handoff records on 2026-12-14.
 
 - **Night of 2026-12-13** (`handoff:NIGHT3-REPORT.md`). A real NTAG 424 card lying under the
   bench phone logged in four times: the phone's browser read the card (the phone as the reader),

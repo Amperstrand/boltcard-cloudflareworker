@@ -1,7 +1,8 @@
 # Cross-project user stories and what proves them
 
-Written 2026-12-14 (campaign window 4, unit W4-U2). These are the stories that cross a project
-boundary: a card programmed by one project must verify at this Worker, and a withdrawal verified
+Written 2026-12-14 (campaign window 4, unit W4-U2), corrected the same day after its review
+(unit U2B). These are the stories that cross a project boundary: a card programmed by one
+project must verify at this Worker, and a withdrawal verified
 by this Worker must settle somewhere else. The Worker's own stories stay in
 [`docs/USER-STORIES.md`](../../USER-STORIES.md) (`OP-`, `CH-`, `IN-`, `AU-`); this file links to
 them and does not repeat them.
