@@ -22,7 +22,6 @@ from .bench import DEFAULT_BENCH_HOST
 
 CHROME_PACKAGE = "com.android.chrome"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-DEFAULT_LOGCAT_UNMARKED_TAIL_LINES = 500
 
 DEFAULT_HOLD_STATE_EXPR = """(async () => {
   const out = {};
@@ -348,6 +347,30 @@ class NfcLogcatReport:
         return self.read_ok and bool(self.raw_lines)
 
 
+@dataclass(frozen=True)
+class LogcatMark:
+    """Where the window of Android's log starts, and the read that took it.
+
+    `timestamp` is the time of the newest line in the log, or 0.0 when the read held no line with one:
+    the log was empty, or its last line was not an entry. A window read without a timestamp is the
+    whole log, so `read` keeps what the phone answered, and `returncode` how the read ended, that the
+    two can be told apart in the evidence of a run.
+    """
+
+    timestamp: float
+    read: str
+    returncode: int = 0
+
+
+@dataclass(frozen=True)
+class LogcatClear:
+    """The outcome of clearing Android's log: whether the phone accepted it, and what it said."""
+
+    cleared: bool
+    output: str
+    returncode: int = 0
+
+
 def cdp_program() -> str:
     """The DevTools program for the bench host: this repository's `cdp.py`, run there as `python3 -c <text>`."""
     return Path(__file__).with_name("cdp.py").read_text(encoding="utf-8")
@@ -502,13 +525,6 @@ def logcat_last_timestamp(logcat_text: str) -> float:
     return newest
 
 
-def format_logcat_since_arg(mark: float) -> str:
-    """Format a `-T` bound for Android `logcat`: epoch `sssss.mmm` when marked, bounded tail otherwise."""
-    if math.isfinite(mark) and mark > 0.0:
-        return f"{mark:.3f}"
-    return str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
-
-
 def filter_logcat_after(logcat_text: str, boundary: float) -> str:
     """Lines logged strictly after `boundary` (headerless continuation lines stay with their entry)."""
     if boundary <= 0.0:
@@ -537,6 +553,132 @@ def parse_nfc_reader_mode(dumpsys_text: str) -> bool | None:
     """
     match = _NFC_READER_MODE_RE.search(dumpsys_text)
     return None if match is None else match.group(1).lower() == "true"
+
+
+NFC_LOGGING_PROPERTIES = (
+    "log.tag.Nfc",
+    "log.tag.NfcService",
+    "log.tag.NfcDispatcher",
+    "persist.log.tag.Nfc",
+    "persist.nfc.debug",
+    "persist.nfc.verbose",
+    "persist.sys.nfc.verbose_logging",
+    "ro.debuggable",
+    "ro.build.type",
+    "ro.build.version.release",
+)
+"""The system properties that decide what the NFC service logs, read by name. A bare `getprop` prints every
+property of the phone, its serial among them, so it is never run. `ro.debuggable` is 1 on a userdebug build only,
+and `ro.build.type` and `ro.build.version.release` say what was built."""
+
+NFC_LOGGING_SETTINGS = (("global", "verbose_logging"), ("secure", "verbose_logging"))
+NFC_SERVICE_LOGGING_COMMAND = "dumpsys nfc | grep -aiE 'verbos|debug|logcat|logging|mLog'"
+NFC_LOGGING_REASON_LIMIT = 900
+"""How much of the flags a verdict's reason names; the whole record is in the evidence beside it."""
+_FLAG_VALUE_RE = re.compile(r"^(?P<kind>prop|setting) (?P<name>[A-Za-z0-9_.]+)=\[(?P<value>.*)\]$")
+
+
+def nfc_logging_flags_command() -> str:
+    """One shell command, all of it reads: each named property by name, and each named setting.
+
+    The phone's shell runs it as written: `$k` and `$(...)` expand there, so no quote in it is escaped.
+    """
+    settings = "; ".join(
+        f'echo "setting {scope}.{name}=[$(settings get {scope} {name})]"' for scope, name in NFC_LOGGING_SETTINGS
+    )
+    return f'for k in {" ".join(NFC_LOGGING_PROPERTIES)}; do echo "prop $k=[$(getprop $k)]"; done; {settings}'
+
+
+@dataclass(frozen=True)
+class NfcLoggingFlags:
+    """What decides whether the phone's NFC service logs anything: the service's own record (the lines of
+    `dumpsys nfc` that mention logging), the named system properties and settings, and the sizes of the log's
+    buffers. Read under the lease, and nothing written (issue #189)."""
+
+    service_lines: tuple[str, ...]
+    properties: tuple[tuple[str, str], ...]
+    settings: tuple[tuple[str, str], ...]
+    buffer_lines: tuple[str, ...]
+    errors: tuple[str, ...] = ()
+
+    @classmethod
+    def unread(cls, reason: str) -> "NfcLoggingFlags":
+        """The flags could not be read; the reason is kept, and the verdict goes on without them."""
+        return cls(service_lines=(), properties=(), settings=(), buffer_lines=(), errors=(reason,))
+
+    def summary(self, limit: int = NFC_LOGGING_REASON_LIMIT) -> str:
+        """The flags on one line, for a verdict's reason; cut with a mark when longer than `limit`."""
+        parts = [
+            "dumpsys nfc: " + (", ".join(self.service_lines) or "no line about logging"),
+            "properties: " + (", ".join(f"{name}={value}" for name, value in self.properties) or "none reported"),
+            "settings: " + (", ".join(f"{name}={value}" for name, value in self.settings) or "none reported"),
+            "buffers: " + (", ".join(self.buffer_lines) or "not reported"),
+        ]
+        if self.errors:
+            parts.append("not read: " + "; ".join(self.errors))
+        text = "; ".join(parts)
+        return text if len(text) <= limit else text[:limit].rstrip() + " ..."
+
+    def redacted(self, mask: Callable[[str], str]) -> "NfcLoggingFlags":
+        """The same flags with `mask` applied to every line and value of them."""
+        return NfcLoggingFlags(
+            service_lines=tuple(mask(line) for line in self.service_lines),
+            properties=tuple((name, mask(value)) for name, value in self.properties),
+            settings=tuple((name, mask(value)) for name, value in self.settings),
+            buffer_lines=tuple(mask(line) for line in self.buffer_lines),
+            errors=tuple(mask(error) for error in self.errors),
+        )
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "service_lines": list(self.service_lines),
+            "properties": {name: value for name, value in self.properties},
+            "settings": {name: value for name, value in self.settings},
+            "buffer_lines": list(self.buffer_lines),
+            "errors": list(self.errors),
+        }
+
+
+def parse_nfc_logging_flags(service: CommandResult, properties: CommandResult, sizes: CommandResult) -> NfcLoggingFlags:
+    """The three reads as one record. A value the phone left empty, or answered `null`, is `<unset>`; one it did not
+    report at all is `<not reported>`; a read that failed, or said something that is not a value, is in `errors`,
+    with what the phone said. What a read printed is kept from its output alone."""
+
+    def printed(res: CommandResult) -> list[str]:
+        return [line.strip() for line in res.text.splitlines() if line.strip()]
+
+    def said(res: CommandResult) -> str:
+        return " ".join((res.text + res.stderr).split()) or "the phone said nothing"
+
+    values: dict[tuple[str, str], str] = {}
+    stray: list[str] = []
+    for line in printed(properties):
+        match = _FLAG_VALUE_RE.match(line)
+        if match is None:
+            stray.append(line)
+            continue
+        value = match.group("value")
+        values[(match.group("kind"), match.group("name"))] = "<unset>" if value in ("", "null") else value
+    errors: list[str] = []
+    # `grep` answers 1 when no line matched: that is "no line about logging", not a failed read
+    if service.returncode not in (0, 1) or service.stderr.strip():
+        errors.append(f"dumpsys nfc (exit {service.returncode}): {said(service)}")
+    if stray:
+        errors.append("getprop and settings get: " + "; ".join(stray))
+    if properties.returncode != 0 or properties.stderr.strip():
+        errors.append(f"getprop and settings get (exit {properties.returncode}): {said(properties)}")
+    if sizes.returncode != 0 or sizes.stderr.strip():
+        errors.append(f"logcat -g (exit {sizes.returncode}): {said(sizes)}")
+    return NfcLoggingFlags(
+        service_lines=tuple(printed(service)),
+        properties=tuple((name, values.get(("prop", name), "<not reported>")) for name in NFC_LOGGING_PROPERTIES),
+        settings=tuple(
+            (f"{scope}.{name}", values.get(("setting", f"{scope}.{name}"), "<not reported>"))
+            for scope, name in NFC_LOGGING_SETTINGS
+        ),
+        buffer_lines=tuple(printed(sizes)),
+        errors=tuple(errors),
+    )
 
 
 def parse_page_state(cdp_reply: dict[str, Any]) -> PageState:
@@ -1111,13 +1253,47 @@ class Phone:
         out = self._adb("shell", "dumpsys nfc | grep -aE 'mEnableReader'", check=False, timeout=15.0).text
         return parse_nfc_reader_mode(out)
 
-    def logcat_mark(self) -> float:
-        """Timestamp of the newest log line right now; the log buffer itself is never cleared."""
-        out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-t", "1", check=False).text
-        return logcat_last_timestamp(out)
+    def clear_logcat(self, *, timeout: float = 20.0) -> LogcatClear:
+        """Clear Android's log on the phone (`logcat -c`, the default buffers and no other), once, under the lease.
+
+        A refused clear is not an error: the caller is told in the return value and goes on, because the
+        window of a run can still be bounded by the mark.
+        """
+        res = self._adb("shell", "logcat", "-c", check=False, timeout=timeout)
+        return LogcatClear(cleared=res.returncode == 0, output=" ".join((res.text + res.stderr).split()), returncode=res.returncode)
+
+    def logcat_mark(self) -> LogcatMark:
+        """The newest log line's time right now, and what the read of it answered.
+
+        The read is one line (`-t 1`); a line that is not an entry (a buffer's heading, for one)
+        gives no timestamp, and the window is then read whole.
+        """
+        res = self._adb("shell", "logcat", "-d", "-v", "epoch", "-t", "1", check=False)
+        return LogcatMark(
+            timestamp=logcat_last_timestamp(res.text),
+            read=" ".join((res.text + res.stderr).split()),
+            returncode=res.returncode,
+        )
 
     def read_logcat_since(self, mark: float, *, timeout: float = 20.0) -> str:
-        """Read logcat bounded at `mark` and keep only the lines logged strictly after `mark`."""
-        since_arg = format_logcat_since_arg(mark)
-        out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-T", since_arg, timeout=timeout).text
-        return filter_logcat_after(out, mark)
+        """Read the lines logged strictly after `mark`, bounded on the phone by `-T <mark>`.
+
+        Without a mark the read is the whole log, with no bound. It used to be a tail of the last few
+        hundred lines, which is not the window of a run: what the phone logged since the mark was cut
+        off when more than that many lines came after it (issue #189). No other caller needs a tail.
+        """
+        if math.isfinite(mark) and mark > 0.0:
+            out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-T", f"{mark:.3f}", timeout=timeout).text
+            return filter_logcat_after(out, mark)
+        return self._adb("shell", "logcat", "-d", "-v", "epoch", timeout=timeout).text
+
+    def nfc_logging_flags(self, *, timeout: float = 15.0) -> NfcLoggingFlags:
+        """Read what decides whether the phone's NFC service logs anything (issue #189).
+
+        Three reads under the lease the session holds, and nothing written: the service's own record, the named
+        properties and settings, and the sizes of the log's buffers. A read that fails is in the record, not raised.
+        """
+        service = self._adb("shell", NFC_SERVICE_LOGGING_COMMAND, check=False, timeout=timeout)
+        properties = self._adb("shell", nfc_logging_flags_command(), check=False, timeout=timeout)
+        sizes = self._adb("shell", "logcat", "-g", check=False, timeout=timeout)
+        return parse_nfc_logging_flags(service, properties, sizes)

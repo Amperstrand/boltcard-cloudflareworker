@@ -30,6 +30,10 @@ _SAFE_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 # A run of hex as long as a card identifier, a key or a stored message.
 _HEX_RUN_RE = re.compile(r"\b[0-9A-Fa-f]{14,}\b")
 
+LOGCAT_WINDOW_KEEP_LINES = 5000
+"""How many lines of the window of Android's log are kept in `logcat-window.txt`, at most: the first ones, where the
+tap was logged, and a last line that says the rest was not kept (issue #189)."""
+
 
 def _replace_non_loopback_ip(match: re.Match[str]) -> str:
     ip = match.group(1)
@@ -81,6 +85,13 @@ def redact_report(text: str, *, extra_tokens: Sequence[str] = (), limit: int = 3
     return out if len(out) <= limit else out[:limit].rstrip() + " ..."
 
 
+def redact_log_line(line: str, *, extra_tokens: Sequence[str] = ()) -> str:
+    """A line of Android's log as it is kept in evidence: masked like a report from the page (addresses, card data,
+    serials, and no run of hex as long as a card identifier, a key or a stored message), on its own line and not
+    cut, with its timestamp and its words."""
+    return _HEX_RUN_RE.sub("<hex redacted>", redact_text(line, extra_tokens=extra_tokens))
+
+
 def redact_obj(obj: Any, *, extra_tokens: Sequence[str] = ()) -> Any:
     if isinstance(obj, str):
         return redact_text(obj, extra_tokens=extra_tokens)
@@ -102,6 +113,7 @@ class EvidenceRun:
         self.samples_path = self.run_dir / "samples.jsonl"
         self.verdicts_path = self.run_dir / "verdicts.jsonl"
         self.logcat_path = self.run_dir / "logcat-nfc.txt"
+        self.logcat_window_path = self.run_dir / "logcat-window.txt"
         self.worker_log_path = self.run_dir / "worker-requests.log"
         self.summary_path = self.run_dir / "summary.json"
         self._redact_tokens = list(t for t in redact_tokens if t and t.strip())
@@ -152,11 +164,27 @@ class EvidenceRun:
             fh.write(json.dumps(redacted, sort_keys=True) + "\n")
 
     def write_logcat(self, lines: Sequence[str]) -> Path:
-        content = "\n".join(redact_text(line, extra_tokens=self._redact_tokens) for line in lines)
+        content = "\n".join(redact_log_line(line, extra_tokens=self._redact_tokens) for line in lines)
         if content:
             content += "\n"
         self.logcat_path.write_text(content, encoding="utf-8")
         return self.logcat_path
+
+    def write_logcat_window(self, lines: Sequence[str]) -> dict[str, Any]:
+        """Every line of the log window of the run, masked, with its timestamps, in `logcat-window.txt`.
+
+        The first ``LOGCAT_WINDOW_KEEP_LINES`` lines at most: when more came, a last line that is not a log
+        line says how many were kept and how many were not. A window that was not read writes an empty file;
+        `notes.tag_leak_witness.logcat_read_ok` of the summary says when that is so. Returns what was written:
+        the file's name, how many lines the window had, how many were kept, and whether it was cut.
+        """
+        kept = list(lines[:LOGCAT_WINDOW_KEEP_LINES])
+        text = "\n".join(redact_log_line(line, extra_tokens=self._redact_tokens) for line in kept)
+        cut = len(lines) - len(kept)
+        if cut:
+            text += f"\n... logcat window cut: the first {len(kept)} of {len(lines)} lines kept, the last {cut} not"
+        self.logcat_window_path.write_text(text + "\n" if text else "", encoding="utf-8")
+        return {"file": self.logcat_window_path.name, "lines": len(lines), "kept": len(kept), "cut": cut > 0}
 
     def write_worker_log(self, log_text: str) -> Path:
         redacted = redact_text(log_text, extra_tokens=self._redact_tokens)

@@ -35,8 +35,57 @@ leaves the verdict `inconclusive`, and a run whose log stays that quiet ends wit
 test failed rather than green on nothing. `summary.json` says what the verdict rested on:
 `notes.tag_leak_witness` holds `logcat_read_ok`, `logcat_read_error`, `logcat_window_lines`,
 `logcat_nfc_lines`, `logcat_mark`, and `no_dispatch_witness` (the witness behind "no
-dispatch", which is `android logcat` and only on a `pass`). The verdict's evidence holds the
-same fields.
+dispatch", which is `android logcat` and only on a `pass`), and how the window was taken
+(issue #189): `logcat_read_bound` (`mark` or `whole buffer`), `logcat_cleared`,
+`logcat_cleared_at`, `logcat_clear_output`, `logcat_mark_read_ok` and `logcat_mark_read`.
+The last two pairs are the phone's own answers to the clear and to the mark read, on one
+line each, masked, so that a run's record says why its window is what it is. The verdict's
+evidence holds exactly the same fields.
+
+A window is bounded by the mark, or, when the mark read gave no timestamp, it is the whole
+buffer. After a clear that is the window of the run as much as a bounded one. Without a clear
+(the phone refused it, and the mark read gave no timestamp) it is the log as it stood, whose
+lines about NFC may be older than the tap: such a window never passes the verdict. It is
+`inconclusive`, and the reason names both the phone's answers; a dispatch line in it still
+fails the verdict, and the reason says the line may be older than the tap.
+
+When the window was read and says nothing about NFC, the verdict also reads what decides
+whether the phone's NFC service logs anything, and names it (issue #189). Three reads under
+the lease, and nothing written: the service's own record (`dumpsys nfc`, the lines that
+mention logging, debug or verbose), the system properties that decide it, each read by name
+(`log.tag.Nfc`, `log.tag.NfcService`, `log.tag.NfcDispatcher`, `persist.log.tag.Nfc`,
+`persist.nfc.debug`, `persist.nfc.verbose`, `persist.sys.nfc.verbose_logging`, and
+`ro.debuggable`, `ro.build.type`, `ro.build.version.release`, which say what was built and
+whether debug logging is possible at all) with the two settings `global` and `secure`
+`verbose_logging`, and the sizes of the log's buffers (`logcat -g`). A bare `getprop` is never
+run: it prints every property of the phone, its serial among them. The reason ends with
+"the phone's NFC logging flags as read under the lease: ..." and its status stays what the
+log made it. A read that fails is named as such, with what the phone said, and nothing is
+invented; what a read printed is kept from its output alone, and anything it printed to
+stderr is an error, said with its exit code. The whole record is in the verdict's evidence
+and in `notes.nfc_logging_flags` of `summary.json` (`service_lines`, `properties`,
+`settings`, `buffer_lines`, `errors`; null when the flags were not read). The flags are read
+for a window that was read and silent, not for one that holds a line about NFC and not for
+one that could not be read.
+
+**The window was a tail until issue #189.** `logcat_mark()` gives 0.0 when its one-line read
+holds no timestamped line, and a window without a mark was read as `-T 500`: the last lines of
+the buffer, not the lines since the mark. Every hardware run that keeps a record of it took
+the mark as 0.0 (runs 8 to 11, 2026-12-14 20:28 UTC to 2026-12-15 05:27 UTC), and each kept
+exactly 526 lines in its window, four runs hours apart: a tail, whose size does not change
+with what the phone logs. So the witness was a tail witness. In runs 8 and 9 the newest lines
+still held the tap's five lines of the NFC service, and the verdict passed; in runs 10 and 11
+they held no line about NFC, and the verdict was `inconclusive`. Whether the phone logged
+more after the tap, or nothing about NFC, is not in those records: they kept the window's
+counts and not its text, nor what the mark read had answered. Nothing of the harness empties
+or restarts the log (every module of this directory was searched for a `logcat -c`, a reboot,
+a logd restart, a `setprop` or a `settings put`: the only log commands are the mark read and
+the window read in `phone.py`), and nothing in a run record says why the mark read held no
+timestamp. Since issue #189 the log is cleared under the lease before the mark is taken, and
+a window without a mark is read whole: no tail is requested anywhere. The next run's record
+holds the phone's answers to both, `logcat_mark_read` and `logcat_clear_output`, and the
+window's own text, `logcat-window.txt`: a question about a run's lines then never needs a
+new run to answer it.
 
 `tap_to_origin` also rests on a log, the Worker's request log. When the dev script does not
 give it, before the tap or during the tap window, no request in it is counted as the tap's:
@@ -160,10 +209,11 @@ The suite passes in about half a minute with every bench tool replaced by a fake
   holding the reader at the end of the hold window is waited for before the card is presented
   (the hold verdict stands as recorded). The same program text is exercised over a fake `ssh`
   as runs on the bench host;
-- the logcat window: reads are bounded on the phone with `-T <mark>` (or a bounded tail when
-  unmarked), lines at or before the mark are never counted, the buffer is never cleared, and
-  text `adb` reads decode with UTF-8 replacement while binary reads (`screencap -p`) stay
-  byte-exact. Every other command output read as text decodes the same way (the Worker
+- the logcat window: the log is cleared once before the mark is taken (`logcat -c`, the default
+  buffers only), reads are bounded on the phone with `-T <mark>`, a read without a mark takes the
+  whole buffer and never a tail, lines at or before the mark are never counted, and text `adb`
+  reads decode with UTF-8 replacement while binary reads (`screencap -p`) stay byte-exact. Every
+  other command output read as text decodes the same way (the Worker
   commands over `ssh` and local, the card reader's answer, the relay bridge's status), so a
   byte that is not UTF-8 never stops a read;
 - redaction: card tap parameters (`p=`, `c=`), serials, MAC addresses, and non-loopback
@@ -229,7 +279,12 @@ lines, an image written although the page is hidden, still shows card data, or c
 read, the page's own containers of card data left out of the injected style, one of the six
 identifier and raw-tap containers among them left out alone, the style withheld
 while the content rule finds nothing, the port of the harness's own address, or of the browser's
-debugger socket, read outside its guard, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+debugger socket, read outside its guard, the Worker port not pinned, the log never cleared
+before the mark, an unmarked read falling back to a tail of the log, the mark read's own
+answer left out of the evidence, a window that cannot be bounded to the tap taken for a
+witness, the window's kept text not masked or not bounded, the NFC logging flags left out of
+the reason of a silent window or said read and never read, and so on), and requires a test to
+fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
 `templates/loginPage.ts`, `scripts/dev/lib.mjs`, `tests/conformance/ntag424-vectors/vectors.json`).
@@ -271,6 +326,15 @@ In this order, each step bounded and each failure recorded in `summary.json` und
    `--start-timeout` (`page_before_presentation`). A hidden page holds no reader, and the
    system then dispatches a tag lying in the field. If the page still does not hold, the card
    is presented anyway and the note says so.
+7. **The log is cleared, then the mark is taken.** Under the same lease, right before the card
+   is presented: `adb shell logcat -c` (the default buffers and no other), then the newest
+   line's time (`logcat_mark`). `notes.tag_leak_witness` in `summary.json` says whether the
+   phone accepted the clear (`logcat_cleared`) and when, by the harness's clock
+   (`logcat_cleared_at`), what the clear and the mark read answered (`logcat_clear_output`,
+   `logcat_mark_read`, masked), and whether the window is bounded by the mark or is the whole
+   buffer (`logcat_read_bound`). A refused clear does not stop the run: the window is then
+   bounded by the mark alone. The log used never to be cleared, and a window without a mark
+   was read as a tail of the last 500 lines (issue #189, below).
 
 ## What the fakes cannot prove
 
@@ -316,11 +380,15 @@ and run 10 of 2026-12-15 under `evidence/W5` (`hardware-run10`):
   `reader_hold` and `tap_to_origin` passed (the page held the reader for all 11 samples; the Worker
   answered the page's card request with HTTP 200), and `tag_leak` was `inconclusive`: Android's log
   window after the mark was read, 526 lines, and none of them was about NFC (above, under
-  `tag_leak`), so the leak test of that run ended failed. This is the first run with the page's own
-  containers of card data in the injected style. All four images were written, with two looks at
-  each capture and nothing new at the second, and with 6 elements of card data hidden before each
-  of the three captures before the tap and 13 after it. The run does not show a container filling
+  `tag_leak`; the mark of that run was 0.0, so the 526 lines were a tail of the log), so the
+  leak test of that run ended failed. This is the first run with the page's own containers of
+  card data in the injected style. All four images were written, with two looks at each capture
+  and nothing new at the second, and with 6 elements of card data hidden before each of the
+  three captures before the tap and 13 after it. The run does not show a container filling
   after the last look, and the counts do not by themselves witness that the style was applied.
+- **Run 11**: as run 10, on 2026-12-15 05:27 UTC (`evidence/W5`, `hardware-run11`): the same two
+  passes and the same `inconclusive` leak verdict, with the same 526 lines and none about NFC.
+  Runs 8 to 11 all kept a window of exactly that size and a mark of 0.0 (under `tag_leak`, above).
 
 These runs showed, on this phone and this board:
 
@@ -440,17 +508,31 @@ What a run does and does not do:
   the run ends, last taken and first given back, and opens the board's console exactly once.
 - Starts the Worker with `scripts/dev/worker.mjs start` under `DEV_ENV=hil-phone` with
   ephemeral storage, and stops only that. It never deploys.
-- Never clears logcat, bounds `read_logcat_since` on the device with `logcat -d -v epoch -T <mark>`
-  (or `-T 500` when unmarked) while decoding text `adb` output with UTF-8 replacement (keeping
+- Clears the phone's log once per session (`adb shell logcat -c`, the default buffers and no
+  other), under the lease, right before it takes the mark of the tap window. It bounds
+  `read_logcat_since` on the device with `logcat -d -v epoch -T <mark>`, and without a mark
+  reads the whole buffer with no bound at all (it used to read `-T 500`, a tail: issue #189),
+  while decoding text `adb` output with UTF-8 replacement (keeping
   binary `screencap -p` byte-exact), leaves no file on the phone (`uiautomator dump /dev/tty`),
-  and removes the `adb forward` and `adb reverse` entries it created.
+  and removes the `adb forward` and `adb reverse` entries it created. When the window of the
+  tap is silent it reads the phone's NFC logging flags with three reads (`dumpsys nfc`, the
+  named `getprop` loop with two `settings get`, `logcat -g`) and writes nothing for them.
 
 Evidence is written under the run directory: `verdicts.jsonl`, `samples.jsonl`,
-`logcat-nfc.txt`, `worker-requests.log`, `summary.json`, `screenshots/`, and, with the board
-as the card source, `nucula-console.txt` (every line the console printed, seconds since the
+`logcat-nfc.txt`, `logcat-window.txt`, `worker-requests.log`, `summary.json`,
+`screenshots/`, and, with the board as the card source, `nucula-console.txt`
+(every line the console printed, seconds since the
 open in the first column; card data, MACs and the board's serial are masked, command echoes
-are replaced by `<command echo redacted>`). `summary.json` names the card source, the
-presentation the board confirmed (`notes.card_presentation`), the trace file
+are replaced by `<command echo redacted>`). `logcat-nfc.txt` holds the window's lines about
+NFC and nothing else; `logcat-window.txt` holds every line of the window (issue #189), as
+the phone logged it and with its timestamps, masked the same way as a report from the page
+(addresses, card data, serials, and no run of hex as long as a card identifier, a key or a
+stored message). It is bounded by size only: the first `LOGCAT_WINDOW_KEEP_LINES` (5000)
+lines at most, and when more came a last line that is not a log line says how many were kept
+and how many were not. `notes.logcat_window_text` in `summary.json` says the same
+(`file`, `lines`, `kept`, `cut`). A window that was not read writes an empty file;
+`notes.tag_leak_witness.logcat_read_ok` says when that is so. `summary.json` names the card
+source, the presentation the board confirmed (`notes.card_presentation`), the trace file
 (`artifacts.card_source_trace`), and `run_stopped`: empty, or `card_address_refused` when the
 run stopped before the card was presented.
 
@@ -610,6 +692,23 @@ board's port is opened.
   device serial`).
 - Confirm that the phone's `logcat` accepts `-d -v epoch -T <sssss.mmm>`, keeps each read
   bounded, and decodes non-UTF-8 bytes with replacement instead of stopping the run.
+- Confirm on the phone that `adb shell logcat -c` is accepted (exit 0) by the user `adb shell`
+  runs as. A refused clear is recorded (`notes.tag_leak_witness.logcat_cleared: false`) and
+  does not stop the run: the window is then bounded by the mark alone. Read
+  `logcat_cleared_at` and `logcat_mark` of the next run first: a clear accepted and a mark of
+  0.0 means the buffer was empty after the clear and the window was read whole, which is
+  sound; a clear refused and a mark of 0.0 means the window is the whole, un-cleared buffer.
+  `logcat_mark_read` and `logcat_clear_output` hold what the phone answered to both.
+- When the window of the next run is silent, read `notes.nfc_logging_flags` of `summary.json`
+  and the end of the verdict's reason: they say whether the phone's NFC service was set to log
+  anything, which the records of runs 8 to 11 cannot. Before the run, confirm that the three
+  reads are answered and not refused (`dumpsys nfc | grep -aiE 'verbos|debug|logcat|logging|mLog'`,
+  the named `getprop` loop and the two `settings get`, `logcat -g`): a refusal is recorded in
+  `errors`, with what the phone said, and the verdict goes on. A property that does not exist
+  on this build answers `<unset>`, not an error; the list of properties read is
+  `NFC_LOGGING_PROPERTIES` in `phone.py`, and a property this build has and the list lacks is
+  the thing to add to it. `logcat-window.txt` holds the window's lines, for whatever else the
+  run asks.
 - Read `summary.json` `notes` of the next run first: `stale_tabs_closed`, `nfc_permission_grant`,
   `covering_tabs_closed`, `nfc_service_reader_mode`, `page_before_presentation`. If the grant
   is refused, the run stops before the page is opened; open the page once by hand on that

@@ -10,9 +10,11 @@ Verdicts and their statuses:
 - ``tag_leak``     pass / fail / inconclusive - Android logged no tag dispatch to any app.
   Any dispatch line is a leak from the page's point of view: to another app, or to Chrome
   as an intent (which only happens when the page's reader is not holding the tag). The
-  verdict passes only on a log that was read and holds lines about NFC; a log that could
-  not be read, or that says nothing about NFC, witnessed nothing and leaves it
-  ``inconclusive``, never ``pass``.
+  verdict passes only on a log that was read and holds lines about NFC, in a window that is
+  known to start at this tap (bounded by the mark, or cleared and read whole); a log that
+  could not be read, or that says nothing about NFC, witnessed nothing and leaves it
+  ``inconclusive``, never ``pass`` (issue #189). A window that was read and says nothing
+  about NFC has the phone's NFC logging flags read and named in the reason.
 """
 
 from __future__ import annotations
@@ -27,10 +29,13 @@ from typing import Any
 from .bench import RESERVED_HOST_PORTS
 from .card_source import CardSource
 from .card_source_acr import PAGE_REFUSAL_MARKER, CardAddressRefusedError
-from .evidence import EvidenceRun, redact_report, redact_text
+from .evidence import EvidenceRun, redact_log_line, redact_report, redact_text
 from .phone import (
     CHROME_PACKAGE,
     CdpError,
+    LogcatClear,
+    LogcatMark,
+    NfcLoggingFlags,
     NfcLogcatReport,
     PageState,
     Phone,
@@ -310,13 +315,76 @@ def evaluate_tap_to_origin(
     )
 
 
-def _unwitnessed_cause(logcat: NfcLogcatReport) -> str:
+@dataclass(frozen=True)
+class LogWindow:
+    """How the window of Android's log of one run was taken, and what the phone answered on the way.
+
+    A window is bounded by the mark (`-T <mark>`), or, when the mark read gave no timestamp, it is the whole
+    buffer: after a clear that is the window of the run as well; without one it is the whole log, whose lines
+    may be older than the tap. `mark_read` and `clear_output` are the phone's own answers, masked, one line
+    each: a run's record says why its window is what it is (issue #189).
+    """
+
+    mark: LogcatMark
+    mark_read: str
+    clear: LogcatClear
+    clear_output: str
+    cleared_at: str
+
+    @property
+    def bounded_by_mark(self) -> bool:
+        return self.mark.timestamp > 0.0
+
+    @property
+    def sound(self) -> bool:
+        """Whether the window is known to start at this run: bounded by the mark, or cleared and read whole."""
+        return self.bounded_by_mark or self.clear.cleared
+
+    @property
+    def bound(self) -> str:
+        return "mark" if self.bounded_by_mark else "whole buffer"
+
+    def where(self) -> str:
+        """Where the window's lines are, for a verdict to say."""
+        if self.bounded_by_mark:
+            return "after the mark"
+        return "since the log was cleared" if self.clear.cleared else "in the whole log buffer"
+
+    def unbounded_cause(self) -> str:
+        """Why the window cannot be bounded to the tap, in the phone's own words."""
+        silent = "the phone said nothing"
+        return (
+            f"the log was not cleared: {self.clear_output or silent}; "
+            f"the mark read gave no timestamp: {self.mark_read or silent}"
+        )
+
+
+LEAK_WITNESS_KEYS = (
+    "logcat_read_ok",
+    "logcat_read_error",
+    "logcat_window_lines",
+    "logcat_nfc_lines",
+    "logcat_mark",
+    "no_dispatch_witness",
+    "logcat_read_bound",
+    "logcat_cleared",
+    "logcat_cleared_at",
+    "logcat_clear_output",
+    "logcat_mark_read_ok",
+    "logcat_mark_read",
+)
+"""What the leak verdict's evidence says about the log window it rested on. `summary.json` repeats exactly these
+under `notes.tag_leak_witness`."""
+
+
+def _unwitnessed_cause(logcat: NfcLogcatReport, window: LogWindow | None) -> str:
     """Why Android's log cannot stand witness that no tag was dispatched to any app."""
     if not logcat.read_ok:
         return f"it could not be read ({logcat.read_error})"
+    where = window.where() if window is not None else "after the mark"
     if logcat.window_lines == 0:
-        return "nothing was logged after the mark"
-    return f"its {logcat.window_lines} line(s) after the mark are not about NFC"
+        return f"nothing was logged {where}"
+    return f"its {logcat.window_lines} line(s) {where} are not about NFC"
 
 
 def evaluate_tag_leak(
@@ -328,7 +396,11 @@ def evaluate_tag_leak(
     browser_package: str = CHROME_PACKAGE,
     not_presented: str = "",
     client_messages: Sequence[str] = (),
+    window: LogWindow | None = None,
+    nfc_logging_flags: NfcLoggingFlags | None = None,
 ) -> VerdictRecord:
+    """`window` is how the log window was taken, and `nfc_logging_flags` what the phone answered about its NFC
+    logging when the window was silent; without either the log is judged as it was read."""
     external = logcat.external_dispatches(browser_package)
     to_browser = [ev for ev in logcat.dispatch_events if ev.target_package == browser_package]
     unresolved = [ev for ev in logcat.dispatch_events if not ev.target_package]
@@ -336,11 +408,15 @@ def evaluate_tag_leak(
         (page_after_tap is not None and page_after_tap.saw_tag_read()) or new_card_requests
     )
     left_browser = bool(foreground_after_tap) and foreground_after_tap != browser_package
+    # A window that is neither bounded by the mark nor preceded by a clear is the whole log: a line in it may be older than the tap
+    unbounded = "" if window is None or window.sound else f"the window cannot be bounded to the tap ({window.unbounded_cause()})"
 
     if external:
         targets = sorted({ev.target_package or "unknown" for ev in external})
         status = "fail"
         reason = f"tag leaked to another app ({', '.join(targets)}) through Android tag dispatch"
+        if unbounded:
+            reason += f"; {unbounded}, so this line may be older than the tap"
     elif to_browser or unresolved:
         status = "fail"
         reason = (
@@ -348,6 +424,8 @@ def evaluate_tag_leak(
             f"({len(to_browser) + len(unresolved)} dispatch event(s) targeting {browser_package} or an "
             "unresolved component)"
         )
+        if unbounded:
+            reason += f"; {unbounded}, so this line may be older than the tap"
     elif left_browser:
         status = "fail"
         reason = f"foreground left {browser_package} for {foreground_after_tap} during the tap window"
@@ -356,16 +434,25 @@ def evaluate_tag_leak(
         # otherwise is not the harness's tap
         status = "inconclusive"
         reason = f"not judged, no tag was presented: {not_presented}"
-    elif tap_observed and logcat.is_witness():
+    elif tap_observed and logcat.is_witness() and (window is None or window.sound):
         status = "pass"
         reason = "page read the tag and Android logged no tag dispatch to any app"
     elif tap_observed:
-        # A dispatch the log never wrote down cannot be ruled out: an empty or unread log is no witness
+        # A dispatch the log never wrote down cannot be ruled out: an empty or unread log is no witness, and
+        # neither is a log whose lines about NFC may be older than the tap
         status = "inconclusive"
-        reason = (
-            "a tap was observed, but Android's log cannot witness that no tag was dispatched "
-            f"to any app: {_unwitnessed_cause(logcat)}"
-        )
+        reason = "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        if logcat.is_witness():
+            # reached only with a window that is not sound: the pass above took every sound one
+            reason += f"{unbounded}: what it holds about NFC {window.where() if window is not None else ''} may be older than the tap"
+        else:
+            reason += _unwitnessed_cause(logcat, window)
+            if unbounded:
+                reason += f"; and {unbounded}"
+            if nfc_logging_flags is not None:
+                # What decides whether the NFC service logs anything, read under the lease: the cause is then in the
+                # evidence of the run, and the status stays what the log made it (issue #189)
+                reason += f"; the phone's NFC logging flags as read under the lease: {nfc_logging_flags.summary()}"
     else:
         status = "inconclusive"
         reason = "no tap was observed by the page, the Worker, or Android; the leak check has nothing to judge"
@@ -390,6 +477,16 @@ def evaluate_tag_leak(
             "logcat_nfc_lines": len(logcat.raw_lines),
             # the witness that produced "no dispatch": the Android log, and only on a pass
             "no_dispatch_witness": "android logcat" if status == "pass" else "",
+            # how the window was taken (issue #189); None, or empty, when it is not known
+            "logcat_mark": window.mark.timestamp if window is not None else None,
+            "logcat_read_bound": window.bound if window is not None else None,
+            "logcat_cleared": window.clear.cleared if window is not None else None,
+            "logcat_cleared_at": window.cleared_at if window is not None else "",
+            "logcat_clear_output": window.clear_output if window is not None else "",
+            "logcat_mark_read_ok": window.mark.returncode == 0 if window is not None else None,
+            "logcat_mark_read": window.mark_read if window is not None else "",
+            # the phone's NFC logging flags, read when the window held no line about NFC; None when they were not read
+            "nfc_logging_flags": nfc_logging_flags.to_dict() if nfc_logging_flags is not None else None,
         },
         ts=_utc_now(),
     )
@@ -716,7 +813,25 @@ def run_phone_reader_hold_session(
             # Without the log as it stood before the tap, no request in it can be told new: the log is left out.
             before_worker_log = ""
             worker_log_error = f"before the tap ({redact_report(str(exc), extra_tokens=evidence.redact_tokens)})"
+        # The window of Android's log starts here, under the lease the harness holds for the whole session. The
+        # log is cleared first, so that the window is what the phone logs from here on, and never a tail of the
+        # buffer (issue #189). A clear the phone refuses does not stop the run: the summary says so, and the
+        # window is then bounded by the mark alone.
+        logcat_cleared_at = _utc_now()
+        try:
+            logcat_clear = phone.clear_logcat()
+        except PhoneError as exc:
+            logcat_clear = LogcatClear(cleared=False, output=str(exc), returncode=-1)
         logcat_mark = phone.logcat_mark()
+        # What bounds the window and what the phone answered to the clear and to the mark read, masked: the record
+        # of a run then says why its window is what it is.
+        logcat_window = LogWindow(
+            mark=logcat_mark,
+            mark_read=redact_report(logcat_mark.read, extra_tokens=evidence.redact_tokens),
+            clear=logcat_clear,
+            clear_output=redact_report(logcat_clear.output, extra_tokens=evidence.redact_tokens),
+            cleared_at=logcat_cleared_at,
+        )
         not_presented = ""
         try:
             presentation = card_source.present_card(timeout_s=config.tap_timeout_s)
@@ -756,7 +871,7 @@ def run_phone_reader_hold_session(
             except (PhoneError, CdpError):
                 page_after_tap = None
             try:
-                logcat_text = phone.read_logcat_since(logcat_mark)
+                logcat_text = phone.read_logcat_since(logcat_mark.timestamp)
                 logcat_read_error = ""
             except PhoneError as exc:
                 # a log that could not be read witnessed nothing; that is not the same as one without a dispatch
@@ -784,6 +899,21 @@ def run_phone_reader_hold_session(
             shots=shots,
         )
         logcat_path = evidence.write_logcat(logcat_report.raw_lines)
+        # The window's own text, masked and bounded: a question about a run then never needs a new run to answer it.
+        logcat_window_text = evidence.write_logcat_window(logcat_text.splitlines())
+        # A window that was read and holds no line about NFC: read what decides whether the phone's NFC service logs
+        # anything, that the verdict names it (issue #189). Reads under the lease, and nothing written.
+        nfc_logging_flags: NfcLoggingFlags | None = None
+        if logcat_report.read_ok and not logcat_report.raw_lines:
+            try:
+                nfc_logging_flags = phone.nfc_logging_flags()
+            except PhoneError as exc:
+                nfc_logging_flags = NfcLoggingFlags.unread(
+                    f"adb shell dumpsys nfc, getprop and settings get, logcat -g: {exc}"
+                )
+            nfc_logging_flags = nfc_logging_flags.redacted(
+                lambda line: redact_log_line(line, extra_tokens=evidence.redact_tokens)
+            )
         worker_log_path = evidence.write_worker_log(after_worker_log)
         # What the page reported during the tap window; a refusal it logs there is the cause of a missing tap.
         client_messages = [
@@ -809,22 +939,21 @@ def run_phone_reader_hold_session(
             browser_package=config.browser_package,
             not_presented=not_presented,
             client_messages=client_messages,
+            window=logcat_window,
+            nfc_logging_flags=nfc_logging_flags,
         )
         evidence.record_verdict(verdict_tap.to_dict())
         evidence.record_verdict(verdict_leak.to_dict())
-        # What the leak verdict rested on: whether Android's log was read, what its window held, and which
-        # witness produced "no dispatch" (the Android log, and only on a pass).
+        # What the leak verdict rested on: whether Android's log was read, what its window held, how the window
+        # was taken, and which witness produced "no dispatch" (the Android log, and only on a pass).
         # one entry per capture: written with how many elements were hidden, or not written and why
         notes["screenshots"] = shots
         notes["worker_log_read_error"] = worker_log_error
-        notes["tag_leak_witness"] = {
-            "logcat_read_ok": logcat_report.read_ok,
-            "logcat_read_error": logcat_report.read_error,
-            "logcat_window_lines": logcat_report.window_lines,
-            "logcat_nfc_lines": len(logcat_report.raw_lines),
-            "logcat_mark": logcat_mark,
-            "no_dispatch_witness": verdict_leak.evidence["no_dispatch_witness"],
-        }
+        notes["tag_leak_witness"] = {key: verdict_leak.evidence[key] for key in LEAK_WITNESS_KEYS}
+        # the phone's NFC logging flags when the window was silent, null when they were not read
+        notes["nfc_logging_flags"] = verdict_leak.evidence["nfc_logging_flags"]
+        # what the kept text of the window is: how many lines the window had, how many were kept, whether it was cut
+        notes["logcat_window_text"] = logcat_window_text
 
         summary_path = evidence.write_summary(
             {
@@ -858,6 +987,7 @@ def run_phone_reader_hold_session(
                     "verdicts_jsonl": evidence.verdicts_path.name,
                     "samples_jsonl": evidence.samples_path.name,
                     "logcat": logcat_path.name,
+                    "logcat_window": evidence.logcat_window_path.name,
                     "worker_log": worker_log_path.name,
                     "screenshots": [p.name for p in screenshots],
                     "card_source_trace": trace_name,
