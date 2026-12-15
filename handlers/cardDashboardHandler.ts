@@ -57,7 +57,7 @@ export async function handleCardInfo(request: Request, env: Env): Promise<Respon
     // decodes under several keys, that check has to select, so it runs here
     // too, with the same inputs.
     verify: async (candidate) =>
-      detectCardVersion(candidate.uidHex, candidate.ctr, cHex, env, resolveLatestVersion(candidate.cardState!)) !== null,
+      (await detectCardVersion(candidate.uidHex, candidate.ctr, cHex, env, resolveLatestVersion(candidate.cardState!))) !== null,
   });
   if (!auth.ok) {
     return errorResponse(auth.error, auth.status);

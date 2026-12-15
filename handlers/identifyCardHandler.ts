@@ -182,7 +182,7 @@ export async function identifyLegacyCard(
   if (verified.length === 1) return { kind: "match", result: verified[0]! };
 
   if (verified.length > 1) {
-    logger.warn("Legacy scan refused: more than one candidate verified the tap (issue #149)", {
+    logger.warn("Legacy scan refused: two candidate keys both verified the tap (issue #149)", {
       verified: verified.length,
       uids: [...new Set(verified.map((result) => result.uidHex))],
       issuerFingerprints: [...new Set(verified.map((result) => result.issuerFingerprint))],

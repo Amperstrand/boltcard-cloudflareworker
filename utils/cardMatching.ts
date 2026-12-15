@@ -216,7 +216,7 @@ export async function matchCardIssuer(
   if (verified.length === 1) return verified[0]!;
 
   if (verified.length > 1) {
-    logger.warn("Issuer match refused: more than one candidate verified the tap (issue #149)", {
+    logger.warn("Issuer match refused: two candidate keys both verified the tap (issue #149)", {
       verified: verified.length,
       uids: [...new Set(verified.map((match) => match.uidHex))],
       issuerFingerprints: [...new Set(verified.map((match) => match.issuerFingerprint))],

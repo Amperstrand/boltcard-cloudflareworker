@@ -353,7 +353,8 @@ describe("issue #149: two readings verify: the tap is refused, never the first o
   it("reset flow: no wipe key is released and the card is not marked for wipe", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => undefined);
     const env = cardBehindAnUnrelatedKey();
-    const verifyAll = vi.spyOn(boltCardHelper, "validateCmacWithPercardFallback").mockReturnValue({ cmac_validated: true, cmac_error: null });
+    // The reset flow verifies with `validateCmac`; the check is made to pass for any reading.
+    const verifyAll = vi.spyOn(boltCardHelper, "validateCmac").mockReturnValue({ cmac_validated: true, cmac_error: null });
     try {
       const result = await resetFlow(env, tap.pHex, tap.cHex);
       expect(result.status).toBe(403);
@@ -393,7 +394,8 @@ describe("issue #149: two readings verify: the tap is refused, never the first o
   });
 
   it("/api/identify-card: 403, no card named", async () => {
-    const verifyAll = vi.spyOn(cmacScan, "cmacScanVersions").mockResolvedValue({ matchedVersion: 1, attempts: [{ version: 1, cmac_validated: true }] });
+    // The diagnostic verifies the configured K2 with `validateCmac`; made to pass for any reading.
+    const verifyAll = vi.spyOn(boltCardHelper, "validateCmac").mockReturnValue({ cmac_validated: true, cmac_error: null });
     try {
       const result = await identifyCard(cardBehindAnUnrelatedKey(), tap.pHex, tap.cHex);
       expect(result.status).toBe(403);
