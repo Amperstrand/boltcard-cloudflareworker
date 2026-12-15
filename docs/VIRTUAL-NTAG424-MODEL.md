@@ -13,7 +13,7 @@ A pure-APDU TypeScript software model of the NXP NTAG 424 DNA contactless IC, ca
 
 ## Runtime Requirement
 
-- `tools/ntag424/vpcd-bridge.mjs` imports TypeScript modules directly using `node:module` `registerHooks` (`tools/ntag424/ts-resolve.mjs`), which requires **Node.js 22.15 or later**. Because `tests/ntag424/vpcdBridge.test.ts` spawns `vpcd-bridge.mjs` unconditionally during `npm test`, running the unit tier also requires Node 22.15+.
+- `tools/ntag424/vpcd-bridge.mjs` and `tools/ntag424/render-taps.mjs` import TypeScript modules directly using `node:module` `registerHooks` (`tools/ntag424/ts-resolve.mjs`), which requires **Node.js 22.15 or later**. Because `tests/ntag424/vpcdBridge.test.ts` and `tests/ntag424/renderTaps.test.ts` spawn `vpcd-bridge.mjs` and `render-taps.mjs` unconditionally during `npm test`, running the unit tier also requires Node 22.15+.
 
 ## Sources of Truth
 
@@ -116,6 +116,64 @@ const restored = Ntag424Card.fromJSON(saved);
 ```
 
 See `tests/ntag424/commands.test.ts`, `tests/ntag424/knownAnswer.test.ts`, `tests/ntag424/lifecycle.test.ts`, and `tests/ntag424/vpcdBridge.test.ts`.
+
+## Rendering Static Taps (`tools/ntag424/render-taps.mjs`)
+
+`render-taps.mjs` renders the taps a bolt-card-personalised NTAG 424 presents over a range of SDM read
+counters, with no card, no reader and no network: the model answers the read sequence a phone performs,
+and every rendered tap is checked with the Worker's own primitives (`decryptP` and `verifyCmac` from
+`@ntag424/crypto`) before anything is written. A rendered URL written onto a blank NTAG 424 with any NDEF
+writer (Web NFC on a phone, for one) makes a static card: real silicon for storage and radio, the signature
+computed here. The Worker judges its tap exactly as the tap of a card that signs by itself.
+
+```bash
+# once: a directory of its own for key material, outside any git working tree.
+# 00000000000000000000000000000001 is the public development key.
+install -d -m 0700 "$HOME/boltcard-bench"
+(umask 077; printf '%s\n' 00000000000000000000000000000001 > "$HOME/boltcard-bench/issuer-key.txt")
+
+node tools/ntag424/render-taps.mjs \
+  --uid 04b10000000001 \
+  --url-base http://127.0.0.1:8908 \
+  --issuer-key-file "$HOME/boltcard-bench/issuer-key.txt" \
+  --from 1 --count 10 \
+  --out "$HOME/boltcard-bench/taps-04b10000000001.json"
+```
+
+`--uid` is the 14 hex characters of the card identifier and `--url-base` the scheme and host of the Worker,
+without a path or a trailing slash; `--version`, `--from` and `--count` select the key version and the
+counter range (at most 1000 taps). `--help` prints the full usage.
+
+The issuer key is read only from the file named by `--issuer-key-file`: a regular file that holds the key
+and nothing else (32 hex characters), or `-` for standard input. No option and no environment variable
+takes it, an argument that carries something shaped like a key is refused without being echoed, and the
+path of the key file is never printed.
+
+The tool refuses, each with one line on standard error, exit status 2 and nothing on standard output:
+
+- a key file that is missing, empty, not a regular file, larger than 4 KiB, or that holds anything but one
+  key of 32 hex characters;
+- an output path that exists already (a file, a directory or a symbolic link, one pointing nowhere
+  included), that lies inside a git working tree, or that is standard output (`--out` is required);
+- a missing or malformed `--uid` or `--url-base`, and a counter or a version outside its range;
+- a tap that the Worker's own primitives do not open and verify: nothing is then written.
+
+The output file is created with mode `0600` whatever the umask is, is never overwritten, and a write that
+fails leaves no partial file behind. **It holds key material**: the `p` and `c` of each tap let whoever
+holds them present these taps, and beside them come SHA-256 fingerprints (not the keys) of the five keys
+the Worker derives from the issuer key. It may live only in a new file outside any git working tree; a key
+file that holds a key which is not public belongs there too. Standard output carries one summary line
+(`out`, `uid`, `version`, `taps`). The report's schema is `static-taps/1`.
+
+Two renders of one counter give the same `c` and a different `p`: the model pads the PICC data with five
+random bytes (AN12196 §4.4.2) and the Worker ignores the padding, so either is a valid tap for that
+counter.
+
+`tests/ntag424/renderTaps.test.ts` holds the rules above. It runs the script as a child process and checks
+the report against `decryptP` and `verifyCmac` and against the independent Python model in
+`tools/vpcsc/sun.py`. That last check needs a Python with `pycryptodome` (`tools/vpcsc/requirements.txt`;
+`PYTHON` names the interpreter) and is skipped where there is none, which includes the pull request
+runner.
 
 ## Attaching the Model to `pcscd` via `vpcd`
 

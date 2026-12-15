@@ -15,6 +15,12 @@
           "title": "prints the Worker-side outputs for every case",
           "maxCount": 1,
           "reason": "Emit-mode-only B1 conformance fixture producer (runs only when EMIT_CONFORMANCE=1)"
+        },
+        {
+          "file": "tests/ntag424/renderTaps.test.ts",
+          "title": "agrees with the independent Python model in tools/vpcsc/sun.py",
+          "maxCount": 1,
+          "reason": "Needs a Python with pycryptodome (tools/vpcsc/requirements.txt), which the PR runner does not install; runs where one is present (PYTHON names the interpreter)"
         }
       ]
     },
