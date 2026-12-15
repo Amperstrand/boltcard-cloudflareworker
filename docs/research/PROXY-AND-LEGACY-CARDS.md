@@ -2,6 +2,7 @@
 
 Date: 2026-12-12
 Unit: E5w (window 2, lane E). Research only: nothing was removed, no adapter was changed, nothing was deployed.
+Corrected 2026-12-15 (issue 177): one line of the sources list at the end named the wrong parent of the programmer app's repository; GitHub's answer replaces it.
 
 This note answers the question raised on issue #52 ("understand what it is and why") in six parts, then lists what stays unknown. It is written for a reader who has not read the code.
 
@@ -233,7 +234,7 @@ The guards are at `routes/api.ts:12-20`, `routes/admin.ts:21-30` and `routes/pub
 ## How this was checked
 
 - Read: the files cited above, at the commit this note was written on.
-- Ran: one local derivation check over the per-card file (counts only, no key printed); one DNS lookup each for `proxy.psbt.me`, `k.psbt.me` and `boltcardpoc.psbt.me`; read-only GitHub API calls for issues #52 and #54, for the visibility of this repository, and for the upstream files named below.
+- Ran: one local derivation check over the per-card file (counts only, no key printed); one DNS lookup each for `proxy.psbt.me`, `k.psbt.me` and `boltcardpoc.psbt.me`; read-only GitHub API calls for issues #52 and #54, for the visibility of this repository, and for the upstream files named below. On 2026-12-15 (issue 177): read-only GitHub API calls for the parent of the programmer app's repository and of the Android app's repository, and a comparison of the two local checkouts' histories (no fetch; nothing written to either checkout).
 - Did not: send any request to a `psbt.me` host; run anything against production; deploy; try anything on a physical card.
 
 ## Sources outside this repository
@@ -244,4 +245,4 @@ The guards are at `routes/api.ts:12-20`, `routes/admin.ts:21-30` and `routes/pub
 - `lnbits/boltcards` (commit `49b5bab`): https://github.com/lnbits/boltcards (README, `views_lnurl.py`)
 - `Amperstrand/boltcard-proxy`: https://github.com/Amperstrand/boltcard-proxy , deployed at https://amperstrand.github.io/boltcard-proxy/
 - The bolty-rs runbook, `AGENTS.md:145`: local checkout `/root/src/bolty-rs`
-- The programmer app, `app/components/ResetBoltcard.tsx`: local checkout `/root/src/bolt-card-programmer` at commit `561e3e9`, a fork of https://github.com/boltcard/bolt-nfc-android-app
+- The programmer app, `app/components/ResetBoltcard.tsx`: local checkout `/root/src/bolt-card-programmer` at commit `561e3e9`, a fork of https://github.com/boltcard/bolt-card-programmer (GitHub's answer for the repository, read on 2026-12-15). An earlier version of this line named the Android app as the parent. It is not: that app is a different project, and its local checkout `/root/src/bolt-nfc-android-app` shares no commit with this one (compared on 2026-12-15).
