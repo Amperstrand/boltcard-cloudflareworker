@@ -713,15 +713,35 @@ def test_the_fake_browser_knows_the_card_data_expressions_by_their_markers() -> 
     assert not is_card_data_scan("1+1") and not is_card_data_restore("document.visibilityState")
 
 
+IDENTIFIER_AND_TAP_CONTAINERS = (
+    "priv-uid-display",
+    "priv-ndef",
+    "pub-ndef",
+    "undep-uid-display",
+    "term-uid-display",
+    "wiped-uid-display",
+)
+
+
 def test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look() -> None:
     """Issue #174, item 1. The content rule sees the page at a look; what the page renders after the last look
     was captured. The style the scan injects names the page's own containers of card data, so each is hidden
     from the moment it is filled, and it is injected at every look, also when the content rule found
-    nothing: an empty container is hidden before it is filled. The restore takes the style away again."""
+    nothing: an empty container is hidden before it is filled. The restore takes the style away again.
+    Issue #182: the six the page fills beside the key preview (the identifier of four views, the tap's own
+    address in two) are read back out of the expression the page is given, and each is in its rule."""
     # the rule as the page's style sheet gets it, pinned here in full: a change in `phone.py` must fail
-    assert CARD_DATA_CONTAINERS == ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")
+    assert CARD_DATA_CONTAINERS == (
+        "pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display",
+        "priv-uid-display", "priv-ndef", "pub-ndef", "undep-uid-display", "term-uid-display", "wiped-uid-display",
+    )
     selector = ", ".join(f"#{name}" for name in CARD_DATA_CONTAINERS)
     assert f'  const containers = {json.dumps(selector)};\n' in CARD_DATA_SCAN_EXPR
+    declared = re.search(r'\n  const containers = ("[^"\n]*");\n', CARD_DATA_SCAN_EXPR)
+    assert declared, "the scan names no containers"
+    in_the_rule = set(json.loads(declared.group(1)).split(", "))
+    for name in IDENTIFIER_AND_TAP_CONTAINERS:
+        assert f"#{name}" in in_the_rule, f"the injected style does not hide #{name}"
     assert 'const mark = "data-hil-card-data";' in CARD_DATA_SCAN_EXPR
     assert 'const styleId = "hil-card-data-style";' in CARD_DATA_SCAN_EXPR
     assert (
@@ -778,8 +798,13 @@ def test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness
     """Issue #174, item 1. The containers the injected style hides are the login page's own, read from its
     template and script: each exists there empty from load and is filled with card data by the script, and
     every container the script fills with the key preview is among them. None holds the start button, the
-    one control of the page the harness taps (the `Allow` prompt is Android's own, not in the page)."""
-    assert CARD_DATA_CONTAINERS == ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")
+    one control of the page the harness taps (the `Allow` prompt is Android's own, not in the page).
+    Issue #182: the elements the script fills with the card's identifier or with the tap's address are read
+    out of the script the same way, and each of those six is among the containers."""
+    assert CARD_DATA_CONTAINERS == (
+        "pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display",
+        "priv-uid-display", "priv-ndef", "pub-ndef", "undep-uid-display", "term-uid-display", "wiped-uid-display",
+    )
 
     page = _TemplateElements()
     page.feed((REPO_ROOT / "templates" / "loginPage.ts").read_text(encoding="utf-8"))
@@ -795,6 +820,18 @@ def test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness
     key_previews = set(re.findall(r"getElementById\('([^']+)'\)\.replaceChildren\(buildKeysRows\(", script))
     assert key_previews == {"undep-keys", "pub-keys", "priv-keys"}
     assert key_previews <= set(CARD_DATA_CONTAINERS)
+
+    identifier_fill = r"getElementById\('([^']+)'\)\.textContent = 'UID: ' \+ result\.uidHex\.toUpperCase\(\)"
+    tap_fill = r"getElementById\('([^']+)'\)\.textContent = result\.ndef \|\| ''"
+    identifiers = set(re.findall(identifier_fill, script))
+    taps = set(re.findall(tap_fill, script))
+    assert identifiers == {
+        "pub-uid-display", "priv-uid-display", "undep-uid-display", "term-uid-display", "wiped-uid-display",
+    }
+    assert taps == {"pub-ndef", "priv-ndef"}
+    assert set(IDENTIFIER_AND_TAP_CONTAINERS) == (identifiers - {"pub-uid-display"}) | taps
+    for name in IDENTIFIER_AND_TAP_CONTAINERS:
+        assert name in CARD_DATA_CONTAINERS, f"#{name} is filled beside the key preview and not hidden by rule"
 
     start_button = "nfc-start-btn"
     assert start_button in page.tag_of

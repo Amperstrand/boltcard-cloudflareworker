@@ -74,7 +74,10 @@ CARD_DATA_RESTORE_MARKER = "/* boltcard-hil: card-data restore */"
 # land, at every look and not only when the content rule found something. A test holds this list against
 # the page, and that no control the harness taps is inside it. Everything else stays under the content
 # rule, seen at a look.
-CARD_DATA_CONTAINERS = ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")
+CARD_DATA_CONTAINERS = (
+    "pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display",
+    "priv-uid-display", "priv-ndef", "pub-ndef", "undep-uid-display", "term-uid-display", "wiped-uid-display",
+)
 CARD_DATA_SCAN_EXPR = (
     CARD_DATA_SCAN_MARKER
     + """(async () => {

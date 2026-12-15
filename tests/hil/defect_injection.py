@@ -278,7 +278,10 @@ MUTATIONS = [
       "            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens)\n",
       [f"{H}::test_a_refused_cards_address_reaches_the_verdict_masked_and_whole"]),
       ("M76 the page's own containers of card data not in the injected style", "phone.py",
-       'CARD_DATA_CONTAINERS = ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")\n',
+       'CARD_DATA_CONTAINERS = (\n'
+       '    "pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display",\n'
+       '    "priv-uid-display", "priv-ndef", "pub-ndef", "undep-uid-display", "term-uid-display", "wiped-uid-display",\n'
+       ')\n',
        "CARD_DATA_CONTAINERS = ()\n",
        [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look",
         f"{P}::test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness_taps"]),
@@ -295,7 +298,11 @@ MUTATIONS = [
        '        raise CdpError(f"CDP WebSocket address has no usable port: {ws_url!r}") from exc\n',
        "    ws_port = parsed.port or port\n",
        [f"{P}::test_a_browser_socket_address_whose_port_is_not_a_number_is_the_modules_own_error"]),
-  ]
+      ("M80 the private view's raw tap left out of the injected style", "phone.py",
+       '"priv-ndef", ', "",
+       [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look",
+        f"{P}::test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness_taps"]),
+   ]
 
 # repository files outside tests/hil that a test reads as an outside oracle
 READ_FROM_REPO = (
