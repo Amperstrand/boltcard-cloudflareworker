@@ -25,6 +25,7 @@ describe("Cache-Control: no-store on authenticated, session, and key-bearing res
       `/api/debug/virtual-card-keys?uid=${SYNTHETIC_UID}`,
       "/operator/cards/data",
       "/operator/health/data",
+      "/operator/health/cards",
     ]) {
       const res = await handleRequest(new Request(`https://example.com${path}`), env);
       expect(res.status, path).toBe(200);

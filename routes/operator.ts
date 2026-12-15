@@ -13,7 +13,7 @@ import { handleReconciliationPage, handleReconciliationData } from "../handlers/
 import { handleCardAuditPage, handleCardAuditData, handleIndexRepair } from "../handlers/cardAuditHandler.js";
 import { handleCardExport, handleCardRestore } from "../handlers/cardBackupHandler.js";
 import { handleCardBatchAction } from "../handlers/cardBatchHandler.js";
-import { handleHealthPage, handleHealthData } from "../handlers/healthHandler.js";
+import { handleHealthPage, handleHealthData, handleHealthCards } from "../handlers/healthHandler.js";
 import { handleAuditExport, handleShiftReportPage } from "../handlers/reportsHandler.js";
 import { handleReceipt } from "../handlers/receiptHandler.js";
 
@@ -53,6 +53,7 @@ export function registerOperatorRoutes(router: AppRouter): void {
 
   router.get("/operator/health", withOperatorAuth((request, env) => handleHealthPage(request, env)));
   router.get("/operator/health/data", withOperatorAuth((request, env) => handleHealthData(request, env)));
+  router.get("/operator/health/cards", withOperatorAuth((request, env) => handleHealthCards(request, env)));
   router.get("/operator/audit/export", withOperatorAuth((request, env) => handleAuditExport(request, env)));
   router.get("/operator/shift/report", withOperatorAuth((request, env) => handleShiftReportPage(request, env)));
 }
