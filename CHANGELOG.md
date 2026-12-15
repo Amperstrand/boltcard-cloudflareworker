@@ -16,6 +16,12 @@ state; the full account of a change is in the pull request.
   Worker's own and `localhost` resolves, so a page that names another host fails in the test instead
   of sending the suite's card taps and operator actions there. `tests/e2e/loopback-only.spec.ts`
   reads the rule back through the browser on every loopback run (issue #157, decision D-040).
+- `tests/e2e/script-versioning.spec.ts` (browser, listed in `testMatch`) holds how a browser takes a
+  page and its scripts: a page is fetched from the Worker on every load and is marked `no-cache`; every
+  script address carries the hash of the bytes served under it; a script is `immutable` only under that
+  address; a page that names a script without a version does not keep it across a deploy.
+  `tests/serviceWorkerScriptCache.test.ts` runs the service worker's source against a cache keyed by the
+  request URL (issue #170, pull request from branch `w5/170-versioned-scripts`).
 - `REFUSE_WINDOWED_MAC` (default off): with it set, step 1 of a fakewallet or clnrest withdrawal refuses a
   card whose CMAC verifies only inside its URL MAC window, as the callback would (issue #132, decision
   D-036, pull request #158).
@@ -52,6 +58,18 @@ state; the full account of a change is in the pull request.
 - The login page and the debug console carry the address of the service in `data-api-host`,
   `data-default-endpoint`, `data-base-url` and `data-host`. The attributes were written as a quoted
   JavaScript string, which a browser reads back empty; no template does that any more (issue #152).
+- A deployed change to a page script reaches a browser that loaded the page before. A page document is
+  now sent with `Cache-Control: no-cache`, so each load reads the script addresses of the current build; a
+  script is sent `immutable` only under the address that carries its content hash, and under a bare
+  address or another version the same bytes come with `public, max-age=0` instead of a year (issue #170,
+  pull request from branch `w5/170-versioned-scripts`).
+- One helper spells every page script's address (`staticJsUrl()` and `staticScript()` in
+  `utils/rawTemplate.ts`). The two shell scripts that are not deferred no longer build their tags by
+  hand, and the static-script audit refuses a hand-built address in `templates/`, `handlers/` and
+  `routes/` (issue #170, pull request from branch `w5/170-versioned-scripts`).
+- The Worker's request log names a `/static/` request with its query, so two versions of one script can
+  be told apart in a log; every other path is logged by its pathname as before (issue #170, pull request
+  from branch `w5/170-versioned-scripts`).
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).

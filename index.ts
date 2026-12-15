@@ -62,6 +62,14 @@ function withSecurityHeaders(response: Response): Response {
   return response;
 }
 
+export function withDocumentCachePolicy(response: Response): Response {
+  const contentType = response.headers.get("Content-Type") ?? "";
+  if (contentType.toLowerCase().startsWith("text/html") && !response.headers.has("Cache-Control")) {
+    response.headers.set("Cache-Control", "no-cache");
+  }
+  return response;
+}
+
 export async function handleRequest(request: Request, env: Env): Promise<Response> {
   return router.fetch(request, env);
 }
@@ -73,12 +81,13 @@ export default {
     const requestId = crypto.randomUUID().slice(0, REQUEST_ID_LENGTH);
     const startTime = Date.now();
     const url = new URL(request.url);
+    const loggedPath = url.pathname.startsWith("/static/") ? url.pathname + url.search : url.pathname;
 
     logger.setRequestId(requestId);
     logger.info("Request started", {
       requestId,
       method: request.method,
-      pathname: url.pathname,
+      pathname: loggedPath,
       ip: request.headers.get("CF-Connecting-IP") || null,
     });
 
@@ -90,19 +99,19 @@ export default {
         const response = jsonResponse({ status: "ERROR", reason: "Rate limit exceeded" }, 429);
         response.headers.set("Retry-After", String(Math.ceil((resetAt - Date.now()) / 1000)));
         response.headers.set("X-RateLimit-Remaining", "0");
-        logger.info("Request completed", { requestId, status: 429, duration: Date.now() - startTime, pathname: url.pathname });
-        return withSecurityHeaders(response);
+        logger.info("Request completed", { requestId, status: 429, duration: Date.now() - startTime, pathname: loggedPath });
+        return withDocumentCachePolicy(withSecurityHeaders(response));
       }
 
       env.ctx = ctx;
       const response = await router.fetch(request, env, ctx);
       response.headers.set("X-RateLimit-Remaining", String(remaining));
       response.headers.set("X-Request-Id", requestId);
-      logger.info("Request completed", { requestId, status: response.status, duration: Date.now() - startTime, pathname: url.pathname });
-      return withSecurityHeaders(response);
+      logger.info("Request completed", { requestId, status: response.status, duration: Date.now() - startTime, pathname: loggedPath });
+      return withDocumentCachePolicy(withSecurityHeaders(response));
     } catch (error: unknown) {
       logger.error("Unhandled request error", { requestId, error: getErrorMessage(error), url: request.url, duration: Date.now() - startTime });
-      return withSecurityHeaders(jsonResponse({ status: "ERROR", reason: "Internal server error" }, 500));
+      return withDocumentCachePolicy(withSecurityHeaders(jsonResponse({ status: "ERROR", reason: "Internal server error" }, 500)));
     }
   },
 };

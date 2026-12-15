@@ -77,10 +77,11 @@ describe("static JS registry content hashes", () => {
       expect(hash).toMatch(/^[0-9a-f]{12}$/);
       expect(hash).toBe(hashes[file]);
 
-      const res = serveStaticJs(file, null);
+      const res = serveStaticJs(file, null, hash);
       expect(res.status).toBe(200);
       expect(res.headers.get("ETag")).toBe(`"${hash}"`);
-      expect(res.headers.get("Cache-Control")).toContain("immutable");
+      expect(res.headers.get("Cache-Control")).toBe("public, max-age=31536000, immutable");
+      expect(serveStaticJs(file, null).headers.get("Cache-Control"), `${file} without a version`).toBe("public, max-age=0");
 
       const body = await res.text();
       expect(computeAssetHash(body)).toBe(hash);

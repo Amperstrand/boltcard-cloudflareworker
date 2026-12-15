@@ -526,7 +526,7 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("fails static-script audit if pageShell reverts client-error.js, csrf.js, or tailwind.css to deployVersion", () => {
+  it("fails static-script audit if pageShell reverts client-error.js, csrf.js, or tailwind.css to a hand-built address", () => {
     const realPageShell = readFileSync(new URL("../templates/pageShell.ts", import.meta.url), "utf8");
     const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
     const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
@@ -537,9 +537,14 @@ describe("shell asset content hashes and static-script audit", () => {
       syncContent,
     };
 
+    const clientErrorTag = '${staticScript("client-error.js", { defer: false })}';
+    const csrfTag = '${csrf ? staticScript("csrf.js", { defer: false }) : ""}';
+    expect(realPageShell).toContain(clientErrorTag);
+    expect(realPageShell).toContain(csrfTag);
+
     const revertedClientError = realPageShell.replace(
-      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
-      'src="/static/js/client-error.js?v=${deployVersion}"'
+      clientErrorTag,
+      '<script src="/static/js/client-error.js?v=${deployVersion}"></script>'
     );
     expect(revertedClientError).not.toBe(realPageShell);
     const r1 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": revertedClientError } });
@@ -547,8 +552,8 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(r1.violations.some((v: string) => v.includes("pageShell.ts:") && v.includes("client-error.js"))).toBe(true);
 
     const revertedCsrf = realPageShell.replace(
-      'src="/static/js/csrf.js?v=${encodeURIComponent(getStaticScriptCacheKey("csrf.js"))}"',
-      'src="/static/js/csrf.js?v=${deployVersion}"'
+      csrfTag,
+      '${csrf ? safe(rawHtml`<script src="/static/js/csrf.js?v=${deployVersion}"></script>`) : ""}'
     );
     expect(revertedCsrf).not.toBe(realPageShell);
     const r2 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": revertedCsrf } });
@@ -564,24 +569,23 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(r3.ok).toBe(false);
     expect(r3.violations.some((v: string) => v.includes("pageShell.ts:") && v.includes("tailwind.css"))).toBe(true);
 
-    const mismatchedKey = realPageShell.replace(
-      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
-      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("csrf.js"))}"'
+    const handBuilt = realPageShell.replace(
+      clientErrorTag,
+      '<script src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"></script>'
     );
-    const r4 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": mismatchedKey } });
+    expect(handBuilt).not.toBe(realPageShell);
+    const r4 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": handBuilt } });
     expect(r4.ok).toBe(false);
-    expect(r4.violations.some((v: string) => v.includes("client-error.js"))).toBe(true);
+    expect(r4.violations.some((v: string) => v.includes("pageShell.ts:") && v.includes("client-error.js"))).toBe(true);
 
-    const unregisteredRef = realPageShell.replace(
-      'src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
-      'src="/static/js/ghost-script.js?v=${encodeURIComponent(getStaticScriptCacheKey("ghost-script.js"))}"'
-    );
+    const unregisteredRef = realPageShell.replace(clientErrorTag, '${staticScript("ghost-script.js", { defer: false })}');
+    expect(unregisteredRef).not.toBe(realPageShell);
     const r5 = auditStaticScriptsFromMap({ ...base, templateFiles: { "pageShell.ts": unregisteredRef } });
     expect(r5.ok).toBe(false);
     expect(r5.registryIssues.some((v: string) => v.includes("ghost-script.js"))).toBe(true);
   });
 
-  it("flags a raw /static/js/ script tag on the same line as a staticScript() call", () => {
+  it("flags a hand-built /static/js/ script tag on the same line as a staticScript() call, and takes the helper's own", () => {
     const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
     const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
     const base = { handlerFiles: {}, registryContent, syncContent };
@@ -596,18 +600,29 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(res.ok).toBe(false);
     expect(res.violations.some((v: string) => v.includes("sample.ts:2:") && v.includes("helpers.js"))).toBe(true);
 
-    const sameLineAllowed = [
+    const sameLineHandBuilt = [
       "export function renderSample() {",
       '  return `${staticScript("nfc.js")}<script src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"></script>`;',
       "}",
       "",
     ].join("\n");
-    const allowedRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineAllowed } });
-    expect(allowedRes.violations).toEqual([]);
-    expect(allowedRes.ok).toBe(true);
+    const handBuiltRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineHandBuilt } });
+    expect(handBuiltRes.ok).toBe(false);
+    expect(handBuiltRes.violations.some((v: string) => v.includes("sample.ts:2:") && v.includes("client-error.js"))).toBe(true);
+
+    const sameLineHelper = [
+      "export function renderSample() {",
+      '  return `${staticScript("nfc.js")}${staticScript("client-error.js", { defer: false })}`;',
+      "}",
+      "",
+    ].join("\n");
+    const helperRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "sample.ts": sameLineHelper } });
+    expect(helperRes.violations).toEqual([]);
+    expect(helperRes.registryIssues).toEqual([]);
+    expect(helperRes.ok).toBe(true);
   });
 
-  it("flags a raw /static/js/ script tag split across lines while allowing a valid multi-line content-hashed tag", () => {
+  it("flags a raw /static/js/ script tag split across lines, hand-built or not, and takes a multi-line tag whose address comes from the helper", () => {
     const registryContent = readFileSync(new URL("../static/js/registry.ts", import.meta.url), "utf8");
     const syncContent = readFileSync(new URL("../scripts/sync-js-exports.mjs", import.meta.url), "utf8");
     const base = { handlerFiles: {}, registryContent, syncContent };
@@ -648,7 +663,7 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(dynamicRes.ok).toBe(false);
     expect(dynamicRes.violations.some((v: string) => v.includes("dynamic.ts:3:") && v.includes("helpers.js"))).toBe(true);
 
-    const splitValid = [
+    const splitHandBuilt = [
       "export function renderSample() {",
       "  return `<script",
       '    src="/static/js/client-error.js?v=${encodeURIComponent(getStaticScriptCacheKey("client-error.js"))}"',
@@ -656,8 +671,21 @@ describe("shell asset content hashes and static-script audit", () => {
       "}",
       "",
     ].join("\n");
+    const handBuiltRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "handbuilt.ts": splitHandBuilt } });
+    expect(handBuiltRes.ok).toBe(false);
+    expect(handBuiltRes.violations.some((v: string) => v.includes("handbuilt.ts:3:") && v.includes("client-error.js"))).toBe(true);
+
+    const splitValid = [
+      "export function renderSample() {",
+      "  return `<script",
+      '    src="${staticJsUrl("client-error.js")}"',
+      "  ></script>`;",
+      "}",
+      "",
+    ].join("\n");
     const validRes = auditStaticScriptsFromMap({ ...base, templateFiles: { "valid.ts": splitValid } });
     expect(validRes.violations).toEqual([]);
+    expect(validRes.registryIssues).toEqual([]);
     expect(validRes.ok).toBe(true);
   });
 });

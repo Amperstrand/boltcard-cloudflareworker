@@ -1,15 +1,20 @@
 import type { AppRouter } from "../middleware/withOperatorAuth.js";
+import type { IRequest } from "itty-router";
 import { serveStaticJs } from "../static/js/registry.js";
 import { SW_JS, MANIFEST_JSON, BOLT_ICON_SVG } from "../static/pwa-assets.js";
 import { TAILWIND_CSS } from "../static/tailwind-css.js";
 
+function serveScript(request: IRequest): Response {
+  return serveStaticJs(
+    request.params.file,
+    request.headers.get("If-None-Match"),
+    new URL(request.url).searchParams.get("v"),
+  );
+}
+
 export function registerStaticRoutes(router: AppRouter): void {
-  router.get("/static/js/:file", (request) => {
-    return serveStaticJs(request.params.file, request.headers.get("If-None-Match"));
-  });
-  router.head("/static/js/:file", (request) => {
-    return serveStaticJs(request.params.file, request.headers.get("If-None-Match"));
-  });
+  router.get("/static/js/:file", serveScript);
+  router.head("/static/js/:file", serveScript);
   router.get("/sw.js", () => {
     return new Response(SW_JS, {
       headers: {
