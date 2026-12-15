@@ -51,6 +51,7 @@ export default defineConfig({
     "inline-script-pages.spec.ts",
     "loopback-only.spec.ts",
     "script-versioning.spec.ts",
+    "operator-tools.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,

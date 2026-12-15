@@ -5,7 +5,7 @@ import type { Env } from "../types/core.js";
 import { getCardState, terminateCard, resolveActiveVersion } from "../replayProtection.js";
 import { jsonResponse, buildBoltCardResponse, errorResponse } from "../utils/responses.js";
 import { validateUid } from "../utils/validation.js";
-import { DEFAULT_FALLBACK_HOST, CARD_STATE, UID_VALIDATION_MSG, isCardUsable, isCardTerminated, isCardNew } from "../utils/constants.js";
+import { DEFAULT_FALLBACK_HOST, UID_VALIDATION_MSG, isCardUsable, isCardTerminated, isCardNew } from "../utils/constants.js";
 import { logger } from "../utils/logger.js";
 
 export async function handleReset(uid: string, env: Env, baseUrl?: string): Promise<Response> {
@@ -31,7 +31,8 @@ export async function handleReset(uid: string, env: Env, baseUrl?: string): Prom
 
     const wipeVersion: number = resolveActiveVersion(cardState);
 
-    if (cardState.state === CARD_STATE.ACTIVE) {
+    // A card a tap discovered is served like an active one, so it stops the same way.
+    if (isCardUsable(cardState.state)) {
       await terminateCard(env, normalizedUid);
     }
 

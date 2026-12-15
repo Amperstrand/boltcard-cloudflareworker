@@ -13,9 +13,9 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/public.ts` | GET | `/api/fake-invoice` | none | no | 11 | 0 | 1 |
 | `routes/public.ts` | ALL | `/boltcards/api/v1/lnurl/cb*` | withHostPinning | yes | 33 | 1 | 10 |
 | `routes/public.ts` | GET | `/2fa` | redirect only | yes | 5 | 2 | 0 |
-| `routes/public.ts` | GET | `/login` | redirect only | no | 71 | 14 | 0 |
-| `routes/public.ts` | POST | `/login` | noStore | no | 71 | 14 | 4 |
-| `routes/public.ts` | GET | `/pos` | redirect only | ? | 51 | 9 | 0 |
+| `routes/public.ts` | GET | `/login` | redirect only | no | 72 | 14 | 0 |
+| `routes/public.ts` | POST | `/login` | noStore | no | 72 | 14 | 4 |
+| `routes/public.ts` | GET | `/pos` | redirect only | ? | 52 | 10 | 0 |
 | `routes/public.ts` | GET | `/lnurlp/cb` | withHostPinning | yes | 10 | 1 | 1 |
 | `routes/public.ts` | GET | `/api/verify-identity` | none | yes | 6 | 2 | 1 |
 | `routes/public.ts` | POST | `/api/identity/profile` | none | yes | 3 | 1 | 1 |
@@ -35,22 +35,22 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/public.ts` | GET | `/decode` | none | no | 1 | 0 | 0 |
 | `routes/public.ts` | GET | `/api/decode` | none | no | 1 | 0 | 0 |
 | `routes/public.ts` | GET | `/identity` | none | yes | 11 | 3 | 0 |
-| `routes/public.ts` | GET | `/card` | none | yes | 103 | 23 | 1 |
+| `routes/public.ts` | GET | `/card` | none | yes | 104 | 24 | 1 |
 | `routes/public.ts` | GET | `/virtual` | none | no | 24 | 12 | 0 |
-| `routes/public.ts` | GET | `/card/info` | noStore | yes | 26 | 13 | 5 |
+| `routes/public.ts` | GET | `/card/info` | noStore | yes | 27 | 14 | 5 |
 | `routes/public.ts` | POST | `/api/card/lock` | none | yes | 12 | 4 | 2 |
 | `routes/public.ts` | POST | `/api/card/reactivate` | none | yes | 10 | 2 | 2 |
 | `routes/public.ts` | GET | `/nfc-uid` | none | no | 3 | 1 | 0 |
-| `routes/public.ts` | GET | `/` | none | no | 340 | 45 | 0 |
-| `routes/operator.ts` | GET | `/operator/login` | none | no | 31 | 7 | 0 |
-| `routes/operator.ts` | POST | `/operator/login` | redirect only | no | 31 | 7 | 0 |
+| `routes/public.ts` | GET | `/` | none | no | 342 | 46 | 0 |
+| `routes/operator.ts` | GET | `/operator/login` | none | no | 32 | 7 | 0 |
+| `routes/operator.ts` | POST | `/operator/login` | redirect only | no | 32 | 7 | 0 |
 | `routes/operator.ts` | POST | `/operator/logout` | redirect only | no | 5 | 0 | 0 |
-| `routes/operator.ts` | GET | `/operator` | withOperatorAuth | ? | 99 | 20 | 0 |
-| `routes/operator.ts` | GET | `/operator/pos` | withOperatorAuth | no | 42 | 9 | 0 |
+| `routes/operator.ts` | GET | `/operator` | withOperatorAuth | ? | 101 | 21 | 0 |
+| `routes/operator.ts` | GET | `/operator/pos` | withOperatorAuth | no | 43 | 10 | 0 |
 | `routes/operator.ts` | POST | `/operator/pos/charge` | withOperatorAuth | yes | 28 | 5 | 6 |
-| `routes/operator.ts` | GET | `/operator/pos/menu` | withOperatorAuth | no | 6 | 2 | 0 |
-| `routes/operator.ts` | PUT | `/operator/pos/menu` | withOperatorAuth | no | 6 | 2 | 0 |
-| `routes/operator.ts` | GET | `/api/pos/menu` | withOperatorAuth | no | 7 | 1 | 0 |
+| `routes/operator.ts` | GET | `/operator/pos/menu` | withOperatorAuth | no | 7 | 3 | 0 |
+| `routes/operator.ts` | PUT | `/operator/pos/menu` | withOperatorAuth | no | 7 | 3 | 0 |
+| `routes/operator.ts` | GET | `/api/pos/menu` | withOperatorAuth | no | 8 | 2 | 0 |
 | `routes/operator.ts` | GET | `/api/receipt/:txnId` | withOperatorAuth | no | 5 | 4 | 0 |
 | `routes/operator.ts` | GET | `/operator/topup` | withOperatorAuth | yes | 24 | 7 | 2 |
 | `routes/operator.ts` | POST | `/operator/topup/apply` | withOperatorAuth | yes | 21 | 4 | 4 |
@@ -77,7 +77,7 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/api.ts` | GET | `/api/debug/virtual-card-keys` | withOperatorAuth | no | 2 | 0 | 0 |
 | `routes/api.ts` | GET | `/api/keys` | withOperatorAuth | no | 4 | 0 | 0 |
 | `routes/api.ts` | POST | `/api/keys` | withOperatorAuth | no | 4 | 0 | 0 |
-| `routes/api.ts` | ALL | `/api/v1/pull-payments/:pullPaymentId/boltcards` | withKeyEndpointAuth | yes | 29 | 1 | 5 |
+| `routes/api.ts` | ALL | `/api/v1/pull-payments/:pullPaymentId/boltcards` | withKeyEndpointAuth | yes | 30 | 1 | 5 |
 | `routes/api.ts` | GET | `/api/bulk-wipe-keys` | withOperatorAuth | no | 2 | 0 | 0 |
 | `routes/api.ts` | POST | `/api/bulk-wipe-keys` | withOperatorAuth | no | 2 | 0 | 0 |
 | `routes/admin.ts` | GET | `/debug` | withOperatorAuth | no | 16 | 5 | 1 |
@@ -86,18 +86,18 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/admin.ts` | GET | `/experimental/activate` | withOperatorAuth | no | 11 | 2 | 2 |
 | `routes/admin.ts` | GET | `/experimental/activate/form` | withOperatorAuth | ? | 6 | 0 | 0 |
 | `routes/admin.ts` | POST | `/experimental/activate/form` | withOperatorAuth | no | 6 | 0 | 2 |
-| `routes/admin.ts` | GET | `/experimental/wipe` | withOperatorAuth | ? | 2 | 0 | 0 |
+| `routes/admin.ts` | GET | `/experimental/wipe` | withOperatorAuth | ? | 3 | 1 | 0 |
 | `routes/admin.ts` | GET | `/experimental/bulkwipe` | withOperatorAuth | no | 3 | 0 | 1 |
-| `routes/admin.ts` | GET | `/experimental/analytics` | withOperatorAuth | no | 3 | 0 | 0 |
-| `routes/admin.ts` | GET | `/experimental/analytics/data` | withOperatorAuth | no | 1 | 0 | 0 |
+| `routes/admin.ts` | GET | `/experimental/analytics` | withOperatorAuth | no | 4 | 1 | 0 |
+| `routes/admin.ts` | GET | `/experimental/analytics/data` | withOperatorAuth | no | 2 | 1 | 0 |
 | `routes/admin.ts` | POST | `/activate/form` | withOperatorAuth | no | 7 | 0 | 2 |
 | `routes/admin.ts` | GET | `/nfc` | redirect only | ? | 26 | 9 | 0 |
 | `routes/admin.ts` | GET | `/activate` | redirect only | ? | 26 | 3 | 0 |
 | `routes/admin.ts` | GET | `/activate/form` | redirect only | ? | 7 | 0 | 0 |
-| `routes/admin.ts` | GET | `/wipe` | withOperatorAuth | ? | 14 | 3 | 0 |
+| `routes/admin.ts` | GET | `/wipe` | withOperatorAuth | ? | 16 | 4 | 0 |
 | `routes/admin.ts` | GET | `/bulkwipe` | redirect only | ? | 3 | 0 | 0 |
-| `routes/admin.ts` | GET | `/analytics` | redirect only | ? | 8 | 0 | 0 |
-| `routes/admin.ts` | GET | `/analytics/data` | withOperatorAuth | no | 2 | 0 | 0 |
+| `routes/admin.ts` | GET | `/analytics` | redirect only | ? | 9 | 1 | 0 |
+| `routes/admin.ts` | GET | `/analytics/data` | withOperatorAuth | no | 3 | 1 | 0 |
 | `routes/static.ts` | GET | `/static/js/:file` | none | no | 29 | 3 | 0 |
 | `routes/static.ts` | HEAD | `/static/js/:file` | none | no | 29 | 3 | 0 |
 | `routes/static.ts` | GET | `/sw.js` | none | no | 2 | 2 | 0 |
@@ -107,7 +107,7 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/static.ts` | GET | `/static/css/tailwind.css` | none | no | 10 | 2 | 0 |
 | `routes/static.ts` | HEAD | `/static/css/tailwind.css` | none | no | 10 | 2 | 0 |
 | `routes/static.ts` | GET | `/sw-clear` | none | no | 2 | 1 | 0 |
-| `index.ts` | ALL | `*` | none | no | 180 | 28 | 0 |
+| `index.ts` | ALL | `*` | none | no | 182 | 29 | 0 |
 
 ## Summary
 
