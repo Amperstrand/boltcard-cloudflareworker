@@ -6,7 +6,7 @@
 // per request, so the rest of the tier keeps its bindings.
 
 import { env } from "cloudflare:test";
-import { describe, it, expect, beforeAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import {
   apiFetch,
   operatorLogin,
@@ -38,7 +38,6 @@ async function fetchWithBindings(
 interface CardInfoBody {
   state: string;
   terminatedAt?: string | null;
-  balance?: number;
 }
 
 describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () => {
@@ -89,30 +88,62 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect((await cardTap(uid, k1, k2, 4)).status).toBe(403);
   });
 
-  it("answers the wipe keys again for a card that is already terminated", async () => {
+  it("answers, for a card that is already terminated, the keys of the key version it carried, as it did the first time", async () => {
     const uid = makeUid();
-    const card = await provisionCard(uid);
-    expect(card.status).toBe(200);
-    expect((await cardTap(uid, card.k1, card.k2, 1)).status).toBe(200);
+    // Provisioned, activated and stopped on its first key version, then provisioned again and activated
+    // on its second: the card carries version 2, and the wipe keys must be those.
+    const firstVersion = await provisionCard(uid);
+    expect(firstVersion.status).toBe(200);
+    expect((await cardTap(uid, firstVersion.k1, firstVersion.k2, 1)).status).toBe(200);
+    expect((await apiFetch(`/wipe?uid=${uid}`)).status).toBe(200);
+    const reprovisioned = await apiFetch("/operator/cards/batch", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ action: "reprovision", uids: [uid] }),
+    });
+    expect(reprovisioned.status).toBe(200);
+    expect(((await reprovisioned.json()) as { results: Array<{ status: string; version: number }> }).results).toEqual([
+      { uid, status: "reprovisioned", version: 2 },
+    ]);
+    const secondVersion = deriveKeys(uid, 2);
+    expect((await cardTap(uid, secondVersion.k1, secondVersion.k2, 1)).status).toBe(200);
+    const active = (await (await cardInfo(uid, secondVersion.k1, secondVersion.k2, 2)).json()) as CardInfoBody;
+    expect(active.state).toBe("active");
+
     const first = await apiFetch(`/wipe?uid=${uid}`);
     expect(first.status).toBe(200);
+    const firstKeys = (await first.json()) as Record<string, string>;
+    expect(firstKeys.Version).toBe(2);
+    expect(String(firstKeys.k1).toLowerCase()).toBe(secondVersion.k1.toLowerCase());
+    for (const name of ["K0", "K1", "K2", "K3", "K4"]) expect(firstKeys[name], name).toMatch(/^[0-9A-F]{32}$/);
+
     const again = await apiFetch(`/wipe?uid=${uid}`);
     expect(again.status).toBe(200);
-    expect(((await again.json()) as Record<string, unknown>).PROTOCOL_NAME).toBe("NEW_BOLT_CARD_RESPONSE");
+    expect(await again.json()).toEqual(firstKeys);
   });
 
-  it("refuses with 409 a card whose state carries no wipe keys", async () => {
+  it("refuses with 409 a card whose state carries no wipe keys, and leaves it in that state", async () => {
     const uid = makeUid();
+    const { k1, k2 } = deriveKeys(uid);
     const marked = await apiFetch(`/api/v1/pull-payments/fUDXsnySxvb5LYZ1bSLiWzLjVuT/boltcards`, {
       method: "POST",
       contentType: "application/json",
       body: JSON.stringify({ UID: uid }),
     });
     expect(marked.status).toBe(200);
+    const before = (await (await cardInfo(uid, k1, k2, 1)).json()) as CardInfoBody;
+    // Keys were fetched for this card and it was never tapped: it waits for its first tap to go active.
+    expect(before.state).toBe("keys_delivered");
 
     const refused = await apiFetch(`/wipe?uid=${uid}`);
     expect(refused.status).toBe(409);
     expect(await refused.text()).toContain("must be active, terminated, or new");
+
+    const after = (await (await cardInfo(uid, k1, k2, 2)).json()) as CardInfoBody;
+    expect(after.state).toBe("keys_delivered");
+    expect(after.terminatedAt ?? null).toBeNull();
+    // The card was left able to go active on its first tap.
+    expect((await cardTap(uid, k1, k2, 3)).status).toBe(200);
   });
 
   it("without an operator session the wipe endpoint redirects to the login, and the card is untouched", async () => {
@@ -138,6 +169,17 @@ describe("being locked out after too many login attempts (docs/USER-STORIES.md, 
   const ADDRESS = "203.0.113.61";
   const OTHER_ADDRESS = "203.0.113.62";
   const form = { "Content-Type": "application/x-www-form-urlencoded" };
+
+  // The limiters cut their window on the wall clock. Two minutes inside a quarter-hour window keeps
+  // every request of this story on one side of a boundary, whichever moment the gate runs.
+  beforeAll(() => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-15T10:02:00Z"));
+  });
+
+  afterAll(() => {
+    vi.useRealTimers();
+  });
 
   function login(ip: string, pin: string, bindings: ExtraBindings): Promise<Response> {
     return fetchWithBindings(

@@ -291,10 +291,10 @@ As an operator, I want a repair action that brings the card registry back in lin
 As an operator, I want to wipe one card from its page, so that a card I take out of service cannot pay while I reset it.
 - Given a card that can pay, when I enter its UID on the wipe page and ask for the wipe keys, then the page shows the keys, the card is terminated and its next tap is refused.
 - Proven by: `tests/e2e/operator-tools.spec.ts` — "the page answers the wipe keys for the card, and the card is terminated"; `tests/integration/operatorStories.test.ts` — "GET /wipe?uid=… with an operator session terminates the card and answers the keys that wipe it"
-- Given a card that nobody provisioned and a tap discovered, when its wipe keys are asked for, then it is terminated as an active card is (issue #206).
+- Given a card that nobody provisioned and a tap discovered, when its wipe keys are asked for from the wipe page, then it is terminated as an active card is (issue #206). The terminate and wipe actions of the login page, and the batch wipe, still refuse such a card (issue #208).
 - Proven by: `tests/integration/operatorStories.test.ts` — "a card that no one provisioned and a tap discovered is terminated by the same request"; `tests/wipeResetHandler.test.ts` — "terminates a card that a tap discovered, as it terminates an active one, and returns keys"
 - Given no operator session, or a card whose state carries no wipe keys, when the wipe endpoint is asked, then it redirects to the login, or refuses with 409, and the card is untouched; a UID of the wrong length is refused by the page before anything is asked.
-- Proven by: `tests/integration/operatorStories.test.ts` — "without an operator session the wipe endpoint redirects to the login, and the card is untouched"; `tests/integration/operatorStories.test.ts` — "refuses with 409 a card whose state carries no wipe keys"; `tests/e2e/operator-tools.spec.ts` — "a UID of the wrong length is refused on the page, before anything is asked of the Worker"
+- Proven by: `tests/integration/operatorStories.test.ts` — "without an operator session the wipe endpoint redirects to the login, and the card is untouched"; `tests/integration/operatorStories.test.ts` — "refuses with 409 a card whose state carries no wipe keys, and leaves it in that state"; `tests/e2e/operator-tools.spec.ts` — "a UID of the wrong length is refused on the page, before anything is asked of the Worker"
 
 ### OP-29 Be locked out after too many wrong PINs
 As an operator, I want login attempts from one address to be stopped after a few, so that the PIN cannot simply be tried again and again.
@@ -527,9 +527,9 @@ runs the wipe of one card, the login lock-out and the host pinning through the r
 Object; it hands the Worker the `RATE_LIMITS` and `ALLOWED_HOSTS` bindings per request, because the tier's
 configuration declares neither (as the repository's deploy configuration does not). `tests/e2e/operator-tools.spec.ts`
 (browser, listed in `testMatch`) edits the menu on its page, reads a card's statistics page against its data
-endpoint, and wipes a card from the wipe page. Each integration case was checked against three defect injections,
-one per story, each caught (`w3-interop/evidence/stories-integration-mutations.log`). Writing the browser case for
-the wipe found issue #206: a card that a tap discovered was handed its wipe keys and left able to withdraw.
+endpoint, and wipes a card from the wipe page. Each of the three integration stories was checked against a defect
+injection of its own, each caught; the pull request lists them. Writing the browser case for the wipe found issue
+#206: a card that a tap discovered was handed its wipe keys and left able to withdraw.
 
 ## Verifying the citations
 

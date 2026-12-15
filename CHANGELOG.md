@@ -62,8 +62,10 @@ state; the full account of a change is in the pull request.
 - The wipe endpoint (`GET /wipe?uid=…`, behind the wipe page) terminates a card that a tap discovered,
   as it terminates an active card. It handed such a card its wipe keys and left it able to withdraw: a
   card in `discovered` is served like an active card at every tap and was left out of the one state
-  compared by name. `new`, `legacy`, `terminated`, `pending` and `keys_delivered` are unchanged
-  (issue #206, pull request PRNUM).
+  compared by name. `new`, `legacy`, `terminated`, `pending` and `keys_delivered` are unchanged. The
+  scope is this endpoint: the terminate and wipe actions of the login page and the batch wipe still
+  refuse a `discovered` card (issue #208)
+  (issue #206, pull request #207).
 - The stylesheet is sent immutable for a year under one address only, the one that carries its own
   hash, and that hash is its ETag; under a bare address or another version the same bytes come with
   `public, max-age=0`, as a page script does since issue #170. It was sent immutable under any address

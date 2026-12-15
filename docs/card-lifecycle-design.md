@@ -186,9 +186,12 @@ IssuerKey
 #### Wipe (unlimited, uses active_version)
 
 1. User requests wipe for UID (`/wipe?uid=...`)
-2. Server gets DO, checks state is `active` (or `terminated` for re-wipe)
+2. Server gets DO, checks the card is one that can pay — `active`, or `discovered` (a card a tap
+   identified that nobody provisioned) — or is already `terminated` (re-wipe); a card with no row yet
+   (`new`/`legacy`) is answered the version-1 keys and there is nothing to stop
 3. Server derives K0-K4 with `active_version` (NOT `latest_issued_version`)
-4. Server sets state = `terminated`
+4. Server sets state = `terminated` (for `active` and `discovered`; for `discovered` since 2026-12-15,
+   issue #206 — before that such a card was handed its wipe keys and left able to pay)
 5. Returns wipe keys
 6. Can be called unlimited times — always returns same keys for `active_version`
 
@@ -319,7 +322,7 @@ This means:
 - After first tap → card becomes `active`, wipe keys become available
 - Wipe keys → unlimited, always for the `active_version`
 
-### 6.3 Wipe Endpoint — Requires Active Card
+### 6.3 Wipe Endpoint — Requires a Card That Can Pay, or One Already Stopped
 
 ```
 GET /wipe?uid=...
@@ -329,7 +332,7 @@ Before:
 
 After:
   - Get DO state
-  - If state != 'active' and state != 'terminated': reject
+  - If state is not one of active, discovered, terminated, new: reject
   - Derive keys with active_version (not latest_issued_version)
   - Set state = 'terminated'
   - Return keys

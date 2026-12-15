@@ -96,14 +96,47 @@ async function cardWithHistory(page: Page): Promise<CardProvider> {
   return provider;
 }
 
+/** A settled fakewallet withdrawal, in the three steps a wallet takes, so the card's figures are not all zero. */
+async function settleWithdrawal(page: Page, msat: number): Promise<void> {
+  const tap = await provider.tap(page);
+  const step1 = await page.evaluate(async (reading: { p: string; c: string }) => {
+    const response = await fetch(`/?p=${encodeURIComponent(reading.p)}&c=${encodeURIComponent(reading.c)}`);
+    return { status: response.status, body: (await response.json()) as { callback?: string; k1?: string } };
+  }, tap);
+  expect(step1.status).toBe(200);
+  expect(step1.body.callback).toBeTruthy();
+  expect(step1.body.k1).toBeTruthy();
+
+  const invoice = await page.evaluate(async (amount: number) => {
+    const response = await fetch(`/api/fake-invoice?amount=${amount}`);
+    return { status: response.status, body: (await response.json()) as { pr?: string } };
+  }, msat);
+  expect(invoice.status).toBe(200);
+  expect(invoice.body.pr).toMatch(/^lnbc/);
+
+  const callback = new URL(step1.body.callback!);
+  callback.searchParams.set("k1", step1.body.k1!);
+  callback.searchParams.set("pr", invoice.body.pr!);
+  callback.searchParams.set("amount", String(msat));
+  const settled = await page.request.get(callback.toString());
+  expect(settled.status(), await settled.text()).toBe(200);
+}
+
 test.describe(`per-card analytics in a browser (${provider.name} provider)`, () => {
   test("the page shows, for a card, the figures its data endpoint answers", async ({ page }) => {
     await cardWithHistory(page);
+    await settleWithdrawal(page, 5000);
     const card = await provider.getCardInfo(page);
     const data = (await (await page.request.get(`/experimental/analytics/data?uid=${card.uid}`)).json()) as Record<string, number>;
+    // The figures compared below are not all zero: one withdrawal of 5000 msat settled.
+    expect(data.completedMsat).toBe(5000);
+    expect(data.completedTaps).toBe(1);
+    expect(data.totalTaps).toBeGreaterThan(1);
 
     await page.goto(`/experimental/analytics?uid=${card.uid}`);
     await expect(page.locator("#analytics-content")).toBeVisible();
+    await expect(page.locator("#stat-completed")).toHaveText("5 sats");
+    await expect(page.locator("#breakdown-completed-amount")).toHaveText("5 sats");
     expect(await page.locator("#display-uid").textContent()).toBe(card.uid.toUpperCase());
     expect(await page.locator("#stat-taps").textContent()).toBe(String(data.totalTaps ?? 0));
     expect(await page.locator("#stat-completed").textContent()).toBe(formatMsat(data.completedMsat));
