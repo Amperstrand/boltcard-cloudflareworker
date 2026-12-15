@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from .evidence import EvidenceRun, redact_obj, redact_report, redact_text
+from .evidence import LOGCAT_WINDOW_KEEP_LINES, EvidenceRun, redact_obj, redact_report, redact_text
 
 CARD_P = "00112233445566778899aabbccddeeff"
 CARD_C = "0011223344556677"
@@ -88,4 +88,50 @@ def test_a_long_report_is_cut_with_a_mark() -> None:
 
     assert out == "x" * 300 + " ..."
     assert redact_report("x" * 300) == "x" * 300
+
+
+def test_the_log_window_text_is_masked_bounded_and_says_when_it_is_cut(tmp_path: Path) -> None:
+    """Issue #189. The lines of a log window are kept with their timestamps and masked like every other capture; the
+    first `LOGCAT_WINDOW_KEEP_LINES` at most, and a last line that says when the rest was not kept. Every value in
+    the line is synthetic: a test address, a locally administered MAC, the serial of the fake phone, a made-up
+    identifier, a run of hex that counts bytes, and the card parameters used above."""
+    evidence = EvidenceRun(tmp_path / "run", redact_tokens=("SYNTHPHONE01",))
+    line = (
+        "1765610406.200 1000 999 I WifiService: client 02:11:22:33:44:55 connected to 198.51.100.7 "
+        "(SYNTHPHONE01) uid=04AABBCCDDEE80 token=000102030405060708090A0B0C0D0E0F "
+        f"url=https://example.com/?p={CARD_P}&c={CARD_C} at 127.0.0.1:8895"
+    )
+    keep = LOGCAT_WINDOW_KEEP_LINES
+    filler = [f"17656104{10 + i // 1000}.{i % 1000:03d} 1000 999 I ActivityManager: line {i}" for i in range(keep + 9)]
+
+    assert evidence.write_logcat_window([line, *filler]) == {"lines": keep + 10, "kept": keep, "cut": True}
+    text = evidence.logcat_window_path.read_text(encoding="utf-8")
+    written = text.splitlines()
+    assert len(written) == keep + 1
+    assert written[0] == (
+        "1765610406.200 1000 999 I WifiService: client <REDACTED_MAC> connected to <REDACTED_IP> "
+        "(<REDACTED_SERIAL>) uid=<hex redacted> token=<hex redacted> "
+        "url=https://example.com/?p=<REDACTED_CARD_DATA>&c=<REDACTED_CARD_DATA> at 127.0.0.1:8895"
+    )
+    assert written[1] == filler[0] and written[keep] == filler[keep - 2]
+    assert written[-1] == f"... logcat window cut: the first {keep} of {keep + 10} lines kept, the last 10 not"
+    for raw in ("02:11:22:33:44:55", "198.51.100.7", "SYNTHPHONE01", "04AABBCCDDEE80", "000102030405060708090A0B0C0D0F", CARD_P, CARD_C):
+        assert raw not in text, raw
+
+    # a window that fits is kept whole, without the line that says it was cut
+    small = EvidenceRun(tmp_path / "small")
+    assert small.write_logcat_window([line]) == {"lines": 1, "kept": 1, "cut": False}
+    assert small.logcat_window_path.read_text(encoding="utf-8").count("\n") == 1
+    assert "logcat window cut" not in small.logcat_window_path.read_text(encoding="utf-8")
+
+    # nothing read: an empty file, so that the artifact is always there
+    empty = EvidenceRun(tmp_path / "empty")
+    assert empty.write_logcat_window([]) == {"lines": 0, "kept": 0, "cut": False}
+    assert empty.logcat_window_path.read_text(encoding="utf-8") == ""
+
+    # the file of the lines about NFC is masked the same way
+    evidence.write_logcat(["1765610406.300 1000 1001 D NfcService: TAG Result(or ERROR): 10, PROT uid=04AABBCCDDEE80"])
+    assert evidence.logcat_path.read_text(encoding="utf-8") == (
+        "1765610406.300 1000 1001 D NfcService: TAG Result(or ERROR): 10, PROT uid=<hex redacted>\n"
+    )
 

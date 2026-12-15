@@ -336,6 +336,14 @@ MUTATIONS = [
       "    elif tap_observed and logcat.is_witness() and (window is None or window.sound):\n",
       "    elif tap_observed and logcat.is_witness() and (window is None or window.sound or not window.clear.cleared):\n",
       [f"{H}::test_a_window_that_cannot_be_bounded_to_the_tap_is_no_witness"]),
+     ("M88 the window's kept text not masked", "evidence.py",
+      '        text = "\\n".join(redact_log_line(line, extra_tokens=self._redact_tokens) for line in kept)\n',
+      '        text = "\\n".join(kept)\n',
+      ["test_evidence_fakes.py", f"{H}::test_the_windows_text_is_kept_masked_and_bounded"]),
+     ("M89 the window's kept text not bounded", "evidence.py",
+      "        kept = list(lines[:LOGCAT_WINDOW_KEEP_LINES])\n",
+      "        kept = list(lines)\n",
+      ["test_evidence_fakes.py", f"{H}::test_the_windows_text_is_kept_masked_and_bounded"]),
      ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

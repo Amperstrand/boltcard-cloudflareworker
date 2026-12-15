@@ -64,7 +64,9 @@ a logd restart, a `setprop` or a `settings put`: the only log commands are the m
 the window read in `phone.py`), and nothing in a run record says why the mark read held no
 timestamp. Since issue #189 the log is cleared under the lease before the mark is taken, and
 a window without a mark is read whole: no tail is requested anywhere. The next run's record
-holds the phone's answers to both, `logcat_mark_read` and `logcat_clear_output`.
+holds the phone's answers to both, `logcat_mark_read` and `logcat_clear_output`, and the
+window's own text, `logcat-window.txt`: a question about a run's lines then never needs a
+new run to answer it.
 
 `tap_to_origin` also rests on a log, the Worker's request log. When the dev script does not
 give it, before the tap or during the tap window, no request in it is counted as the tap's:
@@ -261,7 +263,8 @@ while the content rule finds nothing, the port of the harness's own address, or 
 debugger socket, read outside its guard, the Worker port not pinned, the log never cleared
 before the mark, an unmarked read falling back to a tail of the log, the mark read's own
 answer left out of the evidence, a window that cannot be bounded to the tap taken for a
-witness, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+witness, the window's kept text not masked or not bounded, and so on), and requires a test to
+fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
 `templates/loginPage.ts`, `scripts/dev/lib.mjs`, `tests/conformance/ntag424-vectors/vectors.json`).
@@ -494,10 +497,19 @@ What a run does and does not do:
   and removes the `adb forward` and `adb reverse` entries it created.
 
 Evidence is written under the run directory: `verdicts.jsonl`, `samples.jsonl`,
-`logcat-nfc.txt`, `worker-requests.log`, `summary.json`, `screenshots/`, and, with the board
-as the card source, `nucula-console.txt` (every line the console printed, seconds since the
+`logcat-nfc.txt`, `logcat-window.txt`, `worker-requests.log`, `summary.json`,
+`screenshots/`, and, with the board as the card source, `nucula-console.txt`
+(every line the console printed, seconds since the
 open in the first column; card data, MACs and the board's serial are masked, command echoes
-are replaced by `<command echo redacted>`). `summary.json` names the card source, the
+are replaced by `<command echo redacted>`). `logcat-nfc.txt` holds the window's lines about
+NFC and nothing else; `logcat-window.txt` holds every line of the window (issue #189), as
+the phone logged it and with its timestamps, masked the same way as a report from the page
+(addresses, card data, serials, and no run of hex as long as a card identifier, a key or a
+stored message). It is bounded by size only: the first `LOGCAT_WINDOW_KEEP_LINES` (5000)
+lines at most, and when more came a last line that is not a log line says how many were kept
+and how many were not. `notes.logcat_window_text` in `summary.json` says the same
+(`file`, `lines`, `kept`, `cut`). A window that was not read writes an empty file;
+`notes.tag_leak_witness.logcat_read_ok` says when that is so. `summary.json` names the card source, the
 presentation the board confirmed (`notes.card_presentation`), the trace file
 (`artifacts.card_source_trace`), and `run_stopped`: empty, or `card_address_refused` when the
 run stopped before the card was presented.

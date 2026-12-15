@@ -37,7 +37,7 @@ from .card_source_nucula import NuculaCardSource, remote_console_script
 from .card_source import CardSource, OperatorCardSource, PresentationResult
 from .card_source_acr import remote_acr_script
 from .card_source_nucula import NuculaCardSource, remote_console_script
-from .evidence import EvidenceRun, redact_text
+from .evidence import LOGCAT_WINDOW_KEEP_LINES, EvidenceRun, redact_text
 from .fakes import (
     FAKE_BOARD_PLACE,
     FakeCdpServer,
@@ -275,8 +275,8 @@ def _run_scenario(
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
     """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open).
 
-    `logcat_replies` is what the phone answers to the clear of the log (`clear`) and to the mark read (`mark`)
-    instead of its usual answers.
+    `logcat_replies` is what the phone answers to the clear of the log (`clear`), to the mark read (`mark`) and to
+    the read of the window (`window`) instead of its usual answers.
     """
     clock = _Clock()
     state: dict[str, Any] = {
@@ -347,6 +347,9 @@ def _run_scenario(
                 if reply is not None:
                     return reply
                 return CommandResult(0, PRE_TAP_LOGCAT[-1] + "\n", "")
+            reply = replies.get("window")
+            if reply is not None:
+                return reply
             if scenario == "failed_log":
                 return CommandResult(1, "", LOG_READ_FAILURE + "\n")
             # one buffer for every read, bounded or whole: nothing from before the clear once it came, then the
@@ -531,9 +534,12 @@ def test_leak_evidence_names_the_leaking_app_and_is_redacted(tmp_path: Path) -> 
 
     text_files = [p for p in evidence.run_dir.rglob("*") if p.is_file() and p.suffix != ".png"]
     everything = "".join(p.read_text(encoding="utf-8") for p in text_files)
-    assert len(text_files) == 5
+    # verdicts, samples, the lines about NFC, the window's text, the Worker's log, the summary
+    assert len(text_files) == 6
     assert FAKE_SERIAL not in everything
     assert "192.0.2.10" not in everything
+    # the window's own text (issue #189) holds the same line, masked the same way
+    assert "<REDACTED_SERIAL>" in evidence.logcat_window_path.read_text(encoding="utf-8")
 
 
 def test_os_dispatch_to_chrome_as_intent_fails_both_tap_and_leak_verdicts(tmp_path: Path) -> None:
@@ -757,6 +763,88 @@ def test_the_mark_read_and_the_clear_keep_the_phones_own_answer_masked(tmp_path:
     for raw in (serial, logged, refused, counted):
         assert raw not in everything, raw
     assert witness["logcat_mark_read"] in evidence.verdicts_path.read_text(encoding="utf-8")
+
+
+# A line of Android's log with an address, a MAC, a serial, a long identifier, a token and the tap's address in it.
+# Every value is synthetic: a test address, a locally administered MAC, a made-up serial, a run of hex that counts
+# bytes, and the card parameters the evidence tests have always used.
+WINDOW_SENSITIVE_LINE = (
+    "1765610406.200 1000 999 I WifiService: client 02:11:22:33:44:55 connected to 198.51.100.7 "
+    f"({FAKE_SERIAL}) uid=04AABBCCDDEE80 token=000102030405060708090A0B0C0D0E0F "
+    "url=https://example.com/?p=00112233445566778899aabbccddeeff&c=0011223344556677"
+)
+WINDOW_SENSITIVE_MASKED = (
+    "1765610406.200 1000 999 I WifiService: client <REDACTED_MAC> connected to <REDACTED_IP> "
+    "(<REDACTED_SERIAL>) uid=<hex redacted> token=<hex redacted> "
+    "url=https://example.com/?p=<REDACTED_CARD_DATA>&c=<REDACTED_CARD_DATA>"
+)
+
+
+def _filler_lines(count: int) -> list[str]:
+    """`count` log lines about nothing in particular, each with its own time after the mark."""
+    return [
+        f"17656104{10 + i // 1000}.{i % 1000:03d} 1000 999 I ActivityManager: line {i}" for i in range(count)
+    ]
+
+
+def test_the_windows_text_is_kept_masked_and_bounded(tmp_path: Path) -> None:
+    """Issue #189. The runs 8 to 11 kept the counts of their window and not its text, so no question about their
+    lines can be answered now. The window's lines are kept with the run, masked, bounded in size, and the summary
+    says when the text was cut."""
+    keep = LOGCAT_WINDOW_KEEP_LINES
+    window = [
+        POST_TAP_LOGCAT["happy"][0],
+        WINDOW_SENSITIVE_LINE,
+        *_filler_lines(keep + 7),
+        "1765610415.999 1000 999 I ActivityManager: the last line of the window",
+    ]
+    assert len(window) == keep + 10
+    _, verdicts, evidence, _ = _run_scenario(
+        tmp_path, scenario="happy", logcat_replies={"window": CommandResult(0, "\n".join(window) + "\n", "")}
+    )
+
+    assert verdicts[2]["status"] == "pass"
+    text = evidence.logcat_window_path.read_text(encoding="utf-8")
+    kept = text.splitlines()
+    assert len(kept) == keep + 1, "the first lines of the window, and one line that says the rest was not kept"
+    assert kept[0] == "1765610406.000 1000 1001 I NfcService: disableReaderMode", "timestamps stay"
+    assert kept[1] == WINDOW_SENSITIVE_MASKED
+    assert kept[2].startswith("1765610410.000 1000 999 I ActivityManager: line 0")
+    assert kept[-1] == f"... logcat window cut: the first {keep} of {keep + 10} lines kept, the last 10 not"
+    assert "the last line of the window" not in text
+    for raw in (
+        "02:11:22:33:44:55",
+        "198.51.100.7",
+        FAKE_SERIAL,
+        "04AABBCCDDEE80",
+        "000102030405060708090A0B0C0D0E0F",
+        "00112233445566778899aabbccddeeff",
+        "0011223344556677",
+    ):
+        assert raw not in text, raw
+
+    summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+    assert summary["notes"]["logcat_window_text"] == {"file": "logcat-window.txt", "lines": keep + 10, "kept": keep, "cut": True}
+    assert summary["artifacts"]["logcat_window"] == "logcat-window.txt"
+    # the witness counts the whole window, not the text that was kept
+    assert summary["notes"]["tag_leak_witness"]["logcat_window_lines"] == keep + 10
+    assert summary["notes"]["tag_leak_witness"]["logcat_nfc_lines"] == 1
+
+
+def test_an_empty_or_unread_window_writes_an_empty_text_and_the_summary_says_which(tmp_path: Path) -> None:
+    """Issue #189. The file of the window's text always exists; the summary tells a window that held nothing from one
+    that could not be read."""
+    empty = _run_scenario(tmp_path, scenario="empty_log")
+    assert empty[2].logcat_window_path.read_text(encoding="utf-8") == ""
+    empty_notes = json.loads(empty[2].summary_path.read_text(encoding="utf-8"))["notes"]
+    assert empty_notes["logcat_window_text"] == {"file": "logcat-window.txt", "lines": 0, "kept": 0, "cut": False}
+    assert empty_notes["tag_leak_witness"]["logcat_read_ok"] is True
+
+    unread = _run_scenario(tmp_path, scenario="failed_log")
+    assert unread[2].logcat_window_path.read_text(encoding="utf-8") == ""
+    unread_notes = json.loads(unread[2].summary_path.read_text(encoding="utf-8"))["notes"]
+    assert unread_notes["logcat_window_text"] == {"file": "logcat-window.txt", "lines": 0, "kept": 0, "cut": False}
+    assert unread_notes["tag_leak_witness"]["logcat_read_ok"] is False
 
 
 SCREENSHOT_NAMES = ["00-initial.png", "01-after-permission.png", "02-hold-end.png", "03-after-tap.png"]
@@ -1842,8 +1930,13 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
     assert [v["verdict"] for v in verdicts] == ["reader_hold", "tap_to_origin", "tag_leak"]
     assert [v["status"] for v in verdicts] == ["pass", "pass", "pass"], verdicts
     assert all(v["passed"] is True for v in verdicts)
-    for name in ("samples.jsonl", "logcat-nfc.txt", "worker-requests.log", "summary.json"):
+    for name in ("samples.jsonl", "logcat-nfc.txt", "logcat-window.txt", "worker-requests.log", "summary.json"):
         assert (run_dirs[0] / name).exists(), name
+    # the window's own text, through the real module (issue #189): what the fake phone logged after the mark
+    assert (run_dirs[0] / "logcat-window.txt").read_text(encoding="utf-8").splitlines() == [
+        "1765610406.100 1000 999 I ActivityManager: Top process state change to TOP",
+        "1765610406.000 1000 1001 I NfcService: disableReaderMode",
+    ]
     assert len(list((run_dirs[0] / "screenshots").glob("*.png"))) == 4
     summary = json.loads((run_dirs[0] / "summary.json").read_text(encoding="utf-8"))
     assert summary["worker_origin"] == f"http://127.0.0.1:{status.port}"

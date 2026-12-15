@@ -888,6 +888,8 @@ def run_phone_reader_hold_session(
             shots=shots,
         )
         logcat_path = evidence.write_logcat(logcat_report.raw_lines)
+        # The window's own text, masked and bounded: a question about a run then never needs a new run to answer it.
+        logcat_window_text = evidence.write_logcat_window(logcat_text.splitlines())
         worker_log_path = evidence.write_worker_log(after_worker_log)
         # What the page reported during the tap window; a refusal it logs there is the cause of a missing tap.
         client_messages = [
@@ -923,6 +925,8 @@ def run_phone_reader_hold_session(
         notes["screenshots"] = shots
         notes["worker_log_read_error"] = worker_log_error
         notes["tag_leak_witness"] = {key: verdict_leak.evidence[key] for key in LEAK_WITNESS_KEYS}
+        # what the kept text of the window is: how many lines the window had, how many were kept, whether it was cut
+        notes["logcat_window_text"] = logcat_window_text
 
         summary_path = evidence.write_summary(
             {
@@ -956,6 +960,7 @@ def run_phone_reader_hold_session(
                     "verdicts_jsonl": evidence.verdicts_path.name,
                     "samples_jsonl": evidence.samples_path.name,
                     "logcat": logcat_path.name,
+                    "logcat_window": evidence.logcat_window_path.name,
                     "worker_log": worker_log_path.name,
                     "screenshots": [p.name for p in screenshots],
                     "card_source_trace": trace_name,

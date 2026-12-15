@@ -1,8 +1,9 @@
 """Hardware-in-the-loop phone-as-reader Web NFC hold, tap-to-origin, and tag-leak verdicts.
 
 Skipped unless pytest is run with ``--hil``. One bench session serves all three verdicts;
-the evidence of the run (verdicts.jsonl, samples.jsonl, logcat-nfc.txt, worker-requests.log,
-screenshots, summary.json) is written to the run directory printed on failure.
+the evidence of the run (verdicts.jsonl, samples.jsonl, logcat-nfc.txt, logcat-window.txt,
+worker-requests.log, screenshots, summary.json) is written to the run directory printed on
+failure.
 """
 
 from __future__ import annotations
