@@ -80,7 +80,7 @@ is a request about a card, not from it.
 | Browser to operator pages | session cookie `op_session` signed with HMAC-SHA256; CSRF double-submit cookie `op_csrf` on state-changing methods | `middleware/operatorAuth.ts`, `middleware/withOperatorAuth.ts` |
 | Key material | operator session, or `KEY_ENDPOINTS_AUTH=operator` for the routes wrapped in `withKeyEndpointAuth` | `routes/api.ts`, `middleware/withKeyEndpointAuth.ts` |
 | Request host | `ALLOWED_HOSTS` refuses the LNURL surface on any other host with 400 | `middleware/withHostPinning.ts`, `routes/public.ts` |
-| Request rate | a counter per window in the `RATE_LIMITS` KV namespace; no limit when the binding is absent | `rateLimiter.ts` |
+| Request rate | one counter per limiter, who it counts and window in the `RATE_LIMITS` KV namespace (`<address>`, `login:<address>`, `client-error:<address>`, `tap:<uid>`); no limit when the binding is absent | `rateLimiter.ts`, `index.ts`, the three handlers |
 | Browser code | CSP `script-src 'self'`; every script comes from the Worker's bundle | `index.ts` (`SECURITY_HEADERS`), `routes/static.ts` |
 | External answers | `FETCH_TIMEOUT_MS` (10 s), `redirect: "manual"`, body-shape checks | `handlers/lnurlHandler.ts`, `handlers/proxyHandler.ts` |
 

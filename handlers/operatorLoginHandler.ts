@@ -44,7 +44,10 @@ export async function handleOperatorLogin(request: Request, env: Env): Promise<R
     return withNoStore(errorResponse("Operator PIN not configured", 500));
   }
 
-  const rateLimit: Awaited<ReturnType<typeof checkRateLimit>> = await checkRateLimit(request, env, { maxRequests: LOGIN_RATE_LIMIT_REQUESTS, windowSeconds: LOGIN_RATE_LIMIT_WINDOW });
+  // The counter is named after this limiter: with the address alone it would be the request-wide
+  // counter of the same address whenever the two windows start together (issue #209).
+  const loginKey = `login:${request.headers.get("CF-Connecting-IP") || "unknown"}`;
+  const rateLimit: Awaited<ReturnType<typeof checkRateLimit>> = await checkRateLimit(request, env, { maxRequests: LOGIN_RATE_LIMIT_REQUESTS, windowSeconds: LOGIN_RATE_LIMIT_WINDOW, customKey: loginKey });
   if (!rateLimit.allowed) {
     return withNoStore(errorResponse("Too many login attempts. Try again later.", 429));
   }
