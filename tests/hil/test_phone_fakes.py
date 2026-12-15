@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import textwrap
 import time
 from html.parser import HTMLParser
@@ -1045,3 +1046,50 @@ def test_the_flags_record_names_what_the_phone_did_not_answer_and_what_it_refuse
         "dumpsys nfc: no line about logging; properties: none reported; settings: none reported; buffers: not reported; "
         "not read: adb is gone"
     )
+
+
+def test_the_flags_commands_are_shell_that_prints_what_the_parser_reads(tmp_path: Path) -> None:
+    """Issue #189. Both reads of the flags are one string that the phone's shell runs as written. They are run on
+    this host's POSIX shell with a fake `dumpsys`, `getprop` and `settings` on PATH, so that a quote escaped once
+    too many, or a line the filter should keep, is caught here and not on the phone. Every answer is synthetic."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    write_executable(
+        bindir / "dumpsys",
+        "#!/bin/sh\n"
+        "# synthetic record of an NFC service\n"
+        "printf '%s\\n' 'mState=on' 'mEnableReader: true' 'mLoggingEnabled=false' "
+        "'verbose_logging: 0' 'mIsNfcAllowed=true'\n",
+    )
+    write_executable(
+        bindir / "getprop",
+        "#!/bin/sh\n"
+        "# synthetic: a userdebug build with one switch left on; every other property is unset\n"
+        "case \"$1\" in\n"
+        "  ro.debuggable) echo 1;;\n"
+        "  ro.build.type) echo userdebug;;\n"
+        "  persist.nfc.verbose) echo 1;;\n"
+        "esac\n",
+    )
+    write_executable(
+        bindir / "settings",
+        "#!/bin/sh\n"
+        "# synthetic: `settings get <scope> <name>`; nothing is set\n"
+        "echo null\n",
+    )
+    env = {"PATH": str(bindir)}
+
+    service = subprocess.run(["/bin/sh", "-c", NFC_SERVICE_LOGGING_COMMAND], capture_output=True, text=True, env=env, check=True)
+    values = subprocess.run(["/bin/sh", "-c", nfc_logging_flags_command()], capture_output=True, text=True, env=env, check=True)
+    assert (service.stderr, values.stderr) == ("", "")
+
+    # the filter keeps the lines about logging and verbose, and neither the state nor the reader-mode line
+    assert service.stdout.splitlines() == ["mLoggingEnabled=false", "verbose_logging: 0"]
+    flags = parse_nfc_logging_flags(
+        CommandResult(0, service.stdout, ""), CommandResult(0, values.stdout, ""), CommandResult(0, "", "")
+    )
+    assert flags.errors == (), "every line of the answer is one the parser reads"
+    assert flags.service_lines == ("mLoggingEnabled=false", "verbose_logging: 0")
+    switched_on = {"ro.debuggable": "1", "ro.build.type": "userdebug", "persist.nfc.verbose": "1"}
+    assert flags.properties == tuple((name, switched_on.get(name, "<unset>")) for name in NFC_LOGGING_PROPERTIES)
+    assert flags.settings == (("global.verbose_logging", "<unset>"), ("secure.verbose_logging", "<unset>"))

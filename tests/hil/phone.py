@@ -579,9 +579,12 @@ _FLAG_VALUE_RE = re.compile(r"^(?P<kind>prop|setting) (?P<name>[A-Za-z0-9_.]+)=\
 
 
 def nfc_logging_flags_command() -> str:
-    """One shell command, all of it reads: each named property by name, and each named setting."""
+    """One shell command, all of it reads: each named property by name, and each named setting.
+
+    The phone's shell runs it as written: `$k` and `$(...)` expand there, so no quote in it is escaped.
+    """
     settings = "; ".join(
-        f'echo "setting {scope}.{name}=[\\"$(settings get {scope} {name})\\"]"' for scope, name in NFC_LOGGING_SETTINGS
+        f'echo "setting {scope}.{name}=["$(settings get {scope} {name})"]"' for scope, name in NFC_LOGGING_SETTINGS
     )
     return f'for k in {" ".join(NFC_LOGGING_PROPERTIES)}; do echo "prop $k=[$(getprop $k)]"; done; {settings}'
 
