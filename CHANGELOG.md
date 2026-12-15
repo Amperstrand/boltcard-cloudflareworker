@@ -69,7 +69,7 @@ state; the full account of a change is in the pull request.
   to log masked. `npm run deploy` names production itself (`npm run live:smoke --
   https://boltcardpoc.psbt.me`); the workflow's production step is bounded at ten minutes and no longer
   hands the script an API token it never read. The script's tests run it under a harness that answers
-  its requests from a list and refuses every entry point to the network (issue #198, pull request #211).
+  its requests from a list and refuses the entry points to the network (issue #198, pull request #211).
 - The login limit and the client-error limit each keep a counter of their own. Keyed by address
   alone, they were the request-wide counter of the same address whenever the windows started together:
   in the first minute of every quarter-hour five ordinary requests from an address used up its login

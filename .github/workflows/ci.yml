@@ -159,8 +159,8 @@ jobs:
         run: |
           REV=$(git rev-parse --short HEAD)
           source scripts/ci/check-deploy-version.sh "https://boltcardpoc.psbt.me" "$REV" "Production"
-      # The script reads the deployment and needs no credential. Its own bound is six checks of at most
-      # 75 s each; this step bound stands behind it.
+      # The script reads the deployment and needs no credential. With its default settings its own bound
+      # is six checks of at most 75 s each; this step bound stands behind it.
       - name: Production smoke test
         timeout-minutes: 10
         run: node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me

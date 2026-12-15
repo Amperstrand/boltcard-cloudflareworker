@@ -4,8 +4,8 @@
 // `npm run test:integration` (miniflare, no network egress).
 //
 // Usage: node scripts/live-smoke-test.mjs <BASE_URL>
-// The pipeline runs it after its deploy (`npm run deploy` ends with the same step). It is not run by
-// hand: nothing but the pipeline touches production.
+// The pipeline runs it after its deploy (`npm run deploy` ends with the same step). It is the pipeline's
+// step and is not run by hand.
 //
 // The base URL is required: a run without one must not reach production by default. http is accepted
 // as well as https, for a Worker on a local address.
@@ -66,7 +66,8 @@ const SHOWN_HEADER_VALUES = new Set([
 ]);
 
 function shownValue(name, value) {
-  if (name === "location") return value.replace(/\?.*$/, "?<masked>");
+  // A redirect target: its path says where, its credentials, query and fragment are not ours to log.
+  if (name === "location") return value.replace(/\/\/[^/@]*@/, "//<masked>@").replace(/[?#].*$/, (mark) => `${mark[0]}<masked>`);
   return SHOWN_HEADER_VALUES.has(name) ? value : "<masked>";
 }
 

@@ -105,6 +105,16 @@ function runSnippet(code: string, env: Record<string, string> = {}): { exitCode:
   return { exitCode: res.signal === null ? res.status : null, stderr: res.stderr };
 }
 
+/** The same, with the snippet read as an ES module, so that its named imports resolve through the guard. */
+function runModuleSnippet(code: string): { exitCode: number | null; stderr: string } {
+  const res = spawnSync(process.execPath, ["--import", PRELOAD, "--input-type=module", "-e", code], {
+    encoding: "utf8",
+    timeout: 10_000,
+    env: { ...process.env },
+  });
+  return { exitCode: res.signal === null ? res.status : null, stderr: res.stderr };
+}
+
 describe("the smoke script asks for the deployment to name (issue #198)", () => {
   it("refuses to run without a base URL, before asking anything", () => {
     const run = runSmoke([], GOOD_ANSWERS);
@@ -153,6 +163,12 @@ describe("the smoke script's settings (issue #198)", () => {
       const run = runSmoke([BASE], GOOD_ANSWERS, { SMOKE_RETRY_DELAY_MS: value });
       expect(run.exitCode, value).toBe(2);
       expect(run.stderr, value).toMatch(/SMOKE_RETRY_DELAY_MS must be a whole number of milliseconds from 250 to 60000/);
+      expect(run.calls, value).toEqual([]);
+    }
+    for (const value of ["0", "120001"]) {
+      const run = runSmoke([BASE], GOOD_ANSWERS, { SMOKE_REQUEST_TIMEOUT_MS: value });
+      expect(run.exitCode, value).toBe(2);
+      expect(run.stderr, value).toMatch(/SMOKE_REQUEST_TIMEOUT_MS must be a whole number of milliseconds from 1 to 120000/);
       expect(run.calls, value).toEqual([]);
     }
   });
@@ -258,6 +274,26 @@ describe("what a failed check tells the reader (issue #198)", () => {
     expect(run.stdout).not.toContain("secret-k1");
     expect(run.stdout).not.toContain("9f1c2d3e4a5b6c7d");
   });
+
+  it("masks a redirect target's credentials and fragment, and keeps its path", () => {
+    const answers = [
+      GOOD_ANSWERS[0],
+      {
+        status: 200,
+        headers: {
+          "content-type": "text/html; charset=utf-8",
+          "location": "https://user:pw@idp.example/cb#access_token=xyz",
+        },
+        body: GOOD_ANSWERS[1]!.body ?? "",
+      },
+      ...GOOD_ANSWERS.slice(2),
+    ];
+    const run = runSmoke([BASE], answers, { SMOKE_SETTLE_MS: "0" });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toContain("location: https://<masked>@idp.example/cb#<masked>");
+    expect(run.stdout).not.toContain("user:pw");
+    expect(run.stdout).not.toContain("access_token=xyz");
+  });
 });
 
 describe("the harness", () => {
@@ -267,13 +303,28 @@ describe("the harness", () => {
       "new (require('node:net').Socket)().connect(1, '127.0.0.1')",
       "require('node:https').get('https://127.0.0.1:1/')",
       "require('node:tls').connect(1, '127.0.0.1')",
-      "require('node:child_process').spawn('true')",
+      "require('node:child_process').spawnSync('true')",
       "new (require('node:worker_threads').Worker)('void 0', { eval: true })",
+      "require('node:dgram').createSocket('udp4')",
       "require('node:dns').lookup('localhost')",
+      "new (require('node:dns').Resolver)().resolveSoa('example.com')",
       "require('node:dns').promises.lookup('localhost').then(() => {}, (e) => { console.error(e.message); process.exit(1); })",
     ];
     for (const code of snippets) {
       const guarded = runSnippet(code);
+      expect(guarded.exitCode, code).toBe(1);
+      expect(guarded.stderr, code).toContain(GUARD_MESSAGE);
+    }
+  });
+
+  it("refuses a named import as well: what the import resolves to is the refusal", () => {
+    for (const code of [
+      "import { Worker } from 'node:worker_threads'; new Worker('void 0', { eval: true });",
+      "import { spawnSync } from 'node:child_process'; spawnSync('true');",
+      "import { lookup } from 'node:dns'; lookup('localhost');",
+      "import { createSocket } from 'node:dgram'; createSocket('udp4');",
+    ]) {
+      const guarded = runModuleSnippet(code);
       expect(guarded.exitCode, code).toBe(1);
       expect(guarded.stderr, code).toContain(GUARD_MESSAGE);
     }
