@@ -1,4 +1,3 @@
-import { extractUIDAndCounter, validateCmac } from "../boltCardHelper.js";
 import type { CardStateRow, CardConfig, Env, BalanceResult, AnalyticsResult } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
@@ -53,6 +52,12 @@ export async function handleCardInfo(request: Request, env: Env): Promise<Respon
     requireState: true,
     skipCmac: !cardInfoRequiresCmac(env),
     context: "/card/info",
+    // Issue #149: this endpoint admits a reading the configured K2 did not
+    // verify when a deterministic version's K2 does (below). When the block
+    // decodes under several keys, that check has to select, so it runs here
+    // too, with the same inputs.
+    verify: async (candidate) =>
+      (await detectCardVersion(candidate.uidHex, candidate.ctr, cHex, env, resolveLatestVersion(candidate.cardState!))) !== null,
   });
   if (!auth.ok) {
     return errorResponse(auth.error, auth.status);

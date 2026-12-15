@@ -16,7 +16,7 @@
  */
 import aesjs from "aes-js";
 import { describe, expect, it } from "vitest";
-import { extractUIDAndCounter, validateCmac, validateCmacWithPercardFallback } from "../../boltCardHelper.js";
+import { extractTapDecodings, extractUIDAndCounter, validateCmac, validateCmacWithPercardFallback } from "../../boltCardHelper.js";
 import { getDeterministicKeys } from "../../keygenerator.js";
 import { PERCARD_KEYS } from "../../utils/generatedKeyData.js";
 import type { Env } from "../../types/core.js";
@@ -33,7 +33,7 @@ const SV2_HEADER = hexToBytes("3cc300010080");
 
 const envWith = (flag?: string): Env => ({ ISSUER_KEY, ...(flag ? { ENABLE_PERCARD_FALLBACK: flag } : {}) }) as unknown as Env;
 const msbFirst = (counter: number): string => counter.toString(16).padStart(6, "0");
-/** A refused decode is `{ error }` with no `success` member: falsy by absence. */
+/** A refused decode carries `success: false` (issue #149: typed, with a reason). */
 const decodes = (p: string, env: Env): boolean => extractUIDAndCounter(p, env).success === true;
 
 function aesjsEcbEncrypt(key: Uint8Array, block: Uint8Array): Uint8Array {
@@ -98,21 +98,35 @@ describe("identification fallback: p under a per-card K1", () => {
 
   it("is refused while the flag is unset", () => {
     expect(decodes(tap.p, envWith())).toBe(false);
-    // Characterisation: the refusal carries no `success` member, although the
-    // ExtractFailure type promises `success: false`. Every caller tests
-    // `!result.success`, so the absence is read as a refusal.
-    expect(extractUIDAndCounter(tap.p, envWith())).toStrictEqual({ error: "Unable to decode UID from provided p parameter." });
+    expect(extractUIDAndCounter(tap.p, envWith())).toStrictEqual({
+      success: false,
+      reason: "undecodable",
+      error: "Unable to decode UID from provided p parameter.",
+    });
   });
 
   it.each(["1", "true"])("decodes to the UID and counter in the plaintext when the flag is %s", (flag) => {
     expect(extractUIDAndCounter(tap.p, envWith(flag))).toStrictEqual({ success: true, uidHex: lower(first.uid), ctr: msbFirst(31) });
   });
 
-  it("every row of the table: refused without the flag, decoded to its own UID and counter with it", () => {
+  it("every row of the table: refused without the flag; with it, the row's UID and counter is a reading of the block", () => {
     for (const [index, row] of rows.entries()) {
       const made = independentTap(row.uid, index + 1, row.k1, row.k2);
       expect(decodes(made.p, envWith()), row.uid).toBe(false);
-      expect(extractUIDAndCounter(made.p, envWith("1")), row.uid).toStrictEqual({ success: true, uidHex: lower(row.uid), ctr: msbFirst(index + 1) });
+      const tap = extractTapDecodings(made.p, envWith("1"));
+      expect(tap.success, row.uid).toBe(true);
+      if (!tap.success) continue;
+      expect(tap.decodings.map((reading) => `${reading.uidHex}:${reading.ctr}`), row.uid).toContain(`${lower(row.uid)}:${msbFirst(index + 1)}`);
+      // Issue #149: the configured K1 reads about one block in 256 too. The
+      // single-answer form returns the row's reading when it is the only one,
+      // and a typed refusal when a configured key also reads the block. It
+      // never returns another UID.
+      const single = extractUIDAndCounter(made.p, envWith("1"));
+      if (single.success) {
+        expect(single, row.uid).toStrictEqual({ success: true, uidHex: lower(row.uid), ctr: msbFirst(index + 1) });
+      } else {
+        expect(single, row.uid).toMatchObject({ success: false, reason: "ambiguous" });
+      }
     }
   });
 

@@ -1,8 +1,7 @@
 import { getDeterministicKeys } from "../keygenerator.js";
 import type { CardStateRow, Env, MarkPendingResult } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
-import { decodeAndValidate, extractUIDAndCounter, isEvenHex } from "../boltCardHelper.js";
-import type { ExtractResult } from "../boltCardHelper.js";
+import { extractTapDecodings, selectVerifiedTap, validateCmac, isEvenHex, logAmbiguousTap, ambiguousTapResponse, UNDECODABLE_TAP_MSG } from "../boltCardHelper.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getCardState, deliverKeys, setCardConfig, requestWipe, markPending, resolveLatestVersion, resolveActiveVersion } from "../replayProtection.js";
@@ -185,33 +184,54 @@ async function handleResetFlow(lnurlw: string, env: Env, baseUrl: string): Promi
       return errorResponse("Invalid card data", 400);
     }
 
-    const decryption: ExtractResult = extractUIDAndCounter(pHex, env);
-    if (!decryption.success) return errorResponse((decryption as { success: false; error: string }).error, 400);
-    const { uidHex }: { uidHex: string } = decryption;
+    const tap = extractTapDecodings(pHex, env);
+    if (!tap.success) return errorResponse(tap.error, 400);
 
-    const cardState: CardStateRow = await getCardState(env, uidHex);
+    // Issue #149: the block may decode under more than one candidate key. Each
+    // reading is checked against its own card's key version and K2, as a
+    // single reading is today, and the one that verifies is the card. No
+    // reading verifies: the first reading's refusal is the answer. Two verify:
+    // no wipe key is released and the finding is logged; the first of two is
+    // never picked.
+    const selection = await selectVerifiedTap(tap.decodings, async (reading) => {
+      const cardState: CardStateRow = await getCardState(env, reading.uidHex);
 
-    if (cardState.state !== CARD_STATE.ACTIVE && cardState.state !== CARD_STATE.TERMINATED && cardState.state !== CARD_STATE.NEW && cardState.state !== CARD_STATE.WIPE_REQUESTED) {
-      return errorResponse("Card must be active or terminated to retrieve wipe keys", 409);
+      if (cardState.state !== CARD_STATE.ACTIVE && cardState.state !== CARD_STATE.TERMINATED && cardState.state !== CARD_STATE.NEW && cardState.state !== CARD_STATE.WIPE_REQUESTED) {
+        return { verified: false, refusal: errorResponse("Card must be active or terminated to retrieve wipe keys", 409) };
+      }
+
+      const wipeVersion: number = resolveActiveVersion(cardState);
+      const config: Record<string, unknown> | null = await getUidConfig(reading.uidHex, env, wipeVersion) as Record<string, unknown> | null;
+
+      if (!config) {
+        return { verified: false, refusal: errorResponse("UID not found in config", 404) };
+      }
+
+      if (!config.K2) {
+        return { verified: false, refusal: errorResponse("K2 key not available for CMAC validation during reset flow", 500) };
+      }
+
+      const k2Bytes: Uint8Array = hexToBytes(config.K2 as string);
+      const { cmac_validated, cmac_error } = validateCmac(hexToBytes(reading.uidHex), hexToBytes(reading.ctr), cHex, k2Bytes);
+      if (!cmac_validated) {
+        return { verified: false, refusal: errorResponse(cmac_error || "CMAC validation failed", 403) };
+      }
+
+      return { verified: true, value: { cardState, wipeVersion } };
+    });
+
+    if (selection.kind === "none") {
+      if (!selection.first) return errorResponse(UNDECODABLE_TAP_MSG, 400);
+      return selection.first.refusal;
     }
 
-    const wipeVersion: number = resolveActiveVersion(cardState);
-    const config: Record<string, unknown> | null = await getUidConfig(uidHex, env, wipeVersion) as Record<string, unknown> | null;
-
-    if (!config) {
-      return errorResponse("UID not found in config", 404);
+    if (selection.kind === "ambiguous") {
+      logAmbiguousTap("reset-flow", tap.decodings, selection.verified);
+      return ambiguousTapResponse();
     }
 
-    if (!config.K2) {
-      return errorResponse("K2 key not available for CMAC validation during reset flow", 500);
-    }
-
-    const k2Bytes: Uint8Array = hexToBytes(config.K2 as string);
-    const validation = decodeAndValidate(pHex, cHex, env, k2Bytes);
-    if (!("cmac_validated" in validation) || !validation.cmac_validated) {
-      const errorMsg = "cmac_error" in validation ? validation.cmac_error : null;
-      return errorResponse(errorMsg || "CMAC validation failed", 403);
-    }
+    const { uidHex } = selection.decoding;
+    const { cardState, wipeVersion } = selection.value;
 
     if (cardState.state === CARD_STATE.ACTIVE) {
       await requestWipe(env, uidHex);
