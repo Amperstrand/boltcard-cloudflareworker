@@ -259,6 +259,8 @@ As an operator, I want a restore with bad numbers refused before anything is cha
 As an operator, I want to edit what the till lists, so that customers see the items I sell.
 - Given a logged-in session, when I save a menu, then it is stored and the till's menu endpoint returns it.
 - Proven by: `tests/integration/csrf.test.ts` — "PUT /operator/pos/menu with valid session + CSRF → 200"; `tests/integration/csrf.test.ts` — "GET /api/pos/menu → returns updated menu with both items"
+- Given the menu editor page, when I add items, set their prices, remove one and save, then the till's menu endpoint returns exactly what the page saved, an item left without a name is left out, and a reload shows what was saved.
+- Proven by: `tests/e2e/operator-tools.spec.ts` — "edits the menu on its page, and the till is served what the page saved"; `tests/e2e/operator-tools.spec.ts` — "an item left without a name is not saved, and the page says how many were"; `tests/e2e/operator-tools.spec.ts` — "a reload shows the page what was saved"
 
 ### OP-23 Charge with a reader that types
 As an operator, I want a reader that behaves like a keyboard to work too, so that I am not tied to Web NFC.
@@ -284,6 +286,36 @@ As an operator, I want a tap that no known key can verify to be refused, so that
 As an operator, I want a repair action that brings the card registry back in line with the cards, so that a failed storage write does not leave it stale.
 - Given a registry entry left stale by a failed KV write, when the repair action runs, then the entry matches the card's Durable Object again.
 - Proven by: `tests/fault/kv-faults.fault.ts` — "KV write failure leaves a stale card index; /operator/cards/repair restores parity with DO"
+
+### OP-28 Wipe one card from its page
+As an operator, I want to wipe one card from its page, so that a card I take out of service cannot pay while I reset it.
+- Given a card that can pay, when I enter its UID on the wipe page and ask for the wipe keys, then the page shows the keys, the card is terminated and its next tap is refused.
+- Proven by: `tests/e2e/operator-tools.spec.ts` — "the page answers the wipe keys for the card, and the card is terminated"; `tests/integration/operatorStories.test.ts` — "GET /wipe?uid=… with an operator session terminates the card and answers the keys that wipe it"
+- Given a card that nobody provisioned and a tap discovered, when its wipe keys are asked for from the wipe page, then it is terminated as an active card is (issue #206). The terminate and wipe actions of the login page, and the batch wipe, still refuse such a card (issue #208).
+- Proven by: `tests/integration/operatorStories.test.ts` — "a card that no one provisioned and a tap discovered is terminated by the same request"; `tests/wipeResetHandler.test.ts` — "terminates a card that a tap discovered, as it terminates an active one, and returns keys"
+- Given no operator session, or a card whose state carries no wipe keys, when the wipe endpoint is asked, then it redirects to the login, or refuses with 409, and the card is untouched; a UID of the wrong length is refused by the page before anything is asked.
+- Proven by: `tests/integration/operatorStories.test.ts` — "without an operator session the wipe endpoint redirects to the login, and the card is untouched"; `tests/integration/operatorStories.test.ts` — "refuses with 409 a card whose state carries no wipe keys, and leaves it in that state"; `tests/e2e/operator-tools.spec.ts` — "a UID of the wrong length is refused on the page, before anything is asked of the Worker"
+
+### OP-29 Be locked out after too many wrong PINs
+As an operator, I want login attempts from one address to be stopped after a few, so that the PIN cannot simply be tried again and again.
+- Given five login attempts from one address inside the window, when a sixth arrives, then it is refused with 429 whatever PIN it carries, and an attempt from another address is not held against it.
+- Proven by: `tests/integration/operatorStories.test.ts` — "counts the attempts from one address: the sixth is refused with 429, right PIN or not"; `tests/integration/operatorStories.test.ts` — "does not hold another address, nor the rate limit, against it"
+- **The limit counts only where `RATE_LIMITS` is bound.** The repository's deploy configuration binds none, and the limiter answers "allowed" without it (`rateLimiter.ts`): that is the owner decision OWNER-1 of `docs/engineering-campaign/SECURITY-FINDINGS.md`, not a tested guarantee of the deployment.
+- Pinned by: `tests/integration/operatorStories.test.ts` — "does not count when no RATE_LIMITS binding is given (the limiter fails open; the deploy configuration decides — SECURITY-FINDINGS OWNER-1)"
+
+### OP-30 See one card's tap statistics
+As an operator, I want a page with the tap statistics of one card, so that I can see how one card has been used.
+- Given a card with a history, when I open its analytics page, then the figures the page shows are the figures its data endpoint answers.
+- Proven by: `tests/e2e/operator-tools.spec.ts` — "the page shows, for a card, the figures its data endpoint answers"
+- Given a UID that is not a UID, when the page is asked for statistics, then the page says so and shows no figures.
+- Proven by: `tests/e2e/operator-tools.spec.ts` — "a UID that is not a UID is refused on the page, with a reason"
+
+### OP-31 Have a tap I make while the reader is not free taken the moment it is
+As an operator, I want a tap I make too early to be taken as soon as the reader is free, so that I do not have to tap a third time.
+- Given a reading the page refuses up front, when I tap again right after the flow fails, then that tap is taken: the refused reading used none of the reader's quiet time.
+- Proven by: `tests/e2e/nfc-hold.spec.ts` — "a reading the page refuses up front does not use up the debounce window (#145)"; `tests/e2e/login-tap-race.spec.ts` — "an ignored tap leaves the debounce window as it was: the retry right after the flow fails is taken (#145)"
+- Given a card confirmed as terminated, when I scan another card before the answer arrives, then the terminated view stays with the card that asked for it and does not land over the new card; and an answer that is not a JSON object is said as what it is.
+- Proven by: `tests/e2e/login-tap-race.spec.ts` — "the delayed terminated view of a confirmed card does not land over a newly scanned card (#146)"; `tests/e2e/login-tap-race.spec.ts` — "the terminated view is not shown for a confirmed card whose terminate answered after a rescan (#146)"; `tests/e2e/login-tap-race.spec.ts` — "a JSON answer that is not an object on a confirmed wipe is said as what it is (#146)"
 
 ## Auditor / accountant
 
@@ -338,6 +370,8 @@ As an auditor, I want a health page with status, latency, activity and the large
 - Proven by: `tests/e2e/health-dashboard.spec.ts` — "counts the cards again after five minutes, and says when it counted them"; `tests/e2e/health-dashboard.spec.ts` — "counts once when several refreshes arrive while a count is running"
 - Given a count that fails half way, when the next count gets nothing, then nothing is shown as counted and no earlier count is named for it.
 - Proven by: `tests/e2e/health-dashboard.spec.ts` — "shows dashes, not a half count, once a count has failed half way"
+- Given audit entries that are listed but none can be read, when the health data is asked for, then the recent events are absent, not an empty history, and the cause is written to the log once.
+- Proven by: `tests/healthHandler.test.ts` — "keeps answering, with the recent events absent, when the audit records are listed but none can be read"; `tests/healthHandler.test.ts` — "keeps answering, with the recent events absent, when the audit listing goes on through empty pages"
 
 ### AU-09 Keep the health data closed
 As an auditor, I want the health data refused without a session, so that card balances are not public.
@@ -409,7 +443,9 @@ As an integrator, I want pages served with a content security policy and anti-fr
 ### IN-13 Pin the accepted host
 As an integrator, I want to restrict which host may serve card requests, so that a misconfigured domain cannot be used to read taps.
 - Given the host allow-list configured, when a card request arrives with another Host, then it is refused with 400.
-- Proven by: `tests/hostPinning.test.ts` — "ALLOWED_HOSTS set: mismatched host → 400"
+- Proven by: `tests/hostPinning.test.ts` — "ALLOWED_HOSTS set: mismatched host → 400"; `tests/integration/operatorStories.test.ts` — "with ALLOWED_HOSTS set, a card request under another host is refused with 400"
+- Given the host allow-list configured, when a card request arrives under a listed host, then it is served; with the allow-list unset, a request under any host is served.
+- Proven by: `tests/integration/operatorStories.test.ts` — "with ALLOWED_HOSTS set, a card request under a listed host is served"; `tests/integration/operatorStories.test.ts` — "with ALLOWED_HOSTS unset, a card request under any host is served (the open default)"
 
 ### IN-14 Find the credential issuer's identifier
 As an integrator, I want the issuer's `did:key`, so that my verifier can check credentials without contacting the service.
@@ -435,15 +471,12 @@ As an integrator linking to the service, I want a page to name its scripts and i
 
 ## Stories without a test
 
-Ordered by risk. The first three concern money, card lifecycle or access control. The audit export and the shift report were listed here for defects E2-D1 to E2-D3; they are proven now (AU-02, AU-03).
+Ordered by risk. Five of the seven once listed here are proven now: the wipe of one card (OP-28, which
+found issue #206), the lock-out after too many wrong PINs (OP-29), the menu editor in a browser (OP-22), a
+card's tap statistics (OP-30) and the host pinning through the real router (IN-13). What remains:
 
-1. **A refund as cash out (owner decision).** *As an accountant, I want a refund to leave the till, so that the cash count matches.* Today a refund credits the card while the reports count it as cash out (see the posture note). This is not a missing test so much as a decision that has not been taken; until it is, no test can state the wanted behaviour. Decision record: `docs/engineering-campaign/evidence/C/REFUND-SEMANTICS-DECISION.md`.
-2. **Complete the wipe of one card.** *As an operator, I want to wipe one card from its own page.* Unit tests send the request through the router with a mock Durable Object (`tests/worker.test.ts`), and a browser test covers a refused wipe. No test completes a wipe against the real Durable Object or in a browser. Lifecycle, medium-low risk.
-3. **Be locked out after too many wrong PINs.** *As an operator, I want repeated wrong PINs rate-limited.* Only `tests/operatorLoginHandler.test.ts` checks the limiter, against a double. No integration or browser test sends repeated wrong PINs through the real router. Access control, medium risk.
-4. **Edit the till menu in the browser.** *As an operator, I want to edit the menu on its page.* The API is covered (OP-22); the editor page itself has no browser test. Low risk: the menu does not move money.
-5. **See one card's tap statistics.** *As an operator, I want per-card analytics.* `tests/analyticsHandler.test.ts` covers the handler against doubles. Low risk.
-6. **Pin the host through the real router.** IN-13 is proven at unit level only. The flag is off by default. Low risk.
-7. **Use a physical card.** 11 tests in the hardware browser specs need a USB card reader and skip without one. The stories those would prove are not proven in the routine gate.
+1. **A refund as cash out (owner decision).** *As an accountant, I want a refund to leave the till, so that the cash count matches.* Today a refund credits the card while the reports count it as cash out (see the posture note). This is not a missing test so much as a decision that has not been taken; until it is, no test can state the wanted behaviour.
+2. **Use a physical card.** 11 tests in the hardware browser specs need a USB card reader and skip without one. The stories those would prove are not proven in the routine gate.
 
 ## Defects found while writing this document
 
@@ -486,6 +519,17 @@ shift filter, against a double for KV), `tests/e2e/shift-report.spec.ts` (the sh
 `tests/e2e/inline-script-pages.spec.ts` (the two sibling pages in a browser), `tests/checkInlineScripts.test.ts`
 (the lint that refuses inline scripts in rendered pages) and `tests/userStoriesCitations.test.ts` (the citation
 checker of this document).
+
+## Stories proven on 2026-12-15
+
+The list above of stories without a test lost five of its seven entries. `tests/integration/operatorStories.test.ts`
+runs the wipe of one card, the login lock-out and the host pinning through the real router with the real Durable
+Object; it hands the Worker the `RATE_LIMITS` and `ALLOWED_HOSTS` bindings per request, because the tier's
+configuration declares neither (as the repository's deploy configuration does not). `tests/e2e/operator-tools.spec.ts`
+(browser, listed in `testMatch`) edits the menu on its page, reads a card's statistics page against its data
+endpoint, and wipes a card from the wipe page. Each of the three integration stories was checked against a defect
+injection of its own, each caught; the pull request lists them. Writing the browser case for the wipe found issue
+#206: a card that a tap discovered was handed its wipe keys and left able to withdraw.
 
 ## Verifying the citations
 

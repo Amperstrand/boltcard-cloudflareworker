@@ -47,8 +47,24 @@ state; the full account of a change is in the pull request.
   the usage are in `docs/VIRTUAL-NTAG424-MODEL.md`, held by `tests/ntag424/renderTaps.test.ts` (pull
   request from branch `w3/N1B-render-taps`).
 
+### Added
+
+- Tests for five stories that had none beyond unit doubles (`docs/USER-STORIES.md`, "Stories without a
+  test", now OP-28, OP-29, OP-30, OP-22 and IN-13). `tests/integration/operatorStories.test.ts` runs the
+  wipe of one card, the login lock-out and the host pinning through the real router with the real
+  Durable Object, handing the Worker the `RATE_LIMITS` and `ALLOWED_HOSTS` bindings per request;
+  `tests/e2e/operator-tools.spec.ts` (browser, listed in `testMatch`) edits the menu on its page, reads a
+  card's statistics page against its data endpoint and wipes a card from the wipe page. Each integration
+  story was checked against a defect injection, each caught (pull request #207).
+
 ### Fixed
 
+- The wipe endpoint (`GET /wipe?uid=…`, behind the wipe page) terminates a card that a tap discovered,
+  as it terminates an active card. It handed such a card its wipe keys and left it able to withdraw: a
+  card in `discovered` is served like an active card at every tap and was left out of the one state
+  compared by name. `new`, `legacy`, `terminated`, `pending` and `keys_delivered` are unchanged. The
+  scope is this endpoint: the terminate and wipe actions of the login page and the batch wipe still
+  refuse a `discovered` card (issue #206, issue #208, pull request #207).
 - The stylesheet is sent immutable for a year under one address only, the one that carries its own
   hash, and that hash is its ETag; under a bare address or another version the same bytes come with
   `public, max-age=0`, as a page script does since issue #170. It was sent immutable under any address
