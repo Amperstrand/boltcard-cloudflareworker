@@ -332,15 +332,27 @@ tests) answer empty. The pages are
 Pages are rendered on the server (`templates/`, `renderTailwindPage()`, `rawHtml`). The browser code is
 plain JavaScript without a framework, one file per concern in `static/js/`, embedded in the Worker's bundle
 (`static/js/exports.ts`, built by `scripts/sync-js-exports.mjs`) and served by `routes/static.ts` under a
-content-hashed `?v=` key (`staticScript()`, `utils/rawTemplate.ts`). There is no `[assets]` binding and no
-third-party origin: `aes-js` and `qrcodejs` are vendored as `static/js/vendor-aes-js.js` and
+content-hashed `?v=` key. `staticJsUrl()` in `utils/rawTemplate.ts` is the only place a script's address is
+spelled and `staticScript()` builds the tag from it. There is no `[assets]` binding and no third-party
+origin: `aes-js` and `qrcodejs` are vendored as `static/js/vendor-aes-js.js` and
 `static/js/vendor-qrcodejs.js`.
+
+How a browser may keep them (`static/js/registry.ts`, `index.ts`, `static/pwa-assets.ts`): a script is sent
+as `public, max-age=31536000, immutable` only under the address that carries that script's hash; under a
+bare address or another version the same bytes come with `public, max-age=0`, so a browser asks again
+instead of keeping them for a year. A page document (`text/html`) that carries no cache policy is sent with
+`Cache-Control: no-cache`, so each load reads the script addresses of the current build; the `no-store` of
+operator and cardholder routes is unchanged. The service worker keeps `/static/` answers cache-first under
+the full request URL and precaches no script. The Worker's request log names a `/static/` request with its
+query and every other path by its pathname.
 
 | Rule | Enforced by |
 |---|---|
 | No `innerHTML`; DOM built with `textContent`, `createElement`, `replaceChildren` | `scripts/check-innerhtml.js` (`npm run lint:innerhtml`) |
 | No inline script block or inline event handler in a rendered page; one baseline exception, `/sw-clear` in `routes/static.ts` | same script; `tests/checkInlineScripts.test.ts` |
-| Every script tag through `staticScript()` with a content-hash key | `scripts/check-static-script.js`, `scripts/check-build-info.js` |
+| Every script address through `staticScript()` or `staticJsUrl()`; no hand-built `src="/static/js/…"` in `templates/`, `handlers/` or `routes/` | `scripts/check-static-script.js`, `scripts/check-build-info.js`, `tests/staticScriptAddressing.test.ts` |
+| A script is `immutable` only under the address that carries its hash; a page document is `no-cache` | `static/js/registry.ts`, `index.ts` | `tests/staticScriptCachePolicy.test.ts`, `tests/documentCachePolicy.test.ts`, `tests/e2e/script-versioning.spec.ts` |
+| The service worker answers a script only under the address it was asked under, and precaches no script | `static/pwa-assets.ts` | `tests/serviceWorkerScriptCache.test.ts` |
 | One Web NFC reader per page (`window.BoltcardNfc`, `static/js/nfc.js`) | `tests/nfcHoldSource.test.ts`, [`nfc-reader-hold.md`](nfc-reader-hold.md) |
 | `/login` runs one card flow at a time; a flow older than 30 s is superseded (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts` (issue #140) |
 
