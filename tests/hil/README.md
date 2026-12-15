@@ -35,8 +35,19 @@ leaves the verdict `inconclusive`, and a run whose log stays that quiet ends wit
 test failed rather than green on nothing. `summary.json` says what the verdict rested on:
 `notes.tag_leak_witness` holds `logcat_read_ok`, `logcat_read_error`, `logcat_window_lines`,
 `logcat_nfc_lines`, `logcat_mark`, and `no_dispatch_witness` (the witness behind "no
-dispatch", which is `android logcat` and only on a `pass`). The verdict's evidence holds the
-same fields.
+dispatch", which is `android logcat` and only on a `pass`), and how the window was taken
+(issue #189): `logcat_read_bound` (`mark` or `whole buffer`), `logcat_cleared`,
+`logcat_cleared_at`, `logcat_clear_output`, `logcat_mark_read_ok` and `logcat_mark_read`.
+The last two pairs are the phone's own answers to the clear and to the mark read, on one
+line each, masked, so that a run's record says why its window is what it is. The verdict's
+evidence holds exactly the same fields.
+
+A window is bounded by the mark, or, when the mark read gave no timestamp, it is the whole
+buffer. After a clear that is the window of the run as much as a bounded one. Without a clear
+(the phone refused it, and the mark read gave no timestamp) it is the log as it stood, whose
+lines about NFC may be older than the tap: such a window never passes the verdict. It is
+`inconclusive`, and the reason names both the phone's answers; a dispatch line in it still
+fails the verdict, and the reason says the line may be older than the tap.
 
 **The window was a tail until issue #189.** `logcat_mark()` gives 0.0 when its one-line read
 holds no timestamped line, and a window without a mark was read as `-T 500`: the last lines of
@@ -47,12 +58,13 @@ with what the phone logs. So the witness was a tail witness. In runs 8 and 9 the
 still held the tap's five lines of the NFC service, and the verdict passed; in runs 10 and 11
 they held no line about NFC, and the verdict was `inconclusive`. Whether the phone logged
 more after the tap, or nothing about NFC, is not in those records: they kept the window's
-counts and not its text. Nothing of the harness empties or restarts the log (every module of
-this directory was searched for a `logcat -c`, a reboot, a logd restart, a `setprop` or a
-`settings put`: the only log commands are the mark read and the window read in `phone.py`),
-and nothing in a run record says why the mark read held no timestamp. Since issue #189 the
-log is cleared under the lease before the mark is taken, and a window without a mark is read
-whole: no tail is requested anywhere.
+counts and not its text, nor what the mark read had answered. Nothing of the harness empties
+or restarts the log (every module of this directory was searched for a `logcat -c`, a reboot,
+a logd restart, a `setprop` or a `settings put`: the only log commands are the mark read and
+the window read in `phone.py`), and nothing in a run record says why the mark read held no
+timestamp. Since issue #189 the log is cleared under the lease before the mark is taken, and
+a window without a mark is read whole: no tail is requested anywhere. The next run's record
+holds the phone's answers to both, `logcat_mark_read` and `logcat_clear_output`.
 
 `tap_to_origin` also rests on a log, the Worker's request log. When the dev script does not
 give it, before the tap or during the tap window, no request in it is counted as the tap's:
@@ -247,7 +259,9 @@ read, the page's own containers of card data left out of the injected style, one
 identifier and raw-tap containers among them left out alone, the style withheld
 while the content rule finds nothing, the port of the harness's own address, or of the browser's
 debugger socket, read outside its guard, the Worker port not pinned, the log never cleared
-before the mark, an unmarked read falling back to a tail of the log, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+before the mark, an unmarked read falling back to a tail of the log, the mark read's own
+answer left out of the evidence, a window that cannot be bounded to the tap taken for a
+witness, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
 `templates/loginPage.ts`, `scripts/dev/lib.mjs`, `tests/conformance/ntag424-vectors/vectors.json`).
@@ -293,9 +307,11 @@ In this order, each step bounded and each failure recorded in `summary.json` und
    is presented: `adb shell logcat -c` (the default buffers and no other), then the newest
    line's time (`logcat_mark`). `notes.tag_leak_witness` in `summary.json` says whether the
    phone accepted the clear (`logcat_cleared`) and when, by the harness's clock
-   (`logcat_cleared_at`). A refused clear does not stop the run: the window is then bounded by
-   the mark alone. The log used never to be cleared, and a window without a mark was read as a
-   tail of the last 500 lines (issue #189, below).
+   (`logcat_cleared_at`), what the clear and the mark read answered (`logcat_clear_output`,
+   `logcat_mark_read`, masked), and whether the window is bounded by the mark or is the whole
+   buffer (`logcat_read_bound`). A refused clear does not stop the run: the window is then
+   bounded by the mark alone. The log used never to be cleared, and a window without a mark
+   was read as a tail of the last 500 lines (issue #189, below).
 
 ## What the fakes cannot prove
 
@@ -341,11 +357,15 @@ and run 10 of 2026-12-15 under `evidence/W5` (`hardware-run10`):
   `reader_hold` and `tap_to_origin` passed (the page held the reader for all 11 samples; the Worker
   answered the page's card request with HTTP 200), and `tag_leak` was `inconclusive`: Android's log
   window after the mark was read, 526 lines, and none of them was about NFC (above, under
-  `tag_leak`), so the leak test of that run ended failed. This is the first run with the page's own
+  `tag_leak`; the mark of that run was 0.0, so the 526 lines were a tail of the log), so the leak test
+  of that run ended failed. This is the first run with the page's own
   containers of card data in the injected style. All four images were written, with two looks at
   each capture and nothing new at the second, and with 6 elements of card data hidden before each
   of the three captures before the tap and 13 after it. The run does not show a container filling
   after the last look, and the counts do not by themselves witness that the style was applied.
+- **Run 11**: as run 10, on 2026-12-15 05:27 UTC (`evidence/W5`, `hardware-run11`): the same two
+  passes and the same `inconclusive` leak verdict, with the same 526 lines and none about NFC.
+  Runs 8 to 11 all kept a window of exactly that size and a mark of 0.0 (under `tag_leak`, above).
 
 These runs showed, on this phone and this board:
 

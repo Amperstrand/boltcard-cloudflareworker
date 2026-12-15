@@ -61,6 +61,8 @@ from .phone import (
     CdpError,
     PNG_MAGIC,
     CommandResult,
+    LogcatClear,
+    LogcatMark,
     NfcLogcatReport,
     is_card_data_restore,
     PageState,
@@ -71,9 +73,11 @@ from .phone import (
 )
 from .site import PINNED_WORKER_PORT, LocalWorkerSite, SiteCommandRunner, WorkerRequest
 from .verdicts import (
+    LEAK_WITNESS_KEYS,
     HarnessConfig,
     HarnessRunResult,
     HoldSample,
+    LogWindow,
     evaluate_tag_leak,
     evaluate_tap_to_origin,
     run_phone_reader_hold_session,
@@ -267,8 +271,13 @@ def _run_scenario(
     card_data_handler: Any = None,
     screenshot_is_png: bool = True,
     options: dict[str, Any] | None = None,
+    logcat_replies: dict[str, CommandResult] | None = None,
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
-    """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open)."""
+    """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open).
+
+    `logcat_replies` is what the phone answers to the clear of the log (`clear`) and to the mark read (`mark`)
+    instead of its usual answers.
+    """
     clock = _Clock()
     state: dict[str, Any] = {
         "tapped": False,
@@ -280,6 +289,7 @@ def _run_scenario(
         # the captures in order: what the page was asked before each, the capture, what was asked after
         "captures": [],
     }
+    replies = logcat_replies or {}
 
     def adb_handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
         state["adb_calls"].append(args)
@@ -325,13 +335,17 @@ def _run_scenario(
                 return CommandResult(0, xml + "\nUI hierchary dumped to: /dev/tty\n", "")
             return CommandResult(0, "UI hierchary dumped to: /dev/tty\n<?xml version='1.0' ?>\n" + xml + "\n", "")
         if args[:3] == ("shell", "logcat", "-c"):
-            # the harness clears the log once, before the mark: what was logged before is gone
-            state["log_cleared"] = True
-            if scenario == "refused_clear":
-                return CommandResult(1, "", "logcat: Unable to clear the log device! Permission denied\n")
-            return CommandResult(0, "", "")
+            # the harness clears the log once, before the mark: what was logged before is gone when the phone accepted
+            reply = replies.get("clear")
+            if reply is None and scenario == "refused_clear":
+                reply = CommandResult(1, "", "logcat: Unable to clear the log device! Permission denied\n")
+            state["log_cleared"] = reply is None or reply.returncode == 0
+            return reply or CommandResult(0, "", "")
         if "logcat" in joined:
             if "-t" in args:
+                reply = replies.get("mark")
+                if reply is not None:
+                    return reply
                 return CommandResult(0, PRE_TAP_LOGCAT[-1] + "\n", "")
             if scenario == "failed_log":
                 return CommandResult(1, "", LOG_READ_FAILURE + "\n")
@@ -600,7 +614,11 @@ def test_the_summary_says_what_the_leak_verdict_rested_on(tmp_path: Path) -> Non
         "logcat_nfc_lines": 1,
         "logcat_mark": 1765610400.0,
         "no_dispatch_witness": "android logcat",
+        "logcat_read_bound": "mark",
         "logcat_cleared": True,
+        "logcat_clear_output": "",
+        "logcat_mark_read_ok": True,
+        "logcat_mark_read": "1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f",
     }
 
     quiet = summary("quiet_log")
@@ -612,13 +630,18 @@ def test_the_summary_says_what_the_leak_verdict_rested_on(tmp_path: Path) -> Non
         "logcat_nfc_lines": 0,
         "logcat_mark": 1765610400.0,
         "no_dispatch_witness": "",
+        "logcat_read_bound": "mark",
         "logcat_cleared": True,
+        "logcat_clear_output": "",
+        "logcat_mark_read_ok": True,
+        "logcat_mark_read": "1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f",
     }
 
     failed = summary("failed_log")["notes"]["tag_leak_witness"]
     assert failed["logcat_read_ok"] is False
     assert failed["logcat_read_error"].endswith(LOG_READ_FAILURE)
     assert failed["no_dispatch_witness"] == ""
+    assert failed["logcat_cleared"] is True and failed["logcat_read_bound"] == "mark"
 
     assert "before the tap (" in summary("log_before_unreadable")["notes"]["worker_log_read_error"]
     assert "during the tap window (" in summary("log_after_unreadable")["notes"]["worker_log_read_error"]
@@ -668,6 +691,72 @@ def test_a_refused_clear_does_not_stop_the_run_and_the_summary_says_so(tmp_path:
     assert witness["logcat_mark"] == 1765610400.0
     # nothing from before the mark is in the kept lines, clear or no clear
     assert "example.org/old" not in evidence.logcat_path.read_text(encoding="utf-8")
+
+
+def test_a_window_without_a_mark_is_read_whole_and_the_record_says_what_the_phone_answered(tmp_path: Path) -> None:
+    """Issue #189. The mark read of every hardware run gave no timestamp, and no record kept what it had answered.
+    The fake phone answers it with a buffer's heading: the window is then the whole buffer, which is the window of
+    the run because the log was cleared first, and the record says both."""
+    _, verdicts, evidence, state = _run_scenario(
+        tmp_path,
+        scenario="happy",
+        logcat_replies={"mark": CommandResult(0, "--------- beginning of main\n", "")},
+    )
+
+    logcat_calls = [c for c in state["adb_calls"] if c[:2] == ("shell", "logcat")]
+    assert logcat_calls[:2] == [("shell", "logcat", "-c"), ("shell", "logcat", "-d", "-v", "epoch", "-t", "1")]
+    assert ("shell", "logcat", "-d", "-v", "epoch") in logcat_calls, "the whole buffer, bounded by nothing"
+    assert not any("-T" in c or "-t" in c for c in logcat_calls[2:])
+
+    witness = json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["tag_leak_witness"]
+    assert witness["logcat_mark"] == 0.0
+    assert witness["logcat_read_bound"] == "whole buffer"
+    assert witness["logcat_mark_read"] == "--------- beginning of main"
+    assert witness["logcat_mark_read_ok"] is True
+    assert witness["logcat_cleared"] is True and witness["logcat_clear_output"] == ""
+    # the cleared buffer holds the mark's line and the tap's: two lines about NFC, no dispatch, a sound window
+    assert (witness["logcat_window_lines"], witness["logcat_nfc_lines"]) == (2, 2)
+    assert witness["no_dispatch_witness"] == "android logcat"
+    assert verdicts[2]["status"] == "pass"
+    # the verdict's evidence holds the same fields as the summary
+    assert {key: verdicts[2]["evidence"][key] for key in LEAK_WITNESS_KEYS} == witness
+
+
+def test_the_mark_read_and_the_clear_keep_the_phones_own_answer_masked(tmp_path: Path) -> None:
+    """Issue #189. What the phone answered to the clear and to the mark read is in the evidence, on one line each,
+    masked like every other capture. The values are synthetic: a serial, two test addresses, and a run of hex that
+    counts bytes."""
+    serial, logged, refused = FAKE_SERIAL, "192.0.2.10", "203.0.113.7"
+    counted = "000102030405060708090A0B0C0D0E0F"
+    _, _, evidence, _ = _run_scenario(
+        tmp_path,
+        scenario="happy",
+        logcat_replies={
+            "clear": CommandResult(1, "", f"logcat: clear refused for {serial} at {refused} token={counted}\n"),
+            "mark": CommandResult(
+                0,
+                f"1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f from {logged} serial={serial}\n",
+                "",
+            ),
+        },
+    )
+
+    witness = json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["tag_leak_witness"]
+    assert witness["logcat_cleared"] is False
+    assert witness["logcat_clear_output"] == (
+        "logcat: clear refused for <REDACTED_SERIAL> at <REDACTED_IP> token=<hex redacted>"
+    )
+    assert witness["logcat_mark_read"] == (
+        "1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f from <REDACTED_IP> serial=<REDACTED_SERIAL>"
+    )
+    assert witness["logcat_mark"] == 1765610400.0, "the mark is the time of the first line of the answer"
+    assert witness["logcat_mark_read_ok"] is True
+    assert witness["logcat_read_bound"] == "mark"
+    text_files = [p for p in evidence.run_dir.rglob("*") if p.is_file() and p.suffix != ".png"]
+    everything = "".join(p.read_text(encoding="utf-8") for p in text_files)
+    for raw in (serial, logged, refused, counted):
+        assert raw not in everything, raw
+    assert witness["logcat_mark_read"] in evidence.verdicts_path.read_text(encoding="utf-8")
 
 
 SCREENSHOT_NAMES = ["00-initial.png", "01-after-permission.png", "02-hold-end.png", "03-after-tap.png"]
@@ -1305,6 +1394,65 @@ def test_leak_verdict_passes_only_on_a_log_that_witnessed_the_tap() -> None:
     logged = evaluate_tag_leak(_logcat(*POST_TAP_LOGCAT["leak_external"]), tag, [post], foreground_after_tap=CHROME_PACKAGE)
     assert logged.status == "fail"
     assert logged.evidence["no_dispatch_witness"] == ""
+
+
+def _window(*, mark: float, mark_read: str, cleared: bool, clear_output: str = "") -> LogWindow:
+    return LogWindow(
+        mark=LogcatMark(timestamp=mark, read=mark_read),
+        mark_read=mark_read,
+        clear=LogcatClear(cleared=cleared, output=clear_output, returncode=0 if cleared else 1),
+        clear_output=clear_output,
+        cleared_at="2026-12-15T00:00:00Z",
+    )
+
+
+def test_a_window_that_cannot_be_bounded_to_the_tap_is_no_witness() -> None:
+    """Issue #189. A window is bounded by the mark, or whole after a clear. Whole without a clear it is the log as it
+    stood, whose lines about NFC may be older than the tap: such a window passes nothing, and the verdict says why."""
+    tag = _page(saw_tag=True)
+    post = _req("POST", "/login")
+    heading = "--------- beginning of main"
+    cleared = _window(mark=0.0, mark_read=heading, cleared=True)
+    refused = _window(mark=0.0, mark_read=heading, cleared=False, clear_output="logcat: Permission denied")
+    cause = (
+        "the window cannot be bounded to the tap (the log was not cleared: logcat: Permission denied; "
+        f"the mark read gave no timestamp: {heading})"
+    )
+    lead = "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+    witness = _logcat(*POST_TAP_LOGCAT["happy"])
+    quiet = _logcat(QUIET_LOG_LINE)
+
+    def leak(report: NfcLogcatReport, window: LogWindow | None) -> Any:
+        return evaluate_tag_leak(report, tag, [post], foreground_after_tap=CHROME_PACKAGE, window=window)
+
+    # cleared and read whole: the window of the run as much as one bounded by the mark
+    whole = leak(witness, cleared)
+    assert whole.status == "pass"
+    assert (
+        whole.evidence["logcat_read_bound"],
+        whole.evidence["logcat_cleared"],
+        whole.evidence["logcat_mark_read"],
+    ) == ("whole buffer", True, heading)
+    assert leak(quiet, cleared).reason == lead + "its 1 line(s) since the log was cleared are not about NFC"
+    assert leak(_logcat(), cleared).reason == lead + "nothing was logged since the log was cleared"
+
+    # not cleared and no mark: the lines about NFC may be older than the tap, so the window is no witness
+    older = leak(witness, refused)
+    assert older.status == "inconclusive" and older.passed is False
+    assert older.reason == lead + cause + ": what it holds about NFC in the whole log buffer may be older than the tap"
+    assert older.evidence["no_dispatch_witness"] == "" and older.evidence["logcat_cleared"] is False
+    hushed = leak(quiet, refused)
+    assert hushed.status == "inconclusive"
+    assert hushed.reason == lead + "its 1 line(s) in the whole log buffer are not about NFC; and " + cause
+
+    # a dispatch line in such a window is a leak as ever, and the reason says the line may be older than the tap
+    leaked = leak(_logcat(OLD_DISPATCH_LINE), refused)
+    assert leaked.status == "fail"
+    assert leaked.reason == "tag leaked to another app (com.example.wallet) through Android tag dispatch; " + cause + ", so this line may be older than the tap"
+
+    # without a window the log is judged as it was read, as before
+    assert leak(quiet, None).reason.endswith("its 1 line(s) after the mark are not about NFC")
+    assert leak(witness, None).status == "pass"
 
 
 def test_a_worker_log_that_could_not_be_read_leaves_the_tap_unjudged() -> None:
