@@ -300,6 +300,8 @@ As an operator, I want to wipe one card from its page, so that a card I take out
 As an operator, I want login attempts from one address to be stopped after a few, so that the PIN cannot simply be tried again and again.
 - Given five login attempts from one address inside the window, when a sixth arrives, then it is refused with 429 whatever PIN it carries, and an attempt from another address is not held against it.
 - Proven by: `tests/integration/operatorStories.test.ts` — "counts the attempts from one address: the sixth is refused with 429, right PIN or not"; `tests/integration/operatorStories.test.ts` — "does not hold another address, nor the rate limit, against it"
+- Given ordinary requests from an address inside the window, when I then try to log in from it, then my five attempts are whole: the login limit counts logins, not requests, and the browser's error reports are limited separately.
+- Proven by: `tests/integration/rateLimitKeys.test.ts` — "ordinary requests from an address leave its five login attempts whole"; `tests/integration/rateLimitKeys.test.ts` — "after thirty ordinary requests from an address, its error reports are still taken, thirty of them"
 - **The limit counts only where `RATE_LIMITS` is bound.** The repository's deploy configuration binds none, and the limiter answers "allowed" without it (`rateLimiter.ts`): that is the owner decision OWNER-1 of `docs/engineering-campaign/SECURITY-FINDINGS.md`, not a tested guarantee of the deployment.
 - Pinned by: `tests/integration/operatorStories.test.ts` — "does not count when no RATE_LIMITS binding is given (the limiter fails open; the deploy configuration decides — SECURITY-FINDINGS OWNER-1)"
 

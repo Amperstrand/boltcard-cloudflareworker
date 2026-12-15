@@ -8,9 +8,13 @@ const CLIENT_ERROR_RATE_LIMIT = 30;
 const CLIENT_ERROR_RATE_WINDOW = 60;
 
 export async function handleClientError(request: IRequest, env: Env): Promise<Response> {
+  // The counter is named after this limiter: with the address alone it would be the request-wide
+  // counter of the same address, the two windows being the same length (issue #209).
+  const reportKey = `client-error:${request.headers.get("CF-Connecting-IP") || "unknown"}`;
   const rateLimit = await checkRateLimit(request, env, {
     maxRequests: CLIENT_ERROR_RATE_LIMIT,
     windowSeconds: CLIENT_ERROR_RATE_WINDOW,
+    customKey: reportKey,
   });
   if (!rateLimit.allowed) {
     return new Response(null, { status: 429 });

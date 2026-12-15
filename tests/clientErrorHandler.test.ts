@@ -80,6 +80,28 @@ describe("handleClientError", () => {
       expect(res.status).toBe(429);
     });
 
+    it("keeps a counter of its own: the request-wide counter of the address does not use up its error reports", async () => {
+      const kv = new Map<string, string>();
+      const put = vi.fn((key: string, value: string) => {
+        kv.set(key, value);
+        return Promise.resolve();
+      });
+      const env = {
+        RATE_LIMITS: {
+          // Whatever the window, the request-wide counter of this address reads "full".
+          get: (key: string) => Promise.resolve(/^1\.2\.3\.4:\d+$/.test(key) ? "100" : kv.get(key)),
+          put,
+        },
+      } as any;
+
+      expect((await handleClientError(makeRequest(validPayload), env)).status).toBe(204);
+
+      expect(put).toHaveBeenCalledTimes(1);
+      const [key, value] = put.mock.calls[0] ?? [];
+      expect(key).toMatch(/^client-error:1\.2\.3\.4:\d+$/);
+      expect(value).toBe("1");
+    });
+
     it("allows requests when RATE_LIMITS KV is not bound", async () => {
       const req = makeRequest(validPayload);
       const res = await handleClientError(req, {} as any);
