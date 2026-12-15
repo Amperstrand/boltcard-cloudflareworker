@@ -12,6 +12,10 @@ state; the full account of a change is in the pull request.
 
 ### Added
 
+- Against a loopback Worker the Playwright suite's browser reaches no other host: no name but the
+  Worker's own and `localhost` resolves, so a page that names another host fails in the test instead
+  of sending the suite's card taps and operator actions there. `tests/e2e/loopback-only.spec.ts`
+  reads the rule back through the browser on every loopback run (issue #157, decision D-040).
 - `tests/e2e/script-versioning.spec.ts` (browser, listed in `testMatch`) holds how a browser takes a
   page and its scripts: a page is fetched from the Worker on every load and is marked `no-cache`; every
   script address carries the hash of the bytes served under it; a script is `immutable` only under that
@@ -45,6 +49,15 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- A local Worker names its own loopback address. `npm run dev` and the Worker that `npm run
+  test:e2e:local` starts pass `--host` to `wrangler dev`; without it the host of `request.url` is
+  inferred from the first route in `wrangler.toml`, the production route, so the programming page's
+  deep link, the withdrawal callback and the links on every other local page named the production
+  deployment (issue #157, decision D-040). One function builds the arguments (`wranglerDevArgs`); a
+  target on `localhost` names the Worker `localhost`.
+- The login page and the debug console carry the address of the service in `data-api-host`,
+  `data-default-endpoint`, `data-base-url` and `data-host`. The attributes were written as a quoted
+  JavaScript string, which a browser reads back empty; no template does that any more (issue #152).
 - A deployed change to a page script reaches a browser that loaded the page before. A page document is
   now sent with `Cache-Control: no-cache`, so each load reads the script addresses of the current build; a
   script is sent `immutable` only under the address that carries its content hash, and under a bare

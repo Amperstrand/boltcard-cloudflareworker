@@ -15,6 +15,7 @@ import {
   resolvePortPolicy,
   selectPort,
   tailLines,
+  wranglerDevArgs,
 } from "../../scripts/dev/worker.mjs";
 
 const PERSIST_DIR = "/repo/.wrangler/dev/default/persist";
@@ -36,7 +37,58 @@ function validState() {
 }
 
 /** The command line worker.mjs gives the wrangler it spawns for `state`. */
-const ownCommandLine = `node /repo/node_modules/wrangler/bin/wrangler.js dev --ip 127.0.0.1 --port 8890 --persist-to ${PERSIST_DIR} --show-interactive-dev-session false`;
+const ownCommandLine = `node /repo/node_modules/wrangler/bin/wrangler.js dev --ip 127.0.0.1 --port 8890 --host 127.0.0.1:8890 --persist-to ${PERSIST_DIR} --show-interactive-dev-session false`;
+
+describe("wranglerDevArgs (issue #157)", () => {
+  // `wrangler dev` takes the host of `request.url` from `--host`. Without it the
+  // address is inferred from the first configured route, which is the production
+  // route, so every local page handed out links that named production.
+  it("names the loopback address the Worker listens on as the host it is requested from", () => {
+    expect(wranglerDevArgs({ port: 8890, persistDir: PERSIST_DIR })).toEqual([
+      "--ip",
+      "127.0.0.1",
+      "--port",
+      "8890",
+      "--host",
+      "127.0.0.1:8890",
+      "--persist-to",
+      PERSIST_DIR,
+      "--show-interactive-dev-session",
+      "false",
+    ]);
+  });
+
+  it("gives each environment its own port in the host", () => {
+    const args = wranglerDevArgs({ port: 8897, persistDir: "/repo/.wrangler/dev/b/persist" });
+    expect(args[args.indexOf("--host") + 1]).toBe("127.0.0.1:8897");
+  });
+
+  it("names another loopback host when the Worker is reached by that name, and listens where it did", () => {
+    const args = wranglerDevArgs({ port: 8890, persistDir: PERSIST_DIR, hostname: "localhost" });
+    expect(args[args.indexOf("--ip") + 1]).toBe("127.0.0.1");
+    expect(args[args.indexOf("--host") + 1]).toBe("localhost:8890");
+  });
+
+  it("refuses a port, a storage path or a host name it cannot name", () => {
+    expect(() => wranglerDevArgs({ port: 0, persistDir: PERSIST_DIR })).toThrow(DevEnvError);
+    expect(() => wranglerDevArgs({ port: 70000, persistDir: PERSIST_DIR })).toThrow(DevEnvError);
+    expect(() => wranglerDevArgs({ port: 8890, persistDir: "   " })).toThrow(DevEnvError);
+    // None of these may become part of a command line.
+    const notHostnames: unknown[] = ["", "127.0.0.1:8890", "http://127.0.0.1", "[::1]", "--something", "a b", "-x", 42];
+    for (const hostname of notHostnames) {
+      expect(() => wranglerDevArgs({ port: 8890, persistDir: PERSIST_DIR, hostname: hostname as string })).toThrow(
+        DevEnvError,
+      );
+    }
+  });
+
+  it("the command line it builds still passes the kill-safety allowlist", () => {
+    const state = parseState(validState());
+    if (!state) throw new Error("fixture");
+    const args = wranglerDevArgs({ port: state.port, persistDir: state.persist_dir });
+    expect(isManagedRoot(`node /repo/node_modules/wrangler/bin/wrangler.js dev ${args.join(" ")}`, state)).toBe(true);
+  });
+});
 
 describe("parsePort", () => {
   it("accepts integer ports in 1-65535", () => {

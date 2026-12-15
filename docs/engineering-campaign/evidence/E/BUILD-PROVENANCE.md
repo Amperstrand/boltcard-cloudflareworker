@@ -53,11 +53,11 @@
 - **Local dev (optional revision override)**:
   ```bash
   # Default: /status reports "version": "dev"
-  npx wrangler dev --ip 127.0.0.1 --port 8895 --show-interactive-dev-session false
+  npx wrangler dev --ip 127.0.0.1 --port 8895 --host 127.0.0.1:8895 --show-interactive-dev-session false
 
   # With injected revision: /status reports the commit short SHA
   REV=$(git rev-parse --short HEAD)
-  npx wrangler dev --ip 127.0.0.1 --port 8895 --show-interactive-dev-session false --define "__BUILD_REVISION__:\"$REV\""
+  npx wrangler dev --ip 127.0.0.1 --port 8895 --host 127.0.0.1:8895 --show-interactive-dev-session false --define "__BUILD_REVISION__:\"$REV\""
   ```
 
 ## Local Worker Verification (Port 8895)

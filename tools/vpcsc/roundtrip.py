@@ -145,6 +145,11 @@ def ensure_worker(worker_url: str, port: int, start_if_missing: bool):
             "npx", "wrangler", "dev",
             "--ip", "127.0.0.1",
             "--port", str(port),
+            # The host the Worker sees in request.url. Without it wrangler infers
+            # the host from the first route in wrangler.toml (the production
+            # route) and every page hands out links that name production
+            # (boltcard issue #157).
+            "--host", f"127.0.0.1:{port}",
             "--persist-to", persist_dir,
             "--show-interactive-dev-session", "false",
         ],
