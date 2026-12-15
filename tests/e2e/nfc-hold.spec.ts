@@ -814,6 +814,77 @@ test.describe("NFC continuous reader hold (#128)", () => {
     expect(statsAfterTap3.abortCount).toBe(before.abortCount);
   });
 
+  test("a reading the page refuses up front does not use up the debounce window (#145)", async ({ page }) => {
+    await page.goto("/debug", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#nfc-hold-bar")).toHaveAttribute("data-nfc-hold-state", "held", {
+      timeout: 5000,
+    });
+
+    // A scanner whose page refuses readings through `accept`, under a debounce the test moves by hand
+    // (the scanner reads the wall clock for it).
+    await page.evaluate(async () => {
+      const w = window as unknown as {
+        __accepting: boolean;
+        __taken: string[];
+        __clock: { offset: number; restore: () => void };
+        __acceptingScanner: { scan: () => Promise<void> };
+        createNfcScanner: (o: unknown) => { scan: () => Promise<void> };
+      };
+      const realNow = Date.now.bind(Date);
+      w.__clock = { offset: 0, restore: () => { Date.now = realNow; } };
+      Date.now = () => realNow() + w.__clock.offset;
+      w.__accepting = true;
+      w.__taken = [];
+      w.__acceptingScanner = w.createNfcScanner({
+        continuous: true,
+        debounceMs: 3000,
+        accept: () => w.__accepting,
+        onTap: (t: { url: string }) => {
+          w.__taken.push(t.url);
+        },
+      });
+      await w.__acceptingScanner.scan();
+    });
+
+    /** Delivers one reading to every active reader; a frame later the page's handler has run. */
+    const tap = async (p: string, c: string): Promise<void> => {
+      const delivered = await page.evaluate(
+        (u) => (window as unknown as { __nfcHoldMock: HoldMockApi }).__nfcHoldMock.simulateTap(u),
+        buildNfcUrl(page.url(), p, c)
+      );
+      expect(delivered).toBe(1);
+      await page.evaluate(
+        () => new Promise<void>((r) => (window as unknown as { requestAnimationFrame: (cb: () => void) => number }).requestAnimationFrame(() => r()))
+      );
+    };
+    const taken = (): Promise<number> =>
+      page.evaluate(() => (window as unknown as { __taken: string[] }).__taken.length);
+
+    await tap("a".repeat(32), "1".repeat(16));
+    await expect.poll(() => taken()).toBe(1);
+
+    // 3.5 s later the page refuses a reading: it counts for nothing, not even for the debounce.
+    await page.evaluate(() => {
+      const w = window as unknown as { __accepting: boolean; __clock: { offset: number } };
+      w.__clock.offset += 3500;
+      w.__accepting = false;
+    });
+    await tap("b".repeat(32), "2".repeat(16));
+    expect(await taken(), "a refused reading must not reach the page").toBe(1);
+
+    // 1 s after that, 4.5 s after the taken one: the next reading is taken. Had the refused one
+    // restarted the 3 s window, this one would have been dropped.
+    await page.evaluate(() => {
+      const w = window as unknown as { __accepting: boolean; __clock: { offset: number } };
+      w.__clock.offset += 1000;
+      w.__accepting = true;
+    });
+    await tap("c".repeat(32), "3".repeat(16));
+    await expect.poll(() => taken()).toBe(2);
+
+    await page.evaluate(() => (window as unknown as { __clock: { restore: () => void } }).__clock.restore());
+  });
+
   test("stale aborted scan settling while a newer acquire is in flight keeps one reader and Hold off leaves none", async ({
     page,
   }) => {

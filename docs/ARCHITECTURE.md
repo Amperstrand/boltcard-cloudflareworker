@@ -370,6 +370,7 @@ query and every other path by its pathname.
 | The service worker answers a script only under the address it was asked under, and precaches no script | `static/pwa-assets.ts` | `tests/serviceWorkerScriptCache.test.ts` |
 | One Web NFC reader per page (`window.BoltcardNfc`, `static/js/nfc.js`) | `tests/nfcHoldSource.test.ts`, [`nfc-reader-hold.md`](nfc-reader-hold.md) |
 | `/login` runs one card flow at a time; a flow older than 30 s is superseded (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts` (issue #140) |
+| A tap that `/login` ignores does not use up the scanner's debounce window (`accept` in `static/js/nfc.js`); the delayed terminated view of a confirmed wipe is retired by a rescan or another card's tap (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts`, `tests/e2e/nfc-hold.spec.ts` (issues #145, #146) |
 
 The virtual card simulator (`static/js/virtual-card-sim.js` on every page, `static/js/virtual-card-widget.js`
 on `/virtual`) computes real AES-ECB and CMAC taps in the browser; what it does not model is listed in
