@@ -478,6 +478,7 @@ def evaluate_tag_leak(
             # the witness that produced "no dispatch": the Android log, and only on a pass
             "no_dispatch_witness": "android logcat" if status == "pass" else "",
             # how the window was taken (issue #189); None, or empty, when it is not known
+            "logcat_mark": window.mark.timestamp if window is not None else None,
             "logcat_read_bound": window.bound if window is not None else None,
             "logcat_cleared": window.clear.cleared if window is not None else None,
             "logcat_cleared_at": window.cleared_at if window is not None else "",
