@@ -80,6 +80,15 @@ describe("handleReset", () => {
     expect(res.status).toBe(200);
   });
 
+  it("terminates a card that a tap discovered, as it terminates an active one, and returns keys", async () => {
+    const env = makeEnv();
+    (env.CARD_REPLAY as any).__cardStates.get(UID).state = "discovered";
+    const res = await handleReset(UID, env, "https://test.local");
+    expect(res.status).toBe(200);
+    expect((await res.json() as Record<string, unknown>).PROTOCOL_NAME).toBe("NEW_BOLT_CARD_RESPONSE");
+    expect((env.CARD_REPLAY as any).__cardStates.get(UID).state).toBe("terminated");
+  });
+
   it("returns 409 for keys_delivered card", async () => {
     const env = makeEnv();
     (env.CARD_REPLAY as any).__cardStates.get(UID).state = "keys_delivered";
