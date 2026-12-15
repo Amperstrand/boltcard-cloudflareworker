@@ -23,9 +23,13 @@ export function getStaticScriptCacheKey(filename: string): string {
   return hash;
 }
 
-export function staticScript(filename: string): SafeHtml {
-  const v = encodeURIComponent(getStaticScriptCacheKey(filename));
-  return safe(rawHtml`<script src="/static/js/${filename}?v=${v}" defer></script>`);
+export function staticJsUrl(filename: string): string {
+  return `/static/js/${filename}?v=${encodeURIComponent(getStaticScriptCacheKey(filename))}`;
+}
+
+export function staticScript(filename: string, options: { defer?: boolean } = {}): SafeHtml {
+  const defer = options.defer === false ? "" : " defer";
+  return safe(rawHtml`<script src="${staticJsUrl(filename)}"${defer}></script>`);
 }
 
 export { escapeHtml, SafeHtml, safe, jsString } from "./escapeHtml.js";

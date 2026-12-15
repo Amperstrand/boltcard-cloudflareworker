@@ -5,19 +5,6 @@ import { fileURLToPath } from "url";
 
 const DEFAULT_ROOT = join(import.meta.dirname, "..");
 
-function hasValidContentHashedScriptSrc(rest, quote, assetFile) {
-  if ((quote !== '"' && quote !== "'") || !assetFile) {
-    return false;
-  }
-  const allowed = [
-    `src=${quote}/static/js/${assetFile}?v=\${encodeURIComponent(getStaticScriptCacheKey("${assetFile}"))}${quote}`,
-    `src=${quote}/static/js/${assetFile}?v=\${encodeURIComponent(getStaticScriptCacheKey('${assetFile}'))}${quote}`,
-    `src=${quote}/static/js/${assetFile}?v=\${getStaticScriptCacheKey("${assetFile}")}${quote}`,
-    `src=${quote}/static/js/${assetFile}?v=\${getStaticScriptCacheKey('${assetFile}')}${quote}`,
-  ];
-  return allowed.some((prefix) => rest.startsWith(prefix));
-}
-
 function lineNumberAt(content, offset) {
   let line = 1;
   for (let i = 0; i < offset; i++) {
@@ -36,13 +23,14 @@ function hasValidTailwindCssQuery(query) {
 export function auditStaticScriptsFromMap({
   templateFiles,
   handlerFiles,
+  routeFiles = {},
   registryContent,
   syncContent,
 }) {
   const violations = [];
   const usedFiles = new Set();
 
-  function checkFile(file, content) {
+  function checkFile(file, content, checksStylesheet) {
     const lines = content.split("\n");
     const flaggedScriptLines = new Set();
 
@@ -56,20 +44,11 @@ export function auditStaticScriptsFromMap({
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
 
-      const srcMatches = [
-        ...line.matchAll(/\bsrc[ \t]*=[ \t]*(?:(["'`])\/static\/js\/([^"'`?<>]*)|\/static\/js\/([^\s"'`?<>]*))/g),
-      ];
-      for (const match of srcMatches) {
-        const quote = match[1];
-        const assetFile = match[2];
-        const rest = line.slice(match.index);
-        if (!quote || !hasValidContentHashedScriptSrc(rest, quote, assetFile)) {
-          flagScriptLine(i + 1);
-          break;
-        }
+      if (/\bsrc[ \t]*=[ \t]*(?:(["'`])\/static\/js\/|\/static\/js\/)/.test(line)) {
+        flagScriptLine(i + 1);
       }
 
-      if (line.includes("/static/css/tailwind.css")) {
+      if (checksStylesheet && line.includes("/static/css/tailwind.css")) {
         const matches = [...line.matchAll(/href=(["'])\/static\/css\/tailwind\.css([^"']*)\1/g)];
         if (matches.length === 0) {
           violations.push(`  ${file}:${i + 1}: ${line.trim()}`);
@@ -95,19 +74,19 @@ export function auditStaticScriptsFromMap({
       }
     }
 
-    for (const match of content.matchAll(/staticScript\(["']([a-z0-9-]+\.js)["']\)/g)) {
-      usedFiles.add(match[1]);
-    }
-    for (const match of content.matchAll(/getStaticScriptCacheKey\(["']([a-z0-9-]+\.js)["']\)/g)) {
+    for (const match of content.matchAll(/(?:staticScript|staticJsUrl|getStaticScriptCacheKey)\(["']([a-z0-9-]+\.js)["']/g)) {
       usedFiles.add(match[1]);
     }
   }
 
   for (const [file, content] of Object.entries(templateFiles)) {
-    checkFile(file, content);
+    checkFile(file, content, true);
   }
   for (const [file, content] of Object.entries(handlerFiles)) {
-    checkFile(file, content);
+    checkFile(file, content, true);
+  }
+  for (const [file, content] of Object.entries(routeFiles)) {
+    checkFile(file, content, false);
   }
 
   const registryFiles = new Set(
@@ -120,10 +99,10 @@ export function auditStaticScriptsFromMap({
   const registryIssues = [];
   for (const f of usedFiles) {
     if (!registryFiles.has(f)) {
-      registryIssues.push(`  ${f} used via staticScript()/getStaticScriptCacheKey() but MISSING from registry.ts`);
+      registryIssues.push(`  ${f} used via staticScript()/staticJsUrl() but MISSING from registry.ts`);
     }
     if (!syncFiles.has(f)) {
-      registryIssues.push(`  ${f} used via staticScript()/getStaticScriptCacheKey() but MISSING from sync-js-exports.mjs FILE_ORDER`);
+      registryIssues.push(`  ${f} used via staticScript()/staticJsUrl() but MISSING from sync-js-exports.mjs FILE_ORDER`);
     }
   }
 
@@ -160,12 +139,19 @@ export function auditStaticScripts(options = {}) {
     handlerFiles[file] = readFileSync(join(handlersDir, file), "utf8");
   }
 
+  const routesDir = join(rootDir, "routes");
+  const routeFiles = {};
+  for (const file of readdirSync(routesDir).filter((f) => f.endsWith(".ts")).sort()) {
+    routeFiles[file] = readFileSync(join(routesDir, file), "utf8");
+  }
+
   const registryContent = readFileSync(join(rootDir, "static", "js", "registry.ts"), "utf8");
   const syncContent = readFileSync(join(rootDir, "scripts", "sync-js-exports.mjs"), "utf8");
 
   return auditStaticScriptsFromMap({
     templateFiles,
     handlerFiles,
+    routeFiles,
     registryContent,
     syncContent,
   });
@@ -180,7 +166,7 @@ if (isMain) {
       console.error(v);
     }
     console.error(
-      '\nFix: use staticScript("file.js") (or getStaticScriptCacheKey("file.js") for non-deferred shell scripts) and TAILWIND_CSS_HASH for tailwind.css.'
+      '\nFix: a page script\'s address comes from staticScript("file.js"), staticScript("file.js", { defer: false }) or staticJsUrl("file.js") in utils/rawTemplate.ts; tailwind.css takes TAILWIND_CSS_HASH.'
     );
     process.exit(1);
   }

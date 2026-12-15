@@ -106,6 +106,7 @@ await check("GET", "/", {
   label: "Login page loads + cache-busted JS",
   expectStatus: 200,
   expectBody: pageLoads("Login"),
+  expectHeader: { "Cache-Control": /(?:^|,)\s*no-cache(?:,|$)/ },
 });
 
 // 3. Card dashboard + cache bust verification
@@ -113,6 +114,7 @@ await check("GET", "/card", {
   label: "Card dashboard loads + cache-busted JS",
   expectStatus: 200,
   expectBody: pageLoads("Card"),
+  expectHeader: { "Cache-Control": /(?:^|,)\s*no-cache(?:,|$)/ },
 });
 
 // 4. API endpoint (fake invoice)
@@ -126,6 +128,12 @@ await check("GET", "/api/fake-invoice?amount=1000", {
 await check("GET", "/operator/pos", {
   label: "Operator auth middleware → 302",
   expectStatus: 302,
+});
+
+// 6. An unversioned script address is served for revalidation, never immutable (issue #170)
+await check("GET", "/static/js/nfc.js", {
+  label: "Unversioned script address → max-age=0, not immutable",
+  expectHeader: { "Cache-Control": /^(?!.*immutable).*max-age=0/ },
 });
 
 // ── Summary ─────────────────────────────────────────────────────────────────
