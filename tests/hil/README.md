@@ -57,8 +57,11 @@ page shows a card's keys and identifier after a tap, and a screenshot keeps pixe
 the four captures the harness asks the page to hide everything of the kind (`CARD_DATA_SCAN_EXPR`
 in `phone.py`: text holding a hex run as long as a key, an identifier or a CMAC, a tap parameter,
 every canvas, and form values), and the page's own containers of it whatever their content
-(`CARD_DATA_CONTAINERS` in `phone.py`: the key preview of each view, the raw tap, and the
-identifier of the public card, which exist empty from load and are filled after the Worker's
+(`CARD_DATA_CONTAINERS` in `phone.py`: the key preview of each view; the raw tap, `#ndef-raw` of
+the login view and `#pub-ndef` and `#priv-ndef` of the public and the private view; and the
+identifier of each view that shows one, `#pub-uid-display`, `#priv-uid-display`,
+`#undep-uid-display`, `#term-uid-display` and `#wiped-uid-display`; the five of issue #174 and
+the six of issue #182, which exist empty from load and are filled after the Worker's
 answer). The page renders its keys after the Worker's answer, which the harness does not wait for,
 so one look is not enough: the page is looked at, the harness waits a moment
 (`screenshot_settle_s`, 0.3 s), and the page is looked at again. When the second look finds card
@@ -71,12 +74,23 @@ image is written and `notes.screenshots` in `summary.json` says which capture wa
 page is asked to show everything again after each capture. The looks are made while a capture is
 prepared: they do not see a page that renders card data after the last of them. The containers
 close that window for what lands in them, because their style is injected at the first look,
-before they are filled. For everything else the rule is by content, seen at a look: an element the
+before they are filled. The page fills each view's identifier, and the public and the private
+view's copy of the tap's address, right after the Worker's answer, as it does the key preview, so
+they are in the list too (issue #182). Kept out of the list on purpose, under the content rule:
+the three error boxes, the issuer fields, and the wipe JSON with its QR code. The error boxes can
+hold a raw tap on a malformed card, an address with `p` or `c` alone or one the page cannot
+parse; the rule matches such a value at a look, and hiding the boxes by rule would erase every
+diagnostic message from every image. The issuer fields hold a label, never a key. The wipe JSON
+and its QR code are filled only by the `GET WIPE KEYS` button, which the harness never taps, and
+the QR code is drawn into a container that is hidden at every look already.
+Outside the containers the rule is by content, seen at a look: an element the
 page adds elsewhere later is covered at the next look without a list to maintain, and a render
 elsewhere after the last look is still captured, so each image is a check made at the time of its
 capture, not a promise about the page. A test holds the list of containers against the page's
 template and script, and that none of them holds the start button (the `Allow` prompt is Android's
-own, not in the page). The check with the second look is proved by the fakes and by reading, and
+own, not in the page). A test also reads out of the script the elements it fills with the card's
+identifier or the tap's address, and holds each of them to the list. The check with the second look
+is proved by the fakes and by reading, and
 ran once on hardware (run 9, below: two looks at each capture, nothing new at the second); a run
 with keys rendered inside the settle would prove the third look. The containers' rule is proved by
 the fakes and by reading; no capture on hardware has run it.
@@ -209,7 +223,8 @@ that says nothing about NFC, a Worker log that could not be read taken for an em
 command output that is not UTF-8 crashing a read, the
 summary naming a witness the verdict did not have, an unread log reported as one without NFC
 lines, an image written although the page is hidden, still shows card data, or could not be
-read, the page's own containers of card data left out of the injected style, the style withheld
+read, the page's own containers of card data left out of the injected style, one of the six
+identifier and raw-tap containers among them left out alone, the style withheld
 while the content rule finds nothing, the port of the harness's own address, or of the browser's
 debugger socket, read outside its guard, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
