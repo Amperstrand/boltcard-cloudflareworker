@@ -52,7 +52,7 @@ type AuditListOptions = { limit?: number; cursor?: string };
  * (D-039): the listing and its reads throw, and the caller decides. An entry that does not parse
  * is skipped, as before.
  */
-export async function _listAuditEventsWithStatus(env: Env | undefined, { limit = AUDIT_LIST_DEFAULT_LIMIT, cursor }: AuditListOptions = {}) {
+export async function listAuditEventsWithStatus(env: Env | undefined, { limit = AUDIT_LIST_DEFAULT_LIMIT, cursor }: AuditListOptions = {}) {
   if (!env?.UID_CONFIG) throw new Error("The store is not bound");
 
   const listResult = await env.UID_CONFIG.list({
@@ -76,11 +76,14 @@ export async function _listAuditEventsWithStatus(env: Env | undefined, { limit =
   };
 }
 
-/** The best-effort listing: a failed read answers empty, and is logged. */
+/**
+ * The best-effort listing: a failed read answers empty, and is logged. (A single entry whose read
+ * fails empties the whole answer, where it used to drop that entry.)
+ */
 export async function _listAuditEvents(env: Env | undefined, options: AuditListOptions = {}) {
   if (!env?.UID_CONFIG) return { events: [], cursor: null as string | null };
   try {
-    return await _listAuditEventsWithStatus(env, options);
+    return await listAuditEventsWithStatus(env, options);
   } catch (e: unknown) {
     logger.warn("Failed to list audit events", { error: getErrorMessage(e) });
     return { events: [], cursor: null as string | null };

@@ -299,6 +299,105 @@ test.describe("/operator/health dashboard (#38)", () => {
       await expect(page.locator("#card-total")).toHaveText(/^\d[\d,]*$/, { timeout: 20000 });
     });
 
+    test("keeps the last complete count, and names its time, when the next count fails at its first page", async ({ page }) => {
+      let fail = false;
+      await page.route("**/operator/health/cards*", async (route) => {
+        if (fail) {
+          await route.fulfill({ status: 500, body: "Failed to list cards" });
+          return;
+        }
+        await route.fulfill({ json: pageBody({ active: 12, total: 12 }, 12, null, 0) });
+      });
+
+      await page.goto("/operator/health", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#card-total")).toHaveText("12", { timeout: 20000 });
+      await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:\d{2}:\d{2}\.$/);
+      const countedAt = (await page.locator("#cards-note").textContent())!.match(/\d{2}:\d{2}:\d{2}/)![0];
+
+      fail = true;
+      await page.locator("#refresh-btn").click();
+      await expect(page.locator("#cards-note")).toHaveText(
+        `The cards could not be counted again (HTTP 500). Shown: the count of ${countedAt}.`,
+      );
+      await expect(page.locator("#card-total")).toHaveText("12");
+    });
+
+    test("shows dashes, not a half count, once a count has failed half way", async ({ page }) => {
+      let calls = 0;
+      await page.route("**/operator/health/cards*", async (route) => {
+        calls += 1;
+        if (calls === 1) {
+          await route.fulfill({ json: pageBody({ active: 12, total: 12 }, 12, null, 0) });
+        } else if (calls === 2) {
+          await route.fulfill({ json: pageBody({ active: 1000, total: 1000 }, 1000, "page-2", 0) });
+        } else {
+          await route.fulfill({ status: 500, body: "Failed to list cards" });
+        }
+      });
+
+      await page.goto("/operator/health", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#card-total")).toHaveText("12", { timeout: 20000 });
+      await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:\d{2}:\d{2}\.$/);
+
+      // Half way: the pages that came in stay, and are said to be incomplete.
+      await page.locator("#refresh-btn").click();
+      await expect(page.locator("#card-total")).toHaveText("1,000", { timeout: 20000 });
+      await expect(page.locator("#cards-note")).toHaveText("The cards could not be counted (HTTP 500). What is shown is incomplete.");
+
+      // The next count gets no page: nothing is shown as counted, and no time of a count is named.
+      await page.locator("#refresh-btn").click();
+      await expect(page.locator("#cards-note")).toHaveText("The cards could not be counted (HTTP 500).", { timeout: 20000 });
+      await expect(page.locator("#card-total")).toHaveText("\u2014");
+    });
+
+    test("counts once when several refreshes arrive while a count is running", async ({ page }) => {
+      let cardRequests = 0;
+      let hold = false;
+      let release = () => {};
+      await page.route("**/operator/health/cards*", async (route) => {
+        cardRequests += 1;
+        if (hold) await new Promise<void>((resolve) => { release = resolve; });
+        await route.fulfill({ json: pageBody({ active: 7, total: 7 }, 7, null, 0) });
+      });
+
+      await page.goto("/operator/health", { waitUntil: "domcontentloaded" });
+      await expect(page.locator("#card-total")).toHaveText("7", { timeout: 20000 });
+      await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:\d{2}:\d{2}\.$/);
+      expect(cardRequests).toBe(1);
+
+      // Three refreshes while the count they ask for is held: one count serves them all.
+      hold = true;
+      for (let i = 0; i < 3; i++) {
+        await page.locator("#refresh-btn").click();
+      }
+      await expect.poll(() => cardRequests).toBe(2);
+      await page.waitForTimeout(500);
+      release();
+      await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:\d{2}:\d{2}\.$/, { timeout: 20000 });
+      await expect(page.locator("#card-total")).toHaveText("7");
+      expect(cardRequests).toBe(2);
+    });
+    test("says the session ended, for the cards request that is sent to the login page", async ({ page }) => {
+      await page.route("**/operator/health/cards*", (route) =>
+        route.fulfill({ status: 302, headers: { location: "/operator/login" } }),
+      );
+
+      await page.goto("/operator/health", { waitUntil: "domcontentloaded" });
+
+      await expect(page.locator("#cards-note")).toHaveText("The session has ended. Reload the page to sign in again.", {
+        timeout: 20000,
+      });
+      await expect(page.locator("#card-total")).toHaveText("\u2014");
+    });
+  });
+
+  test.describe("Card pages, counted again in time (issue #168)", () => {
+    test.use({ timezoneId: "UTC" });
+
+    test.beforeEach(async ({ page }) => {
+      await operatorLogin(page);
+    });
+
     test("counts the cards again after five minutes, and says when it counted them", async ({ page }) => {
       await page.clock.install({ time: new Date("2026-12-15T10:00:00Z") });
       let cardRequests = 0;
@@ -316,28 +415,16 @@ test.describe("/operator/health dashboard (#38)", () => {
       // Four minutes of automatic refreshes: the same count stays, and no card is read again.
       await page.clock.runFor("04:00");
       await expect(page.locator("#last-updated")).toHaveText(/^Updated \d{2}:04:\d{2}$/);
-      expect(cardRequests).toBe(firstCount);
       await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:\d{2}:\d{2}\.$/);
+      expect(cardRequests).toBe(firstCount);
 
-      // Six minutes after the first count: counted once more, in full.
+      // Six minutes after the first count: counted once more, in full, whatever the number of
+      // refreshes that fall due together.
       await page.clock.runFor("02:00");
       await expect(page.locator("#last-updated")).toHaveText(/^Updated \d{2}:06:\d{2}$/);
-      await expect.poll(() => cardRequests, { timeout: 20000 }).toBe(2 * firstCount);
+      await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:06:\d{2}\.$/, { timeout: 20000 });
       await expect(page.locator("#card-total")).toHaveText(/^\d[\d,]*$/);
-      await expect(page.locator("#cards-note")).toHaveText(/^Cards counted at \d{2}:\d{2}:\d{2}\.$/);
-    });
-
-    test("says the session ended, for the cards request that is sent to the login page", async ({ page }) => {
-      await page.route("**/operator/health/cards*", (route) =>
-        route.fulfill({ status: 302, headers: { location: "/operator/login" } }),
-      );
-
-      await page.goto("/operator/health", { waitUntil: "domcontentloaded" });
-
-      await expect(page.locator("#cards-note")).toHaveText("The session has ended. Reload the page to sign in again.", {
-        timeout: 20000,
-      });
-      await expect(page.locator("#card-total")).toHaveText("\u2014");
+      expect(cardRequests).toBe(2 * firstCount);
     });
   });
 

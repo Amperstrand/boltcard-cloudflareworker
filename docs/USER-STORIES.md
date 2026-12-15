@@ -335,7 +335,9 @@ As an auditor, I want a health page with status, latency, activity and the large
 - Given a figure that could not be read, when I open the health page, then it is shown as unread with a note, never as zero; and when nothing was counted, then nothing is shown as counted.
 - Proven by: `tests/e2e/health-dashboard.spec.ts` — "shows the financial figures as unread when they could not be read"; `tests/e2e/health-dashboard.spec.ts` — "shows nothing as counted when the first page could not be read"
 - Given a health page left open, when five minutes have passed since it counted the cards, then it counts them again and says when it last counted them.
-- Proven by: `tests/e2e/health-dashboard.spec.ts` — "counts the cards again after five minutes, and says when it counted them"
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "counts the cards again after five minutes, and says when it counted them"; `tests/e2e/health-dashboard.spec.ts` — "counts once when several refreshes arrive while a count is running"
+- Given a count that fails half way, when the next count gets nothing, then nothing is shown as counted and no earlier count is named for it.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "shows dashes, not a half count, once a count has failed half way"
 
 ### AU-09 Keep the health data closed
 As an auditor, I want the health data refused without a session, so that card balances are not public.

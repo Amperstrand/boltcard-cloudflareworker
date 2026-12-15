@@ -61,8 +61,9 @@ state; the full account of a change is in the pull request.
   `recentEvents`) and shown as a dash with a note, never as zero or as "no recent activity"; a listed card
   record that cannot be read, or that is not a card record, is counted as unread instead of failing the
   request. The cards are counted on the first load, on a manual refresh and on an automatic refresh once
-  the last count is five minutes old, and the page says when it last counted them (issue #168, decision
-  D-041, branch `w3/health-data-bounded`).
+  the last count is five minutes old, one count at a time, and the page says when it last counted them.
+  A page holds up to 999 cards, so that a request makes at most 1,000 store operations (issue #168,
+  decision D-041, branch `w3/health-data-bounded`).
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).

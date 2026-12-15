@@ -1,5 +1,7 @@
-import { recordAuditEvent, _listAuditEvents, _listAuditEventsWithStatus } from "../utils/auditLog.js";
+import { vi } from "vitest";
+import { recordAuditEvent, _listAuditEvents, listAuditEventsWithStatus } from "../utils/auditLog.js";
 import type { Env } from "../types/core.js";
+import { logger } from "../utils/logger.js";
 
 type KvStore = Record<string, { value: string; opts?: { expirationTtl?: number } }>;
 
@@ -133,12 +135,12 @@ describe("auditLog", () => {
     });
   });
 
-  describe("_listAuditEventsWithStatus", () => {
+  describe("listAuditEventsWithStatus", () => {
     it("lists what the best-effort reader lists", async () => {
       const env = makeKvEnv();
       await recordAuditEvent(env, { action: "topup", uidHex: "04aaaaaaaaaaaa", details: { amount: 100 } });
       await recordAuditEvent(env, { action: "charge", uidHex: "04bbbbbbbbbbbb", details: { amount: 25 } });
-      const result = await _listAuditEventsWithStatus(env);
+      const result = await listAuditEventsWithStatus(env);
       expect(result.events.map((e) => e.action).sort()).toEqual(["charge", "topup"]);
       expect(result).toEqual(await _listAuditEvents(env));
     });
@@ -146,7 +148,24 @@ describe("auditLog", () => {
     // A report must not answer "nothing happened" because the store could not be read (D-039).
     it("lets a failed listing through", async () => {
       const env = { UID_CONFIG: { list: async () => { throw new Error("KV down"); } } } as unknown as Env;
-      await expect(_listAuditEventsWithStatus(env)).rejects.toThrow("KV down");
+      await expect(listAuditEventsWithStatus(env)).rejects.toThrow("KV down");
+    });
+
+    // The best-effort reader answers empty for it, where it used to drop the one entry.
+    it("answers empty, and says so, when one entry cannot be read", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const env = {
+        UID_CONFIG: {
+          list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }, { name: "audit_log:2000-bbbb" }], list_complete: true, cursor: null }),
+          get: async (key: string) => {
+            if (key === "audit_log:1000-aaaa") throw new Error("KV down");
+            return JSON.stringify({ id: "2000-bbbb", timestamp: 2000, action: "topup" });
+          },
+        },
+      } as unknown as Env;
+      const result = await _listAuditEvents(env);
+      expect(result).toEqual({ events: [], cursor: null });
+      expect(warn).toHaveBeenCalledTimes(1);
     });
 
     it("lets a failed entry read through", async () => {
@@ -156,7 +175,7 @@ describe("auditLog", () => {
           get: async () => { throw new Error("KV down"); },
         },
       } as unknown as Env;
-      await expect(_listAuditEventsWithStatus(env)).rejects.toThrow("KV down");
+      await expect(listAuditEventsWithStatus(env)).rejects.toThrow("KV down");
     });
   });
 });

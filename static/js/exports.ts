@@ -8861,12 +8861,18 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     return ' Counted at ' + formatClock(clock) + '.';
   }
 
-  function countFailure(pages, why, shownCountAt) {
-    if (pages > 0) return 'The cards could not be counted (' + why + '). What is shown is incomplete.';
-    if (shownCountAt) {
-      return 'The cards could not be counted again (' + why + '). Shown: the count of ' + formatClock(shownCountAt) + '.';
+  // What a failed count says. A count that got some pages leaves them on screen as incomplete, and
+  // they are counted again at the next refresh; one that got none leaves the last complete count.
+  function countFailed(pages, why) {
+    if (pages > 0) {
+      cardsCountedAt = null;
+      return 'The cards could not be counted (' + why + '). What is shown is incomplete.';
     }
-    return 'The cards could not be counted (' + why + ').';
+    if (cardsCountedAt === null) {
+      renderCardFigures(emptyCardFigures());
+      return 'The cards could not be counted (' + why + ').';
+    }
+    return 'The cards could not be counted again (' + why + '). Shown: the count of ' + formatClock(cardsCountedAt) + '.';
   }
 
   async function loadCards() {
@@ -8875,9 +8881,8 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     var cursor = null;
     var pages = 0;
     var unread = 0;
-    var shownCountAt = cardsCountedAt;
-    // A count that runs again keeps the figures of the last one until its first page is in.
-    if (!shownCountAt) renderCardFigures(emptyCardFigures());
+    // A count that runs again keeps the figures of the last complete one until its first page is in.
+    if (cardsCountedAt === null) renderCardFigures(emptyCardFigures());
     setCardsNote('Counting cards\\u2026', false);
     try {
       do {
@@ -8887,7 +8892,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
           return;
         }
         if (!resp.ok) {
-          if (id === cardsRequestId) setCardsNote(countFailure(pages, 'HTTP ' + resp.status, shownCountAt), true);
+          if (id === cardsRequestId) setCardsNote(countFailed(pages, 'HTTP ' + resp.status), true);
           return;
         }
         var page = await resp.json();
@@ -8901,7 +8906,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
         renderCardFigures(figures);
       } while (cursor && pages < MAX_CARD_PAGES);
     } catch (e) {
-      if (id === cardsRequestId) setCardsNote(countFailure(pages, e.message || 'network error', shownCountAt), true);
+      if (id === cardsRequestId) setCardsNote(countFailed(pages, e.message || 'network error'), true);
       return;
     }
     cardsCountedAt = Date.now();
@@ -8912,6 +8917,20 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     } else {
       setCardsNote('Cards counted at ' + formatClock(cardsCountedAt) + '.', false);
     }
+  }
+
+  // One count at a time. Refreshes that arrive while one runs join it: each page of a count reads
+  // up to a thousand cards in the Worker, and a count that is abandoned for a newer one is wasted.
+  var cardsCount = null;
+
+  function countCards() {
+    if (!cardsCount) {
+      cardsCount = loadCards().then(
+        function () { cardsCount = null; },
+        function () { cardsCount = null; },
+      );
+    }
+    return cardsCount;
   }
 
   async function loadData(withCards) {
@@ -8936,7 +8955,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
       return;
     }
     if (withCards || cardsDue()) {
-      await loadCards();
+      await countCards();
     }
   }
 
@@ -8963,7 +8982,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
   loadData(true);
   startAutoRefresh();
 })();`;
-export const HEALTH_JS_HASH = "071e27ceb09c";
+export const HEALTH_JS_HASH = "774c038432e4";
 
 export const CREDENTIAL_JS = `(function () {
   "use strict";

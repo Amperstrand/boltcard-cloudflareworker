@@ -25,9 +25,15 @@ class PagedKV {
   listPrefixes: string[] = [];
   failList = false;
   private readonly unreadable = new Set<string>();
+  private readonly vanished = new Set<string>();
 
   markUnreadable(key: string): void {
     this.unreadable.add(key);
+  }
+
+  /** Listed, as a store lists it, but gone by the time it is read. */
+  markVanished(key: string): void {
+    this.vanished.add(key);
   }
 
   async put(key: string, value: string): Promise<void> {
@@ -37,6 +43,7 @@ class PagedKV {
   async get(key: string): Promise<string | null> {
     this.readKeys.push(key);
     if (this.unreadable.has(key)) throw new Error("store down");
+    if (this.vanished.has(key)) return null;
     return this.store.get(key) ?? null;
   }
 
@@ -402,6 +409,33 @@ describe("handleHealthCards", () => {
     expect(body.cards).toBeUndefined();
     // The store's own words stay in the log.
     expect(JSON.stringify(body)).not.toContain("store down");
+  });
+
+  it("answers an empty page for a cursor the store does not know", async () => {
+    const kv = new PagedKV();
+    seedFifteen(kv);
+
+    const { status, body } = await fetchCards(kv, "999");
+
+    expect(status).toBe(200);
+    expect(body.read).toEqual({ listed: 0, unread: 0 });
+    expect(body.cards.total).toBe(0);
+    expect(body.nextCursor).toBeNull();
+    expect(kv.readKeys).toEqual([]);
+  });
+
+  it("counts a record that is gone between the listing and the read as nothing", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new PagedKV();
+    seedFifteen(kv);
+    kv.markVanished(`${CARD_INDEX_PREFIX}04aaaaaaaaaaaa`);
+
+    const { status, body } = await fetchCards(kv);
+
+    expect(status).toBe(200);
+    expect(body.read).toEqual({ listed: 15, unread: 0 });
+    expect(body.cards.total).toBe(14);
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("refuses a cursor that is empty or too long", async () => {

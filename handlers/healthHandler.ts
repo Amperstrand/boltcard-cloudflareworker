@@ -6,7 +6,7 @@ import { BUILD_REVISION } from "../utils/buildInfo.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
 import { CARD_INDEX_PREFIX } from "../utils/cardIndex.js";
 import { listShiftSummariesWithStatus, type VenueTotals } from "../utils/shiftSummary.js";
-import { _listAuditEventsWithStatus } from "../utils/auditLog.js";
+import { listAuditEventsWithStatus } from "../utils/auditLog.js";
 import { CARD_STATE } from "../utils/constants.js";
 import { renderHealthPage } from "../templates/healthPage.js";
 
@@ -84,7 +84,7 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
 
   let recentEvents: Record<string, unknown>[] | null = null;
   try {
-    const result = await _listAuditEventsWithStatus(env, { limit: 10 });
+    const result = await listAuditEventsWithStatus(env, { limit: 10 });
     recentEvents = result.events;
   } catch (e: unknown) {
     logger.warn("Failed to list audit events", { error: getErrorMessage(e) });
@@ -112,8 +112,11 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
 /** Where the health page counts the cards, one index page per request. */
 export const HEALTH_CARDS_PATH = '/operator/health/cards';
 
-/** Indexed cards read by one request: the most a store listing returns. */
-export const HEALTH_CARDS_PAGE_SIZE = 1000;
+/**
+ * Indexed cards read by one request: one listing and this many reads, 1,000 store operations in all.
+ * That is the most a Worker on the Free plan may make of one request; a paid plan allows more.
+ */
+export const HEALTH_CARDS_PAGE_SIZE = 999;
 
 const TOP_BALANCES_SHOWN = 10;
 const HOUR = 60 * 60 * 1000;
@@ -154,7 +157,8 @@ function emptyCardCounts(): Record<string, number> {
  * failed in the same invocation: the page answered zero financial activity (issue #168). So the
  * page asks for the cards one index page at a time, and no request grows with the number of cards.
  * A listed record that cannot be read, or that is not a card, is counted as unread and said so; it is
- * not dropped as if absent. A cursor the store does not know ends the listing there, as an empty page.
+ * not dropped as if absent. A record gone between the listing and the read is not a card any more.
+ * A cursor the store does not know ends the listing there, as an empty page.
  */
 export async function handleHealthCards(request: Request, env: Env): Promise<Response> {
   const auth = requireOperator(request, env);
