@@ -1,10 +1,14 @@
 // Where the Playwright suite is allowed to run — and whether Playwright may manage a
 // local Worker. Pure logic (no Node built-ins), used by playwright.config.ts and
 // scripts/dev/e2e-local.mjs, unit-tested in tests/dev/playwrightTarget.test.ts.
+// The Worker's own command line comes from wranglerDevArgs (lib.mjs), the one
+// `npm run dev` uses, so the two cannot drift.
 //
 // FAIL CLOSED. The suite performs financial operations (top-ups, charges, refunds)
 // against whatever Worker it is pointed at, so an unset, malformed or non-loopback
 // target is refused BEFORE a single test runs. There is no default target any more.
+
+import { wranglerDevArgs } from "./lib.mjs";
 
 /** A target the Playwright suite refuses to run against. The message is user-facing. */
 export class PlaywrightTargetError extends Error {
@@ -86,7 +90,7 @@ export function parseWebServerMode(value) {
  * DO load against one local dev server — issue #64).
  *
  * @param {{ PLAYWRIGHT_BASE_URL?: unknown, PLAYWRIGHT_ALLOW_REMOTE?: unknown, PLAYWRIGHT_PORT?: unknown, PLAYWRIGHT_WEB_SERVER?: unknown }} env
- * @returns {{ baseURL: string, isLoopback: boolean, port: number | null, webServer: { port: number, reuseExistingServer: true } | null }}
+ * @returns {{ baseURL: string, isLoopback: boolean, port: number | null, hostname: string, webServer: { port: number, hostname: string, reuseExistingServer: true } | null }}
  */
 export function resolvePlaywrightTarget(env) {
   const raw = env.PLAYWRIGHT_BASE_URL;
@@ -157,9 +161,11 @@ To run against a deployed Worker on purpose, set BOTH:
   // A port-less URL plus PLAYWRIGHT_PORT means "this origin, on that port".
   const baseURL = urlPort === null && port !== null ? `${url.protocol}//${url.host}:${port}` : url.origin;
   const mode = parseWebServerMode(env.PLAYWRIGHT_WEB_SERVER);
-  const webServer = mode === "auto" && isLoopback && port !== null ? { port, reuseExistingServer: true } : null;
+  // The name the Worker is reached by, without the brackets of an IPv6 literal.
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const webServer = mode === "auto" && isLoopback && port !== null ? { port, hostname, reuseExistingServer: true } : null;
 
-  return { baseURL, isLoopback, port, webServer };
+  return { baseURL, isLoopback, port, hostname, webServer };
 }
 
 /**
@@ -167,21 +173,67 @@ To run against a deployed Worker on purpose, set BOTH:
  * other dev tooling runs, in the foreground, on `port`, with its own storage so it
  * never shares state with `npm run dev` environments. Playwright starts it when
  * nothing listens on the port and reuses what does, and kills its process group
- * when the run ends.
+ * when the run ends. `hostname` is the name the target reaches it by: the Worker
+ * hands out links on that name.
  * @param {unknown} port
+ * @param {unknown} [hostname]
  * @returns {{ command: string, url: string, reuseExistingServer: boolean, timeout: number }}
  */
-export function buildWebServer(port) {
+export function buildWebServer(port, hostname = "127.0.0.1") {
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) {
     throw new PlaywrightTargetError(`buildWebServer: "${port}" is not a valid port.`);
   }
+  // The Worker it starts listens on 127.0.0.1, so it can be reached by that name or by
+  // localhost, and by nothing else.
+  if (hostname !== "127.0.0.1" && hostname !== "localhost") {
+    throw new PlaywrightTargetError(
+      `buildWebServer: the Worker it starts listens on 127.0.0.1 and cannot be reached as "${hostname}". Target http://127.0.0.1:<port> or http://localhost:<port>, or start the Worker yourself and set PLAYWRIGHT_WEB_SERVER=none.`
+    );
+  }
+  const args = wranglerDevArgs({ port, persistDir: ".wrangler/dev/playwright-webserver/persist", hostname });
   return {
-    command:
-      "npx wrangler dev --ip 127.0.0.1 " +
-      `--port ${port} --persist-to .wrangler/dev/playwright-webserver/persist --show-interactive-dev-session false`,
+    command: ["npx", "wrangler", "dev", ...args].join(" "),
     url: `http://127.0.0.1:${port}/status`,
     reuseExistingServer: true,
     timeout: 60_000,
+  };
+}
+
+/**
+ * The `use` options for a run against a loopback Worker: the suite's browser can
+ * resolve no host but loopback addresses.
+ *
+ * The suite sends card taps and operator actions from the page it is testing. When
+ * a local page named the production route host (issue #157) the browser followed
+ * it, and the run sent its requests for that page to the public deployment. With
+ * these options the same page fails where it stands: a request to another host
+ * cannot resolve. Under Chromium's resolver rules an address literal is subject to
+ * the mapping too, and an exclusion is matched without brackets, so the Worker's
+ * own name has to be excluded exactly as the target spells it (`127.0.0.2` does
+ * not follow from `127.0.0.1`; `::1`, not `[::1]`).
+ *
+ * The return value is shaped for `use` in playwright.config.ts: Playwright reads
+ * browser flags from `use.launchOptions`, and ignores a bare `use.args`.
+ *
+ * The browser also ignores every proxy configured on the machine: through a proxy a name is
+ * handed to the proxy to resolve, and the rule here would not be consulted.
+ *
+ * @param {unknown} hostname The host of the loopback target, brackets allowed.
+ * @returns {{ launchOptions: { args: string[] } }}
+ */
+export function loopbackOnlyUseOptions(hostname) {
+  const host = String(hostname).replace(/^\[|\]$/g, "").toLowerCase();
+  if (!isLoopbackHostname(host === "::1" ? "[::1]" : host)) {
+    throw new PlaywrightTargetError(`loopbackOnlyUseOptions: "${hostname}" is not a loopback host.`);
+  }
+  const excluded = host === "localhost" ? ["localhost"] : ["localhost", host];
+  return {
+    launchOptions: {
+      args: [
+        "--no-proxy-server",
+        `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE ${excluded.join(", EXCLUDE ")}`,
+      ],
+    },
   };
 }
 

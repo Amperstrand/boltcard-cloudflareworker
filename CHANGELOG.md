@@ -12,6 +12,10 @@ state; the full account of a change is in the pull request.
 
 ### Added
 
+- Against a loopback Worker the Playwright suite's browser reaches no other host: no name but the
+  Worker's own and `localhost` resolves, so a page that names another host fails in the test instead
+  of sending the suite's card taps and operator actions there. `tests/e2e/loopback-only.spec.ts`
+  reads the rule back through the browser on every loopback run (issue #157, decision D-040).
 - `REFUSE_WINDOWED_MAC` (default off): with it set, step 1 of a fakewallet or clnrest withdrawal refuses a
   card whose CMAC verifies only inside its URL MAC window, as the callback would (issue #132, decision
   D-036, pull request #158).
@@ -39,6 +43,15 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- A local Worker names its own loopback address. `npm run dev` and the Worker that `npm run
+  test:e2e:local` starts pass `--host` to `wrangler dev`; without it the host of `request.url` is
+  inferred from the first route in `wrangler.toml`, the production route, so the programming page's
+  deep link, the withdrawal callback and the links on every other local page named the production
+  deployment (issue #157, decision D-040). One function builds the arguments (`wranglerDevArgs`); a
+  target on `localhost` names the Worker `localhost`.
+- The login page and the debug console carry the address of the service in `data-api-host`,
+  `data-default-endpoint`, `data-base-url` and `data-host`. The attributes were written as a quoted
+  JavaScript string, which a browser reads back empty; no template does that any more (issue #152).
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).

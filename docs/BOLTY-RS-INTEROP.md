@@ -92,8 +92,10 @@ Tested with virtual card UID `04A39493CC8680` and dev issuer key `00000000000000
    - `picc` and `diagnose` assume key version 1.
    - `wipe` has no `--force` flag; top-level `--version` is not supported.
 4. **Local Worker callback host.**
-   Under `wrangler dev`, step 1 returns a `callback` URL pointing at the configured route host
-   (`http://boltcardpoc.psbt.me/...`, tracked in issue `#157`) rather than `127.0.0.1`.
+   Start the Worker with `npm run dev`, or pass `--host 127.0.0.1:<port>` when starting `wrangler dev`
+   by hand. Step 1 then returns a `callback` URL on `127.0.0.1`. A `wrangler dev` started without
+   `--host` takes the host of `request.url` from the first route in `wrangler.toml`, the production
+   route, and step 1 returns a callback naming `http://boltcardpoc.psbt.me/...` (issue `#157`).
 
 ## What software-only testing proves and cannot prove
 

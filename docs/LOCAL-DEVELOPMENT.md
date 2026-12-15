@@ -79,6 +79,29 @@ and is removed by `dev:stop`.
   pid that was recycled by another process is left alone.
 - Leave a failed start behind. If the Worker does not become healthy, it is stopped
   again, the last 40 log lines are printed and the exit code is non-zero.
+- Hand out a link to another address than its own. See the next section.
+
+### The Worker's own address
+
+`npm run dev` passes `--host 127.0.0.1:<port>` to `wrangler dev` (`wranglerDevArgs` in
+`scripts/dev/lib.mjs`, the same arguments `npm run test:e2e:local` uses). That is the host the Worker
+sees in `request.url`, so a page served from `http://127.0.0.1:8890` hands out links that name
+`http://127.0.0.1:8890`: the programming link and QR code on `/experimental/activate`, the address the
+`/login` and `/debug` scripts call, the `callback` of a withdrawal response.
+
+Without `--host`, `wrangler dev` infers the host from the first route in `wrangler.toml`, which is the
+production route, and every local page names the production deployment (issue #157). A developer who
+followed such a link pointed the programmer app at production for keys. Start `wrangler dev` by hand
+with `--host 127.0.0.1:<port>`, or you get the production host back.
+
+When the Playwright suite runs against a loopback Worker, its browser can reach no other host: no
+name but the Worker's own and `localhost` resolves (`loopbackOnlyUseOptions()` in
+`scripts/dev/playwright-target.mjs`, passed as `use.launchOptions` in `playwright.config.ts`), so a
+page that names another host fails in the test instead of sending the suite's card taps and operator
+actions there, and the browser ignores any proxy configured on the machine (through a proxy the
+name would be handed to the proxy, and the rule would not be consulted).
+`tests/e2e/loopback-only.spec.ts` reads the rule back through the browser on every loopback run. A target on `localhost` names the Worker `localhost`; the Worker itself always listens
+on `127.0.0.1`, so the suite does not start one for an IPv6 target.
 
 ## Playwright
 

@@ -70,17 +70,17 @@ of this was checked from here.
 
    ```bash
    # in boltcard-cloudflareworker, on a free loopback port
-   npx wrangler dev --ip 127.0.0.1 --port 8909
+   npx wrangler dev --ip 127.0.0.1 --port 8909 --host 127.0.0.1:8909
    ```
 
    Open `/experimental/activate` as an operator and keep the deep link.
 
-   Check the host in that deep link before going on. In the run this page was
-   written from, a Worker started this way showed `boltcardpoc.psbt.me` in the
-   link while it was serving the page from `127.0.0.1`. The app would have
-   asked the production Worker for keys. Point the link's host at the local
-   Worker (or start the Worker with its route host overridden) and read it
-   again.
+   Check the host in that deep link before going on: it has to be
+   `127.0.0.1:8909`. Without `--host`, `wrangler dev` takes the host from the
+   first route in `wrangler.toml`, the production route; in the run this page
+   was written from, a Worker started that way showed `boltcardpoc.psbt.me` in
+   the link while it was serving the page from `127.0.0.1`, and the app would
+   have asked the production Worker for keys (issue #157).
 
 2. An APDU endpoint in front of the card model, on the host. It does not exist
    yet. It takes a session, then APDUs, and answers with what
