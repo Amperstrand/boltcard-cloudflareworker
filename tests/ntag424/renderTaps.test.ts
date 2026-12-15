@@ -195,6 +195,7 @@ function workerView(report: TapReport, issuerKey = PUBLIC_KEY): Omit<TapReport, 
 }
 
 const pythonEnv = { ...process.env, PYTHONDONTWRITEBYTECODE: "1" };
+const PYTHON = process.env.PYTHON || "python3";
 
 function permissionBitsAreEnforced(): boolean {
   const dir = mkdtempSync(path.join(tmpdir(), "render-taps-probe-"));
@@ -215,7 +216,7 @@ function permissionBitsAreEnforced(): boolean {
 
 function pythonHasModel(): boolean {
   try {
-    execFileSync("python3", ["-c", "import sys; sys.path.insert(0, 'tools/vpcsc'); import Crypto.Cipher.AES, sun"], { cwd: REPO_ROOT, env: pythonEnv });
+    execFileSync(PYTHON, ["-c", "import sys; sys.path.insert(0, 'tools/vpcsc'); import Crypto.Cipher.AES, sun"], { cwd: REPO_ROOT, env: pythonEnv });
     return true;
   } catch {
     return false;
@@ -601,7 +602,7 @@ describe("tools/ntag424/render-taps.mjs", () => {
         "print(json.dumps(out))",
       ].join("\n");
       const out = JSON.parse(
-        execFileSync("python3", ["-c", program], {
+        execFileSync(PYTHON, ["-c", program], {
           cwd: REPO_ROOT,
           encoding: "utf8",
           env: pythonEnv,

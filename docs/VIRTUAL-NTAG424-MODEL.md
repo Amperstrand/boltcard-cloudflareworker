@@ -171,7 +171,9 @@ counter.
 
 `tests/ntag424/renderTaps.test.ts` holds the rules above. It runs the script as a child process and checks
 the report against `decryptP` and `verifyCmac` and against the independent Python model in
-`tools/vpcsc/sun.py`.
+`tools/vpcsc/sun.py`. That last check needs a Python with `pycryptodome` (`tools/vpcsc/requirements.txt`;
+`PYTHON` names the interpreter) and is skipped where there is none, which includes the pull request
+runner.
 
 ## Attaching the Model to `pcscd` via `vpcd`
 
