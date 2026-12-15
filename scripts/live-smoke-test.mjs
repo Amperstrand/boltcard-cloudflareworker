@@ -106,6 +106,7 @@ await check("GET", "/", {
   label: "Login page loads + cache-busted JS",
   expectStatus: 200,
   expectBody: pageLoads("Login"),
+  expectHeader: { "Cache-Control": /(?:^|,)\s*no-cache(?:,|$)/ },
 });
 
 // 3. Card dashboard + cache bust verification
@@ -113,6 +114,7 @@ await check("GET", "/card", {
   label: "Card dashboard loads + cache-busted JS",
   expectStatus: 200,
   expectBody: pageLoads("Card"),
+  expectHeader: { "Cache-Control": /(?:^|,)\s*no-cache(?:,|$)/ },
 });
 
 // 4. API endpoint (fake invoice)
