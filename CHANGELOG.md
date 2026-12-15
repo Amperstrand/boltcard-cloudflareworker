@@ -49,6 +49,13 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The login limit and the client-error limit each keep a counter of their own. Keyed by address
+  alone, they were the request-wide counter of the same address whenever the windows started together:
+  in the first minute of every quarter-hour five ordinary requests from an address used up its login
+  attempts, and in every minute thirty ordinary requests from an address silenced its browser's error
+  reports. The counters are now named `login:<address>`, `client-error:<address>` and `<address>` for
+  the request-wide limit; the card-tap counter was already named. Nothing changes where `RATE_LIMITS`
+  is not bound, as in the repository's deploy configuration (issue #209, pull request PRNUM).
 - The stylesheet is sent immutable for a year under one address only, the one that carries its own
   hash, and that hash is its ETag; under a bare address or another version the same bytes come with
   `public, max-age=0`, as a page script does since issue #170. It was sent immutable under any address
