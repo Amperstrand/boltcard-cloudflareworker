@@ -9,6 +9,7 @@ import stat
 import struct
 import subprocess
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,7 @@ from .acr_capture import (
     capture_answers,
     find_contactless_reader,
     guard_read_only,
+    main,
     write_identifiers_file,
 )
 from .card_keys import build_synthetic_tap, classify_tap
@@ -459,6 +461,180 @@ def readers() -> list[_Reader]:
     assert saved["uid"] == SYNTHETIC_UID
     assert saved["p"] == p_hex
     assert saved["c"] == c_hex
+
+
+_PICC_READER_NAME = "ACS ACR1252 Dual Reader [ACR1252 Dual Reader PICC] 00 00"
+
+
+class _SmartcardException(Exception):
+    """Base class of the fake card library, as pyscard's is: derived from Exception alone."""
+
+
+class _NoCardException(_SmartcardException):
+    """No card is on the reader when the connection is opened."""
+
+
+class _ListReadersException(_SmartcardException):
+    """The readers cannot be listed."""
+
+
+class _CardConnectionException(_SmartcardException):
+    """An open connection fails."""
+
+
+def _install_fake_smartcard(
+    monkeypatch: pytest.MonkeyPatch, *, fail_at: str, error: type[Exception], text: str
+) -> list[str]:
+    """Put a fake pyscard in sys.modules whose reader session fails at `fail_at`; returns what was called."""
+    calls: list[str] = []
+
+    class Connection:
+        def connect(self) -> None:
+            calls.append("connect")
+            if fail_at == "connect":
+                raise error(text)
+
+        def getATR(self) -> list[int]:
+            calls.append("getATR")
+            if fail_at == "getATR":
+                raise error(text)
+            return list(SYNTHETIC_ATR_NTAG424)
+
+        def disconnect(self) -> None:
+            calls.append("disconnect")
+
+        def transmit(self, apdu: list[int]) -> tuple[list[int], int, int]:
+            calls.append("transmit")
+            return [], 0x6A, 0x81
+
+    class Reader:
+        def __str__(self) -> str:
+            return _PICC_READER_NAME
+
+        def createConnection(self) -> Connection:
+            return Connection()
+
+    def readers() -> list[Reader]:
+        calls.append("readers")
+        if fail_at == "readers":
+            raise error(text)
+        return [Reader()]
+
+    system = types.ModuleType("smartcard.System")
+    system.readers = readers
+    package = types.ModuleType("smartcard")
+    package.__path__ = []
+    monkeypatch.setitem(sys.modules, "smartcard", package)
+    monkeypatch.setitem(sys.modules, "smartcard.System", system)
+    return calls
+
+
+@pytest.mark.parametrize(
+    ("fail_at", "library_error", "cause"),
+    [
+        ("connect", _NoCardException, "No smart card inserted. (0x8010000C)"),
+        ("readers", _ListReadersException, "Cannot find a smart card reader. (0x8010002E)"),
+        ("getATR", _CardConnectionException, "Card was removed. (0x80100069)"),
+    ],
+)
+def test_a_card_library_failure_ends_in_one_clean_error_line(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    fail_at: str,
+    library_error: type[Exception],
+    cause: str,
+) -> None:
+    identifiers = tmp_path / "identifiers.json"
+    calls = _install_fake_smartcard(
+        monkeypatch, fail_at=fail_at, error=library_error, text=f"Unable to connect:\n    {cause}\n"
+    )
+
+    rc = main(["--identifiers-out", str(identifiers)])
+
+    captured = capsys.readouterr()
+    assert rc == 1
+    assert captured.out == ""
+    assert not identifiers.exists()
+    assert "transmit" not in calls
+    assert captured.err.startswith("error:")
+    assert captured.err.endswith("\n") and captured.err.count("\n") == 1
+    assert "Traceback" not in captured.err
+    assert f"({library_error.__name__})" in captured.err
+    assert cause in captured.err
+    if fail_at == "getATR":
+        assert "disconnect" in calls
+
+
+def test_standalone_handoff_with_no_card_ends_in_one_clean_error_line(tmp_path: Path) -> None:
+    pkg_dir = tmp_path / "pylibs" / "smartcard"
+    pkg_dir.mkdir(parents=True)
+    (pkg_dir / "__init__.py").write_text("", encoding="utf-8")
+    (pkg_dir / "System.py").write_text(
+        """
+from __future__ import annotations
+
+
+class SmartcardException(Exception):
+    pass
+
+
+class NoCardException(SmartcardException):
+    pass
+
+
+class CardConnectionException(SmartcardException):
+    pass
+
+
+class Connection:
+    def connect(self) -> None:
+        raise NoCardException("Unable to connect: No smart card inserted. (0x8010000C)")
+
+    def disconnect(self) -> None:
+        pass
+
+    def getATR(self) -> list[int]:
+        raise CardConnectionException("Card not connected")
+
+    def transmit(self, apdu: list[int]) -> tuple[list[int], int, int]:
+        raise CardConnectionException("Card not connected")
+
+
+class Reader:
+    def __str__(self) -> str:
+        return "ACS ACR1252 Dual Reader [ACR1252 Dual Reader PICC] 00 00"
+
+    def createConnection(self) -> Connection:
+        return Connection()
+
+
+def readers() -> list[Reader]:
+    return [Reader()]
+""",
+        encoding="utf-8",
+    )
+    guard_dir = tmp_path / "guard-bin"
+    fakes.write_guard_dir(guard_dir, tmp_path / "guard.jsonl")
+    script_text = (REPO_ROOT / "tests" / "hil" / "acr_capture.py").read_text(encoding="utf-8")
+
+    proc = subprocess.run(
+        [sys.executable, "-"],
+        input=script_text,
+        cwd=str(tmp_path),
+        env=fakes.guarded_env([guard_dir], PYTHONPATH=str(tmp_path / "pylibs")),
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert proc.returncode == 1
+    assert proc.stdout == ""
+    assert proc.stderr == (
+        "error: connecting to the reader failed (NoCardException): "
+        "Unable to connect: No smart card inserted. (0x8010000C)\n"
+    )
 
 
 def test_capture_answers_blocks_forbidden_form_before_transmit() -> None:
