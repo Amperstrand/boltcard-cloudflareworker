@@ -586,6 +586,9 @@ describe("tools/ntag424/render-taps.mjs", () => {
   it.skipIf(!pythonHasModel())("agrees with the independent Python model in tools/vpcsc/sun.py", async () => {
     await withBench(`${PUBLIC_KEY}\n`, async (bench) => {
       const { report } = await render(bench, ["--from", "1", "--count", "4"]);
+      // The four taps asked for, by counter. The comparison with the model is empty, and so proves
+      // nothing, on a report that holds no tap.
+      expect(report.taps.map((tap) => tap.counter)).toEqual([1, 2, 3, 4]);
       const keys = deriveKeysFromHex(DOCUMENTED_UID, PUBLIC_KEY, 1);
       const program = [
         "import json, sys",
