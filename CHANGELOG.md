@@ -55,7 +55,7 @@ state; the full account of a change is in the pull request.
   Durable Object, handing the Worker the `RATE_LIMITS` and `ALLOWED_HOSTS` bindings per request;
   `tests/e2e/operator-tools.spec.ts` (browser, listed in `testMatch`) edits the menu on its page, reads a
   card's statistics page against its data endpoint and wipes a card from the wipe page. Each integration
-  story was checked against a defect injection, each caught (pull request PRNUM).
+  story was checked against a defect injection, each caught (pull request #207).
 
 ### Fixed
 
