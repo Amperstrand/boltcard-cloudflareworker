@@ -14,6 +14,8 @@ export const SHIFT_SUMMARY_TTL = 90 * 24 * 60 * 60; // 90 days
 export const CARD_AUDIT_DEFAULT_LIMIT = 50;
 export const CARD_AUDIT_MAX_LIMIT = 500;
 export const AUDIT_LIST_DEFAULT_LIMIT = 50;
+/** How many further pages the audit reader lists when a page reads no event and the listing goes on. */
+export const AUDIT_LIST_EMPTY_PAGE_STEPS = 3;
 export const REQUEST_ID_LENGTH = 8;
 export const FETCH_TIMEOUT_MS = 10000;
 export const CLN_REST_PAY_PATH = "/v1/pay";
