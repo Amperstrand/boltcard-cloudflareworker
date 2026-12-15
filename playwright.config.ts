@@ -44,6 +44,7 @@ export default defineConfig({
     "link-attributes.spec.ts",
     "shift-report.spec.ts",
     "inline-script-pages.spec.ts",
+    "script-versioning.spec.ts",
   ],
   fullyParallel: false,
   retries: target.isLoopback ? 1 : 2,
