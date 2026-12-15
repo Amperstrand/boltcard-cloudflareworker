@@ -4,6 +4,11 @@
 Relays ISO 7816-4 / NTAG 424 native APDUs between a lane-private pcscd (libifdvpcd.so) and
 tools/ntag424/vpcd-bridge.mjs, preserving the vpcd error models for transport fault testing.
 
+The issuer key reaches the bridge as the name of a file (--issuer-key-file, or
+VPCSC_ISSUER_KEY_FILE), never as a value on a command line: a command line can be read by every
+process on the host. A bench that names no file gets the public development key from a file this
+script writes once, .wrangler/vpcsc/issuer-key.txt. --issuer-key and VPCSC_ISSUER_KEY are gone.
+
 Selectable error models via --error-model or VPCSC_ERROR_MODEL:
   none                  Full NTAG 424 DNA card model (default)
   card_removed_mid_read Disconnects vpcd transport after SELECT NDEF AID
@@ -19,6 +24,7 @@ import atexit
 import json
 import logging
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -31,6 +37,24 @@ LOG = logging.getLogger("virtual_ntag424")
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 BRIDGE_SCRIPT = os.path.join(REPO_ROOT, "tools", "ntag424", "vpcd-bridge.mjs")
+STATE_DIR = os.path.join(REPO_ROOT, ".wrangler", "vpcsc")
+
+# The card test keys are public on purpose. The bridge reads the key from a file and from nowhere
+# else, so a bench that names no file finds the public development key in one written here.
+PUBLIC_DEVELOPMENT_KEY = "00000000000000000000000000000001"
+DEFAULT_KEY_FILE = os.path.join(STATE_DIR, "issuer-key.txt")
+
+# The bridge's own rule: a 32-hex run, with or without a 0x prefix.
+KEY_SHAPED_RUN = re.compile(r"(?<![0-9a-f])(?:0x)?[0-9a-f]{32}(?![0-9a-f])", re.IGNORECASE)
+
+KEY_AS_ARGUMENT = (
+    "an argument carries something shaped like an issuer key: the key is read only from a file, "
+    "name it with --issuer-key-file <path> or VPCSC_ISSUER_KEY_FILE"
+)
+LEGACY_ENV_NOTE = (
+    "VPCSC_ISSUER_KEY is no longer read: the key goes into a file, named by --issuer-key-file "
+    "or VPCSC_ISSUER_KEY_FILE"
+)
 
 NDEF_AID = bytes.fromhex("D2760000850101")
 FID_CC = 0xE103
@@ -53,13 +77,45 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes")
 
 
+def refuse_key_as_argument(tokens):
+    """Raises ValueError, naming no token, when one of `tokens` carries something shaped like a key.
+
+    argparse is not reached with such a token: its error for an unknown argument repeats it.
+    """
+    for token in tokens:
+        if KEY_SHAPED_RUN.search(str(token)):
+            raise ValueError(KEY_AS_ARGUMENT)
+
+
+def ensure_default_key_file():
+    """The path of the default key file, after writing it if it does not exist.
+
+    Written once, with the public development key and mode 0600, which is what the bridge
+    accepts. A file already there is left as it is.
+    """
+    path = DEFAULT_KEY_FILE
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            return path
+        try:
+            os.fchmod(fd, 0o600)
+            os.write(fd, (PUBLIC_DEVELOPMENT_KEY + "\n").encode("ascii"))
+        finally:
+            os.close(fd)
+    except OSError as exc:
+        raise RuntimeError(f"cannot write the default issuer key file {path}: {exc.strerror or exc}") from None
+    return path
+
+
 class VirtualNtag424Transport:
     """Thin vpcd card OS adapter delegating APDU execution to tools/ntag424/vpcd-bridge.mjs."""
 
     def __init__(
         self,
         uid_hex: str,
-        issuer_key_hex: str,
         url_base: str,
         version: int = 1,
         start_counter: int = 1,
@@ -68,12 +124,13 @@ class VirtualNtag424Transport:
         fresh: bool = False,
         mac_input_offset: str | int | None = None,
         state_file: str | None = None,
+        issuer_key_file: str | None = None,
         node_bin: str = "node",
     ):
         if error_model not in CARD_ERROR_MODELS:
             raise ValueError(f"Unknown card error model: {error_model!r}")
         self.uid_hex = uid_hex.upper()
-        self.issuer_key_hex = issuer_key_hex
+        self.issuer_key_file = issuer_key_file
         self.version = version
         self.url_base = url_base
         self.error_model = error_model
@@ -83,13 +140,12 @@ class VirtualNtag424Transport:
         self.vicc = None
         self._proc = None
 
+        # The key itself is never on this command line: only the name of the file that holds it.
         cmd = [
             node_bin,
             BRIDGE_SCRIPT,
             "--uid",
             self.uid_hex,
-            "--issuer-key",
-            self.issuer_key_hex,
             "--url-base",
             self.url_base,
             "--version",
@@ -103,6 +159,9 @@ class VirtualNtag424Transport:
             cmd.extend(["--mac-input-offset", str(mac_input_offset)])
         if state_file:
             cmd.extend(["--state-file", state_file])
+        if issuer_key_file:
+            cmd.extend(["--issuer-key-file", issuer_key_file])
+        refuse_key_as_argument(cmd)
 
         self._proc = subprocess.Popen(
             cmd,
@@ -264,9 +323,17 @@ BoltNdefCard = VirtualNtag424Transport
 
 
 def parse_args(argv=None):
-    parser = argparse.ArgumentParser(description="Virtual NTAG 424 DNA card over vpcd")
+    # No abbreviated options: --issuer-key-file begins with the removed --issuer-key, and an
+    # abbreviation would take the old option for the new one.
+    parser = argparse.ArgumentParser(description="Virtual NTAG 424 DNA card over vpcd", allow_abbrev=False)
     parser.add_argument("--uid", default=os.environ.get("VPCSC_UID", "04A39493CC8680"))
-    parser.add_argument("--issuer-key", default=os.environ.get("VPCSC_ISSUER_KEY", "00000000000000000000000000000001"))
+    parser.add_argument(
+        "--issuer-key-file",
+        default=os.environ.get("VPCSC_ISSUER_KEY_FILE") or None,
+        help="a file holding the issuer key and nothing else, readable by its owner alone "
+        "(default VPCSC_ISSUER_KEY_FILE, else the public development key from a file this script "
+        "writes once under .wrangler/vpcsc)",
+    )
     parser.add_argument("--url-base", default=os.environ.get("VPCSC_URL_BASE", "http://127.0.0.1:8896"))
     parser.add_argument("--version", type=int, default=int(os.environ.get("VPCSC_KEY_VERSION", "1")))
     parser.add_argument("--start-counter", type=int, default=int(os.environ.get("VPCSC_START_COUNTER", "1")))
@@ -286,7 +353,21 @@ def parse_args(argv=None):
 
 def main(argv=None):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
-    args = parse_args(argv)
+    raw_argv = list(sys.argv[1:]) if argv is None else list(argv)
+    try:
+        refuse_key_as_argument(raw_argv)
+    except ValueError as exc:
+        LOG.error("%s", exc)
+        sys.exit(2)
+    if os.environ.get("VPCSC_ISSUER_KEY"):
+        LOG.warning("%s", LEGACY_ENV_NOTE)
+    args = parse_args(raw_argv)
+
+    try:
+        issuer_key_file = args.issuer_key_file or ensure_default_key_file()
+    except RuntimeError as exc:
+        LOG.error("%s", exc)
+        sys.exit(2)
 
     def _stop(_signum, _frame):
         raise SystemExit(0)
@@ -294,19 +375,24 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
 
-    card = VirtualNtag424Transport(
-        uid_hex=args.uid,
-        issuer_key_hex=args.issuer_key,
-        url_base=args.url_base,
-        version=args.version,
-        start_counter=args.start_counter,
-        error_model=args.error_model,
-        timeout_seconds=args.timeout_seconds,
-        fresh=args.fresh,
-        mac_input_offset=args.mac_input_offset,
-        state_file=args.state_file,
-        node_bin=args.node,
-    )
+    try:
+        card = VirtualNtag424Transport(
+            uid_hex=args.uid,
+            url_base=args.url_base,
+            version=args.version,
+            start_counter=args.start_counter,
+            error_model=args.error_model,
+            timeout_seconds=args.timeout_seconds,
+            fresh=args.fresh,
+            mac_input_offset=args.mac_input_offset,
+            state_file=args.state_file,
+            issuer_key_file=issuer_key_file,
+            node_bin=args.node,
+        )
+    except (RuntimeError, ValueError) as exc:
+        # The bridge has said why, in one line on this process's standard error.
+        LOG.error("the model bridge could not be started: %s", exc)
+        sys.exit(2)
     try:
         vicc = VirtualICC(datasetfile=None, card_type="cryptoflex", host=args.host, port=args.port)
         card.vicc = vicc

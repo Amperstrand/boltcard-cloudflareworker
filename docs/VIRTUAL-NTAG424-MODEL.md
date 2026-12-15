@@ -192,6 +192,46 @@ bash tools/vpcsc/down.sh
 
 To attach a factory-fresh card with persistent state, pass `--fresh --state-file /tmp/card.json` to `virtual_ntag424.py` (forwarded to `vpcd-bridge.mjs`).
 
+### The issuer key comes only from a file
+
+`vpcd-bridge.mjs` reads the issuer key from the regular file named by `--issuer-key-file <path>`, and from
+nowhere else: no option takes the key, no environment variable is looked at, there is no built-in key, and
+standard input is the command channel (`{"op":"apdu",...}`), so the key cannot be given there. The file holds
+the key and nothing else (32 hex characters), is open to its owner alone (mode `0600`) and is not a symbolic
+link. It is required for a card personalised as a bolt card; `--fresh` and a `--state-file` that exists need
+no key. `--help` prints the full usage.
+
+`tools/vpcsc/virtual_ntag424.py` hands the bridge that file name and never a value: `--issuer-key-file <path>`,
+or `VPCSC_ISSUER_KEY_FILE`. A bench that names no file gets the public development key
+(`00000000000000000000000000000001`) from `.wrangler/vpcsc/issuer-key.txt`, which the script writes once with
+mode `0600`, so `tools/vpcsc/up.sh` is started as before. Its former `--issuer-key` option and
+`VPCSC_ISSUER_KEY` are gone: the option is refused like any key-shaped argument, and the variable draws one
+warning and is not read. The script takes no abbreviated options, so `--issuer-key` with any other value is
+an unknown argument and is never taken for `--issuer-key-file`.
+
+```bash
+# once, for a key that is not public: a directory of its own, outside any git working tree.
+install -d -m 0700 "$HOME/boltcard-bench"
+(umask 077; printf '%s\n' <32 hex characters> > "$HOME/boltcard-bench/issuer-key.txt")
+
+VPCSC_ISSUER_KEY_FILE="$HOME/boltcard-bench/issuer-key.txt" VPCSC_URL_BASE=http://127.0.0.1:8908 bash tools/vpcsc/up.sh
+```
+
+A key-shaped argument, a run of 32 hex characters with or without a `0x` prefix wherever it stands, is
+refused before the bridge loads anything: one line on standard error, exit status 2, nothing on standard
+output, no state file written, and the value is not repeated. Every other refusal ends the same way, never
+with a stack trace: a key file that is missing, a symbolic link, open to others, or holds anything but one
+key; an unknown option, an option without its value, a version or a counter outside its range; a state file
+that cannot be read or written, at the start or at the end; a standard output that nobody reads any more.
+
+Nothing the bridge writes to standard output or standard error carries the issuer key or a card key: the
+answer to `{"op":"state"}` names the card's five keys by SHA-256 fingerprint (`keyFingerprints`, beside
+`keyVersions`) and carries no `keysHex`. The state file does hold them, since it is what restores the card:
+the bridge creates it with mode `0600` whatever the umask is, and closes an existing one to that mode.
+
+`tests/ntag424/vpcdBridge.test.ts` holds the bridge's rules above; `tests/vpcsc/virtualNtag424.test.ts` holds
+the caller's. Neither opens a reader: the first talks to the bridge over a pipe, the second to a stub.
+
 ## Fidelity Limits (Plain Words)
 
 This model proves that our APDU sequences, EV2 session crypto, key rotation, access-right checks, SDM mirroring (including `SDMENCFileData`), and Worker verification agree with the NXP data sheet and AN12196 vectors. It does **not** prove RF field behaviour, reader firmware quirks, Android/iOS NFC stack differences, or physical card durability — those still require a real NTAG 424 DNA card on a physical reader.
