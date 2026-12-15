@@ -43,6 +43,7 @@
 
   var eventsTbody = document.getElementById('events-tbody');
   var noEvents = document.getElementById('no-events');
+  var cardsNote = document.getElementById('cards-note');
 
   var refreshTimer = null;
   var firstLoad = true;
@@ -156,54 +157,6 @@
     kvLatency.textContent = lat.kvMs != null ? lat.kvMs + ' ms' : '\u2014';
     doLatency.textContent = lat.doMs != null ? lat.doMs + ' ms' : 'n/a';
 
-    var seen = data.seen || {};
-    seen1h.textContent = formatNum(seen.last1h);
-    seen24h.textContent = formatNum(seen.last24h);
-    seen7d.textContent = formatNum(seen.last7d);
-
-    topBalancesTbody.replaceChildren();
-    var top = data.topBalances || [];
-    if (top.length === 0) {
-      noTopBalances.classList.remove('hidden');
-    } else {
-      noTopBalances.classList.add('hidden');
-      for (var t = 0; t < top.length; t++) {
-        var card = top[t];
-        var row = document.createElement('tr');
-        row.className = 'border-b border-gray-700/50 text-gray-300';
-
-        var tdUid = document.createElement('td');
-        tdUid.className = 'px-3 py-2 font-mono text-gray-400';
-        tdUid.textContent = card.uid ? card.uid.slice(0, 10) : '\u2014';
-
-        var tdState = document.createElement('td');
-        tdState.className = 'px-3 py-2 text-gray-500';
-        tdState.textContent = card.state || '\u2014';
-
-        var tdSeen = document.createElement('td');
-        tdSeen.className = 'px-3 py-2 text-gray-500';
-        tdSeen.textContent = card.updatedAt ? relativeTime(card.updatedAt) : '\u2014';
-
-        var tdBal = document.createElement('td');
-        tdBal.className = 'px-3 py-2 text-right font-bold text-white';
-        tdBal.textContent = formatNum(card.balance);
-
-        row.appendChild(tdUid);
-        row.appendChild(tdState);
-        row.appendChild(tdSeen);
-        row.appendChild(tdBal);
-        topBalancesTbody.appendChild(row);
-      }
-    }
-
-    var c = data.cards || {};
-    cardTotal.textContent = formatNum(c.total);
-    cardActive.textContent = formatNum(c.active);
-    cardDiscovered.textContent = formatNum(c.discovered);
-    cardPending.textContent = formatNum(c.pending);
-    cardKeysDelivered.textContent = formatNum(c.keys_delivered);
-    cardTerminated.textContent = formatNum(c.terminated);
-
     var f = data.financials || {};
     finTopupCount.textContent = formatNum(f.topupCount) + ' txns';
     finTopupTotal.textContent = formatNum(f.topupTotal);
@@ -259,7 +212,134 @@
     showContent();
   }
 
-  async function loadData() {
+  function emptyCardFigures() {
+    return { cards: {}, seen: { last1h: 0, last24h: 0, last7d: 0 }, topBalances: [] };
+  }
+
+  function setCardsNote(text) {
+    if (!cardsNote) return;
+    cardsNote.textContent = text;
+    if (text) {
+      cardsNote.classList.remove('hidden');
+    } else {
+      cardsNote.classList.add('hidden');
+    }
+  }
+
+  function renderCardFigures(figures) {
+    var seen = figures.seen || {};
+    seen1h.textContent = figures.counted ? formatNum(seen.last1h) : '\u2014';
+    seen24h.textContent = figures.counted ? formatNum(seen.last24h) : '\u2014';
+    seen7d.textContent = figures.counted ? formatNum(seen.last7d) : '\u2014';
+
+    topBalancesTbody.replaceChildren();
+    var top = figures.topBalances || [];
+    if (top.length === 0) {
+      noTopBalances.classList.remove('hidden');
+    } else {
+      noTopBalances.classList.add('hidden');
+      for (var t = 0; t < top.length; t++) {
+        var card = top[t];
+        var row = document.createElement('tr');
+        row.className = 'border-b border-gray-700/50 text-gray-300';
+
+        var tdUid = document.createElement('td');
+        tdUid.className = 'px-3 py-2 font-mono text-gray-400';
+        tdUid.textContent = card.uid ? card.uid.slice(0, 10) : '\u2014';
+
+        var tdState = document.createElement('td');
+        tdState.className = 'px-3 py-2 text-gray-500';
+        tdState.textContent = card.state || '\u2014';
+
+        var tdSeen = document.createElement('td');
+        tdSeen.className = 'px-3 py-2 text-gray-500';
+        tdSeen.textContent = card.updatedAt ? relativeTime(card.updatedAt) : '\u2014';
+
+        var tdBal = document.createElement('td');
+        tdBal.className = 'px-3 py-2 text-right font-bold text-white';
+        tdBal.textContent = formatNum(card.balance);
+
+        row.appendChild(tdUid);
+        row.appendChild(tdState);
+        row.appendChild(tdSeen);
+        row.appendChild(tdBal);
+        topBalancesTbody.appendChild(row);
+      }
+    }
+
+    var c = figures.counted ? figures.cards : {};
+    cardTotal.textContent = c.total == null ? '\u2014' : formatNum(c.total);
+    cardActive.textContent = c.active == null ? '\u2014' : formatNum(c.active);
+    cardDiscovered.textContent = c.discovered == null ? '\u2014' : formatNum(c.discovered);
+    cardPending.textContent = c.pending == null ? '\u2014' : formatNum(c.pending);
+    cardKeysDelivered.textContent = c.keys_delivered == null ? '\u2014' : formatNum(c.keys_delivered);
+    cardTerminated.textContent = c.terminated == null ? '\u2014' : formatNum(c.terminated);
+  }
+
+  function addCardPage(figures, page) {
+    var counts = page.cards || {};
+    for (var key in counts) {
+      if (!Object.prototype.hasOwnProperty.call(counts, key)) continue;
+      figures.cards[key] = (Number(figures.cards[key]) || 0) + (Number(counts[key]) || 0);
+    }
+    var seen = page.seen || {};
+    figures.seen.last1h += Number(seen.last1h) || 0;
+    figures.seen.last24h += Number(seen.last24h) || 0;
+    figures.seen.last7d += Number(seen.last7d) || 0;
+    figures.topBalances = figures.topBalances
+      .concat(page.topBalances || [])
+      .sort(function(a, b) { return b.balance - a.balance; })
+      .slice(0, 10);
+  }
+
+  // The cards are counted one index page per request (issue #168), so that no request grows
+  // with the installation. The pages are added up here, and what could not be read is said.
+  var cardsRequestId = 0;
+  var MAX_CARD_PAGES = 1000;
+
+  async function loadCards() {
+    var id = ++cardsRequestId;
+    var figures = { counted: false, cards: {}, seen: { last1h: 0, last24h: 0, last7d: 0 }, topBalances: [] };
+    var cursor = null;
+    var pages = 0;
+    var unread = 0;
+    renderCardFigures(emptyCardFigures());
+    setCardsNote('Counting cards\u2026');
+    try {
+      do {
+        var resp = await fetch('/operator/health/cards' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
+        if (!resp.ok) {
+          if (id === cardsRequestId) {
+            setCardsNote('The cards could not be counted (HTTP ' + resp.status + '). What is shown is incomplete.');
+          }
+          return;
+        }
+        var page = await resp.json();
+        addCardPage(figures, page);
+        figures.counted = true;
+        unread += (page.read && Number(page.read.unread)) || 0;
+        cursor = page.nextCursor || null;
+        pages += 1;
+        // A newer load has started: its figures replace these.
+        if (id !== cardsRequestId) return;
+        renderCardFigures(figures);
+      } while (cursor && pages < MAX_CARD_PAGES);
+    } catch (e) {
+      if (id === cardsRequestId) {
+        setCardsNote('The cards could not be counted (' + (e.message || 'network error') + '). What is shown is incomplete.');
+      }
+      return;
+    }
+    if (unread > 0) {
+      setCardsNote(unread + (unread === 1 ? ' card could' : ' cards could') + ' not be read. The counts are short by that many.');
+    } else if (cursor) {
+      setCardsNote('Stopped after ' + MAX_CARD_PAGES + ' pages. The counts are incomplete.');
+    } else {
+      setCardsNote('');
+    }
+  }
+
+  async function loadData(withCards) {
     if (firstLoad) {
       showLoading();
     }
@@ -274,7 +354,21 @@
       firstLoad = false;
     } catch (e) {
       showError('Network error: ' + (e.message || 'Could not reach server'));
+      return;
     }
+    // The cards change slowly: they are counted on the first load and on a manual refresh,
+    // not on every automatic one.
+    if (withCards) {
+      await loadCards();
+    }
+  }
+
+  function autoRefresh() {
+    loadData(false);
+  }
+
+  function manualRefresh() {
+    loadData(true);
   }
 
   function operatorLogout() {
@@ -283,12 +377,12 @@
 
   function startAutoRefresh() {
     if (refreshTimer) clearInterval(refreshTimer);
-    refreshTimer = setInterval(loadData, REFRESH_INTERVAL);
+    refreshTimer = setInterval(autoRefresh, REFRESH_INTERVAL);
   }
 
-  refreshBtn.addEventListener('click', loadData);
+  refreshBtn.addEventListener('click', manualRefresh);
   logoutBtn.addEventListener('click', operatorLogout);
 
-  loadData();
+  loadData(true);
   startAutoRefresh();
 })();

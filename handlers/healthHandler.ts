@@ -4,7 +4,7 @@ import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { htmlResponse } from "../utils/responses.js";
 import { BUILD_REVISION } from "../utils/buildInfo.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
-import { listIndexedCards } from "../utils/cardIndex.js";
+import { CARD_INDEX_PREFIX } from "../utils/cardIndex.js";
 import { aggregateVenueTotals, listShiftSummariesWithStatus } from "../utils/shiftSummary.js";
 import { _listAuditEvents } from "../utils/auditLog.js";
 import { CARD_STATE } from "../utils/constants.js";
@@ -72,47 +72,6 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
     overall: kvProbe.ok && doProbe.status === 'ok' ? 'healthy' : !kvProbe.ok && doProbe.status !== 'ok' ? 'down' : 'degraded',
   };
 
-  const cardCounts: Record<string, number> = {
-    [CARD_STATE.ACTIVE]: 0,
-    [CARD_STATE.DISCOVERED]: 0,
-    [CARD_STATE.PENDING]: 0,
-    [CARD_STATE.KEYS_DELIVERED]: 0,
-    [CARD_STATE.TERMINATED]: 0,
-    [CARD_STATE.WIPE_REQUESTED]: 0,
-    total: 0,
-  };
-
-  const now = Date.now();
-  const HOUR = 60 * 60 * 1000;
-  const seen = { last1h: 0, last24h: 0, last7d: 0 };
-  const topBalances: { uid: string; balance: number; state: string; updatedAt: number }[] = [];
-
-  try {
-    let cursor: string | null = null;
-    do {
-      const result = await listIndexedCards(env, { limit: 1000, cursor });
-      for (const card of result.cards) {
-        if (card.state in cardCounts) cardCounts[card.state]!++;
-        cardCounts.total!++;
-
-        const age = now - card.updatedAt;
-        if (age <= HOUR) seen.last1h++;
-        if (age <= 24 * HOUR) seen.last24h++;
-        if (age <= 7 * 24 * HOUR) seen.last7d++;
-
-        const balance = card.balance ?? 0;
-        if (balance > 0) {
-          topBalances.push({ uid: card.uid, balance, state: card.state, updatedAt: card.updatedAt });
-        }
-      }
-      cursor = result.cursor;
-    } while (cursor);
-    topBalances.sort((a, b) => b.balance - a.balance);
-    topBalances.length = Math.min(topBalances.length, 10);
-  } catch (e: unknown) {
-    logger.warn("Failed to count cards", { error: getErrorMessage(e) });
-  }
-
   // Every shift, like the other reports (D-039). The health page itself stays
   // available when the shift records cannot be read.
   let financialTotals = aggregateVenueTotals([]);
@@ -139,10 +98,113 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
     version: BUILD_REVISION,
     timestamp: new Date().toISOString(),
     responseTimeMs: Date.now() - startTime,
+    // The cards are counted by their own request, one index page at a time
+    // (handleHealthCards). Null, not zero: an absent figure must not read as
+    // "no cards".
+    cards: null,
+    cardsPath: HEALTH_CARDS_PATH,
+    financials: financialTotals,
+    recentEvents,
+  });
+}
+
+/** Where the health page counts the cards, one index page per request. */
+export const HEALTH_CARDS_PATH = '/operator/health/cards';
+
+/** Indexed cards read by one request: the most a store listing returns. */
+export const HEALTH_CARDS_PAGE_SIZE = 1000;
+
+const TOP_BALANCES_SHOWN = 10;
+const HOUR = 60 * 60 * 1000;
+const MAX_CURSOR_LENGTH = 512;
+
+type IndexedCard = { uid: string; state: string; balance?: number; updatedAt: number };
+
+function emptyCardCounts(): Record<string, number> {
+  return {
+    [CARD_STATE.ACTIVE]: 0,
+    [CARD_STATE.DISCOVERED]: 0,
+    [CARD_STATE.PENDING]: 0,
+    [CARD_STATE.KEYS_DELIVERED]: 0,
+    [CARD_STATE.TERMINATED]: 0,
+    [CARD_STATE.WIPE_REQUESTED]: 0,
+    total: 0,
+  };
+}
+
+/**
+ * The card figures of one page of the card index, and the cursor of the next page.
+ *
+ * Every indexed card is read with its own store read. In the data request above, that was about
+ * 8,000 reads before the shift records on the public deployment, and the reads that followed
+ * failed in the same invocation: the page answered zero financial activity (issue #168). So the
+ * page asks for the cards one index page at a time, and no request grows with the installation.
+ * A card whose read fails is counted as unread and said so; it is not dropped as if absent.
+ */
+export async function handleHealthCards(request: Request, env: Env): Promise<Response> {
+  const auth = requireOperator(request, env);
+  if (!auth.authorized) return auth.response;
+
+  const cursor = new URL(request.url).searchParams.get('cursor');
+  if (cursor !== null && (cursor.length === 0 || cursor.length > MAX_CURSOR_LENGTH)) {
+    return errorResponse('Invalid cursor', 400);
+  }
+
+  const kv = env.UID_CONFIG;
+  let page: KVNamespaceListResult<unknown>;
+  try {
+    page = await kv.list({ prefix: CARD_INDEX_PREFIX, limit: HEALTH_CARDS_PAGE_SIZE, cursor: cursor ?? undefined });
+  } catch (e: unknown) {
+    logger.warn("Health cards page could not be listed", { error: getErrorMessage(e) });
+    return errorResponse('Failed to list cards', 500);
+  }
+
+  const reads = await Promise.allSettled(page.keys.map((key) => kv.get(key.name)));
+  const cards: IndexedCard[] = [];
+  let unread = 0;
+  for (let i = 0; i < reads.length; i++) {
+    const key = page.keys[i]!;
+    const read = reads[i]!;
+    if (read.status === 'rejected') {
+      unread++;
+      logger.warn("Health cards page: a card could not be read", { key: key.name, error: getErrorMessage(read.reason) });
+      continue;
+    }
+    // Gone between the listing and the read: not a card any more.
+    if (read.value === null) continue;
+    try {
+      cards.push(JSON.parse(read.value) as IndexedCard);
+    } catch (e: unknown) {
+      logger.warn("Health cards page: a card could not be parsed", { key: key.name, error: getErrorMessage(e) });
+    }
+  }
+
+  const cardCounts = emptyCardCounts();
+  const now = Date.now();
+  const seen = { last1h: 0, last24h: 0, last7d: 0 };
+  const topBalances: { uid: string; balance: number; state: string; updatedAt: number }[] = [];
+  for (const card of cards) {
+    if (card.state in cardCounts) cardCounts[card.state]!++;
+    cardCounts.total!++;
+
+    const age = now - card.updatedAt;
+    if (age <= HOUR) seen.last1h++;
+    if (age <= 24 * HOUR) seen.last24h++;
+    if (age <= 7 * 24 * HOUR) seen.last7d++;
+
+    const balance = card.balance ?? 0;
+    if (balance > 0) {
+      topBalances.push({ uid: card.uid, balance, state: card.state, updatedAt: card.updatedAt });
+    }
+  }
+  topBalances.sort((a, b) => b.balance - a.balance);
+  topBalances.length = Math.min(topBalances.length, TOP_BALANCES_SHOWN);
+
+  return jsonResponse({
     cards: cardCounts,
     seen,
     topBalances,
-    financials: financialTotals,
-    recentEvents,
+    nextCursor: page.list_complete ? null : (page.cursor ?? null),
+    read: { listed: page.keys.length, unread },
   });
 }

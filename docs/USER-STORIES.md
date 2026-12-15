@@ -328,13 +328,15 @@ As an auditor, I want a voided charge to stay out of the list of charges that ca
 
 ### AU-08 Check system health and where the balance sits
 As an auditor, I want a health page with status, latency, activity and the largest balances, so that I can see whether something looks wrong.
-- Given a running service, when I open the health page, then what it shows agrees with its data endpoint.
+- Given a running service, when I open the health page, then what it shows agrees with its data endpoints.
 - Proven by: `tests/e2e/health-dashboard.spec.ts` — "renders status, latency, activity, and top balances consistent with the API"
+- Given more cards than one page of the card index holds, when I open the health page, then it counts them all; and when a card cannot be read, then it says how many.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "adds the pages up and says how many cards could not be read"
 
 ### AU-09 Keep the health data closed
 As an auditor, I want the health data refused without a session, so that card balances are not public.
-- Given no operator session, when I call the health data endpoint, then it is refused.
-- Proven by: `tests/e2e/health-dashboard.spec.ts` — "unauthenticated data endpoint is rejected"
+- Given no operator session, when I call the health data endpoint or the card figures endpoint, then it is refused.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "unauthenticated /operator/health/data is rejected"; `tests/e2e/health-dashboard.spec.ts` — "unauthenticated /operator/health/cards is rejected"
 
 ## Integrator
 

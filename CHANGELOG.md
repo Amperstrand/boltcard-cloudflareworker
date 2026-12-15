@@ -39,6 +39,12 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The health page counts the cards in their own request, one page of the card index at a time
+  (`/operator/health/cards`), and `/operator/health/data` carries only the probes, the financial totals and
+  the recent events, with `cards` null. On the public deployment the data request read every card (about
+  8,000 store reads) before the shift records, the reads that followed failed in the same invocation, and
+  the page answered zero financial totals and no recent events. The page adds the pages up and says how
+  many cards could not be read (issue #168, decision D-041, branch `w3/health-data-bounded`).
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).

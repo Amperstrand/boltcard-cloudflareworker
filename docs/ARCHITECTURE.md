@@ -327,6 +327,15 @@ tests) answer empty. The pages are
 `/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
 (`routes/operator.ts`).
 
+The health page reads the store in bounded requests (D-041). `/operator/health/data` carries the probes,
+the financial totals and the recent events, and no card. `/operator/health/cards` counts the cards of one
+page of the card index (at most 1,000 cards, one store read each) and names the next page; the page adds
+the pages up and says how many cards could not be read. Its figures are absent from the data answer
+(`cards` is null there), so that none is read as a zero. Before, one request read every card and then the
+shift records: on the public deployment that was about 8,000 store reads before the shift records, the
+reads that followed failed in the same invocation, and the page answered zero financial totals and no
+recent events (issue #168).
+
 ## 9. Browser code
 
 Pages are rendered on the server (`templates/`, `renderTailwindPage()`, `rawHtml`). The browser code is
