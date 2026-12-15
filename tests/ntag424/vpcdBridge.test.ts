@@ -863,7 +863,7 @@ describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file",
       expectRefusal(
         run.result,
         testCase.name,
-        /^The state file is not JSON: it is not a card state this bridge wrote, and nothing of it is repeated here\.$/,
+        /^The state file is not JSON: it is not a card state this bridge wrote, and nothing of it is repeated here\.\n$/,
       );
       expect(run.leftAsItWas, `${testCase.name}: the file is left as it was`).toBe(true);
     }
@@ -893,7 +893,7 @@ describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file",
         expectRefusal(
           result,
           testCase.name,
-          /^The state file is not a card state this model can load: it was not written by this bridge, or it is damaged, or it comes from another version of the model\. Nothing of it is repeated here\.$/,
+          /^The state file is not a card state this model can load: it was not written by this bridge, or it is damaged, or it comes from another version of the model\. Nothing of it is repeated here\.\n$/,
         );
         expect(readFileSync(bench.stateFile, "utf8"), `${testCase.name}: the file is left as it was`).toBe(testCase.content);
       }
