@@ -59,6 +59,17 @@ export async function identifyLegacyCard(
   const validCmacHex = isValidCmacHex(cHex);
   let firstUnverified: LegacyIdentifyResult | null = null;
 
+  // Every candidate is put to the block, so one card's state would be read
+  // once per candidate that decodes to it. It is read once per request.
+  const cardStates = new Map<string, Promise<CardStateRow | null>>();
+  const cardStateOf = (uidHex: string): Promise<CardStateRow | null> => {
+    const read = cardStates.get(uidHex);
+    if (read) return read;
+    const pending = safeReadCardState(env, uidHex);
+    cardStates.set(uidHex, pending);
+    return pending;
+  };
+
   // Issue #149. Every reading of the block under every key is put to the
   // card's second key, and the verified ones are counted: exactly one is the
   // match, two are a finding about the key set. A reading under a wrong key
@@ -83,7 +94,7 @@ export async function identifyLegacyCard(
 
       const uidBytes = hexToBytes(uidHex);
       const ctrBytes = hexToBytes(ctr);
-      const cardState = await safeReadCardState(env, uidHex);
+      const cardState = await cardStateOf(uidHex);
       const latestVersion = cardState?.latest_issued_version || cardState?.active_version || 1;
       const perCard = getPerCardKeys(uidHex);
       const issuerFingerprint = fingerprintHex(candidate.hex);
@@ -154,7 +165,7 @@ export async function identifyLegacyCard(
       const counterValue = parseInt(ctr, 16);
       if (!Number.isFinite(counterValue)) continue;
 
-      const cardState = await safeReadCardState(env, uidHex);
+      const cardState = await cardStateOf(uidHex);
       const issuerFingerprint = fingerprintHex(entry.k1);
       const cmacValid = validCmacHex
         ? validateCmac(hexToBytes(uidHex), hexToBytes(ctr), cHex, hexToBytes(perCard.k2)).cmac_validated

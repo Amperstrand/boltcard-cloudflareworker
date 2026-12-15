@@ -105,6 +105,17 @@ export async function matchCardIssuer(
   // ahead of its own. Every reading under every key is put to the card's
   // second key, and the verified ones are counted. Exactly one is the match;
   // two are a finding about the key set and match nothing.
+  // Every candidate is put to the block, so one card's state would be read
+  // once per candidate that decodes to it. It is read once per tap.
+  const cardStates = new Map<string, ReturnType<typeof getCardStateFn>>();
+  const cardStateOf = (uidHex: string): ReturnType<typeof getCardStateFn> => {
+    const read = cardStates.get(uidHex);
+    if (read) return read;
+    const pending = getCardStateFn(env, uidHex);
+    cardStates.set(uidHex, pending);
+    return pending;
+  };
+
   const verified: MatchResult[] = [];
   const seenVerified = new Set<string>();
   const consider = (match: MatchResult, verifyingK2: string): void => {
@@ -126,7 +137,7 @@ export async function matchCardIssuer(
       const uidBytes = hexToBytes(uidHex);
       const ctrBytes = hexToBytes(ctr);
 
-      const cardState = await getCardStateFn(env, uidHex);
+      const cardState = await cardStateOf(uidHex);
       const latestVersion = cardState?.latest_issued_version || cardState?.active_version || 1;
 
       const validCmacHex = /^[0-9a-fA-F]{16}$/.test(cHex);
