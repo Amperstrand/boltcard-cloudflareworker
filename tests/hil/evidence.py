@@ -175,7 +175,8 @@ class EvidenceRun:
 
         The first ``LOGCAT_WINDOW_KEEP_LINES`` lines at most: when more came, a last line that is not a log
         line says how many were kept and how many were not. A window that was not read writes an empty file;
-        `notes.tag_leak_witness.logcat_read_ok` of the summary says when that is so. Returns what was written.
+        `notes.tag_leak_witness.logcat_read_ok` of the summary says when that is so. Returns what was written:
+        the file's name, how many lines the window had, how many were kept, and whether it was cut.
         """
         kept = list(lines[:LOGCAT_WINDOW_KEEP_LINES])
         text = "\n".join(redact_log_line(line, extra_tokens=self._redact_tokens) for line in kept)
@@ -183,7 +184,7 @@ class EvidenceRun:
         if cut:
             text += f"\n... logcat window cut: the first {len(kept)} of {len(lines)} lines kept, the last {cut} not"
         self.logcat_window_path.write_text(text + "\n" if text else "", encoding="utf-8")
-        return {"lines": len(lines), "kept": len(kept), "cut": cut > 0}
+        return {"file": self.logcat_window_path.name, "lines": len(lines), "kept": len(kept), "cut": cut > 0}
 
     def write_worker_log(self, log_text: str) -> Path:
         redacted = redact_text(log_text, extra_tokens=self._redact_tokens)

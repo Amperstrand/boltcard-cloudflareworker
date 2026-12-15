@@ -61,7 +61,9 @@ whether debug logging is possible at all) with the two settings `global` and `se
 run: it prints every property of the phone, its serial among them. The reason ends with
 "the phone's NFC logging flags as read under the lease: ..." and its status stays what the
 log made it. A read that fails is named as such, with what the phone said, and nothing is
-invented. The whole record is in the verdict's evidence and in `notes.nfc_logging_flags` of
+invented; what a read printed is kept from its output alone, and anything it printed to
+stderr is an error, said with its exit code. The whole record is in the verdict's evidence
+and in `notes.nfc_logging_flags` of
 `summary.json` (`service_lines`, `properties`, `settings`, `buffer_lines`, `errors`; null
 when the flags were not read). The flags are read for a window that was read and silent, not
 for one that holds a line about NFC and not for one that could not be read.

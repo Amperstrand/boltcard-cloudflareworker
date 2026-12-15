@@ -2418,7 +2418,11 @@ def test_a_quiet_android_log_leaves_the_leak_verdict_unjudged_through_the_real_m
     says what the log held.
     """
     stack, status = _stack_with_status(tmp_path)
-    (stack.root / "adb_state.json").write_text(json.dumps({"nfc_log_quiet": True}), encoding="utf-8")
+    # the phone of the fake stack: a silent log after the mark, and one NFC logging switch left on (synthetic)
+    (stack.root / "adb_state.json").write_text(
+        json.dumps({"nfc_log_quiet": True, "nfc_logging": {"properties": FAKE_NFC_LOGGING["properties"]}}),
+        encoding="utf-8",
+    )
     ev_base = tmp_path / "evidence"
 
     with _opened_page(stack, _fake_page_after_mark(stack)) as cdp:

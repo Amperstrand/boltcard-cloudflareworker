@@ -641,34 +641,42 @@ class NfcLoggingFlags:
 
 def parse_nfc_logging_flags(service: CommandResult, properties: CommandResult, sizes: CommandResult) -> NfcLoggingFlags:
     """The three reads as one record. A value the phone left empty, or answered `null`, is `<unset>`; one it did not
-    report at all is `<not reported>`; a read that failed is in `errors`, with what the phone said."""
+    report at all is `<not reported>`; a read that failed, or said something that is not a value, is in `errors`,
+    with what the phone said. What a read printed is kept from its output alone."""
 
-    def lines(res: CommandResult) -> list[str]:
-        return [line.strip() for line in (res.stdout + res.stderr).splitlines() if line.strip()]
+    def printed(res: CommandResult) -> list[str]:
+        return [line.strip() for line in res.text.splitlines() if line.strip()]
+
+    def said(res: CommandResult) -> str:
+        return " ".join((res.text + res.stderr).split()) or "the phone said nothing"
 
     values: dict[tuple[str, str], str] = {}
-    for line in lines(properties):
+    stray: list[str] = []
+    for line in printed(properties):
         match = _FLAG_VALUE_RE.match(line)
-        if match:
-            value = match.group("value")
-            values[(match.group("kind"), match.group("name"))] = "<unset>" if value in ("", "null") else value
+        if match is None:
+            stray.append(line)
+            continue
+        value = match.group("value")
+        values[(match.group("kind"), match.group("name"))] = "<unset>" if value in ("", "null") else value
     errors: list[str] = []
     # `grep` answers 1 when no line matched: that is "no line about logging", not a failed read
     if service.returncode not in (0, 1) or service.stderr.strip():
-        errors.append(f"dumpsys nfc (exit {service.returncode}): {' '.join((service.stdout + service.stderr).split()) or 'the phone said nothing'}")
-    stray = [line for line in lines(properties) if not _FLAG_VALUE_RE.match(line)]
+        errors.append(f"dumpsys nfc (exit {service.returncode}): {said(service)}")
     if stray:
         errors.append("getprop and settings get: " + "; ".join(stray))
-    if sizes.returncode != 0:
-        errors.append(f"logcat -g (exit {sizes.returncode}): {' '.join((sizes.stdout + sizes.stderr).split()) or 'the phone said nothing'}")
+    if properties.returncode != 0 or properties.stderr.strip():
+        errors.append(f"getprop and settings get (exit {properties.returncode}): {said(properties)}")
+    if sizes.returncode != 0 or sizes.stderr.strip():
+        errors.append(f"logcat -g (exit {sizes.returncode}): {said(sizes)}")
     return NfcLoggingFlags(
-        service_lines=tuple(lines(service)),
+        service_lines=tuple(printed(service)),
         properties=tuple((name, values.get(("prop", name), "<not reported>")) for name in NFC_LOGGING_PROPERTIES),
         settings=tuple(
             (f"{scope}.{name}", values.get(("setting", f"{scope}.{name}"), "<not reported>"))
             for scope, name in NFC_LOGGING_SETTINGS
         ),
-        buffer_lines=tuple(lines(sizes)),
+        buffer_lines=tuple(printed(sizes)),
         errors=tuple(errors),
     )
 

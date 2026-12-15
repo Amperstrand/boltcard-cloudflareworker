@@ -1037,6 +1037,20 @@ def test_the_flags_record_names_what_the_phone_did_not_answer_and_what_it_refuse
         "getprop and settings get: getprop: not found; logcat -g (exit 1): logcat: Unable to open log device!"
     )
 
+    # what a read printed to stderr is no value: it is an error, said with the exit, and kept off the lines
+    on_stderr = parse_nfc_logging_flags(
+        CommandResult(1, "", "dumpsys: not found\n"),
+        CommandResult(0, "", "getprop: not found\n"),
+        CommandResult(1, "main: ring buffer is 256 KiB\n", "logcat: quota exceeded\n"),
+    )
+    assert on_stderr.errors == (
+        "dumpsys nfc (exit 1): dumpsys: not found",
+        "getprop and settings get (exit 0): getprop: not found",
+        "logcat -g (exit 1): main: ring buffer is 256 KiB logcat: quota exceeded",
+    )
+    assert on_stderr.service_lines == () and on_stderr.buffer_lines == ("main: ring buffer is 256 KiB",)
+    assert on_stderr.properties == tuple((name, "<not reported>") for name in NFC_LOGGING_PROPERTIES)
+
     # a summary longer than its limit is cut with a mark, and the record can be masked line by line
     long = NfcLoggingFlags(service_lines=("x" * 1000,), properties=(), settings=(), buffer_lines=())
     assert long.summary().endswith(" ...") and len(long.summary()) == NFC_LOGGING_REASON_LIMIT + 4

@@ -104,7 +104,12 @@ def test_the_log_window_text_is_masked_bounded_and_says_when_it_is_cut(tmp_path:
     keep = LOGCAT_WINDOW_KEEP_LINES
     filler = [f"17656104{10 + i // 1000}.{i % 1000:03d} 1000 999 I ActivityManager: line {i}" for i in range(keep + 9)]
 
-    assert evidence.write_logcat_window([line, *filler]) == {"lines": keep + 10, "kept": keep, "cut": True}
+    assert evidence.write_logcat_window([line, *filler]) == {
+        "file": "logcat-window.txt",
+        "lines": keep + 10,
+        "kept": keep,
+        "cut": True,
+    }
     text = evidence.logcat_window_path.read_text(encoding="utf-8")
     written = text.splitlines()
     assert len(written) == keep + 1
@@ -121,13 +126,13 @@ def test_the_log_window_text_is_masked_bounded_and_says_when_it_is_cut(tmp_path:
 
     # a window that fits is kept whole, without the line that says it was cut
     small = EvidenceRun(tmp_path / "small")
-    assert small.write_logcat_window([line]) == {"lines": 1, "kept": 1, "cut": False}
+    assert small.write_logcat_window([line]) == {"file": "logcat-window.txt", "lines": 1, "kept": 1, "cut": False}
     assert small.logcat_window_path.read_text(encoding="utf-8").count("\n") == 1
     assert "logcat window cut" not in small.logcat_window_path.read_text(encoding="utf-8")
 
     # nothing read: an empty file, so that the artifact is always there
     empty = EvidenceRun(tmp_path / "empty")
-    assert empty.write_logcat_window([]) == {"lines": 0, "kept": 0, "cut": False}
+    assert empty.write_logcat_window([]) == {"file": "logcat-window.txt", "lines": 0, "kept": 0, "cut": False}
     assert empty.logcat_window_path.read_text(encoding="utf-8") == ""
 
     # the file of the lines about NFC is masked the same way
