@@ -10,7 +10,7 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | File | Method | Path | Guard | Card auth | Tests by path | Browser | By handler |
 |---|---|---|---|---|---|---|---|
 | `routes/public.ts` | GET | `/status` | none | no | 17 | 3 | 2 |
-| `routes/public.ts` | GET | `/api/fake-invoice` | none | no | 11 | 0 | 1 |
+| `routes/public.ts` | GET | `/api/fake-invoice` | none | no | 12 | 1 | 1 |
 | `routes/public.ts` | ALL | `/boltcards/api/v1/lnurl/cb*` | withHostPinning | yes | 33 | 1 | 10 |
 | `routes/public.ts` | GET | `/2fa` | redirect only | yes | 5 | 2 | 0 |
 | `routes/public.ts` | GET | `/login` | redirect only | no | 72 | 14 | 0 |
@@ -35,7 +35,7 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/public.ts` | GET | `/decode` | none | no | 1 | 0 | 0 |
 | `routes/public.ts` | GET | `/api/decode` | none | no | 1 | 0 | 0 |
 | `routes/public.ts` | GET | `/identity` | none | yes | 11 | 3 | 0 |
-| `routes/public.ts` | GET | `/card` | none | yes | 104 | 24 | 1 |
+| `routes/public.ts` | GET | `/card` | none | yes | 105 | 24 | 1 |
 | `routes/public.ts` | GET | `/virtual` | none | no | 24 | 12 | 0 |
 | `routes/public.ts` | GET | `/card/info` | noStore | yes | 27 | 14 | 5 |
 | `routes/public.ts` | POST | `/api/card/lock` | none | yes | 12 | 4 | 2 |
@@ -61,12 +61,12 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/operator.ts` | GET | `/operator/void/transactions` | withOperatorAuth | yes | 4 | 1 | 3 |
 | `routes/operator.ts` | GET | `/operator/reconciliation` | withOperatorAuth | no | 12 | 4 | 1 |
 | `routes/operator.ts` | GET | `/operator/reconciliation/data` | withOperatorAuth | no | 12 | 4 | 1 |
-| `routes/operator.ts` | GET | `/operator/cards` | withOperatorAuth | no | 29 | 6 | 1 |
+| `routes/operator.ts` | GET | `/operator/cards` | withOperatorAuth | no | 30 | 6 | 1 |
 | `routes/operator.ts` | GET | `/operator/cards/data` | withOperatorAuth | no | 5 | 2 | 1 |
-| `routes/operator.ts` | POST | `/operator/cards/batch` | withOperatorAuth | no | 14 | 2 | 1 |
+| `routes/operator.ts` | POST | `/operator/cards/batch` | withOperatorAuth | no | 15 | 2 | 1 |
 | `routes/operator.ts` | POST | `/operator/cards/repair` | withOperatorAuth | no | 2 | 0 | 1 |
-| `routes/operator.ts` | GET | `/operator/cards/:uid/export` | withOperatorAuth | no | 26 | 5 | 1 |
-| `routes/operator.ts` | POST | `/operator/cards/:uid/restore` | withOperatorAuth | no | 26 | 5 | 1 |
+| `routes/operator.ts` | GET | `/operator/cards/:uid/export` | withOperatorAuth | no | 27 | 5 | 1 |
+| `routes/operator.ts` | POST | `/operator/cards/:uid/restore` | withOperatorAuth | no | 27 | 5 | 1 |
 | `routes/operator.ts` | GET | `/operator/health` | withOperatorAuth | no | 3 | 1 | 0 |
 | `routes/operator.ts` | GET | `/operator/health/data` | withOperatorAuth | no | 3 | 1 | 1 |
 | `routes/operator.ts` | GET | `/operator/health/cards` | withOperatorAuth | no | 3 | 1 | 1 |

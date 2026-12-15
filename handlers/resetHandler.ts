@@ -26,7 +26,7 @@ export async function handleReset(uid: string, env: Env, baseUrl?: string): Prom
     const cardState: CardStateRow = await getCardState(env, normalizedUid);
 
     if (!isCardUsable(cardState.state) && !isCardTerminated(cardState.state) && !isCardNew(cardState.state)) {
-      return errorResponse("Card must be active, terminated, or new to retrieve wipe keys.", 409);
+      return errorResponse("Card must be active, discovered, terminated, or new to retrieve wipe keys.", 409);
     }
 
     const wipeVersion: number = resolveActiveVersion(cardState);

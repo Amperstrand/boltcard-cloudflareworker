@@ -112,11 +112,44 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
 
     const first = await apiFetch(`/wipe?uid=${uid}`);
     expect(first.status).toBe(200);
-    const firstKeys = (await first.json()) as Record<string, string>;
+    const firstKeys = (await first.json()) as Record<string, unknown>;
     expect(firstKeys.Version).toBe(2);
-    expect(String(firstKeys.k1).toLowerCase()).toBe(secondVersion.k1.toLowerCase());
+    // K1 does not depend on the key version; K0, K2, K3 and K4 do.
+    for (const name of ["k0", "k2", "k3", "k4"] as const) {
+      expect(String(firstKeys[name]).toLowerCase(), name).toBe(String(secondVersion[name]).toLowerCase());
+    }
     for (const name of ["K0", "K1", "K2", "K3", "K4"]) expect(firstKeys[name], name).toMatch(/^[0-9A-F]{32}$/);
 
+    const again = await apiFetch(`/wipe?uid=${uid}`);
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual(firstKeys);
+  });
+
+  it("answers, for a card that carries an older key version than the latest issued, the keys it carries, every time", async () => {
+    const uid = makeUid();
+    const carried = await provisionCard(uid);
+    expect(carried.status).toBe(200);
+    expect((await cardTap(uid, carried.k1, carried.k2, 1)).status).toBe(200);
+    expect((await apiFetch(`/wipe?uid=${uid}`)).status).toBe(200);
+    const reprovisioned = await apiFetch("/operator/cards/batch", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ action: "reprovision", uids: [uid] }),
+    });
+    expect(reprovisioned.status).toBe(200);
+    // Version 2 was issued, but the card was tapped before it was programmed: it proved version 1.
+    expect((await cardTap(uid, carried.k1, carried.k2, 3)).status).toBe(200);
+    const active = (await (await cardInfo(uid, carried.k1, carried.k2, 4)).json()) as CardInfoBody & { activeVersion?: number };
+    expect(active.state).toBe("active");
+    expect(active.activeVersion).toBe(1);
+
+    const first = await apiFetch(`/wipe?uid=${uid}`);
+    expect(first.status).toBe(200);
+    const firstKeys = (await first.json()) as Record<string, unknown>;
+    expect(firstKeys.Version).toBe(1);
+    for (const name of ["k0", "k2", "k3", "k4"] as const) {
+      expect(String(firstKeys[name]).toLowerCase(), name).toBe(String(deriveKeys(uid, 1)[name]).toLowerCase());
+    }
     const again = await apiFetch(`/wipe?uid=${uid}`);
     expect(again.status).toBe(200);
     expect(await again.json()).toEqual(firstKeys);
@@ -137,13 +170,15 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
 
     const refused = await apiFetch(`/wipe?uid=${uid}`);
     expect(refused.status).toBe(409);
-    expect(await refused.text()).toContain("must be active, terminated, or new");
+    expect(await refused.text()).toContain("Card must be active, discovered, terminated, or new to retrieve wipe keys.");
 
     const after = (await (await cardInfo(uid, k1, k2, 2)).json()) as CardInfoBody;
     expect(after.state).toBe("keys_delivered");
     expect(after.terminatedAt ?? null).toBeNull();
     // The card was left able to go active on its first tap.
     expect((await cardTap(uid, k1, k2, 3)).status).toBe(200);
+    const activated = (await (await cardInfo(uid, k1, k2, 4)).json()) as CardInfoBody;
+    expect(activated.state).toBe("active");
   });
 
   it("without an operator session the wipe endpoint redirects to the login, and the card is untouched", async () => {
@@ -171,7 +206,9 @@ describe("being locked out after too many login attempts (docs/USER-STORIES.md, 
   const form = { "Content-Type": "application/x-www-form-urlencoded" };
 
   // The limiters cut their window on the wall clock. Two minutes inside a quarter-hour window keeps
-  // every request of this story on one side of a boundary, whichever moment the gate runs.
+  // every request of this story on one side of a boundary, whichever moment the gate runs. It also keeps
+  // this story clear of the shared counter of issue #209: today the login limiter and the request-wide
+  // limiter hold one counter whenever their windows start together.
   beforeAll(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-15T10:02:00Z"));
