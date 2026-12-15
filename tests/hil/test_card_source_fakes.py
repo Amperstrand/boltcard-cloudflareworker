@@ -1,4 +1,4 @@
-"""Fake-based unit tests for card_source backends (operator, relay over fake ssh, nucula)."""
+"""Fake-based unit tests for card_source backends (operator, relay over fake ssh, the factory)."""
 
 from __future__ import annotations
 
@@ -13,14 +13,12 @@ from .bench import LabgridClient, PlaceBusyError
 from .card_source import (
     DEFAULT_RELAY_PORT,
     DEFAULT_RELAY_UNIT,
-    NUCULA_UNAVAILABLE_REASON,
     CardSourceError,
-    NuculaCardSource,
-    NuculaUnavailableError,
     OperatorCardSource,
     RelayCardSource,
     create_card_source,
 )
+from .card_source_nucula import NuculaCardSource
 
 
 def _write_fake_ssh_for_relay(
@@ -172,6 +170,30 @@ def test_relay_start_health_stop_order_with_fake_ssh(tmp_path: Path) -> None:
     assert is_active_idx < start_idx < ss_idx < stop_idx
 
 
+def test_relay_ssh_output_that_is_not_utf8_is_decoded_with_replacement(tmp_path: Path) -> None:
+    """As the `adb` reads already do: a warning line that is not UTF-8 never stops a read."""
+    fake_ssh = tmp_path / "fake-ssh-relay-nonutf8"
+    fake_ssh.write_text(
+        rf"""#!/usr/bin/env python3
+import sys
+sys.stderr.buffer.write(b"warning \xff\xfe\n")
+if sys.argv[-1].startswith("systemctl is-active "):
+    print("active")
+else:
+    print("LISTEN 0 5 0.0.0.0:{DEFAULT_RELAY_PORT} 0.0.0.0:*")
+sys.exit(0)
+""",
+        encoding="utf-8",
+    )
+    fake_ssh.chmod(fake_ssh.stat().st_mode | stat.S_IXUSR)
+    src = RelayCardSource(host="bench-small.example", user="root", ssh_bin=str(fake_ssh))
+
+    health = src.health()
+
+    assert health.ok is True
+    assert health.active is True
+
+
 def test_relay_refuses_to_hijack_or_stop_preexisting_unit(tmp_path: Path) -> None:
     fake_ssh, state_file, log_file = _write_fake_ssh_for_relay(tmp_path, initially_active=True)
     src = RelayCardSource(host="bench-small.example", ssh_bin=str(fake_ssh))
@@ -220,23 +242,12 @@ def test_relay_checks_acr_place_and_refuses_when_held_by_other_lane(tmp_path: Pa
     assert not log_file.exists()
 
 
-def test_nucula_card_source_refuses_with_reason() -> None:
+def test_nucula_card_source_is_built_with_a_console_not_refused() -> None:
+    """The board backend exists now; its behaviour is covered by test_nucula_fakes.py."""
     src = create_card_source("nucula")
     assert isinstance(src, NuculaCardSource)
-    health = src.health()
-    assert health.ok is False
-    assert health.backend == "nucula"
-    assert "no NFC listen" in health.detail
-
-    with pytest.raises(NuculaUnavailableError, match="no NFC listen"):
-        src.start()
-    with pytest.raises(NuculaUnavailableError, match="no NFC listen"):
-        with src:
-            pass
-    with pytest.raises(NuculaUnavailableError, match="no NFC listen"):
-        src.present_card()
-    assert src.stop() is None
-    assert "listen" in NUCULA_UNAVAILABLE_REASON
+    assert src.name == "nucula"
+    assert src.health().ok is False
 
 
 def test_unknown_card_source_raises_value_error() -> None:

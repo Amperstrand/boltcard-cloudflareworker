@@ -13,6 +13,7 @@ import { getUnifiedHistory } from "../utils/history.js";
 import { handleTerminateAction, handleRequestWipeAction, handleTopUpAction, getCardProgrammingEndpoint, normalizeSubmittedUid } from "./loginActions.js";
 import { matchCardIssuer } from "../utils/cardMatching.js";
 import type { MatchResult } from "../utils/cardMatching.js";
+import { ambiguousTapResponse } from "../boltCardHelper.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
 
 export function handleLoginPage(request: Request): Response {
@@ -64,6 +65,11 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
     const result: MatchResult = await matchCardIssuer(pHex, cHex, env);
 
     if (!result.matched) {
+      // Issue #149: two candidates verified the tap is a finding about the key
+      // set (logged by the match), never a card to log in.
+      if (result.ambiguous) {
+        return ambiguousTapResponse();
+      }
       if (result.decryptedWithoutVerification) {
         return errorResponse("Card authentication failed — no known key verified this tap", 403);
       }

@@ -31,14 +31,16 @@ export async function handleTopupApply(request: Request, env: Env, session: Sess
     // A retry whose first attempt committed but whose answer was lost. The
     // ledger already holds this operation; the Durable Object returned the
     // original result. The audit entry is written here (the first attempt
-    // never got this far), so the ledger stays exactly-once and the audit log
-    // and shift summary at-least-once (PAYMENT-INTENTS.md §1).
+    // never got this far), so the ledger is exactly-once and the audit log
+    // at-least-once. The shift summary counts the operation once: its record
+    // is named after the idempotency key (PAYMENT-INTENTS.md §1).
     const replayed = result.idempotentReplay === true;
     if (replayed) {
       logger.warn("Top-up retry absorbed: the operation was already applied", { action: "topup", uidHex: tap.uidHex, amount: parsedAmount, shiftId });
     }
     const replayDetail = replayed ? { idempotentReplay: true } : {};
-    await logSuccess(env, "topup", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, ...replayDetail });
+    const shiftDedupeKey = data.idempotencyKey ? `${tap.uidHex}:topup:${data.idempotencyKey}` : undefined;
+    await logSuccess(env, "topup", tap.uidHex, shiftId, { amount: parsedAmount, balance: newBalance, ...replayDetail }, shiftDedupeKey);
 
     return jsonResponse({ success: true, amount: parsedAmount, balance: newBalance, note, ...replayDetail });
   }, "Top-up failed");

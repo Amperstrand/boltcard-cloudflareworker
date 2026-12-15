@@ -7903,6 +7903,8 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
   var asOfEl = document.getElementById('as-of');
   var shiftTbody = document.getElementById('shift-tbody');
   var noShifts = document.getElementById('no-shifts');
+  var truncationWarning = document.getElementById('truncation-warning');
+  var listingNote = document.getElementById('listing-note');
 
   function showLoading() {
     loadingEl.classList.remove('hidden');
@@ -7935,6 +7937,26 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
   }
 
   function renderData(data) {
+    if (truncationWarning) {
+      if (data.truncated) {
+        truncationWarning.classList.remove('hidden');
+      } else {
+        truncationWarning.classList.add('hidden');
+      }
+    }
+    if (listingNote) {
+      var omitted = Number(data.shiftsOmitted) || 0;
+      var listed = (data.summaries || []).length;
+      var found = Number(data.totalShifts) || (listed + omitted);
+      if (omitted > 0) {
+        listingNote.textContent = 'Table: the ' + formatNum(listed) + ' most recent of the ' + formatNum(found) +
+          ' shifts found. Totals: every shift found.';
+        listingNote.classList.remove('hidden');
+      } else {
+        listingNote.textContent = '';
+        listingNote.classList.add('hidden');
+      }
+    }
     var t = data.venueTotals;
     topupCount.textContent = formatNum(t.topupCount);
     topupTotal.textContent = formatNum(t.topupTotal);
@@ -8021,7 +8043,7 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
 
   loadData();
 })();`;
-export const RECONCILIATION_JS_HASH = "b4bc8ffa6960";
+export const RECONCILIATION_JS_HASH = "8bc0c5cfabc8";
 
 export const VOID_JS = `// void.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

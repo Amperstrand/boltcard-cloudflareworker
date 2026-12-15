@@ -5,7 +5,7 @@ import { htmlResponse } from "../utils/responses.js";
 import { BUILD_REVISION } from "../utils/buildInfo.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
 import { listIndexedCards } from "../utils/cardIndex.js";
-import { listShiftSummaries } from "../utils/shiftSummary.js";
+import { aggregateVenueTotals, listShiftSummariesWithStatus } from "../utils/shiftSummary.js";
 import { _listAuditEvents } from "../utils/auditLog.js";
 import { CARD_STATE } from "../utils/constants.js";
 import { renderHealthPage } from "../templates/healthPage.js";
@@ -113,28 +113,11 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
     logger.warn("Failed to count cards", { error: getErrorMessage(e) });
   }
 
-  let financialTotals = {
-    topupCount: 0, topupTotal: 0,
-    chargeCount: 0, chargeTotal: 0,
-    refundCount: 0, refundTotal: 0,
-    voidCount: 0, voidTotal: 0,
-    outstandingBalance: 0, netCashIn: 0,
-  };
-
+  // Every shift, like the other reports (D-039). The health page itself stays
+  // available when the shift records cannot be read.
+  let financialTotals = aggregateVenueTotals([]);
   try {
-    const summaries = await listShiftSummaries(env);
-    for (const s of summaries) {
-      financialTotals.topupCount += s.topupCount;
-      financialTotals.topupTotal += s.topupTotal;
-      financialTotals.chargeCount += s.chargeCount;
-      financialTotals.chargeTotal += s.chargeTotal;
-      financialTotals.refundCount += s.refundCount;
-      financialTotals.refundTotal += s.refundTotal;
-      financialTotals.voidCount += s.voidCount;
-      financialTotals.voidTotal += s.voidTotal;
-    }
-    financialTotals.outstandingBalance = financialTotals.topupTotal - financialTotals.chargeTotal - financialTotals.refundTotal + financialTotals.voidTotal;
-    financialTotals.netCashIn = financialTotals.topupTotal - financialTotals.refundTotal;
+    financialTotals = (await listShiftSummariesWithStatus(env)).totals;
   } catch (e: unknown) {
     logger.warn("Failed to aggregate financial totals", { error: getErrorMessage(e) });
   }

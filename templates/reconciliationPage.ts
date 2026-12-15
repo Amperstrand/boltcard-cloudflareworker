@@ -24,6 +24,9 @@ export function renderReconciliationPage({ host, currencyLabel }: { host: string
       </div>
 
       <div id="content" class="hidden flex-1 flex flex-col gap-6">
+        <div id="truncation-warning" role="alert" class="hidden bg-amber-900/60 border border-amber-500 text-amber-100 text-xs rounded-xl px-4 py-3">
+          Warning: shift records were truncated at the listing limit. Displayed totals are incomplete.
+        </div>
         <div class="grid grid-cols-2 gap-3">
           <div class="bg-gray-800 border border-gray-700 rounded-xl p-4 text-center">
             <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Top-ups</p>
@@ -66,6 +69,7 @@ export function renderReconciliationPage({ host, currencyLabel }: { host: string
 
         <div>
           <p class="text-sm font-semibold text-gray-400 mb-2">Per-Shift Breakdown</p>
+          <p id="listing-note" role="status" class="hidden text-gray-500 text-xs mb-2"></p>
           <div id="shift-table-wrap" class="bg-gray-800 border border-gray-700 rounded-xl overflow-hidden">
             <table class="w-full text-xs">
               <thead>

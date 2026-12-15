@@ -167,8 +167,10 @@ describe("POST /api/identify-card — legacy/old-family cards (C7 defect 2)", ()
     const row = PERCARD_KEYS[0]!;
     const { pHex } = virtualTap(row.uid, 7, row.k1, row.k2);
 
-    const result = await identifyLegacyCard(pHex, "00".repeat(8), env, []);
+    const outcome = await identifyLegacyCard(pHex, "00".repeat(8), env, []);
 
+    expect(outcome.kind).toBe("none");
+    const result = outcome.kind === "none" ? outcome.result : null;
     expect(result).not.toBeNull();
     expect(result?.uidHex).toBe(row.uid);
     expect(result?.counterValue).toBe(7);
@@ -183,8 +185,10 @@ describe("POST /api/identify-card — legacy/old-family cards (C7 defect 2)", ()
     const row = PERCARD_KEYS[0]!;
     const { pHex, cHex } = virtualTap(row.uid, 7, row.k1, row.k2);
 
-    const result = await identifyLegacyCard(pHex, cHex, env, []);
+    const outcome = await identifyLegacyCard(pHex, cHex, env, []);
 
+    expect(outcome.kind).toBe("match");
+    const result = outcome.kind === "match" ? outcome.result : null;
     expect(result).not.toBeNull();
     expect(result?.uidHex).toBe(row.uid);
     expect(result?.counterValue).toBe(7);

@@ -1,5 +1,5 @@
-import { extractUIDAndCounter, validateCmacWithPercardFallback, buildMacWindowData, isEvenHex } from "../boltCardHelper.js";
-import type { ExtractResult } from "../boltCardHelper.js";
+import { extractTapDecodings, selectVerifiedTap, validateCmacWithPercardFallback, buildMacWindowData, isEvenHex, logAmbiguousTap, ambiguousTapResponse, UNDECODABLE_TAP_MSG } from "../boltCardHelper.js";
+import type { TapDecoding, TapProbe } from "../boltCardHelper.js";
 import type { CardStateRow, CardConfig, Env, CounterCheckResult, KeyCandidate } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { getUidConfig } from "../getUidConfig.js";
@@ -276,6 +276,115 @@ async function routeByPaymentMethod(request: Request, env: Env, uidHex: string, 
   return errorResponse(`Unsupported payment method: ${config.payment_method}`, 400);
 }
 
+/** What the authenticated stage learned about one reading of a tap, up to the card's K2. */
+interface AuthenticatedTap {
+  uidHex: string;
+  ctr: string;
+  counterValue: number;
+  config: CardConfig;
+  cmac_validated: boolean;
+  proxyRelayMode: boolean;
+  cashuRelayMode: boolean;
+  keyVersion: number | undefined;
+}
+
+/**
+ * One reading of the block, through the checks a single reading gets today and
+ * in the same order: tap rate limit, card state, key version, card
+ * configuration and the card's K2 (issue #149). A reading that comes through
+ * is verified; any other meets the refusal a single reading gets today.
+ *
+ * The persistence inside (activation, discovery) stays where it is today:
+ * right after that reading's own MAC proof, the version detection or the
+ * discovery scan, and before the configuration is read from it. It fires only
+ * for a reading whose (identifier, counter) verified under a K2.
+ */
+async function authenticateReading(request: Request, env: Env, cHex: string, reading: TapDecoding): Promise<TapProbe<AuthenticatedTap, Response>> {
+  const uidHex: string = reading.uidHex.toLowerCase();
+  const { ctr } = reading;
+
+  const tapRateLimit = await checkRateLimit(request, env, {
+    maxRequests: TAP_RATE_LIMIT_REQUESTS,
+    windowSeconds: TAP_RATE_LIMIT_WINDOW,
+    customKey: `tap:${uidHex}`,
+  });
+  if (!tapRateLimit.allowed) {
+    logger.warn("Card tap rate limited", { action: "card_tap", uidHex });
+    return { verified: false, refusal: errorResponse("Rate limited — try again later", 429) };
+  }
+
+  const rawCounter = parseInt(ctr, 16);
+  if (!Number.isFinite(rawCounter)) return { verified: false, refusal: errorResponse("Invalid counter value", 400) };
+  const counterValue = rawCounter;
+
+  logger.info("LNURLW decrypted", { action: "card_tap", uidHex, counterValue });
+
+  let cardState: CardStateRow;
+  try {
+    cardState = await getCardState(env, uidHex);
+  } catch (error: unknown) {
+    logger.error("Card state check failed", { action: "card_tap", uidHex, error: getErrorMessage(error) });
+    return { verified: false, refusal: errorResponse("Card state unavailable", 503) };
+  }
+
+  if (!canWithdraw(cardState.state)) {
+    if (cardState.state === CARD_STATE.TERMINATED) {
+      return { verified: false, refusal: errorResponse("Card has been terminated. Re-activate to use.", 403) };
+    }
+    if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
+      return { verified: false, refusal: errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403) };
+    }
+    return { verified: false, refusal: errorResponse("Card is not available for withdrawal.", 403) };
+  }
+
+  const versionResult = await resolveCardVersion(uidHex, ctr, cHex, env, cardState);
+  if (versionResult.error) return { verified: false, refusal: versionResult.error };
+  const { activeVersion } = versionResult;
+
+  let config: CardConfig | null;
+  try {
+    config = (await getUidConfig(uidHex, env, activeVersion!)) as CardConfig | null;
+  } catch (error: unknown) {
+    logger.error("Card config check failed", { action: "card_tap", uidHex, error: getErrorMessage(error) });
+    return { verified: false, refusal: errorResponse("Card configuration unavailable", 503) };
+  }
+  logger.info("Card config loaded", {
+    action: "card_tap",
+    uidHex,
+    paymentMethod: config?.payment_method,
+    cardState: cardState.state,
+    activeVersion,
+  });
+
+  if (!config) {
+    logger.error("UID not found in configuration", { action: "card_tap", uidHex });
+    return { verified: false, refusal: errorResponse("UID not found in config", 404) };
+  }
+
+  const cmacResult = validateCmac(uidHex, ctr, cHex, config, env, request.url);
+  if (cmacResult.error) return { verified: false, refusal: cmacResult.error };
+
+  // The counter mark and the read row belong to the key version that
+  // authenticated this tap (C3e). Relay modes carry no K2 of their own.
+  const keyVersion: number | undefined = config.K2
+    ? authenticatingKeyVersion(uidHex, config.K2, env, cardState)
+    : activeVersion;
+
+  return {
+    verified: true,
+    value: {
+      uidHex,
+      ctr,
+      counterValue,
+      config,
+      cmac_validated: cmacResult.cmac_validated!,
+      proxyRelayMode: cmacResult.proxyRelayMode!,
+      cashuRelayMode: cmacResult.cashuRelayMode!,
+      keyVersion,
+    },
+  };
+}
+
 export async function handleLnurlw(request: Request, env: Env): Promise<Response> {
   try {
   const url = new URL(request.url);
@@ -293,89 +402,39 @@ export async function handleLnurlw(request: Request, env: Env): Promise<Response
     return errorResponse("Invalid card data", 400);
   }
 
-  const decryption: ExtractResult = extractUIDAndCounter(pHex, env);
-  if (!decryption.success) {
-    logger.error("Failed to extract UID and counter", { action: "card_tap", error: decryption.error });
-    return errorResponse(decryption.error);
+  const tap = extractTapDecodings(pHex, env);
+  if (!tap.success) {
+    logger.error("Failed to extract UID and counter", { action: "card_tap", error: tap.error });
+    return errorResponse(tap.error);
   }
 
-  const { uidHex: rawUid, ctr } = decryption;
+  // Issue #149: the block may decode under more than one candidate key. Every
+  // reading is put to the card's second key and the one that verifies is the
+  // card. No reading verifies: the first reading's refusal is the answer, as
+  // a single reading gets it today. Two verify: the tap is refused and the
+  // finding is logged; the first of two is never picked.
+  const selection = await selectVerifiedTap(tap.decodings, (reading) => authenticateReading(request, env, cHex, reading));
 
-  if (!rawUid) {
-    logger.error("UID is undefined after decryption", { action: "card_tap", pHex: "[REDACTED]", cHex: "[REDACTED]" });
-    return errorResponse("Failed to extract UID from payload", 400);
-  }
-
-  const uidHex: string = rawUid.toLowerCase();
-
-  const tapRateLimit = await checkRateLimit(request, env, {
-    maxRequests: TAP_RATE_LIMIT_REQUESTS,
-    windowSeconds: TAP_RATE_LIMIT_WINDOW,
-    customKey: `tap:${uidHex}`,
-  });
-  if (!tapRateLimit.allowed) {
-    logger.warn("Card tap rate limited", { action: "card_tap", uidHex });
-    return errorResponse("Rate limited — try again later", 429);
-  }
-
-  const rawCounter = parseInt(ctr, 16);
-  if (!Number.isFinite(rawCounter)) return errorResponse("Invalid counter value", 400);
-  const counterValue = rawCounter;
-
-  logger.info("LNURLW decrypted", { action: "card_tap", uidHex, counterValue });
-
-  let cardState: CardStateRow;
-  try {
-    cardState = await getCardState(env, uidHex);
-  } catch (error: unknown) {
-    logger.error("Card state check failed", { action: "card_tap", uidHex, error: getErrorMessage(error) });
-    return errorResponse("Card state unavailable", 503);
-  }
-
-  if (!canWithdraw(cardState.state)) {
-    if (cardState.state === CARD_STATE.TERMINATED) {
-      return errorResponse("Card has been terminated. Re-activate to use.", 403);
+  if (selection.kind === "none") {
+    if (!selection.first) {
+      logger.error("Failed to extract UID and counter", { action: "card_tap", error: UNDECODABLE_TAP_MSG });
+      return errorResponse(UNDECODABLE_TAP_MSG);
     }
-    if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
-      return errorResponse("Card is pending wipe. Complete wipe and re-activate to use.", 403);
-    }
-    return errorResponse("Card is not available for withdrawal.", 403);
+    return selection.first.refusal;
   }
 
-  const versionResult = await resolveCardVersion(uidHex, ctr, cHex, env, cardState);
-  if (versionResult.error) return versionResult.error;
-  const { activeVersion } = versionResult;
-
-  let config: CardConfig | null;
-  try {
-    config = (await getUidConfig(uidHex, env, activeVersion!)) as CardConfig | null;
-  } catch (error: unknown) {
-    logger.error("Card config check failed", { action: "card_tap", uidHex, error: getErrorMessage(error) });
-    return errorResponse("Card configuration unavailable", 503);
-  }
-  logger.info("Card config loaded", {
-    action: "card_tap",
-    uidHex,
-    paymentMethod: config?.payment_method,
-    cardState: cardState.state,
-    activeVersion,
-  });
-
-  if (!config) {
-    logger.error("UID not found in configuration", { action: "card_tap", uidHex });
-    return errorResponse("UID not found in config", 404);
+  if (selection.kind === "ambiguous") {
+    logAmbiguousTap("lnurlw", tap.decodings, selection.verified);
+    return ambiguousTapResponse();
   }
 
-  const cmacResult = validateCmac(uidHex, ctr, cHex, config, env, request.url);
-  if (cmacResult.error) return cmacResult.error;
-
-  // The counter mark and the read row belong to the key version that
-  // authenticated this tap (C3e). Relay modes carry no K2 of their own.
-  const keyVersion: number | undefined = config.K2
-    ? authenticatingKeyVersion(uidHex, config.K2, env, cardState)
-    : activeVersion;
-
-  return await routeByPaymentMethod(request, env, uidHex, pHex, cHex, ctr, counterValue, config, cmacResult.cmac_validated!, cmacResult.proxyRelayMode!, cmacResult.cashuRelayMode!, keyVersion);
+  const authenticated = selection.value;
+  return await routeByPaymentMethod(
+    request, env,
+    authenticated.uidHex, pHex, cHex, authenticated.ctr, authenticated.counterValue,
+    authenticated.config, authenticated.cmac_validated, authenticated.proxyRelayMode, authenticated.cashuRelayMode,
+    authenticated.keyVersion,
+  );
 
   } catch (err: unknown) {
     logger.error("Unhandled error in handleLnurlw", { action: "card_tap", error: getErrorMessage(err) });

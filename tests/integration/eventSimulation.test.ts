@@ -13,10 +13,13 @@
 // checkpoint: each card's Durable Object (balance, transaction sum, state),
 // each shift's summary row, and the venue totals of /operator/reconciliation/data.
 //
-// One behaviour is pinned, not approved: a retry the ledger absorbs is counted
-// again by the shift summary (PAYMENT-INTENTS.md section 1 says "at-least-once"),
-// so the dashboard's outstanding balance exceeds the card ledgers by exactly the
-// absorbed retries. See the finding named in the message it prints when it fails.
+// A retry the ledger absorbs (the same idempotency key sent again) is NOT counted
+// again by the shift summary: the record is written under a key derived from the
+// operation, so the dashboard's outstanding balance tracks the card ledgers. The
+// audit log stays at-least-once on purpose (the retry is an event worth keeping,
+// marked idempotentReplay). One behaviour is still pinned, not approved: a refund
+// credits the card while the dashboard subtracts it (FINDING-1); the reconciler
+// names it in the message it prints when that changes.
 //
 // Profiles (binding EVENT_SIM_PROFILE, default smoke; EVENT_SIM_SEED overrides
 // the seed). The Workers runtime does not see the host's environment: the
@@ -146,9 +149,9 @@ interface SimCard {
 
 /** What the event did, decided before each request is sent. */
 interface EventOracle {
-  /** Per shift: every operation the handler completed, absorbed retries included. */
+  /** Per shift: every operation the ledger applied. An absorbed retry moves nothing and is not counted. */
   shifts: Map<string, Totals>;
-  /** The absorbed retries inside `shifts`: money that moved once and is counted twice. */
+  /** The absorbed retries: money that moved once. The dashboard must not count it a second time. */
   retries: Totals;
   lnurlWithdrawCount: number;
   lnurlWithdrawTotal: number;
@@ -171,7 +174,7 @@ function emptyOracle(): EventOracle {
 
 interface ReconciliationReport {
   discrepancies: string[];
-  /** What the shift summaries and venue totals should say: operations plus absorbed retries. */
+  /** What the shift summaries and venue totals should say: the applied operations. */
   reported: Totals;
   totalCardBalance: number;
   /** venue outstanding balance minus what the card ledgers and the withdrawals account for. */
@@ -236,16 +239,23 @@ function reconcileVenue(
     discrepancies.push(`venueTotals.netCashIn delta ${deltaNetCashIn} != oracle ${reported.topupTotal - reported.refundTotal}`);
   }
 
-  const retriesCountedAgain = oracle.retries.topupTotal - oracle.retries.chargeTotal;
-  const expectedOutstanding = totalCardBalance + oracle.lnurlWithdrawTotal - 2 * reported.refundTotal + retriesCountedAgain;
+  const absorbedRetries = oracle.retries.topupTotal - oracle.retries.chargeTotal;
+  // A refund credits the card (its balance grows) while the dashboard treats it
+  // as money out: outstanding balance = top-ups - charges - refunds + voids. The
+  // two views therefore differ by exactly twice the refunds (FINDING-1). An
+  // absorbed retry is counted once: if the dashboard exceeds this by the absorbed
+  // retries, the exactly-once shift record regressed.
+  const expectedOutstanding = totalCardBalance + oracle.lnurlWithdrawTotal - 2 * reported.refundTotal;
   const deltaOutstanding = recon.venueTotals.outstandingBalance - baseline.venueTotals.outstandingBalance;
   if (deltaOutstanding !== expectedOutstanding) {
+    const countedAgain = deltaOutstanding - expectedOutstanding === absorbedRetries && absorbedRetries > 0;
     discrepancies.push(
       `venueTotals.outstandingBalance delta ${deltaOutstanding} != card balances ${totalCardBalance} + LNURL withdrawals ` +
-        `${oracle.lnurlWithdrawTotal} - 2 x refunds ${reported.refundTotal} + retries counted again ${retriesCountedAgain} ` +
-        "(a refund leaves the card and the dashboard moving opposite ways, FINDING-1; an absorbed retry is counted again " +
-        "by the shift summary, PAYMENT-INTENTS.md section 1: if the dashboard now equals the card ledgers, that is fixed, " +
-        "so update this expectation and close the finding)",
+        `${oracle.lnurlWithdrawTotal} - 2 x refunds ${reported.refundTotal}` +
+        (countedAgain
+          ? ` (= exactly the ${absorbedRetries} of absorbed retries: the shift summary counted a retry again)`
+          : " (a refund leaves the card and the dashboard moving opposite ways, FINDING-1: if the refund sign is settled, " +
+            "update this expectation and close the finding)"),
     );
   }
 
@@ -426,11 +436,32 @@ describe("Unit C4: event simulation reconciler (pure checks)", () => {
     const shift = oracle.shifts.get(shiftId)!;
     const recon: ReconData = {
       summaries: [{ shiftId, ...shift }],
-      venueTotals: { ...shift, outstandingBalance: 1100, netCashIn: 1400 },
+      venueTotals: { ...shift, outstandingBalance: 700, netCashIn: 1400 },
       truncated: false,
     };
     const report = reconcileVenue([card], [{ uid: card.uid, doBalance: 650, doTxnSum: 650, doState: "active" }], recon, baseline, oracle);
     expect(report.discrepancies).toEqual([]);
+    expect(report.dashboardOvercountVsLedger).toBe(0);
+  });
+
+  it("names a dashboard that counts an absorbed retry again", () => {
+    const { shiftId, oracle, baseline } = fixture();
+    const shift = oracle.shifts.get(shiftId)!;
+    // top-up 1400 and charge 300 applied once; the retry of a 400 top-up is counted a second time.
+    const recon: ReconData = {
+      summaries: [{ shiftId, ...shift, topupCount: 3, topupTotal: 1800 }],
+      venueTotals: { ...shift, topupCount: 3, topupTotal: 1800, netCashIn: 1800, outstandingBalance: 1100 },
+      truncated: false,
+    };
+    const report = reconcileVenue([card], [{ uid: card.uid, doBalance: 650, doTxnSum: 650, doState: "active" }], recon, baseline, oracle);
+    expect(report.discrepancies).toEqual([
+      `shift ${shiftId} topupCount: 3 != oracle 2`,
+      `shift ${shiftId} topupTotal: 1800 != oracle 1400`,
+      "venueTotals.topupCount delta 3 != oracle 2",
+      "venueTotals.topupTotal delta 1800 != oracle 1400",
+      "venueTotals.netCashIn delta 1800 != oracle 1400",
+      "venueTotals.outstandingBalance delta 1100 != card balances 650 + LNURL withdrawals 50 - 2 x refunds 0 (= exactly the 400 of absorbed retries: the shift summary counted a retry again)",
+    ]);
     expect(report.dashboardOvercountVsLedger).toBe(400);
   });
 
@@ -461,9 +492,8 @@ describe("Unit C4: event simulation reconciler (pure checks)", () => {
       `shift ${shiftId} chargeTotal: 250 != oracle 300`,
       "venueTotals.chargeTotal delta 250 != oracle 300",
       "venueTotals.netCashIn delta 900 != oracle 1400",
-      expect.stringContaining("venueTotals.outstandingBalance delta 800 != card balances 700 + LNURL withdrawals 0 - 2 x refunds 0 + retries counted again 400"),
+      "venueTotals.outstandingBalance delta 800 != card balances 700 + LNURL withdrawals 0 - 2 x refunds 0 (a refund leaves the card and the dashboard moving opposite ways, FINDING-1: if the refund sign is settled, update this expectation and close the finding)",
     ]);
-    expect(report.discrepancies[7]).toContain("PAYMENT-INTENTS.md section 1");
   });
 
   it("reports a shift the dashboard lost and a card without a snapshot", () => {
@@ -531,8 +561,7 @@ describe("Unit C4: multi-operator event simulation", () => {
           const again = await topUp(card, station, amount, idempotencyKey);
           expect(again.status, `top-up retry ${card.uid}`).toBe(200);
           expect(await again.json()).toMatchObject({ idempotentReplay: true, amount, balance: card.balance });
-          shift.topupCount++;
-          shift.topupTotal += amount;
+          // Nothing moved a second time: the shift summary must not count it again.
           oracle.retries.topupCount++;
           oracle.retries.topupTotal += amount;
         }),
@@ -576,8 +605,7 @@ describe("Unit C4: multi-operator event simulation", () => {
             const again = await charge(card, station, amount, line, idempotencyKey);
             expect(again.status, `charge retry ${card.uid}`).toBe(200);
             expect(await again.json()).toMatchObject({ idempotentReplay: true, amount, balance: card.balance });
-            shift.chargeCount++;
-            shift.chargeTotal += amount;
+            // Nothing moved a second time: the shift summary must not count it again.
             oracle.retries.chargeCount++;
             oracle.retries.chargeTotal += amount;
           }),
@@ -670,9 +698,10 @@ describe("Unit C4: multi-operator event simulation", () => {
     }
 
     const final = await checkpoint("at close", cards, lateDesk, baseline, oracle);
-    const retriesCountedAgain = oracle.retries.topupTotal - oracle.retries.chargeTotal;
+    const absorbedRetries = oracle.retries.topupTotal - oracle.retries.chargeTotal;
     expect(oracle.retries.topupCount + oracle.retries.chargeCount).toBeGreaterThan(0);
-    expect(final.dashboardOvercountVsLedger).toBe(retriesCountedAgain);
+    // No refunds in this event, so the dashboard equals the card ledgers exactly.
+    expect(final.dashboardOvercountVsLedger).toBe(0);
 
     const operations =
       final.reported.topupCount +
@@ -693,7 +722,7 @@ describe("Unit C4: multi-operator event simulation", () => {
         charges: { count: final.reported.chargeCount, total: final.reported.chargeTotal },
         voids: { count: final.reported.voidCount, total: final.reported.voidTotal },
         lnurlWithdrawals: { count: oracle.lnurlWithdrawCount, total: oracle.lnurlWithdrawTotal },
-        retriesAbsorbed: { count: oracle.retries.topupCount + oracle.retries.chargeCount, countedAgainByTheDashboard: retriesCountedAgain },
+        retriesAbsorbed: { count: oracle.retries.topupCount + oracle.retries.chargeCount, moneyThatMovedOnce: absorbedRetries, countedAgainByTheDashboard: final.dashboardOvercountVsLedger },
         refusals: {
           insufficientBalance: oracle.insufficientRefusals,
           terminatedCard: oracle.terminatedRefusals,

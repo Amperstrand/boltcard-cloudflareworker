@@ -11,12 +11,12 @@ describe("matchCardIssuer candidate loop (issue #133)", () => {
     const tried: string[] = [];
     const deps: MatchCardIssuerDeps = {
       getCandidates: () => [CANDIDATE_1, CANDIDATE_2],
-      decrypt: (_p, keyHex) => {
+      decode: (_p, keyHex) => {
         tried.push(keyHex);
         if (keyHex === CANDIDATE_1.hex) {
-          return { success: true, uidHex: "04deadbeef0001", ctr: "ffffff" };
+          return { success: true, decodings: [{ uidHex: "04deadbeef0001", ctr: "ffffff" }] };
         }
-        return { success: true, uidHex: "04b10000000001", ctr: "000002" };
+        return { success: true, decodings: [{ uidHex: "04b10000000001", ctr: "000002" }] };
       },
       getCardState: async () => null,
       getPerCardKeys: () => null,
@@ -43,11 +43,11 @@ describe("matchCardIssuer candidate loop (issue #133)", () => {
   test("distinguishes decrypted-but-unverified from no-candidate-decrypted and leaks no UID or key", async () => {
     const deps: MatchCardIssuerDeps = {
       getCandidates: () => [CANDIDATE_1, CANDIDATE_2],
-      decrypt: (_p, keyHex) => {
+      decode: (_p, keyHex) => {
         if (keyHex === CANDIDATE_1.hex) {
-          return { success: true, uidHex: "04deadbeef0001", ctr: "ffffff" };
+          return { success: true, decodings: [{ uidHex: "04deadbeef0001", ctr: "ffffff" }] };
         }
-        return { success: false, error: "Invalid card data" };
+        return { success: false, reason: "undecodable", error: "Invalid card data" };
       },
       getCardState: async () => null,
       getPerCardKeys: () => null,
@@ -70,7 +70,7 @@ describe("matchCardIssuer candidate loop (issue #133)", () => {
   test("marks decryptedWithoutVerification false when no candidate can decrypt", async () => {
     const deps: MatchCardIssuerDeps = {
       getCandidates: () => [CANDIDATE_1, CANDIDATE_2],
-      decrypt: () => ({ success: false, error: "Invalid card data" }),
+      decode: () => ({ success: false, reason: "undecodable", error: "Invalid card data" }),
       getCardState: async () => null,
       getPerCardKeys: () => null,
       getUniquePerCardK1s: () => [],

@@ -300,7 +300,9 @@ retries (`utils/schemas.ts`, D-020). The Durable Object answers a retry that car
 original result and `idempotentReplay: true`, before the lifecycle and balance checks; a key that names a
 different operation is refused with 409 and a malformed key with 400; without a key the operation is applied
 again. The handler writes the audit event for an absorbed retry as well (`handlers/topupHandler.ts`), so
-the ledger is exact and the audit log and the shift summary are at least once.
+the ledger is exact and the audit log is at least once. The shift summary counts the operation once: its
+record is named after the idempotency key, every answer rewrites that record, and the first shift to count
+it leaves a mark that keeps a retry answered in another shift from counting it again (D-039).
 
 **Settlement outcome.** For `clnrest` the Worker writes `transmitted = 1` and status `paying` before it
 calls the node, and records what the node answered as `completed`, `failed` or `unknown`
@@ -310,12 +312,20 @@ reconciliation (same document).
 
 ## 8. Reporting
 
-Reports are derived from KV records that are written after the ledger has answered, so they are at least
-once, eventually consistent and not a snapshot. The audit log (`utils/auditLog.ts`) appends one record per
-operator action. Shift summaries (`utils/shiftSummary.ts`) are totals derived on read from those records; a
-listing that stops at its bound (100 pages, at most 200 summaries) reports `truncated: true` (D-023). A
-card's balance is read from the Durable Object, never from a summary. The pages are
-`/operator/reconciliation`, `/operator/audit/export` and `/operator/shift/report` (`routes/operator.ts`).
+Reports are derived from KV records that are written after the ledger has answered, so they are eventually
+consistent and not a snapshot. The audit log (`utils/auditLog.ts`) appends one record per operator answer,
+an absorbed retry included, and is therefore at least once. Shift summaries (`utils/shiftSummary.ts`) are
+totals derived on read from append-only records; an operation that carries an idempotency key is counted
+once (D-039). The venue totals cover every shift found; the per-shift table lists the `MAX_SHIFT_SUMMARIES`
+(200) most recent rows and `/operator/reconciliation/data` says how many it omitted (`totalShifts`,
+`shiftsOmitted`). A record listing that stops at its bound (100 pages) reports `truncated: true` (D-023) and
+the shift report repeats it in the `X-Shift-Report-Truncated` header and a banner on the page. A card's
+balance is read from the Durable Object, never from a summary. A store read that fails fails the report
+(500): the report readers throw. `/operator/health/data` catches the failure and answers with zero
+financial totals, and `listShiftSummaries()` / `getShiftSummary()` (hints, the ledger model harness and
+tests) answer empty. The pages are
+`/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
+(`routes/operator.ts`).
 
 ## 9. Browser code
 
@@ -390,7 +400,6 @@ test.
 |---|---|---|
 | A card with a non-empty SDM MAC window passes step 1 and is refused by the callback | the wallet fetches an invoice for a withdrawal that cannot be paid; refusal at step 1 exists behind `REFUSE_WINDOWED_MAC`, off by default | issue #132, `SECURITY-FINDINGS.md` OWNER-15, decision D-036 |
 | `extractUIDAndCounter` keeps the first K1 candidate whose plaintext starts with `C7` | with an unrelated candidate ahead of the card's key, about 1 tap in 256 is refused with 403; it fails closed | issue #149, `SECURITY-FINDINGS.md` OWNER-16 |
-| The audit event is written again for an absorbed retry | the shift summary counts a retried top-up or charge twice; the ledger does not | `handlers/topupHandler.ts`, `handlers/posChargeHandler.ts` |
 | The POS amount is the client's number | a modified page could charge a different amount from the sum of its lines; the lines are recorded, not checked | C3FR-8, `handlers/posChargeHandler.ts` |
 | `/void` has no lifecycle check of its own | the handler's card-tap check gates the route; a card terminated between that check and the write can still be voided | C3HR-3, `durableObjects/cardReplay/balanceHandlers.ts` |
 | `wrangler.toml` binds no `RATE_LIMITS` and sets no `WORKER_ENV` | request and login limits do not count, and the development issuer key, the development session secret and the test session stay accepted unless the variable is supplied outside the repository | `SECURITY-FINDINGS.md` OWNER-1, OWNER-2 |

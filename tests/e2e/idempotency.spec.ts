@@ -32,6 +32,23 @@ async function exportCardState(page: Page, uid: string): Promise<CardExportPaylo
   }, uid);
 }
 
+interface VenueTotals {
+  topupCount: number;
+  topupTotal: number;
+  chargeCount: number;
+  chargeTotal: number;
+}
+
+/** The venue totals of /operator/reconciliation/data, read in the operator's session. */
+async function readVenueTotals(page: Page): Promise<VenueTotals> {
+  return page.evaluate(async () => {
+    const resp = await fetch("/operator/reconciliation/data");
+    if (!resp.ok) throw new Error(`reconciliation data failed: ${resp.status}`);
+    const body = (await resp.json()) as { venueTotals: VenueTotals };
+    return body.venueTotals;
+  });
+}
+
 async function enterKeypad(page: Page, digits: string): Promise<void> {
   for (const ch of digits) {
     await page.locator(`#keypad button[data-key="${ch}"]`).click();
@@ -72,6 +89,7 @@ test.describe("Operator page idempotency (C3g M2)", () => {
 
     await page.goto("/operator/topup", { waitUntil: "domcontentloaded" });
     await expect(page.locator("#wedge-input")).toBeVisible();
+    const venueBefore = await readVenueTotals(page);
 
     const sentBodies: Record<string, unknown>[] = [];
     const observedResponses: ObservedResponse[] = [];
@@ -141,6 +159,13 @@ test.describe("Operator page idempotency (C3g M2)", () => {
       balance_after: 500,
       idempotency_key: firstKey,
     });
+
+    // The retry moved nothing a second time, so the reconciliation dashboard
+    // counts the top-up once as well: it used to exceed the card ledgers by the
+    // absorbed retries.
+    const venueAfter = await readVenueTotals(page);
+    expect(venueAfter.topupCount - venueBefore.topupCount).toBe(1);
+    expect(venueAfter.topupTotal - venueBefore.topupTotal).toBe(500);
 
     const api = makeApiHelpers(nfcProvider, nfcSetupPage);
     const bal = await api.balanceCheck();
@@ -237,6 +262,7 @@ test.describe("Operator page idempotency (C3g M2)", () => {
 
     await page.goto("/operator/pos", { waitUntil: "domcontentloaded" });
     await expect(page.locator("#pos-root")).toBeVisible();
+    const venueBefore = await readVenueTotals(page);
 
     const sentBodies: Record<string, unknown>[] = [];
     const observedResponses: ObservedResponse[] = [];
@@ -308,6 +334,11 @@ test.describe("Operator page idempotency (C3g M2)", () => {
     const api = makeApiHelpers(nfcProvider, nfcSetupPage);
     const bal = await api.balanceCheck();
     expect(bal.data.balance).toBe(700);
+
+    // The absorbed retry is not counted again by the reconciliation dashboard.
+    const venueAfter = await readVenueTotals(page);
+    expect(venueAfter.chargeCount - venueBefore.chargeCount).toBe(1);
+    expect(venueAfter.chargeTotal - venueBefore.chargeTotal).toBe(300);
   });
 
   test("POS charge: same key with different amount answers 409, shows conflict, and next submission carries a new key", async ({

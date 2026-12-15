@@ -1,8 +1,9 @@
 """Hardware-in-the-loop phone-as-reader Web NFC hold, tap-to-origin, and tag-leak verdicts.
 
 Skipped unless pytest is run with ``--hil``. One bench session serves all three verdicts;
-the evidence of the run (verdicts.jsonl, samples.jsonl, logcat-nfc.txt, worker-requests.log,
-screenshots, summary.json) is written to the run directory printed on failure.
+the evidence of the run (verdicts.jsonl, samples.jsonl, logcat-nfc.txt, logcat-window.txt,
+worker-requests.log, screenshots, summary.json) is written to the run directory printed on
+failure.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ import pytest
 
 from .bench import BenchLease
 from .card_source import CardSource
+from .conftest import resolved_hil_options
 from .evidence import EvidenceRun
 from .phone import Phone
 from .site import LocalWorkerSite
@@ -49,6 +51,7 @@ def phone_reader_run(
         evidence=hil_evidence_run,
         config=config,
         places=hil_bench_lease.places,
+        options=resolved_hil_options(request.config),
     )
 
 
