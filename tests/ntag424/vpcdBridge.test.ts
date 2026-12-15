@@ -94,6 +94,8 @@ interface RunOptions {
   input?: string;
   env?: Record<string, string | undefined>;
   umask?: string;
+  /** Ends the bridge when it is still running after this long: for one that would wait forever. */
+  limitMs?: number;
 }
 
 function spawnBridge(args: string[], env: Record<string, string | undefined>, umask?: string): SpawnedBridge {
@@ -136,7 +138,11 @@ function runBridge(args: string[], options: RunOptions = {}): Promise<ScriptResu
   return new Promise((resolve) => {
     const proc = spawnBridge(args, options.env ?? {}, options.umask);
     const seen = capture(proc);
-    void seen.closed.then((code) => resolve({ code, stdout: seen.stdout, stderr: seen.stderr }));
+    const killer = options.limitMs === undefined ? undefined : setTimeout(() => proc.kill("SIGKILL"), options.limitMs);
+    void seen.closed.then((code) => {
+      if (killer !== undefined) clearTimeout(killer);
+      resolve({ code, stdout: seen.stdout, stderr: seen.stderr });
+    });
     if (options.input !== undefined) proc.stdin.write(options.input);
     proc.stdin.end();
   });
@@ -696,6 +702,28 @@ describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file",
         expect(result.stderr, `mode ${mode.toString(8)}`).toBe("");
         expect(JSON.parse(result.stdout)).toEqual({ ok: true, hex: SYNTHETIC_UID.toUpperCase() });
       }
+    });
+  });
+
+  it("a pipe at the path of the key file or of the state file is refused like any other file that is not regular, and never waited on", async () => {
+    await withBench(async (bench) => {
+      const pipe = path.join(bench.dir, "a-pipe");
+      execFileSync("mkfifo", [pipe]);
+      // Bounded, since a bridge that waited on a pipe for a writer would never end and never say anything.
+      const bounded = { limitMs: KEEPS_RUNNING_AFTER_MS };
+
+      const asKeyFile = await runBridge(argsFor(pipe, ["--state-file", bench.stateFile]), bounded);
+      expectRefusal(asKeyFile, "a pipe as the key file", /^The issuer key file is not a regular file\.\n$/);
+      expect(existsSync(bench.stateFile)).toBe(false);
+
+      const asStateFile = await runBridge(["--state-file", pipe], { ...bounded, input: '{"op":"uid"}\n' });
+      expectRefusal(asStateFile, "a pipe as the state file", /^The state file is not a regular file\.\n$/);
+
+      const device = await runBridge(argsFor("/dev/null", ["--state-file", bench.stateFile]), bounded);
+      expectRefusal(device, "a device as the key file", /^The issuer key file is not a regular file\.\n$/);
+      expect(existsSync(bench.stateFile)).toBe(false);
+
+      expect(statSync(pipe).isFIFO(), "the pipe is left as it is").toBe(true);
     });
   });
 

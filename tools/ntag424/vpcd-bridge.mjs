@@ -170,7 +170,9 @@ function readIssuerKey(keyFile) {
   try {
     // O_NOFOLLOW refuses a symbolic link at the moment the file is opened: what is read is never
     // what a link points at, whoever put the link there and whenever.
-    fd = openSync(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
+    // O_NONBLOCK keeps the open from waiting: a pipe at the path would hold the bridge there until
+    // a writer appears, with no output and no exit. It changes nothing for a regular file.
+    fd = openSync(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
   } catch (err) {
     if (err instanceof Error && err.code === "ELOOP") {
       fail(SYMBOLIC_LINK);
@@ -230,6 +232,30 @@ function saveState(targetPath, card) {
   }
 }
 
+/** The text of the state file, opened as the key file is: without waiting for a writer, and checked through what was opened. */
+function readStateText(stateFile) {
+  let fd;
+  try {
+    fd = openSync(path.resolve(stateFile), fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
+  } catch (err) {
+    return fail(err instanceof Error && err.code === "ENOENT" ? "The state file does not exist." : "Cannot open the state file.");
+  }
+  let text;
+  let complaint = "The state file is not a regular file.";
+  try {
+    if (fstatSync(fd).isFile()) {
+      text = readFileSync(fd, "utf-8");
+      complaint = undefined;
+    }
+  } catch {
+    complaint = "Cannot read the state file.";
+  } finally {
+    closeSync(fd);
+  }
+  if (complaint !== undefined) fail(complaint);
+  return text;
+}
+
 async function loadModel() {
   try {
     const { registerTsResolveHook } = await import("./ts-resolve.mjs");
@@ -262,12 +288,7 @@ async function main() {
 
   let card;
   if (restore) {
-    let text;
-    try {
-      text = readFileSync(opts.stateFile, "utf-8");
-    } catch {
-      fail("Cannot read the state file.");
-    }
+    const text = readStateText(opts.stateFile);
     let state;
     try {
       // Parsed here and not by the model's loader: a JSON parser's own message quotes the start of

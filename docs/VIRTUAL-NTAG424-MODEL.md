@@ -152,8 +152,8 @@ never printed.
 
 The tool refuses, each with one line on standard error, exit status 2 and nothing on standard output:
 
-- a key file that is missing, empty, not a regular file, larger than 4 KiB, or that holds anything but one
-  key of 32 hex characters;
+- a key file that is missing, empty, not a regular file (a directory, a pipe or a device; nothing is waited
+  on), larger than 4 KiB, or that holds anything but one key of 32 hex characters;
 - an output path that exists already (a file, a directory or a symbolic link, one pointing nowhere
   included), that lies inside a git working tree, or that is standard output (`--out` is required);
 - a missing or malformed `--uid` or `--url-base`, and a counter or a version outside its range;
@@ -222,11 +222,16 @@ A key-shaped argument, a run of 32 hex characters with or without a `0x` prefix 
 refused before anything else is looked at, a request for `--help` or `-h` included, and before the bridge
 loads anything: one line on standard error, exit status 2, nothing on standard output, no state file
 written, and the value is not repeated. Every other refusal ends the same way, never with a stack trace: a
-key file that is missing, a symbolic link, open to others, or holds anything but one key; an unknown option,
-an option without its value, a version or a counter outside its range; a state file that cannot be read or
-written, at the start or at the end; a state file that is not JSON, or that is JSON but not a card state the
-model can load (one fixed line each, quoting nothing from the file, so a key file named as the state file by
-mistake ends there without a character of the key); a standard output that nobody reads any more.
+key file that is missing, a symbolic link, not a regular file, open to others, or holds anything but one
+key; an unknown option, an option without its value, a version or a counter outside its range; a state file
+that is not a regular file, or cannot be read or written, at the start or at the end; a state file that is
+not JSON, or that is JSON but not a card state the model can load (one fixed line each, quoting nothing
+from the file, so a key file named as the state file by mistake ends there without a character of the key);
+a standard output that nobody reads any more.
+
+The key file and the state file are opened without waiting, and checked through what was opened rather than
+through the path: a directory, a pipe or a device at either path is refused in the line above, and a pipe is
+never waited on for a writer.
 
 Nothing the bridge writes to standard output or standard error carries the issuer key or a card key: the
 answer to `{"op":"state"}` names the card's five keys by SHA-256 fingerprint (`keyFingerprints`, beside

@@ -26,6 +26,8 @@ const DOCUMENTED_K1 = "55da174c9608993dc27bb3f30a4a7314";
 const ORIGIN = "https://boltcard.example";
 const KEY_NAMES = ["k0", "k1", "k2", "k3", "k4"] as const;
 const STAND_IN = "5ec12e7a5ec12e7a5ec12e7a5ec12e7a";
+/** How long a script that would wait forever is given before the test ends it. */
+const HANG_AFTER_MS = 5_000;
 
 interface Captured {
   stdout: string;
@@ -37,9 +39,11 @@ interface ScriptResult extends Captured {
 }
 
 interface SpawnedScript {
+  pid: number;
   stdin: { write(data: string): void; end(): void };
   stdout: { on(event: "data", cb: (chunk: unknown) => void): void };
   stderr: { on(event: "data", cb: (chunk: unknown) => void): void };
+  kill(signal?: string): void;
   once(event: "close", cb: (code: number) => void): void;
 }
 
@@ -58,6 +62,8 @@ interface RunOptions {
   env?: Record<string, string | undefined>;
   umask?: string;
   fileLimitBlocks?: number;
+  /** Ends the script when it is still running after this long: for one that would wait forever. */
+  limitMs?: number;
 }
 
 interface Bench {
@@ -93,6 +99,7 @@ function runScript(args: string[], options: RunOptions = {}): Promise<ScriptResu
       cwd: REPO_ROOT,
       env: { ...process.env, ISSUER_KEY: "", ...options.env },
     }) as unknown as SpawnedScript;
+    const killer = options.limitMs === undefined ? undefined : setTimeout(() => proc.kill("SIGKILL"), options.limitMs);
     let stdout = "";
     let stderr = "";
     proc.stdout.on("data", (chunk: unknown) => {
@@ -102,6 +109,7 @@ function runScript(args: string[], options: RunOptions = {}): Promise<ScriptResu
       stderr += String(chunk);
     });
     proc.once("close", (code: number) => {
+      if (killer !== undefined) clearTimeout(killer);
       resolve({ code, stdout, stderr });
     });
     if (options.input !== undefined) {
@@ -385,6 +393,22 @@ describe("tools/ntag424/render-taps.mjs", () => {
       expect(existsSync(bench.out)).toBe(false);
     });
   });
+
+  it("a pipe at the key file's path is refused like any other file that is not regular, and never waited on", async () => {
+    await withBench(`${PUBLIC_KEY}\n`, async (bench) => {
+      const pipe = path.join(bench.dir, "a-pipe");
+      execFileSync("mkfifo", [pipe]);
+      // Bounded, since a script that waited on a pipe for a writer would never end and never say anything.
+      const result = await runScript(argsFor(bench, { keyFile: pipe }), { limitMs: HANG_AFTER_MS });
+
+      expectRefusal(result, "a pipe as the key file", /^The issuer key file is not a regular file\.\n$/);
+      expect(existsSync(bench.out)).toBe(false);
+      expect(statSync(pipe).isFIFO(), "the pipe is left as it is").toBe(true);
+
+      const device = await attemptOn(bench, { keyFile: "/dev/null" });
+      expectRefusal(device, "a device as the key file", /^The issuer key file is not a regular file\.\n$/);
+    });
+  }, 30_000);
 
   it("ends a wrong key file in one clean error line, without quoting it", async () => {
     const cases: Array<{ name: string; content: string | Buffer; line: RegExp }> = [

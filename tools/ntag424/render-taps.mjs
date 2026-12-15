@@ -2,6 +2,7 @@
 import { createHash } from "node:crypto";
 import {
   closeSync,
+  constants as fsConstants,
   existsSync,
   fchmodSync,
   fsyncSync,
@@ -156,11 +157,17 @@ function readKeyText(keyFile) {
   }
   let fd;
   try {
-    fd = openSync(target, "r");
+    // O_NONBLOCK, so that a pipe put at the path after the look taken above is not waited on but
+    // refused below. It changes nothing for a regular file.
+    fd = openSync(target, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK);
   } catch {
     return fail("Cannot open the issuer key file.");
   }
   try {
+    // Through the open file, not the path: the two can differ from the moment the path was looked at.
+    if (!fstatSync(fd).isFile()) {
+      return fail("The issuer key file is not a regular file.");
+    }
     return readBounded(fd);
   } catch {
     return fail("Cannot read the issuer key file.");
