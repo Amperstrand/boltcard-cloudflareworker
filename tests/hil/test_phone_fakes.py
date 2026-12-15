@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 import textwrap
 import time
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
 
 from . import cdp, fakes
+from .conftest import REPO_ROOT
 from .fakes import FakeCdpServer, FakeTab, page_reply, write_executable
 from .phone import (
+    CARD_DATA_CONTAINERS,
     CARD_DATA_RESTORE_EXPR,
     CARD_DATA_SCAN_EXPR,
     CHROME_PACKAGE,
@@ -560,6 +564,47 @@ def test_stale_tabs_of_the_harness_address_are_closed_and_nothing_else() -> None
     assert server.tab_ids() == ["lookalike", "other"]
 
 
+@pytest.mark.parametrize("bad_port", ["abc", "99999"])
+def test_a_harness_address_whose_port_is_not_a_number_is_refused_like_any_other_address(
+    tmp_path: Path, bad_port: str
+) -> None:
+    """Issue #174, item 3. The harness builds this address itself, so no run reaches the case; its port is
+    read inside the guard all the same. Such an address is not the harness's own: every operation that
+    takes it refuses it with the module's sentence and not the parser's, before anything is asked of
+    the browser, in this process and on the bench host."""
+    bad = f"http://127.0.0.1:{bad_port}"
+    refusal = f"refusing non-loopback CDP address: {bad!r}"
+
+    with FakeCdpServer("") as server:
+        for operation, params in (
+            ("close_tabs", {"url_prefix": bad}),
+            ("close_covering_tabs", {"url_prefix": bad}),
+            ("grant", {"origin": bad}),
+        ):
+            with pytest.raises(ValueError, match=re.escape(refusal)) as exc_info:
+                cdp.run(server.port, operation, params)
+            assert str(exc_info.value) == refusal
+        assert server.requests == [], "nothing was asked of the browser"
+        assert server.tab_ids() == ["1"]
+
+    # the same program on the bench host answers over its protocol: the refusal arrives there as the
+    # module's own error, in its sentence
+    fake_adb, _ = _write_fake_adb(tmp_path, locked=False)
+    fake_ssh, _ = _write_fake_ssh(tmp_path, fake_adb)
+    phone = Phone("SYNTH000001", SshAdbTransport(host="bench-small.example", user="root", ssh_bin=str(fake_ssh)))
+    with FakeCdpServer("") as server:
+        for refuse in (
+            lambda: phone.close_stale_tabs(server.port, url_prefix=bad),
+            lambda: phone.grant_nfc_permission(server.port, origin=bad),
+        ):
+            with pytest.raises(CdpError, match=re.escape(refusal)) as exc_info:
+                refuse()
+            assert "Port could not be cast" not in str(exc_info.value)
+            assert "out of range" not in str(exc_info.value)
+
+    assert server.requests == [], "nothing was asked of the browser from there either"
+
+
 def test_the_covering_tab_is_the_other_tab_that_says_it_is_visible() -> None:
     ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
     covering = FakeTab("covering", "http://127.0.0.1:8891/login")
@@ -637,6 +682,20 @@ def test_a_refused_permission_grant_is_an_error_that_names_the_refusal() -> None
     assert server.grants == [{"origin": ORIGIN_95, "permissions": ["nfc"]}]
 
 
+@pytest.mark.parametrize("bad_port", ["abc", "99999"])
+def test_a_browser_socket_address_whose_port_is_not_a_number_is_the_modules_own_error(bad_port: str) -> None:
+    """Issue #174, item 3. The address of the browser's debugger socket is the browser's own, read from
+    `/json/version`. A port in it that is not a number is `CdpError`, like every socket that cannot be
+    used, and not the parser's error; nothing is asked of the socket."""
+    socket_url = f"ws://127.0.0.1:{bad_port}/devtools/browser/1"
+    with FakeCdpServer("", browser_socket=socket_url) as server:
+        with pytest.raises(CdpError, match="no usable port") as exc_info:
+            cdp.run(server.port, "grant", {"origin": ORIGIN_95, "permissions": ["nfc"]})
+
+    assert str(exc_info.value) == f"CDP WebSocket address has no usable port: {socket_url!r}"
+    assert server.grants == []
+
+
 def test_nfc_service_reader_mode_is_read_from_the_line_the_hand_run_greps() -> None:
     assert parse_nfc_reader_mode("mState=On\nmEnableReader: true\n") is True
     assert parse_nfc_reader_mode("mEnableReader: false\n") is False
@@ -652,6 +711,96 @@ def test_the_fake_browser_knows_the_card_data_expressions_by_their_markers() -> 
     assert CARD_DATA_RESTORE_EXPR.startswith(fakes.CARD_DATA_RESTORE_MARKER)
     assert is_card_data_scan(CARD_DATA_SCAN_EXPR) and is_card_data_restore(CARD_DATA_RESTORE_EXPR)
     assert not is_card_data_scan("1+1") and not is_card_data_restore("document.visibilityState")
+
+
+def test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look() -> None:
+    """Issue #174, item 1. The content rule sees the page at a look; what the page renders after the last look
+    was captured. The style the scan injects names the page's own containers of card data, so each is hidden
+    from the moment it is filled, and it is injected at every look, also when the content rule found
+    nothing: an empty container is hidden before it is filled. The restore takes the style away again."""
+    # the rule as the page's style sheet gets it, pinned here in full: a change in `phone.py` must fail
+    assert CARD_DATA_CONTAINERS == ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")
+    selector = ", ".join(f"#{name}" for name in CARD_DATA_CONTAINERS)
+    assert f'  const containers = {json.dumps(selector)};\n' in CARD_DATA_SCAN_EXPR
+    assert 'const mark = "data-hil-card-data";' in CARD_DATA_SCAN_EXPR
+    assert 'const styleId = "hil-card-data-style";' in CARD_DATA_SCAN_EXPR
+    assert (
+        'style.textContent = "[" + mark + "], " + containers + " { visibility: hidden !important; }";'
+        in CARD_DATA_SCAN_EXPR
+    )
+    assert "if (!document.getElementById(styleId)) {" in CARD_DATA_SCAN_EXPR
+    assert "marked.size &&" not in CARD_DATA_SCAN_EXPR, "the style is not withheld while nothing was found"
+    assert 'document.getElementById("hil-card-data-style")' in CARD_DATA_RESTORE_EXPR
+    assert "if (style) style.remove();" in CARD_DATA_RESTORE_EXPR
+
+
+class _TemplateElements(HTMLParser):
+    """The elements of the login page's template that carry an id: their tag, what is inside them, and
+    the ids above them."""
+
+    _EMPTY = {"meta", "link", "br", "hr", "img", "input", "path", "source", "wbr"}
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.open: list[tuple[str, str]] = []
+        self.tag_of: dict[str, str] = {}
+        self.above: dict[str, list[str]] = {}
+        self.ids_inside: dict[str, set[str]] = {}
+        self.tags_inside: dict[str, set[str]] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        element_id = dict(attrs).get("id") or ""
+        if element_id:
+            self.tag_of[element_id] = tag
+            self.above[element_id] = [opened_id for _, opened_id in self.open if opened_id]
+        for _, opened_id in self.open:
+            if not opened_id:
+                continue
+            self.tags_inside.setdefault(opened_id, set()).add(tag)
+            if element_id:
+                self.ids_inside.setdefault(opened_id, set()).add(element_id)
+        if tag not in self._EMPTY:
+            self.open.append((tag, element_id))
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        if tag not in self._EMPTY:
+            self.open.pop()
+
+    def handle_endtag(self, tag: str) -> None:
+        for index in range(len(self.open) - 1, -1, -1):
+            if self.open[index][0] == tag:
+                del self.open[index:]
+                return
+
+
+def test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness_taps() -> None:
+    """Issue #174, item 1. The containers the injected style hides are the login page's own, read from its
+    template and script: each exists there empty from load and is filled with card data by the script, and
+    every container the script fills with the key preview is among them. None holds the start button, the
+    one control of the page the harness taps (the `Allow` prompt is Android's own, not in the page)."""
+    assert CARD_DATA_CONTAINERS == ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")
+
+    page = _TemplateElements()
+    page.feed((REPO_ROOT / "templates" / "loginPage.ts").read_text(encoding="utf-8"))
+    assert not page.open, "the template is read whole"
+    script = (REPO_ROOT / "static" / "js" / "login.js").read_text(encoding="utf-8")
+    filled = set(re.findall(r"getElementById\('([^']+)'\)\.(?:replaceChildren\(|textContent = )", script))
+
+    for name in CARD_DATA_CONTAINERS:
+        assert name in page.tag_of, f"the template has no element #{name}"
+        assert name in filled, f"the script fills no #{name}"
+        assert not page.ids_inside.get(name) and not page.tags_inside.get(name), f"#{name} is not empty from load"
+
+    key_previews = set(re.findall(r"getElementById\('([^']+)'\)\.replaceChildren\(buildKeysRows\(", script))
+    assert key_previews == {"undep-keys", "pub-keys", "priv-keys"}
+    assert key_previews <= set(CARD_DATA_CONTAINERS)
+
+    start_button = "nfc-start-btn"
+    assert start_button in page.tag_of
+    for name in CARD_DATA_CONTAINERS:
+        assert start_button not in page.ids_inside.get(name, set())
+        assert not page.tags_inside.get(name, set()) & {"button", "a", "input", "select", "textarea", "label", "summary"}
 
 
 def test_card_data_scan_answer_is_parsed_and_an_incomplete_one_is_refused() -> None:
