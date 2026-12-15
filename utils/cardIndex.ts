@@ -3,7 +3,9 @@ import type { Env, CardStateRow } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { KV_LIST_LIMIT, CARD_INDEX_TTL } from "./constants.js";
 
-const KEY_PREFIX = "card_idx:";
+/** The key prefix of the card index in the UID_CONFIG namespace. */
+export const CARD_INDEX_PREFIX = "card_idx:";
+const KEY_PREFIX = CARD_INDEX_PREFIX;
 
 interface CardIndexMetadata {
   state?: string;

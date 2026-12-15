@@ -70,6 +70,18 @@ state; the full account of a change is in the pull request.
 - The Worker's request log names a `/static/` request with its query, so two versions of one script can
   be told apart in a log; every other path is logged by its pathname as before (issue #170, pull request
   from branch `w5/170-versioned-scripts`).
+- The health page counts the cards in their own request, one page of the card index at a time
+  (`/operator/health/cards`), and `/operator/health/data` carries only the probes, the financial totals and
+  the recent events, with `cards` null. On the public deployment the data request read every card (about
+  8,000 store reads) before the shift records, the reads that followed failed in the same invocation, and
+  the page answered zero financial totals and no recent events. The page adds the pages up and says how
+  many cards could not be read. A figure that could not be read is absent (`null`: `financials`,
+  `recentEvents`) and shown as a dash with a note, never as zero or as "no recent activity"; a listed card
+  record that cannot be read, or that is not a card record, is counted as unread instead of failing the
+  request. The cards are counted on the first load, on a manual refresh and on an automatic refresh once
+  the last count is five minutes old, one count at a time, and the page says when it last counted them.
+  A page holds up to 999 cards, so that a request makes at most 1,000 store operations (issue #168,
+  decision D-041, branch `w3/health-data-bounded`).
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).

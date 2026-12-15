@@ -328,13 +328,21 @@ As an auditor, I want a voided charge to stay out of the list of charges that ca
 
 ### AU-08 Check system health and where the balance sits
 As an auditor, I want a health page with status, latency, activity and the largest balances, so that I can see whether something looks wrong.
-- Given a running service, when I open the health page, then what it shows agrees with its data endpoint.
+- Given a running service, when I open the health page, then what it shows agrees with its data endpoints.
 - Proven by: `tests/e2e/health-dashboard.spec.ts` — "renders status, latency, activity, and top balances consistent with the API"
+- Given more cards than one page of the card index holds, when I open the health page, then it counts them all; and when a card cannot be read, then it says how many.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "adds the pages up and says how many cards could not be read"
+- Given a figure that could not be read, when I open the health page, then it is shown as unread with a note, never as zero; and when nothing was counted, then nothing is shown as counted.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "shows the financial figures as unread when they could not be read"; `tests/e2e/health-dashboard.spec.ts` — "shows nothing as counted when the first page could not be read"
+- Given a health page left open, when five minutes have passed since it counted the cards, then it counts them again and says when it last counted them.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "counts the cards again after five minutes, and says when it counted them"; `tests/e2e/health-dashboard.spec.ts` — "counts once when several refreshes arrive while a count is running"
+- Given a count that fails half way, when the next count gets nothing, then nothing is shown as counted and no earlier count is named for it.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "shows dashes, not a half count, once a count has failed half way"
 
 ### AU-09 Keep the health data closed
 As an auditor, I want the health data refused without a session, so that card balances are not public.
-- Given no operator session, when I call the health data endpoint, then it is refused.
-- Proven by: `tests/e2e/health-dashboard.spec.ts` — "unauthenticated data endpoint is rejected"
+- Given no operator session, when I call the health data endpoint or the card figures endpoint, then it is refused.
+- Proven by: `tests/e2e/health-dashboard.spec.ts` — "unauthenticated /operator/health/data is rejected"; `tests/e2e/health-dashboard.spec.ts` — "unauthenticated /operator/health/cards is rejected"
 
 ## Integrator
 
