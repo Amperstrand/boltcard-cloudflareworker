@@ -130,6 +130,12 @@ await check("GET", "/operator/pos", {
   expectStatus: 302,
 });
 
+// 6. An unversioned script address is served for revalidation, never immutable (issue #170)
+await check("GET", "/static/js/nfc.js", {
+  label: "Unversioned script address → max-age=0, not immutable",
+  expectHeader: { "Cache-Control": /^(?!.*immutable).*max-age=0/ },
+});
+
 // ── Summary ─────────────────────────────────────────────────────────────────
 
 console.log(`\n${"═".repeat(50)}`);

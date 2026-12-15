@@ -99,20 +99,29 @@ export function getStaticJsHashes(): Record<string, string> {
   return hashes;
 }
 
-export function serveStaticJs(file: string | undefined, ifNoneMatch: string | null): Response {
+const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
+const REVALIDATE_CACHE_CONTROL = "public, max-age=0";
+
+export function serveStaticJs(
+  file: string | undefined,
+  ifNoneMatch: string | null,
+  version: string | null = null,
+): Response {
   if (!file || !Object.hasOwn(STATIC_JS_FILES, file)) return errorResponse("Not found", 404);
 
   const entry = STATIC_JS_FILES[file]!;
+  const etag = `"${entry.hash}"`;
+  const cacheControl = version === entry.hash ? IMMUTABLE_CACHE_CONTROL : REVALIDATE_CACHE_CONTROL;
 
-  if (ifNoneMatch === `"${entry.hash}"`) {
-    return new Response(null, { status: 304 });
+  if (ifNoneMatch === etag) {
+    return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": cacheControl } });
   }
 
   return new Response(entry.content, {
     headers: {
       "Content-Type": "application/javascript; charset=utf-8",
-      "Cache-Control": "public, max-age=31536000, immutable",
-      "ETag": `"${entry.hash}"`,
+      "Cache-Control": cacheControl,
+      ETag: etag,
     },
   });
 }
