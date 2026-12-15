@@ -67,7 +67,7 @@ state; the full account of a change is in the pull request.
   failed check prints the answer's headers, with every value that is not safe to log masked. `npm run
   deploy` names production itself (`npm run live:smoke -- https://boltcardpoc.psbt.me`). The script's
   tests run it under a harness that answers its requests from a list and guards the network modules
-  (issue #198, pull request PRNUM).
+  (issue #198, pull request #211).
 - The wipe endpoint (`GET /wipe?uid=…`, behind the wipe page) terminates a card that a tap discovered,
   as it terminates an active card. It handed such a card its wipe keys and left it able to withdraw: a
   card in `discovered` is served like an active card at every tap and was left out of the one state
