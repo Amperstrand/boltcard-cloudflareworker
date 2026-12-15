@@ -286,6 +286,15 @@ MUTATIONS = [
        "  if (!document.getElementById(styleId)) {\n",
        "  if (marked.size && !document.getElementById(styleId)) {\n",
        [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look"]),
+      ("M78 the port of the harness's own address read outside the guard", "cdp.py",
+       "    try:\n        port = parsed.port\n    except ValueError:\n        port = None\n", "    port = parsed.port\n",
+       [f"{P}::test_a_harness_address_whose_port_is_not_a_number_is_refused_like_any_other_address"]),
+      ("M79 the port of the debugger socket's address read outside the guard", "cdp.py",
+       "    try:\n        ws_port = parsed.port or port\n"
+       "    except ValueError as exc:\n"
+       '        raise CdpError(f"CDP WebSocket address has no usable port: {ws_url!r}") from exc\n',
+       "    ws_port = parsed.port or port\n",
+       [f"{P}::test_a_browser_socket_address_whose_port_is_not_a_number_is_the_modules_own_error"]),
   ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

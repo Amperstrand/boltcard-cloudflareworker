@@ -210,7 +210,8 @@ command output that is not UTF-8 crashing a read, the
 summary naming a witness the verdict did not have, an unread log reported as one without NFC
 lines, an image written although the page is hidden, still shows card data, or could not be
 read, the page's own containers of card data left out of the injected style, the style withheld
-while the content rule finds nothing, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+while the content rule finds nothing, the port of the harness's own address, or of the browser's
+debugger socket, read outside its guard, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
 `templates/loginPage.ts`, `scripts/dev/lib.mjs`).

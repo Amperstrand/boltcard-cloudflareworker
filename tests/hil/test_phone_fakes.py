@@ -564,6 +564,47 @@ def test_stale_tabs_of_the_harness_address_are_closed_and_nothing_else() -> None
     assert server.tab_ids() == ["lookalike", "other"]
 
 
+@pytest.mark.parametrize("bad_port", ["abc", "99999"])
+def test_a_harness_address_whose_port_is_not_a_number_is_refused_like_any_other_address(
+    tmp_path: Path, bad_port: str
+) -> None:
+    """Issue #174, item 3. The harness builds this address itself, so no run reaches the case; its port is
+    read inside the guard all the same. Such an address is not the harness's own: every operation that
+    takes it refuses it with the module's sentence and not the parser's, before anything is asked of
+    the browser, in this process and on the bench host."""
+    bad = f"http://127.0.0.1:{bad_port}"
+    refusal = f"refusing non-loopback CDP address: {bad!r}"
+
+    with FakeCdpServer("") as server:
+        for operation, params in (
+            ("close_tabs", {"url_prefix": bad}),
+            ("close_covering_tabs", {"url_prefix": bad}),
+            ("grant", {"origin": bad}),
+        ):
+            with pytest.raises(ValueError, match=re.escape(refusal)) as exc_info:
+                cdp.run(server.port, operation, params)
+            assert str(exc_info.value) == refusal
+        assert server.requests == [], "nothing was asked of the browser"
+        assert server.tab_ids() == ["1"]
+
+    # the same program on the bench host answers over its protocol: the refusal arrives there as the
+    # module's own error, in its sentence
+    fake_adb, _ = _write_fake_adb(tmp_path, locked=False)
+    fake_ssh, _ = _write_fake_ssh(tmp_path, fake_adb)
+    phone = Phone("SYNTH000001", SshAdbTransport(host="bench-small.example", user="root", ssh_bin=str(fake_ssh)))
+    with FakeCdpServer("") as server:
+        for refuse in (
+            lambda: phone.close_stale_tabs(server.port, url_prefix=bad),
+            lambda: phone.grant_nfc_permission(server.port, origin=bad),
+        ):
+            with pytest.raises(CdpError, match=re.escape(refusal)) as exc_info:
+                refuse()
+            assert "Port could not be cast" not in str(exc_info.value)
+            assert "out of range" not in str(exc_info.value)
+
+    assert server.requests == [], "nothing was asked of the browser from there either"
+
+
 def test_the_covering_tab_is_the_other_tab_that_says_it_is_visible() -> None:
     ours = FakeTab("ours", LOGIN_95, _state(visibility="hidden"), visibility="hidden")
     covering = FakeTab("covering", "http://127.0.0.1:8891/login")
@@ -639,6 +680,20 @@ def test_a_refused_permission_grant_is_an_error_that_names_the_refusal() -> None
             cdp.run(server.port, "grant", {"origin": ORIGIN_95, "permissions": ["nfc"]})
 
     assert server.grants == [{"origin": ORIGIN_95, "permissions": ["nfc"]}]
+
+
+@pytest.mark.parametrize("bad_port", ["abc", "99999"])
+def test_a_browser_socket_address_whose_port_is_not_a_number_is_the_modules_own_error(bad_port: str) -> None:
+    """Issue #174, item 3. The address of the browser's debugger socket is the browser's own, read from
+    `/json/version`. A port in it that is not a number is `CdpError`, like every socket that cannot be
+    used, and not the parser's error; nothing is asked of the socket."""
+    socket_url = f"ws://127.0.0.1:{bad_port}/devtools/browser/1"
+    with FakeCdpServer("", browser_socket=socket_url) as server:
+        with pytest.raises(CdpError, match="no usable port") as exc_info:
+            cdp.run(server.port, "grant", {"origin": ORIGIN_95, "permissions": ["nfc"]})
+
+    assert str(exc_info.value) == f"CDP WebSocket address has no usable port: {socket_url!r}"
+    assert server.grants == []
 
 
 def test_nfc_service_reader_mode_is_read_from_the_line_the_hand_run_greps() -> None:

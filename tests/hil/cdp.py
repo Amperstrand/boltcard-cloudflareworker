@@ -108,9 +108,18 @@ def close_target(port: int, target_id: str, *, timeout: float = PROBE_TIMEOUT_S)
 
 
 def _require_loopback_origin(url_prefix: str) -> None:
-    """What the harness may close tabs of, or grant a permission to: its own loopback address."""
+    """What the harness may close tabs of, or grant a permission to: its own loopback address.
+
+    An address whose port is not a number is refused like any other that is not the harness's
+    own, with this function's sentence and not the parser's. The harness builds the address
+    itself, so no run reaches the case; the port is read inside the guard all the same.
+    """
     parsed = urllib.parse.urlparse(url_prefix or "")
-    if parsed.scheme != "http" or parsed.hostname not in _LOOPBACK_HOSTS or not parsed.port:
+    try:
+        port = parsed.port
+    except ValueError:
+        port = None
+    if parsed.scheme != "http" or parsed.hostname not in _LOOPBACK_HOSTS or not port:
         raise ValueError(f"refusing non-loopback CDP address: {url_prefix!r}")
 
 
@@ -137,12 +146,19 @@ def _is_of(url: str, url_prefix: str | None) -> bool:
 
 
 def _ws_call(port: int, ws_url: str, message: dict[str, Any], *, timeout: float) -> dict[str, Any]:
-    """One request over a fresh WebSocket, and the reply that carries its identifier."""
+    """One request over a fresh WebSocket, and the reply that carries its identifier.
+
+    The address is the browser's own (``webSocketDebuggerUrl``). A port in it that is not a
+    number is `CdpError` like every socket that cannot be used, and not the parser's error.
+    """
     parsed = urllib.parse.urlparse(ws_url)
     host = parsed.hostname or "127.0.0.1"
     if host not in _LOOPBACK_HOSTS:
         raise CdpError(f"refusing non-loopback CDP WebSocket host: {host}")
-    ws_port = parsed.port or port
+    try:
+        ws_port = parsed.port or port
+    except ValueError as exc:
+        raise CdpError(f"CDP WebSocket address has no usable port: {ws_url!r}") from exc
     ws_path = parsed.path + (f"?{parsed.query}" if parsed.query else "")
 
     key = base64.b64encode(os.urandom(16)).decode("ascii")

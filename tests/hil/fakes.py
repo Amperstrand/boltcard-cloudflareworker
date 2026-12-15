@@ -764,6 +764,7 @@ class FakeCdpServer:
     `eval_value` and `exception_text` may be callables taking the evaluated expression, so a test
     can change the fake page state between calls. `grants`, `closes` and `requests` (in arrival
     order) record what the harness asked for; `on_frozen`, `on_eval` and `on_grant` are hooks.
+    `browser_socket` replaces the browser's own debugger address in `GET /json/version`.
     """
 
     def __init__(
@@ -775,10 +776,12 @@ class FakeCdpServer:
         tabs: Sequence[FakeTab] | None = None,
         grant_refusal: str | None = None,
         is_opened: Callable[[], bool] | None = None,
+        browser_socket: str | None = None,
     ) -> None:
         single = [FakeTab("1", page_url, eval_value, exception_text=exception_text)]
         self.tabs: list[FakeTab] = list(tabs) if tabs is not None else single
         self.grant_refusal = grant_refusal
+        self.browser_socket = browser_socket
         self.grants: list[dict[str, Any]] = []
         self.closes: list[str] = []
         self.requests: list[str] = []
@@ -877,7 +880,8 @@ class FakeCdpServer:
             self._respond(conn, json.dumps(targets).encode("utf-8"))
             return
         if req_line.startswith("GET /json/version "):
-            version = {"Browser": "fake", "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/browser/1"}
+            socket_url = self.browser_socket or f"ws://127.0.0.1:{self.port}/devtools/browser/1"
+            version = {"Browser": "fake", "webSocketDebuggerUrl": socket_url}
             self._respond(conn, json.dumps(version).encode("utf-8"))
             return
         if req_line.startswith("GET /json/close/"):
