@@ -195,14 +195,16 @@ export async function identifyLegacyCard(
 
 /**
  * The old families, as today's fallback: the answer of the one reading of
- * theirs that verified, the refusal when two did (issue #149), or null when
- * the scan has nothing to answer with.
+ * theirs that verified; the refusal when two did (issue #149); the answer
+ * without a match for a reading that decoded under an old family and did not
+ * verify (as before); or null when the scan has nothing to answer with.
  */
 async function legacyFamilyAnswer(pHex: string, cHex: string, env: Env): Promise<Response | null> {
   try {
     const legacy = await identifyLegacyCard(pHex, cHex, env);
     if (legacy.kind === "ambiguous") return ambiguousTapResponse();
     if (legacy.kind === "match") return buildLegacyIdentifyResponse(legacy.result);
+    if (legacy.result) return buildLegacyIdentifyResponse(legacy.result);
   } catch (e: unknown) {
     logger.warn("Identify card: legacy issuer scan failed", { error: getErrorMessage(e) });
   }
