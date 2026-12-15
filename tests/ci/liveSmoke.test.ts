@@ -4,7 +4,7 @@
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -37,6 +37,8 @@ const GOOD_ANSWERS = [
   { status: 200, headers: { "content-type": "text/javascript", "cache-control": "public, max-age=0" }, body: "void 0;" },
 ];
 
+const SIX_PATHS = ["/status", "/", "/card", "/api/fake-invoice?amount=1000", "/operator/pos", "/static/js/nfc.js"];
+
 interface Call {
   url: string;
   method: string;
@@ -53,9 +55,11 @@ interface Run {
 }
 
 let dir: string;
+let runs: number;
 
 beforeAll(() => {
   dir = mkdtempSync(path.join(tmpdir(), "live-smoke-"));
+  runs = 0;
 });
 
 afterAll(() => {
@@ -64,13 +68,15 @@ afterAll(() => {
 
 /** The script once, under the harness. `responses` are what it is answered, in the order it asks. */
 function runSmoke(args: string[], responses: unknown[], env: Record<string, string> = {}): Run {
-  const callsFile = path.join(dir, `calls-${readdirSync(dir).length}.jsonl`);
+  runs++;
+  const callsFile = path.join(dir, `calls-${runs}.jsonl`);
+  const { SMOKE_HARNESS_NO_GUARD: _ignored, ...inherited } = process.env;
   const started = Date.now();
   const res = spawnSync(process.execPath, ["--import", PRELOAD, SCRIPT, ...args], {
     encoding: "utf8",
     timeout: 20_000,
     env: {
-      ...process.env,
+      ...inherited,
       SMOKE_HARNESS_RESPONSES: JSON.stringify(responses),
       SMOKE_HARNESS_CALLS: callsFile,
       // Nothing waits long in a test: the script's own limits are set small where a case needs them.
@@ -108,28 +114,46 @@ describe("the smoke script asks for the deployment to name (issue #198)", () => 
     expect(run.calls).toEqual([]);
   });
 
-  it("refuses a base URL that is not an http(s) URL", () => {
-    const run = runSmoke(["ftp://smoke.example"], GOOD_ANSWERS);
-    expect(run.exitCode).toBe(2);
-    expect(run.stderr).toMatch(/Not an http\(s\) URL/);
-    expect(run.calls).toEqual([]);
+  it("refuses a base URL that is not a plain http(s) base", () => {
+    for (const given of ["ftp://smoke.example", "smoke.example", "https://smoke.example?x=1", "https://smoke.example#top", "https://user:pw@smoke.example"]) {
+      const run = runSmoke([given], GOOD_ANSWERS);
+      expect(run.exitCode, given).toBe(2);
+      expect(run.stderr, given).toMatch(/Not a base URL \(http or https, without query, fragment or credentials\)/);
+      expect(run.calls, given).toEqual([]);
+    }
   });
 
   it("asks the base it was given, six times, and reports six passed", () => {
     const run = runSmoke([`${BASE}/`], GOOD_ANSWERS);
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("6 passed, 0 failed");
-    expect(run.calls.map((call) => call.url)).toEqual([
-      `${BASE}/status`,
-      `${BASE}/`,
-      `${BASE}/card`,
-      `${BASE}/api/fake-invoice?amount=1000`,
-      `${BASE}/operator/pos`,
-      `${BASE}/static/js/nfc.js`,
-    ]);
+    expect(run.calls.map((call) => call.url)).toEqual(SIX_PATHS.map((p) => `${BASE}${p}`));
     for (const call of run.calls) {
       expect(call.method).toBe("GET");
       expect(call.redirect).toBe("manual");
+    }
+  });
+
+  it("accepts http, for a Worker on a local address", () => {
+    const run = runSmoke(["http://127.0.0.1:8787"], GOOD_ANSWERS);
+    expect(run.exitCode).toBe(0);
+    expect(run.calls.map((call) => call.url)).toEqual(SIX_PATHS.map((p) => `http://127.0.0.1:8787${p}`));
+  });
+});
+
+describe("the smoke script's settings (issue #198)", () => {
+  it("refuse a value that is not a whole number of milliseconds in range, before asking anything", () => {
+    for (const value of ["abc", "-1", "1.5", "", "700000", "1e3"]) {
+      const run = runSmoke([BASE], GOOD_ANSWERS, { SMOKE_SETTLE_MS: value });
+      expect(run.exitCode, value).toBe(2);
+      expect(run.stderr, value).toMatch(/SMOKE_SETTLE_MS must be a whole number of milliseconds from 0 to 600000, not ".*"/);
+      expect(run.calls, value).toEqual([]);
+    }
+    for (const value of ["0", "200", ""]) {
+      const run = runSmoke([BASE], GOOD_ANSWERS, { SMOKE_RETRY_DELAY_MS: value });
+      expect(run.exitCode, value).toBe(2);
+      expect(run.stderr, value).toMatch(/SMOKE_RETRY_DELAY_MS must be a whole number of milliseconds from 250 to 60000/);
+      expect(run.calls, value).toEqual([]);
     }
   });
 });
@@ -141,32 +165,63 @@ describe("the smoke script's limits (issue #198)", () => {
       SMOKE_SETTLE_MS: "0",
     });
     expect(run.exitCode).toBe(1);
-    expect(run.stdout).toContain("✗ Health check + security headers — no answer within 200 ms");
+    expect(run.stdout).toContain("✗ Health check + security headers — GET https://smoke.example/status: no answer within 200 ms");
+    expect(run.calls).toHaveLength(6);
     expect(run.elapsedMs).toBeLessThan(10_000);
   });
 
-  it("waits for a deployment to settle: a check that fails first passes on a later attempt", () => {
+  it("names the request whose body never finished, after its timeout, and shows the headers it was answered", () => {
+    const run = runSmoke([BASE], [{ status: 200, headers: GOOD_ANSWERS[0]!.headers, bodyHang: true }], {
+      SMOKE_REQUEST_TIMEOUT_MS: "200",
+      SMOKE_SETTLE_MS: "0",
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toContain("✗ Health check + security headers — GET https://smoke.example/status: no answer within 200 ms");
+    expect(run.stdout).toContain("answered 200; headers content-type: application/json, x-content-type-options: nosniff, x-frame-options: DENY");
+    expect(run.elapsedMs).toBeLessThan(10_000);
+  });
+
+  it("names a request that could not connect, with the cause", () => {
+    const run = runSmoke([BASE], [{ fetchFailed: "ECONNREFUSED 127.0.0.1:1" }], { SMOKE_SETTLE_MS: "0" });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toContain("✗ Health check + security headers — GET https://smoke.example/status: error: fetch failed (ECONNREFUSED)");
+  });
+
+  it("waits for a deployment to settle: a check that fails first passes on a later attempt, after the delay", () => {
     const run = runSmoke([BASE], [{ status: 503, body: "deploying" }, ...GOOD_ANSWERS], {
-      SMOKE_RETRY_DELAY_MS: "20",
+      SMOKE_RETRY_DELAY_MS: "500",
       SMOKE_SETTLE_MS: "5000",
     });
     expect(run.exitCode).toBe(0);
     expect(run.stdout).toContain("6 passed, 0 failed");
     expect(run.stdout).toContain("✓ Health check + security headers (on attempt 2)");
+    expect(run.stdout).toMatch(/waiting 500 ms for the deployment to settle \(5 s left\)/);
     expect(run.calls).toHaveLength(7);
+    expect(run.elapsedMs).toBeGreaterThanOrEqual(450);
+  });
+
+  it("never waits longer than the settle time, whatever the delay asks: a retry delay of five seconds inside a settle time of 100 ms waits 100 ms", () => {
+    const run = runSmoke([BASE], [{ status: 503, body: "deploying" }], {
+      SMOKE_RETRY_DELAY_MS: "5000",
+      SMOKE_SETTLE_MS: "100",
+    });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toMatch(/waiting (?:99|100) ms for the deployment to settle \(1 s left\)/);
+    expect(run.elapsedMs).toBeLessThan(5000);
   });
 
   it("fails the run when a check still fails once the settle time is over, without waiting longer", () => {
     const run = runSmoke([BASE], [{ status: 503, body: "deploying" }], {
-      SMOKE_RETRY_DELAY_MS: "40",
-      SMOKE_SETTLE_MS: "200",
+      SMOKE_RETRY_DELAY_MS: "250",
+      SMOKE_SETTLE_MS: "600",
     });
     expect(run.exitCode).toBe(1);
     expect(run.stdout).toContain("✗ Health check + security headers — status 503 (expected 200)");
     expect(run.stdout).toContain("0 passed, 6 failed");
     expect(run.stdout).toMatch(/waiting \d+ ms for the deployment to settle/);
     expect(run.calls.length).toBeGreaterThan(6);
-    expect(run.elapsedMs).toBeLessThan(10_000);
+    // Six checks, each given at most the settle time and one request.
+    expect(run.elapsedMs).toBeLessThan(6_000);
   });
 });
 
@@ -178,8 +233,12 @@ describe("what a failed check tells the reader (issue #198)", () => {
         status: 200,
         headers: {
           "content-type": "text/html; charset=utf-8",
+          "cache-control": "public, max-age=0",
+          "cf-cache-status": "HIT",
+          "date": "Tue, 15 Dec 2026 20:00:00 GMT",
           "set-cookie": "op_session=secret-session-value; Path=/; HttpOnly",
           "cf-ray": "9f1c2d3e4a5b6c7d-FRA",
+          "location": "/operator/login?k1=secret-k1",
         },
         body: GOOD_ANSWERS[1]!.body ?? "",
       },
@@ -187,26 +246,52 @@ describe("what a failed check tells the reader (issue #198)", () => {
     ];
     const run = runSmoke([BASE], answers, { SMOKE_SETTLE_MS: "0" });
     expect(run.exitCode).toBe(1);
-    expect(run.stdout).toContain("✗ Login page loads + cache-busted JS — header Cache-Control: (none)");
-    expect(run.stdout).toContain("set-cookie: <masked>");
-    expect(run.stdout).toContain("cf-ray: <masked>");
-    expect(run.stdout).toContain("content-type: text/html; charset=utf-8");
+    expect(run.stdout).toContain("✗ Login page loads + cache-busted JS — header Cache-Control: public, max-age=0");
+    expect(run.stdout).toContain("answered 200; headers");
+    for (const shown of ["content-type: text/html; charset=utf-8", "cache-control: public, max-age=0", "cf-cache-status: HIT", "location: /operator/login?<masked>"]) {
+      expect(run.stdout).toContain(shown);
+    }
+    for (const masked of ["set-cookie: <masked>", "cf-ray: <masked>"]) {
+      expect(run.stdout).toContain(masked);
+    }
     expect(run.stdout).not.toContain("secret-session-value");
+    expect(run.stdout).not.toContain("secret-k1");
     expect(run.stdout).not.toContain("9f1c2d3e4a5b6c7d");
   });
 });
 
 describe("the harness", () => {
-  it("makes a real network call impossible: the socket layer refuses", () => {
-    const guarded = runSnippet("require('node:net').connect(1, '127.0.0.1')");
-    expect(guarded.exitCode).toBe(1);
-    expect(guarded.stderr).toContain(GUARD_MESSAGE);
+  it("makes a real network call impossible: the socket, child, thread and name-lookup entry points refuse", () => {
+    const snippets = [
+      "require('node:net').connect(1, '127.0.0.1')",
+      "new (require('node:net').Socket)().connect(1, '127.0.0.1')",
+      "require('node:https').get('https://127.0.0.1:1/')",
+      "require('node:tls').connect(1, '127.0.0.1')",
+      "require('node:child_process').spawn('true')",
+      "new (require('node:worker_threads').Worker)('void 0', { eval: true })",
+      "require('node:dns').lookup('localhost')",
+      "require('node:dns').promises.lookup('localhost').then(() => {}, (e) => { console.error(e.message); process.exit(1); })",
+    ];
+    for (const code of snippets) {
+      const guarded = runSnippet(code);
+      expect(guarded.exitCode, code).toBe(1);
+      expect(guarded.stderr, code).toContain(GUARD_MESSAGE);
+    }
   });
 
   it("is the guard that refuses: with it disabled, the same call reaches the socket layer and fails another way", () => {
-    const unguarded = runSnippet("require('node:net').connect(1, '127.0.0.1')", { SMOKE_HARNESS_NO_GUARD: "1" });
+    const unguarded = runSnippet("require('node:net').connect(1, '127.0.0.1').on('error', (e) => { console.error(e.code); process.exit(1); })", {
+      SMOKE_HARNESS_NO_GUARD: "1",
+    });
     expect(unguarded.exitCode).toBe(1);
     expect(unguarded.stderr).not.toContain(GUARD_MESSAGE);
+    expect(unguarded.stderr).toMatch(/ECONNREFUSED|ECONNRESET|ENETUNREACH/);
+  });
+
+  it("answers only what it was given: with no answers, a request is a named harness error", () => {
+    const run = runSmoke([BASE], [], { SMOKE_SETTLE_MS: "0" });
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout).toContain("live-smoke harness: no answer for GET https://smoke.example/status; SMOKE_HARNESS_RESPONSES holds 0");
   });
 
   it("keeps every call the script makes off the network, to the base it was given", () => {
