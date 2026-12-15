@@ -1,7 +1,8 @@
 # Ecosystem map: the boltcard projects on record, and where each is verified
 
 Written 2026-12-14 (campaign window 4, unit W4-U2), corrected the same day after its review
-(unit U2B). Every statement below carries where it comes from. Status words mean exactly this:
+(unit U2B), and on 2026-12-15 after the second review of pull request 169 (issue 173: four
+wordings). Every statement below carries where it comes from. Status words mean exactly this:
 
 - **proven by run on 2026-12-14**: this unit executed the named test and read its verdict.
 - **by reading**: this unit read the cited file. Nothing was executed.
@@ -29,7 +30,7 @@ name appears in the account's list. What is left out, and why, stands under the 
 | Project | Role in a card's journey | Read at | Licence (by reading the checkout) | Verified where |
 |---|---|---|---|---|
 | **boltcard-cloudflareworker** (this repository) | The read path and the settlement hub: verifies a tap's CMAC, answers the LNURL-withdraw request, settles against its own ledger (`fakewallet`), a Lightning node (`clnrest`), or a backend (`proxy`, `cashu`) | this branch | No licence file at the repository root | unit, Durable Object, integration and browser tiers (`AGENTS.md`, "Test Baseline") |
-| **bolt-card-programmer** | The Android/React Native app that writes the keys the Worker's keys endpoint delivers into an NTAG 424 DNA over IsoDep | `561e3e9` (2026-10-19, `master`) | No licence file at the repository root | its own `bolt-card-programmer:tests/ntag424Vectors.test.ts`; in this repository only as a model (section 3) |
+| **bolt-card-programmer** (fork of boltcard/bolt-card-programmer) | The Android/React Native app that writes the keys the Worker's keys endpoint delivers into an NTAG 424 DNA over IsoDep | `561e3e9` (2026-10-19, `master`); the fork and its parent by the account's repository list, read on 2026-12-15, and called a fork in the vector repository's notes (`ntag424-vectors:AGENTS.md:27`) | No licence file at the repository root | its own `bolt-card-programmer:tests/ntag424Vectors.test.ts`; in this repository only as a model (section 3) |
 | **bolt-nfc-android-app** (fork of boltcard/bolt-nfc-android-app) | The original Android provisioning app (React Native): writes keys and NDEF onto an NTAG 424 DNA. Its own note calls it read-mostly and sends new write-path work to bolt-card-programmer (`bolt-nfc-android-app:AGENTS.md:22`) | `3bd58b5` (2026-10-19, `master`) | MIT (`bolt-nfc-android-app:LICENSE.md:1`) | its conformance suite over the vendored vectors, by hand: it has no CI (`bolt-nfc-android-app:AGENTS.md:37`); nothing in this repository |
 | **bolty-rs** | Rust workspace: ESP32 firmware and the desktop `bolty-cli` over PC/SC; a native programming and diagnostic peer of the Worker, never a runtime dependency (`docs/engineering-campaign/DECISIONS.md:61`, D-037) | `476ac34` (2026-11-27, `main`) | GNU GPL version 3 (`bolty-rs:LICENSE:1`) | software interop over a virtual card: `docs/BOLTY-RS-INTEROP.md` |
 | **ntag424** (fork of jannschu/ntag424) | The Rust crate both `bolty-rs` and `ccid-firmware-rs` use for EV2, SDM and file operations; a staging area whose changes are meant for upstream (`ntag424:AGENTS.md:20`) | `02f23f5` (2026-10-19, `ai-experiments`) | `MIT OR Apache-2.0` (`ntag424:Cargo.toml:7`); the `LICENSES` directory holds both texts, the MIT one with its copyright line unfilled (`ntag424:LICENSES/MIT.txt:3`) | through its two consumers |
@@ -39,7 +40,7 @@ name appears in the account's list. What is left out, and why, stands under the 
 | **nucula** | ESP32 Cashu wallet firmware with NFC card emulation on a PN7160 (`nucula:AGENTS.md:3`); on the bench it is the card stand-in and the target of the wallet interop matrix | `36c5f98` (2026-10-30, `research/mcu-money-safety`; 11 ahead of and 7 behind `origin/main`, by `git rev-list`) | No licence file at the repository root | bench, by its own rig |
 | **boltcard-hce** | Android host-card-emulation app: a phone that presents a boltcard, either from a local deterministic key or as a relay that forwards a reader's commands to a real card (`boltcard-hce:AGENTS.md:36`, `boltcard-hce:AGENTS.md:45`) | not a git repository on this host | No licence file | the relay half only, on the bench, 2026-10-25: a reader under test read a real card through the phone (`boltcard-hce:AGENTS.md:58`), reported there, not re-run. A Worker verifying a boltcard-hce tap: not verified |
 | **cashu-nfc-matrix** (checkout directory `wallet-matrix`) | The NFC interop matrix: Android Cashu wallets with NFC against nucula firmware (`wallet-matrix:README.md:3`) | `ff89d93` (2026-11-17, `main`) | No licence file at the repository root | by hand, with phones |
-| **VirtualBoltcardApp** (checkout directory `virtualboltcard`; fork of bitcoin-ring/VirtualBoltcardApp) | Android host-card-emulation app: a phone that presents a boltcard to a point-of-sale reader. Configuring cards over NFC is not supported (`virtualboltcard:README.md:2`) | `5eb1bf1` (2026-10-19, `amperstrand/parity-vectors`) | MIT (`virtualboltcard:LICENSE:1`) | its crypto parity report against the vectors, written on this branch (`virtualboltcard:parity/PARITY.md:37`); reported there, not re-run; nothing in this repository |
+| **VirtualBoltcardApp** (checkout directory `virtualboltcard`; fork of bitcoin-ring/VirtualBoltcardApp) | Android host-card-emulation app: a phone that presents a boltcard to a point-of-sale reader. Configuring cards over NFC is not supported (`virtualboltcard:README.md:3`) | `5eb1bf1` (2026-10-19, `amperstrand/parity-vectors`) | MIT (`virtualboltcard:LICENSE:1`) | its crypto parity report against the vectors, written on this branch (`virtualboltcard:parity/PARITY.md:37`); reported there, not re-run; nothing in this repository |
 | **boltcard-rig** | The vertical test rig: a card stand-in, `bolty-rs` as the read path and a local Worker (`boltcard-rig:RUNBOOK.md:3`). Two directories carry the name, neither a git repository: the October rig on this host (`/root/src/boltcard-rig`) and, on the bench host, the emulator rig that also runs the Worker the bench phone's page talks to (`docs/research/VIRTUALIZED-RIG.md:663`) | October rig: runbook dated 2026-10-17 to 2026-10-19 (`boltcard-rig:RUNBOOK.md:53`). Bench rig: listed over ssh on 2026-12-14 | No licence file in either directory (bench directories, not repositories) | bench rig: the emulator and the virtual-reader proofs, reported there, not re-run (`docs/research/VIRTUALIZED-RIG.md:690`, `docs/research/VIRTUALIZED-RIG.md:748`). October rig: by reading only |
 | ntag424-applet, ntag424-upstream | Third-party mirrors (not Amperstrand projects) | n/a | read on 2026-12-14: ntag424-applet is GNU GPL version 3 (`ntag424-applet:LICENSE:1`); ntag424-upstream is `MIT OR Apache-2.0` (`ntag424-upstream:Cargo.toml:7`) | reference only; cite, do not import |
 
@@ -49,8 +50,12 @@ Left out of the table, and why (by the repository list of the owner's account, 2
   Payment Method"). It is a private repository; this map says nothing about it beyond what this
   repository already says.
 - **Public repositories of the account with a boltcard name and no checkout on this host**:
-  `boltcard`, `boltcard-proxy`, `boltcards`, `Bolty`, `Adafruit-PN532-NTAG424`; and
-  `nucula-enclosure`, a companion of nucula. Not read: their roles are not established here.
+  `boltcard`, `boltcard-proxy`, `boltcards`, `Bolty`, `Adafruit-PN532-NTAG424`. Not read: their
+  roles are not established here.
+- **`nucula-enclosure`**, a companion of nucula, left out for another reason: it has no role in
+  a card's journey. A directory of that name is under the source root, not a git checkout; its
+  README describes a parametric, 3D-printable enclosure for the Nucula board
+  (`nucula-enclosure:README.md:5`, read on 2026-12-15; no commit to name).
 - **No repository of the names boltcard-hce or boltcard-rig** appears in that list; both are on
   record above through their directories only.
 
@@ -59,14 +64,15 @@ Two findings a reader should not trip over:
 - **ccid-firmware-rs and bolty-rs are copyleft.** They are design references and bench peers for
   this Worker. No source from either may be copied into this repository; interoperation is over
   documented APDUs and HTTP only.
-- **Seven of the twelve projects in the table have no licence file at their root** (this
-  repository, bolt-card-programmer, ntag424-vectors, ntag424-crypto, nucula, boltcard-hce,
-  cashu-nfc-matrix), by reading each checkout's root on 2026-12-14. So whether code, vectors or
-  prose may cross between them is not written down anywhere. Two of the seven supply this
-  repository directly: the vendored oracle (`tests/conformance/ntag424-vectors/vectors.json`)
-  comes from ntag424-vectors, and the `@ntag424/crypto` dependency from ntag424-crypto, which
-  declares MIT in its manifest and ships no licence text. The rig directories hold no licence of
-  their own. This unit changed nothing about it; it is the owner's decision (see the final
+- **Eight of the thirteen first-party projects in the table have no licence file at their
+  root** (this repository, bolt-card-programmer, ntag424-vectors, ntag424-crypto, nucula,
+  boltcard-hce, cashu-nfc-matrix, and the rig, whose two directories hold no licence of their
+  own), by reading each checkout's root on 2026-12-14 (the roots on this host listed again on
+  2026-12-15). So whether code, vectors or prose may cross between them is not written down
+  anywhere. Two of the eight supply this repository directly: the vendored oracle
+  (`tests/conformance/ntag424-vectors/vectors.json`) comes from ntag424-vectors, and the
+  `@ntag424/crypto` dependency from ntag424-crypto, which declares MIT in its manifest and ships
+  no licence text. This unit changed nothing about it; it is the owner's decision (see the final
   report, "Changes needed outside my ownership").
 
 ## 2. Hardware and bench assets
