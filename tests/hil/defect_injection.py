@@ -300,9 +300,32 @@ MUTATIONS = [
        [f"{P}::test_a_browser_socket_address_whose_port_is_not_a_number_is_the_modules_own_error"]),
       ("M80 the private view's raw tap left out of the injected style", "phone.py",
        '"priv-ndef", ', "",
-       [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look",
-        f"{P}::test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness_taps"]),
-   ]
+        [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look",
+         f"{P}::test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness_taps"]),
+      ("M81 a card library failure escapes the reader session as a trace-back", "acr_capture.py",
+       "    except Exception as exc:\n"
+       '        detail = " ".join(str(exc).split())[:CARD_LIBRARY_ERROR_LIMIT] or "no detail from the card library"\n'
+       '        raise CardLibraryError(f"{stage} failed ({type(exc).__name__}): {detail}") from exc\n',
+       "    except Exception as exc:\n        raise exc from None\n",
+       ["test_acr_capture.py::test_a_card_library_failure_ends_in_one_clean_error_line",
+        "test_acr_capture.py::test_standalone_handoff_with_no_card_ends_in_one_clean_error_line"]),
+      ("M82 the cause left out of a card library failure's error line", "acr_capture.py",
+       'raise CardLibraryError(f"{stage} failed ({type(exc).__name__}): {detail}") from exc\n',
+       'raise CardLibraryError(f"{stage} failed ({type(exc).__name__})") from exc\n',
+       ["test_acr_capture.py::test_a_card_library_failure_ends_in_one_clean_error_line",
+        "test_acr_capture.py::test_standalone_handoff_with_no_card_ends_in_one_clean_error_line"]),
+      ("M83 a malformed --versions value ends in a trace-back", "card_keys.py",
+       "        try:\n"
+       "            ver = int(item, 10)\n"
+       "        except ValueError:\n"
+       '            raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
+       "        ver = int(item, 10)\n",
+       ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
+      ("M84 a malformed --versions value quoted in the error line", "card_keys.py",
+       'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
+       'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer: {item!r}") from None\n',
+       ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
+    ]
 
 # repository files outside tests/hil that a test reads as an outside oracle
 READ_FROM_REPO = (
@@ -311,6 +334,7 @@ READ_FROM_REPO = (
     "static/js/login.js",  # the schemes the login page accepts, and the containers it fills with card data
     "templates/loginPage.ts",  # the login page's containers of card data, empty from load
     "scripts/dev/lib.mjs",  # the dev script's port pool
+    "tests/conformance/ntag424-vectors/vectors.json",  # the canonical vectors of the key derivation
 )
 
 

@@ -268,6 +268,13 @@ class CoordinatorError(AcrCaptureError):
     """Raised when labgrid-client fails or cannot verify ownership."""
 
 
+class CardLibraryError(AcrCaptureError):
+    """Raised when the card library fails while the reader session is opened."""
+
+
+CARD_LIBRARY_ERROR_LIMIT = 200
+
+
 def guard_read_only(apdu: Sequence[int]) -> tuple[int, ...]:
     """Ensure an APDU is strictly read-only before it can reach the reader."""
     if not apdu:
@@ -633,6 +640,24 @@ def find_contactless_reader(readers: Sequence[Any]) -> Any:
     return matches[0]
 
 
+@contextmanager
+def card_library_errors(stage: str) -> Iterator[None]:
+    """Turn a failure of the card library into one line, at the calls that open the reader session.
+
+    The library's own classes (card not present, no readers, connection failure) derive from
+    `Exception` alone, so they are caught here and leave as the tool's own error, in one line
+    that names the cause. Nothing of a card passes through these calls: the answers are read
+    afterwards and a failed answer is recorded per answer.
+    """
+    try:
+        yield
+    except (AcrCaptureError, OSError):
+        raise
+    except Exception as exc:
+        detail = " ".join(str(exc).split())[:CARD_LIBRARY_ERROR_LIMIT] or "no detail from the card library"
+        raise CardLibraryError(f"{stage} failed ({type(exc).__name__}): {detail}") from exc
+
+
 def capture_from_pyscard() -> tuple[dict[str, Any], dict[str, Any]]:
     """Open the ACR1252 PICC reader via pyscard and run the read-only capture."""
     try:
@@ -640,11 +665,15 @@ def capture_from_pyscard() -> tuple[dict[str, Any], dict[str, Any]]:
     except ImportError as exc:
         raise AcrCaptureError(f"pyscard (smartcard) is not installed: {exc}") from exc
 
-    reader = find_contactless_reader(list_readers())
-    conn = reader.createConnection()
-    conn.connect()
+    with card_library_errors("listing the readers"):
+        readers = list(list_readers())
+    reader = find_contactless_reader(readers)
+    with card_library_errors("connecting to the reader"):
+        conn = reader.createConnection()
+        conn.connect()
     try:
-        atr = list(conn.getATR())
+        with card_library_errors("reading the ATR"):
+            atr = list(conn.getATR())
         return capture_answers(conn.transmit, atr_bytes=atr, reader_name=str(reader))
     finally:
         try:

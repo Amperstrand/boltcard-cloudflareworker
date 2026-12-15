@@ -667,8 +667,11 @@ def _parse_versions(spec: str) -> tuple[int, ...]:
     if not items:
         raise CardKeyError("at least one candidate version is required")
     versions: list[int] = []
-    for item in items:
-        ver = int(item, 10)
+    for position, item in enumerate(items, start=1):
+        try:
+            ver = int(item, 10)
+        except ValueError:
+            raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None
         if not (0 <= ver <= 0xFFFFFFFF):
             raise CardKeyError(f"version out of uint32 range: {ver}")
         versions.append(ver)
