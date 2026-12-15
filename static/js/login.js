@@ -79,7 +79,7 @@
         sayStillProcessing();
         return;
       }
-      cancelPendingTerminatedView();
+      beginCardView();
       clearErrors();
       var statusEl = document.getElementById('scan-status');
       if (tap.url) {
@@ -200,17 +200,23 @@
   var currentTerminatedUid = null;
   var topUpInFlight = false;
   var topUpSeq = 0;
-  // The terminated view that follows a confirmed wipe a second and a half later (issue #146).
-  // It belongs to the card that was confirmed; a rescan, or another card's tap, retires it.
+  // The card view on screen (issue #146). A rescan, or another card's tap, begins a new one; an
+  // answer that a previous view asked for (a terminate, a top-up) then changes nothing. The
+  // terminated view that follows a confirmed wipe a second and a half later belongs to the view
+  // that confirmed it.
+  var viewSeq = 0;
   var terminatedViewTimer = null;
-  var terminatedViewUid = null;
+
+  function beginCardView() {
+    viewSeq++;
+    cancelPendingTerminatedView();
+  }
 
   function cancelPendingTerminatedView() {
     if (terminatedViewTimer !== null) {
       clearTimeout(terminatedViewTimer);
       terminatedViewTimer = null;
     }
-    terminatedViewUid = null;
   }
 
   // Event delegation for data-action buttons
@@ -597,6 +603,7 @@
   function confirmWipedCard() {
     var uid = currentTerminatedUid;
     if (!uid) return;
+    var view = viewSeq;
     var btn = document.getElementById('wiped-confirm-btn');
     var status = document.getElementById('wiped-confirm-status');
     btn.disabled = true;
@@ -610,8 +617,10 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: uid, action: 'terminate' }),
-    }).then(function(resp) { return resp.json().then(function(data) { return { ok: resp.ok, data: data }; }); })
+    }).then(parseJsonResponse)
     .then(function(result) {
+      // The operator has scanned again: this answer is for a card no longer on screen.
+      if (view !== viewSeq) return;
       if (result.ok && result.data.success) {
         status.className = 'mt-3 text-center text-sm text-emerald-400';
         status.textContent = 'Card terminated. Ready for re-provision at version ' + (result.data.keyVersion || 2) + '.';
@@ -619,12 +628,9 @@
         btn.classList.remove('bg-red-600', 'hover:bg-red-500');
         btn.classList.add('bg-gray-600');
         cancelPendingTerminatedView();
-        terminatedViewUid = uid;
         terminatedViewTimer = setTimeout(function() {
           terminatedViewTimer = null;
-          // The view was retired by a rescan, or the operator moved on to another card.
-          if (terminatedViewUid !== uid) return;
-          terminatedViewUid = null;
+          if (view !== viewSeq) return;
           showTerminatedCard({
             uidHex: uid,
             keyVersion: result.data.keyVersion || 2,
@@ -637,6 +643,7 @@
       }
     }).catch(function(e) {
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:terminate');
+      if (view !== viewSeq) return;
       status.className = 'mt-3 text-center text-sm text-red-400';
       status.textContent = 'Error: ' + e.message;
       btn.disabled = false;
@@ -661,7 +668,7 @@
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: uid, action: 'request-wipe' }),
-    }).then(function(resp) { return resp.json().then(function(data) { return { ok: resp.ok, data: data }; }); })
+    }).then(parseJsonResponse)
     .then(function(result) {
       if (result.ok && result.data.success) {
         btn.textContent = 'WIPE KEYS RETRIEVED';
@@ -759,13 +766,14 @@
 
   function parseJsonResponse(resp) {
     return resp.text().then(function(text) {
-      var data = {};
+      var data;
       if (text) {
         try { data = JSON.parse(text); } catch (e) { data = undefined; }
       }
       if (!data || typeof data !== 'object' || Array.isArray(data)) {
-        // An error page, or a bare value: said as what it is and reported (issue #146), instead
-        // of being read as an answer with nothing in it, or as a "Cannot read properties of null".
+        // An error page, an empty body, or a bare value: said as what it is and reported (issue
+        // #146), instead of being read as an answer with nothing in it, or as a "Cannot read
+        // properties of null".
         throw new Error('The server sent no JSON object (HTTP ' + resp.status + ')');
       }
       return { ok: resp.ok, status: resp.status, data: data };
@@ -930,7 +938,7 @@
     topUpInFlight = false;
     setTopUpButtonBusy(false);
     resetTopUpForm();
-    cancelPendingTerminatedView();
+    beginCardView();
     hideAllViews();
     document.getElementById('login-view').classList.remove('hidden');
     document.getElementById('scan-status').textContent = 'Scanning... tap your card';

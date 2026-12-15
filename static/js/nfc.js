@@ -455,8 +455,9 @@ var BoltcardNfc = (function initBoltcardNfc() {
 })();
 
 // `opts.accept`, when given, is asked of every reading before the debounce window: a reading it
-// refuses reaches nothing of the page and leaves the window as it was, so the tap that follows
-// counts from the last reading the page took (issue #145).
+// refuses leaves the window as it was, so the tap that follows counts from the last reading the
+// page took (issue #145). It must answer synchronously: a returned promise is taken as a yes. A
+// predicate that throws refuses the reading, and the page is not told.
 function createNfcScanner(opts) {
   window._nfcPageHandler = true;
   if (window._nfcGateAbort) { window._nfcGateAbort.abort(); window._nfcGateAbort = null; }
@@ -479,7 +480,11 @@ function createNfcScanner(opts) {
     },
     onReading: async function(event) {
       if (!sub.armed) return;
-      if (typeof o.accept === 'function' && !o.accept()) return;
+      var taken = true;
+      if (typeof o.accept === 'function') {
+        try { taken = !!o.accept(); } catch (e) { taken = false; }
+      }
+      if (!taken) return;
       var now = Date.now();
       if (o.debounceMs > 0 && now - lastReadTime < o.debounceMs) return;
       lastReadTime = now;

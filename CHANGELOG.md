@@ -91,12 +91,15 @@ state; the full account of a change is in the pull request.
   is asked before the window; a reading it refuses reaches nothing of the page. A card without an NDEF
   record, which the page reads by its serial number, is no longer reported as a failed URL extraction on
   every blank tap (issue #145, branch `w3/nfc-accept-terminated-view`).
-- The terminated view that `/login` shows 1.5 s after the operator confirms a wiped card is retired by a
-  rescan or by another card's tap. Before, it landed over the card scanned next, whose buttons then
-  acted on the first card. A rescan also clears the previous card's top-up form. An answer that is not
-  a JSON object is said as what it is and reported, for a top-up and for a wipe confirmation, instead of
-  reading as an empty answer or as "Cannot read properties of null" (issue #146, the follow-ups of
-  pull request #148; branch `w3/nfc-accept-terminated-view`).
+- The terminated view that `/login` shows 1.5 s after the operator confirms a wiped card belongs to the
+  card view that confirmed it. A rescan or another card's tap begins a new view, before or after the
+  terminate answers, and the old view's late answer and delayed view change nothing. Before, the
+  delayed view landed over the card scanned next, whose buttons then acted on the first card. A
+  rescan also clears the previous card's top-up form. An answer that is not a JSON object (an error
+  page, an empty body, a bare value) is said as what it is and reported, for a top-up, a wipe
+  confirmation and the wipe keys, instead of reading as an empty answer or as "Cannot read properties
+  of null" (issue #146, the follow-ups of pull request #148; branch
+  `w3/nfc-accept-terminated-view`).
 - The reconciliation dashboard and the shift report no longer exceed the card ledgers by the absorbed
   retries: a top-up or POS charge that carries an idempotency key is counted once in the shift summary,
   whichever shift answers its retry. The audit log still keeps every answer (D-039, pull request from branch
