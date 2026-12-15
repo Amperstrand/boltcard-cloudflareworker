@@ -63,10 +63,10 @@ run: it prints every property of the phone, its serial among them. The reason en
 log made it. A read that fails is named as such, with what the phone said, and nothing is
 invented; what a read printed is kept from its output alone, and anything it printed to
 stderr is an error, said with its exit code. The whole record is in the verdict's evidence
-and in `notes.nfc_logging_flags` of
-`summary.json` (`service_lines`, `properties`, `settings`, `buffer_lines`, `errors`; null
-when the flags were not read). The flags are read for a window that was read and silent, not
-for one that holds a line about NFC and not for one that could not be read.
+and in `notes.nfc_logging_flags` of `summary.json` (`service_lines`, `properties`,
+`settings`, `buffer_lines`, `errors`; null when the flags were not read). The flags are read
+for a window that was read and silent, not for one that holds a line about NFC and not for
+one that could not be read.
 
 **The window was a tail until issue #189.** `logcat_mark()` gives 0.0 when its one-line read
 holds no timestamped line, and a window without a mark was read as `-T 500`: the last lines of
@@ -380,11 +380,11 @@ and run 10 of 2026-12-15 under `evidence/W5` (`hardware-run10`):
   `reader_hold` and `tap_to_origin` passed (the page held the reader for all 11 samples; the Worker
   answered the page's card request with HTTP 200), and `tag_leak` was `inconclusive`: Android's log
   window after the mark was read, 526 lines, and none of them was about NFC (above, under
-  `tag_leak`; the mark of that run was 0.0, so the 526 lines were a tail of the log), so the leak test
-  of that run ended failed. This is the first run with the page's own
-  containers of card data in the injected style. All four images were written, with two looks at
-  each capture and nothing new at the second, and with 6 elements of card data hidden before each
-  of the three captures before the tap and 13 after it. The run does not show a container filling
+  `tag_leak`; the mark of that run was 0.0, so the 526 lines were a tail of the log), so the
+  leak test of that run ended failed. This is the first run with the page's own containers of
+  card data in the injected style. All four images were written, with two looks at each capture
+  and nothing new at the second, and with 6 elements of card data hidden before each of the
+  three captures before the tap and 13 after it. The run does not show a container filling
   after the last look, and the counts do not by themselves witness that the style was applied.
 - **Run 11**: as run 10, on 2026-12-15 05:27 UTC (`evidence/W5`, `hardware-run11`): the same two
   passes and the same `inconclusive` leak verdict, with the same 526 lines and none about NFC.
@@ -531,8 +531,8 @@ stored message). It is bounded by size only: the first `LOGCAT_WINDOW_KEEP_LINES
 lines at most, and when more came a last line that is not a log line says how many were kept
 and how many were not. `notes.logcat_window_text` in `summary.json` says the same
 (`file`, `lines`, `kept`, `cut`). A window that was not read writes an empty file;
-`notes.tag_leak_witness.logcat_read_ok` says when that is so. `summary.json` names the card source, the
-presentation the board confirmed (`notes.card_presentation`), the trace file
+`notes.tag_leak_witness.logcat_read_ok` says when that is so. `summary.json` names the card
+source, the presentation the board confirmed (`notes.card_presentation`), the trace file
 (`artifacts.card_source_trace`), and `run_stopped`: empty, or `card_address_refused` when the
 run stopped before the card was presented.
 
