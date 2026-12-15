@@ -146,8 +146,9 @@ counter range (at most 1000 taps). `--help` prints the full usage.
 
 The issuer key is read only from the file named by `--issuer-key-file`: a regular file that holds the key
 and nothing else (32 hex characters), or `-` for standard input. No option and no environment variable
-takes it, an argument that carries something shaped like a key is refused without being echoed, and the
-path of the key file is never printed.
+takes it, an argument that carries something shaped like a key is refused without being echoed, wherever it
+stands and before anything else is looked at (`--help` and `-h` included), and the path of the key file is
+never printed.
 
 The tool refuses, each with one line on standard error, exit status 2 and nothing on standard output:
 
@@ -218,14 +219,14 @@ VPCSC_ISSUER_KEY_FILE="$HOME/boltcard-bench/issuer-key.txt" VPCSC_URL_BASE=http:
 ```
 
 A key-shaped argument, a run of 32 hex characters with or without a `0x` prefix wherever it stands, is
-refused before the bridge loads anything: one line on standard error, exit status 2, nothing on standard
-output, no state file written, and the value is not repeated. Every other refusal ends the same way, never
-with a stack trace: a key file that is missing, a symbolic link, open to others, or holds anything but one
-key; an unknown option, an option without its value, a version or a counter outside its range; a state file
-that cannot be read or written, at the start or at the end; a state file that is not JSON, or that is JSON but
-not a card state the model can load (one fixed line each, quoting nothing from the file, so a key file named as
-the state file by mistake ends there without a character of the key); a standard output that nobody reads any
-more.
+refused before anything else is looked at, a request for `--help` or `-h` included, and before the bridge
+loads anything: one line on standard error, exit status 2, nothing on standard output, no state file
+written, and the value is not repeated. Every other refusal ends the same way, never with a stack trace: a
+key file that is missing, a symbolic link, open to others, or holds anything but one key; an unknown option,
+an option without its value, a version or a counter outside its range; a state file that cannot be read or
+written, at the start or at the end; a state file that is not JSON, or that is JSON but not a card state the
+model can load (one fixed line each, quoting nothing from the file, so a key file named as the state file by
+mistake ends there without a character of the key); a standard output that nobody reads any more.
 
 Nothing the bridge writes to standard output or standard error carries the issuer key or a card key: the
 answer to `{"op":"state"}` names the card's five keys by SHA-256 fingerprint (`keyFingerprints`, beside

@@ -526,6 +526,30 @@ describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file",
     expect(result.stdout).toMatch(/--issuer-key-file <path>/);
     expect(result.stdout).not.toMatch(/--issuer-key(?!-file)/);
     expect(result.stdout).toMatch(/read only from the file named by --issuer-key-file/);
+    expect(result.stdout).toMatch(/--help\s+included/);
+  });
+
+  it("--help is no way past the refusal of a key given as an argument", async () => {
+    await withBench(async (bench) => {
+      const command = argsFor(bench.keyFile);
+      const cases: Array<{ name: string; args: string[] }> = [
+        { name: "--help before the key", args: ["--help", STAND_IN] },
+        { name: "the key before --help", args: [STAND_IN, "--help"] },
+        { name: "-h before the key", args: ["-h", STAND_IN] },
+        { name: "--help before the key, 0x and upper case", args: ["--help", `0X${STAND_IN.toUpperCase()}`] },
+        { name: "--help and the key beside a valid command", args: [...command, "--help", STAND_IN] },
+        { name: "the key beside a valid command and -h", args: [...command, "-h", STAND_IN] },
+      ];
+      const results = await Promise.all(cases.map((testCase) => runBridge(testCase.args)));
+
+      for (const [index, testCase] of cases.entries()) {
+        const result = results[index];
+        if (result === undefined) throw new Error("missing result");
+        expectNothingSecret(result, [STAND_IN], testCase.name);
+        expectRefusal(result, testCase.name, /An argument carries something shaped like an issuer key/);
+      }
+      expect(existsSync(bench.stateFile)).toBe(false);
+    });
   });
 
   it("a key given as an argument is never on the command line of a bridge that keeps running", async () => {

@@ -346,6 +346,30 @@ describe("tools/ntag424/render-taps.mjs", () => {
     expect(result.stdout).toMatch(/^Render the taps /);
     expect(result.stdout).toMatch(/usage: node tools\/ntag424\/render-taps\.mjs --uid <14 hex> --url-base <origin> --issuer-key-file <path> --out <new file>/);
     expect(result.stdout).not.toMatch(/--issuer-key(?!-file)/);
+    expect(result.stdout).toMatch(/--help\s+included/);
+  });
+
+  it("--help is no way past the refusal of a key given as an argument", async () => {
+    await withBench(`${PUBLIC_KEY}\n`, async (bench) => {
+      const command = argsFor(bench);
+      const cases: Array<{ name: string; args: string[] }> = [
+        { name: "--help before the key", args: ["--help", STAND_IN] },
+        { name: "the key before --help", args: [STAND_IN, "--help"] },
+        { name: "-h before the key", args: ["-h", STAND_IN] },
+        { name: "--help before the key, 0x and upper case", args: ["--help", `0X${STAND_IN.toUpperCase()}`] },
+        { name: "--help and the key beside a valid command", args: [...command, "--help", STAND_IN] },
+        { name: "the key beside a valid command and -h", args: [...command, "-h", STAND_IN] },
+      ];
+      const results = await Promise.all(cases.map((testCase) => runScript(testCase.args)));
+
+      for (const [index, testCase] of cases.entries()) {
+        const result = results[index];
+        if (result === undefined) throw new Error("missing result");
+        expectNothingSecret(result, [STAND_IN], testCase.name);
+        expectRefusal(result, testCase.name, /An argument carries something shaped like an issuer key/);
+      }
+      expect(existsSync(bench.out)).toBe(false);
+    });
   });
 
   it("ends a missing key file in one clean error line", async () => {

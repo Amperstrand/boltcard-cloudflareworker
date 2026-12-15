@@ -43,9 +43,10 @@ usage: node tools/ntag424/render-taps.mjs --uid <14 hex> --url-base <origin> --i
   --from <n>                 first SDM read counter (default 1)
   --count <n>                taps to render (default 1, at most ${MAX_TAPS})
 
-What it refuses: a key given as an argument (there is no option and no environment variable for
-it); an output path that exists, lies inside a git working tree, or is standard output; a tap the
-Worker's own primitives do not verify. Every refusal is one line on standard error, exit status 2.
+What it refuses: a key given as an argument, wherever it stands and whatever else is asked for, --help
+included (there is no option and no environment variable for it); an output path that exists, lies inside
+a git working tree, or is standard output; a tap the Worker's own primitives do not verify. Every refusal
+is one line on standard error, exit status 2.
 
 The output holds the tap parameters, which are key material (whoever holds them can present these
 taps), and fingerprints of the keys the Worker derives. It is never written to standard output;
@@ -69,6 +70,18 @@ function shown(err) {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }
 
+/**
+ * Refuses an argument that carries something shaped like an issuer key, wherever it stands. It runs
+ * before anything else is looked at, a request for help included: no path leads past it.
+ */
+function refuseKeyShapedArguments(argv) {
+  for (const token of argv) {
+    if (KEY_SHAPED_RUN.test(token)) {
+      fail(KEY_AS_ARGUMENT);
+    }
+  }
+}
+
 function parseArgs(argv) {
   const opts = {
     uid: null,
@@ -88,11 +101,6 @@ function parseArgs(argv) {
     ["--count", "count"],
     ["--out", "out"],
   ]);
-  for (const token of argv) {
-    if (KEY_SHAPED_RUN.test(token)) {
-      fail(KEY_AS_ARGUMENT);
-    }
-  }
   for (let i = 0; i < argv.length; i++) {
     const field = fields.get(argv[i]);
     if (field === undefined) {
@@ -348,6 +356,7 @@ function renderTaps(model, uid, issuerKey, opts) {
 
 async function main() {
   const argv = process.argv.slice(2);
+  refuseKeyShapedArguments(argv);
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
     return;

@@ -55,8 +55,9 @@ bridge cannot serve is answered {"ok":false,"error":"..."} on standard output.
 The issuer key is read only from the file named by --issuer-key-file. No option takes it, no
 environment variable is looked at, and there is no built-in key. Standard input is the command
 channel, so the key cannot be given there: put it in a file. An argument that carries something
-shaped like a key is refused without being echoed, and so is anything else the bridge cannot start
-with: one line on standard error, exit status 2, nothing on standard output, no file written.
+shaped like a key is refused without being echoed, wherever it stands and whatever else is asked
+for, --help included; and so is anything else the bridge cannot start with: one line on standard
+error, exit status 2, nothing on standard output, no file written.
 
 Nothing the bridge writes to standard output or standard error carries the issuer key or a card
 key: the answer to "state" names the card's keys by fingerprint. The state file does hold them,
@@ -84,6 +85,18 @@ function shown(err) {
   return err instanceof Error ? `${err.name}: ${err.message}` : String(err);
 }
 
+/**
+ * Refuses an argument that carries something shaped like an issuer key, wherever it stands. It runs
+ * before anything else is looked at, a request for help included: no path leads past it.
+ */
+function refuseKeyShapedArguments(argv) {
+  for (const token of argv) {
+    if (KEY_SHAPED_RUN.test(token)) {
+      fail(KEY_AS_ARGUMENT);
+    }
+  }
+}
+
 function parseArgs(argv) {
   const opts = {
     uid: null,
@@ -104,11 +117,6 @@ function parseArgs(argv) {
     ["--mac-input-offset", "macInputOffset"],
     ["--state-file", "stateFile"],
   ]);
-  for (const token of argv) {
-    if (KEY_SHAPED_RUN.test(token)) {
-      fail(KEY_AS_ARGUMENT);
-    }
-  }
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === "--fresh") {
       opts.fresh = true;
@@ -235,6 +243,7 @@ async function loadModel() {
 
 async function main() {
   const argv = process.argv.slice(2);
+  refuseKeyShapedArguments(argv);
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
     return;
