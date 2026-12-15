@@ -73,26 +73,31 @@ interface Tap {
   pHex: string;
   cHex: string;
   counter: number;
-  /** What the first unrelated key ahead made of the block. */
+  /** What the last key ahead made of the block. */
   unrelatedUid: string;
 }
 
-/** The first read of the card (counter 1 up) that a key ahead of its own also "decodes". */
+/**
+ * The first read of the card (counter 1 up) that the key just ahead of its
+ * own also "decodes": the other card's row. A reading from the configured key
+ * alone would not do here. Before the fix the issuer match re-decoded the
+ * block with each row's own K1 first, so it already recovered that case; a
+ * row ahead of the card's is what defeated it.
+ */
 function defeatingTap(env: TestEnv): Tap {
   const row = getPerCardKeys(UID);
   if (!row) throw new Error("fixture drift: the synthetic row of the card is missing");
-  const ahead = candidatesAheadOfTheCard(env);
+  const lastAhead = candidatesAheadOfTheCard(env).at(-1);
+  if (!lastAhead) throw new Error("fixture drift: no key ahead of the card's own");
   for (let counter = 1; counter <= 4000; counter++) {
     const { pHex, cHex } = virtualTap(UID, counter, row.k1, row.k2);
-    for (const k1 of ahead) {
-      const reading = decryptP(pHex, [hexToBytes(k1)]);
-      if (reading.success) {
-        const unrelatedUid = bytesToHex(new Uint8Array(reading.uidBytes));
-        if (unrelatedUid !== UID) return { pHex, cHex, counter, unrelatedUid };
-      }
+    const reading = decryptP(pHex, [hexToBytes(lastAhead)]);
+    if (reading.success) {
+      const unrelatedUid = bytesToHex(new Uint8Array(reading.uidBytes));
+      if (unrelatedUid !== UID) return { pHex, cHex, counter, unrelatedUid };
     }
   }
-  throw new Error("fixture drift: no read of this card also decodes under the keys ahead of its own");
+  throw new Error("fixture drift: no read of this card also decodes under the key just ahead of its own");
 }
 
 const tapUrl = (pHex: string, cHex: string): string => `${ORIGIN}/?p=${pHex}&c=${cHex}`;
@@ -104,7 +109,7 @@ describe("issue #149: a per-card card with the fallback on", () => {
   const env = percardCard();
   const tap = defeatingTap(env);
 
-  it("fixture: two unrelated keys are tried before the card's own, and one of them reads this block", () => {
+  it("fixture: two unrelated keys are tried before the card's own, and the row just ahead reads this block", () => {
     expect(candidatesAheadOfTheCard(env)).toHaveLength(2);
     expect(tap.unrelatedUid).not.toBe(UID);
     expect(tap.unrelatedUid).not.toBe("04c13200000008");
