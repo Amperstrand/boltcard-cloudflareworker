@@ -74,7 +74,10 @@ async function extractNdefUrl(records, prefixes) {
       }
     }
   }
-  if (typeof window.reportClientError === 'function') {
+  // A message without records is a card the pages read by its serial number: a supported input,
+  // not a failure to report (issue #145). It would otherwise use up a share of the client-error
+  // budget on every blank tap.
+  if (records.length > 0 && typeof window.reportClientError === 'function') {
     var summary = records.map(function(r) { return r.recordType + ':' + (r.mediaType || ''); }).join(', ');
     window.reportClientError(new Error('NDEF URL extraction failed: ' + summary + ' (prefixes: ' + acceptedPrefixes.join(',') + ')'), 'nfc.js:extractNdefUrl');
   }
@@ -451,6 +454,9 @@ var BoltcardNfc = (function initBoltcardNfc() {
   return api;
 })();
 
+// `opts.accept`, when given, is asked of every reading before the debounce window: a reading it
+// refuses reaches nothing of the page and leaves the window as it was, so the tap that follows
+// counts from the last reading the page took (issue #145).
 function createNfcScanner(opts) {
   window._nfcPageHandler = true;
   if (window._nfcGateAbort) { window._nfcGateAbort.abort(); window._nfcGateAbort = null; }
@@ -460,6 +466,7 @@ function createNfcScanner(opts) {
     onTap: null,
     onError: null,
     onStatus: null,
+    accept: null,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
     continuous: true,
     debounceMs: 1500
@@ -472,6 +479,7 @@ function createNfcScanner(opts) {
     },
     onReading: async function(event) {
       if (!sub.armed) return;
+      if (typeof o.accept === 'function' && !o.accept()) return;
       var now = Date.now();
       if (o.debounceMs > 0 && now - lastReadTime < o.debounceMs) return;
       lastReadTime = now;

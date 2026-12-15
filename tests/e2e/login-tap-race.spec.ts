@@ -38,11 +38,13 @@ const CLOCK_OFFSET_SCRIPT = `
  */
 const FETCH_PROBE_SCRIPT = `
 (function() {
-  var probe = { started: 0, answered: 0, bodies: 0, settled: 0, loginPosts: 0, clientErrors: 0 };
+  var probe = { started: 0, answered: 0, bodies: 0, settled: 0, loginPosts: 0, clientErrors: 0, scannerErrors: 0 };
   window.__fetchProbe = probe;
   function countLoginError(url, data) {
     if (String(url).indexOf('/api/client-error') === -1) return;
-    if (String(data == null ? '' : data).indexOf('login.js') !== -1) probe.clientErrors++;
+    var body = String(data == null ? '' : data);
+    if (body.indexOf('login.js') !== -1) probe.clientErrors++;
+    if (body.indexOf('nfc.js') !== -1) probe.scannerErrors++;
   }
   var origFetch = window.fetch;
   window.fetch = function(resource) {
@@ -82,6 +84,7 @@ interface FetchProbe {
   settled: number;
   loginPosts: number;
   clientErrors: number;
+  scannerErrors: number;
 }
 
 interface LoginCall {
@@ -139,6 +142,11 @@ function loginPosts(page: Page): Promise<number> {
 
 function clientErrors(page: Page): Promise<number> {
   return page.evaluate(() => (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe.clientErrors);
+}
+
+/** Client-error reports whose source is the shared scanner (nfc.js). */
+function scannerErrors(page: Page): Promise<number> {
+  return page.evaluate(() => (window as unknown as { __fetchProbe: FetchProbe }).__fetchProbe.scannerErrors);
 }
 
 /**
@@ -662,4 +670,195 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
       await expect(page.locator(uidLine)).toHaveText(uidText(2));
     });
   }
+
+  // ─── Follow-ups of the guard (#145, #146) ──────────────────────────────────
+
+  test.describe("follow-ups of the guard (#145, #146)", () => {
+    test("an ignored tap leaves the debounce window as it was: the retry right after the flow fails is taken (#145)", async ({
+      page,
+    }) => {
+      await installMockNdef(page);
+      const first = gate();
+      const calls = await mockLogin(page, async ({ payload, route }) => {
+        if (calls.length === 1) {
+          await first.promise;
+          await json(route, { success: false, error: "Card not found" }, 403);
+          return;
+        }
+        await json(route, privateCard(1, 500));
+      });
+
+      await openLogin(page);
+      await tapCard(page, 1);
+      await loginPostsReached(page, 1);
+
+      // 3.5 s in: an impatient second tap of the same card. The page ignores it.
+      await advanceClock(page, 3500);
+      await tapCard(page, 1);
+      expect(await loginPosts(page), "a tap during a running flow starts no request").toBe(1);
+      await expect(page.locator("#scan-status")).toHaveText(BUSY_NOTICE);
+
+      // The flow fails, and the page says to tap again. The operator does, one second later.
+      first.resolve();
+      await quiesced(page);
+      await expect(page.locator("#scan-status")).toHaveText("Failed. Tap card to retry.");
+      await advanceClock(page, 1000);
+      await tapCard(page, 1);
+
+      // 4.5 s after the first tap, 1 s after the ignored one: taken. The ignored tap did not
+      // restart the scanner's 3 s window.
+      await loginPostsReached(page, 2);
+      await expect(page.locator("#private-view")).toBeVisible();
+      await expect(page.locator("#priv-uid-display")).toHaveText(uidText(1));
+      expect(count(calls, isValidation)).toBe(2);
+    });
+
+    test("a blank tap posts no client-error report of its own (#145)", async ({ page }) => {
+      await installMockNdef(page);
+      await mockLogin(page, async ({ route }) => {
+        await json(route, uidCard(2, "active"));
+      });
+
+      await openLogin(page);
+      await tapBlank(page, 2);
+
+      await loginPostsReached(page, 1);
+      await quiesced(page);
+      // A card without an NDEF URL is read by its serial number: a supported input, not a failure.
+      expect(await scannerErrors(page), "a blank tap must not be reported as a failed URL extraction").toBe(0);
+      await expect(page.locator("#wiped-detection-view")).toBeVisible();
+      await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(2));
+    });
+
+    test("the delayed terminated view of a confirmed card does not land over a newly scanned card (#146)", async ({
+      page,
+    }) => {
+      await installMockNdef(page);
+      const calls = await mockLogin(page, async ({ payload, route }) => {
+        if (isTerminate(payload)) {
+          await json(route, { success: true, keyVersion: 2 });
+          return;
+        }
+        await json(route, uidCard(payload.uid === uid(4) ? 4 : 5, "active"));
+      });
+
+      await openLogin(page);
+      await tapBlank(page, 4);
+      await loginPostsReached(page, 1);
+      await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(4));
+
+      // The operator says the card has been wiped. The page terminates it and shows the
+      // terminated view a second and a half later.
+      await page.click('[data-action="confirm-wiped"]');
+      await loginPostsReached(page, 2);
+      await quiesced(page);
+      await expect(page.locator("#wiped-confirm-status")).toContainText("Card terminated");
+
+      // Inside that second and a half: scan again, and another card comes.
+      await rescan(page);
+      await advanceClock(page, 3000);
+      await tapBlank(page, 5);
+      await loginPostsReached(page, 3);
+      await quiesced(page);
+      await expect(page.locator("#wiped-detection-view")).toBeVisible();
+      await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(5));
+
+      // The page's own timer (1,500 ms of real time) fires here: it must change nothing.
+      await page.waitForTimeout(1800);
+      await expect(page.locator("#terminated-view")).toBeHidden();
+      await expect(page.locator("#wiped-detection-view")).toBeVisible();
+      await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(5));
+      expect(count(calls, isTerminate), "the second card is not terminated by the first card's confirmation").toBe(1);
+    });
+
+    test("a late top-up answer after a rescan changes nothing on the new card's view (#146)", async ({ page }) => {
+      await installMockNdef(page);
+      const topUp = gate();
+      const calls = await mockLogin(page, async ({ payload, route }) => {
+        if (payload.action === "top-up") {
+          await topUp.promise;
+          await json(route, { success: true, balance: 1500, message: "Top-up successful" });
+          return;
+        }
+        await json(route, privateCard(payload.p === "1".repeat(32) ? 1 : 2, payload.p === "1".repeat(32) ? 500 : 700));
+      });
+
+      await openLogin(page);
+      await tapCard(page, 1);
+      await expect(page.locator("#private-view")).toBeVisible();
+      await expect(page.locator("#priv-balance")).toHaveText("500");
+
+      await page.fill("#topup-amount", "1000");
+      await page.click('[data-action="topup"]');
+      await loginPostsReached(page, 2);
+      await expect(page.locator('[data-action="topup"]')).toBeDisabled();
+
+      // Scan again while the top-up is in flight: another card, its own balance. (The held top-up
+      // keeps one request open, so the page is not quiesced here; the view is the barrier.)
+      await rescan(page);
+      await advanceClock(page, 3000);
+      await tapCard(page, 2);
+      await loginPostsReached(page, 3);
+      await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
+      await expect(page.locator("#priv-balance")).toHaveText("700");
+      // Nothing of the first card's top-up is left on the new card's view.
+      await expect(page.locator("#topup-status")).toBeHidden();
+
+      topUp.resolve();
+      await quiesced(page);
+
+      await expect(page.locator("#priv-uid-display")).toHaveText(uidText(2));
+      await expect(page.locator("#priv-balance")).toHaveText("700");
+      await expect(page.locator("#topup-status")).toBeHidden();
+      await expect(page.locator('[data-action="topup"]')).toBeEnabled();
+      expect(count(calls, (p) => p.action === "top-up")).toBe(1);
+    });
+
+    test("a non-JSON answer to a top-up is reported, and shown as an error (#146)", async ({ page }) => {
+      await installMockNdef(page);
+      await mockLogin(page, async ({ payload, route }) => {
+        if (payload.action === "top-up") {
+          await route.fulfill({ status: 502, contentType: "text/html", body: "<html><body>bad gateway</body></html>" });
+          return;
+        }
+        await json(route, privateCard(1, 500));
+      });
+
+      await openLogin(page);
+      await tapCard(page, 1);
+      await expect(page.locator("#private-view")).toBeVisible();
+
+      await page.fill("#topup-amount", "100");
+      await page.click('[data-action="topup"]');
+      await quiesced(page);
+
+      expect(await clientErrors(page), "an answer the page could not read is worth a report").toBe(1);
+      await expect(page.locator("#topup-status")).toHaveText("Error: The server sent no JSON object (HTTP 502)");
+      await expect(page.locator('[data-action="topup"]')).toBeEnabled();
+      await expect(page.locator("#priv-balance")).toHaveText("500");
+    });
+
+    test("a JSON answer that is not an object on a wipe confirmation recovers with a message, not a TypeError (#146)", async ({
+      page,
+    }) => {
+      await installMockNdef(page);
+      await mockLogin(page, async ({ payload, route }) => {
+        if (isTerminate(payload)) {
+          await json(route, null);
+          return;
+        }
+        await json(route, uidCard(3, "wipe_requested"));
+      });
+
+      await openLogin(page);
+      await tapBlank(page, 3);
+      await loginPostsReached(page, 2);
+      await quiesced(page);
+
+      await expect(page.locator("#login-view")).toBeVisible();
+      await expect(page.locator("#error-box")).toContainText("Wipe confirmation error: The server sent no JSON object (HTTP 200)");
+      await expect(page.locator("#error-box")).not.toContainText("Cannot read properties");
+      await expect(page.locator("#scan-status")).toHaveText("Error. Tap to retry.");
+    });
+  });
 });

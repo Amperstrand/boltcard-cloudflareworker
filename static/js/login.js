@@ -48,6 +48,11 @@
     return flow !== flowSeq;
   }
 
+  // The status line for a tap the page cannot take yet.
+  function sayStillProcessing() {
+    document.getElementById('scan-status').textContent = 'Still processing the previous card. Wait for it to finish, then tap again.';
+  }
+
   function settleFlow(flow, promise) {
     function done() {
       if (flow === flowSeq) flowBusy = false;
@@ -59,12 +64,22 @@
     continuous: true,
     debounceMs: 3000,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
+    // Asked before the scanner's debounce window (issue #145). A tap refused here is seen and said,
+    // but leaves the window as it was: the retry that follows counts from the last tap the page
+    // took, not from this one.
+    accept: function() {
+      if (!flowBusyNow()) return true;
+      sayStillProcessing();
+      return false;
+    },
     onTap: function(tap) {
       if (!acceptTap()) {
-        // The tap was seen; say so instead of dropping it in silence.
-        document.getElementById('scan-status').textContent = 'Still processing the previous card. Wait for it to finish, then tap again.';
+        // A flow that is past its bound was retired above; this is the same refusal, kept for a page
+        // that reaches it: the tap was seen, and is said so instead of dropped in silence.
+        sayStillProcessing();
         return;
       }
+      cancelPendingTerminatedView();
       clearErrors();
       var statusEl = document.getElementById('scan-status');
       if (tap.url) {
@@ -185,6 +200,18 @@
   var currentTerminatedUid = null;
   var topUpInFlight = false;
   var topUpSeq = 0;
+  // The terminated view that follows a confirmed wipe a second and a half later (issue #146).
+  // It belongs to the card that was confirmed; a rescan, or another card's tap, retires it.
+  var terminatedViewTimer = null;
+  var terminatedViewUid = null;
+
+  function cancelPendingTerminatedView() {
+    if (terminatedViewTimer !== null) {
+      clearTimeout(terminatedViewTimer);
+      terminatedViewTimer = null;
+    }
+    terminatedViewUid = null;
+  }
 
   // Event delegation for data-action buttons
   document.addEventListener('click', function(e) {
@@ -591,7 +618,13 @@
         btn.textContent = 'TERMINATED';
         btn.classList.remove('bg-red-600', 'hover:bg-red-500');
         btn.classList.add('bg-gray-600');
-        setTimeout(function() {
+        cancelPendingTerminatedView();
+        terminatedViewUid = uid;
+        terminatedViewTimer = setTimeout(function() {
+          terminatedViewTimer = null;
+          // The view was retired by a rescan, or the operator moved on to another card.
+          if (terminatedViewUid !== uid) return;
+          terminatedViewUid = null;
           showTerminatedCard({
             uidHex: uid,
             keyVersion: result.data.keyVersion || 2,
@@ -665,6 +698,17 @@
     }
   }
 
+  // Nothing of the previous card's top-up stays on the next card's view.
+  function resetTopUpForm() {
+    var statusEl = document.getElementById('topup-status');
+    if (statusEl) {
+      statusEl.textContent = '';
+      statusEl.classList.add('hidden');
+    }
+    var amountInput = document.getElementById('topup-amount');
+    if (amountInput) amountInput.value = '';
+  }
+
   function topUpBalance() {
     if (topUpInFlight || !currentUid) return;
     var btn = document.getElementById('topup-btn') || document.querySelector('[data-action="topup"]');
@@ -717,7 +761,12 @@
     return resp.text().then(function(text) {
       var data = {};
       if (text) {
-        try { data = JSON.parse(text); } catch (e) { data = {}; }
+        try { data = JSON.parse(text); } catch (e) { data = undefined; }
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        // An error page, or a bare value: said as what it is and reported (issue #146), instead
+        // of being read as an answer with nothing in it, or as a "Cannot read properties of null".
+        throw new Error('The server sent no JSON object (HTTP ' + resp.status + ')');
       }
       return { ok: resp.ok, status: resp.status, data: data };
     });
@@ -880,6 +929,8 @@
     topUpSeq++;
     topUpInFlight = false;
     setTopUpButtonBusy(false);
+    resetTopUpForm();
+    cancelPendingTerminatedView();
     hideAllViews();
     document.getElementById('login-view').classList.remove('hidden');
     document.getElementById('scan-status').textContent = 'Scanning... tap your card';
