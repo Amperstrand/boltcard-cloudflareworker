@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import textwrap
@@ -1077,7 +1078,8 @@ def test_the_flags_commands_are_shell_that_prints_what_the_parser_reads(tmp_path
         "# synthetic: `settings get <scope> <name>`; nothing is set\n"
         "echo null\n",
     )
-    env = {"PATH": str(bindir)}
+    # the host's own shell builtins and `grep` beside the three fakes, and nothing else
+    env = {"PATH": f"{bindir}:{os.defpath}"}
 
     service = subprocess.run(["/bin/sh", "-c", NFC_SERVICE_LOGGING_COMMAND], capture_output=True, text=True, env=env, check=True)
     values = subprocess.run(["/bin/sh", "-c", nfc_logging_flags_command()], capture_output=True, text=True, env=env, check=True)

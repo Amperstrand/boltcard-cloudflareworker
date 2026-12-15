@@ -584,7 +584,7 @@ def nfc_logging_flags_command() -> str:
     The phone's shell runs it as written: `$k` and `$(...)` expand there, so no quote in it is escaped.
     """
     settings = "; ".join(
-        f'echo "setting {scope}.{name}=["$(settings get {scope} {name})"]"' for scope, name in NFC_LOGGING_SETTINGS
+        f'echo "setting {scope}.{name}=[$(settings get {scope} {name})]"' for scope, name in NFC_LOGGING_SETTINGS
     )
     return f'for k in {" ".join(NFC_LOGGING_PROPERTIES)}; do echo "prop $k=[$(getprop $k)]"; done; {settings}'
 
