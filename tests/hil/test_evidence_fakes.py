@@ -113,8 +113,9 @@ def test_the_log_window_text_is_masked_bounded_and_says_when_it_is_cut(tmp_path:
         "(<REDACTED_SERIAL>) uid=<hex redacted> token=<hex redacted> "
         "url=https://example.com/?p=<REDACTED_CARD_DATA>&c=<REDACTED_CARD_DATA> at 127.0.0.1:8895"
     )
-    assert written[1] == filler[0] and written[keep] == filler[keep - 2]
+    assert written[1] == filler[0] and written[keep - 1] == filler[keep - 2]
     assert written[-1] == f"... logcat window cut: the first {keep} of {keep + 10} lines kept, the last 10 not"
+    assert all(line == filler[i + 1] for i, line in enumerate(written[1:keep])), "nothing reordered, nothing added"
     for raw in ("02:11:22:33:44:55", "198.51.100.7", "SYNTHPHONE01", "04AABBCCDDEE80", "000102030405060708090A0B0C0D0F", CARD_P, CARD_C):
         assert raw not in text, raw
 
