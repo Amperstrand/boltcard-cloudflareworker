@@ -277,13 +277,23 @@ MUTATIONS = [
       "            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens, limit=REFUSED_ADDRESS_REPORT_LIMIT)\n",
       "            not_presented = redact_report(str(exc), extra_tokens=evidence.redact_tokens)\n",
       [f"{H}::test_a_refused_cards_address_reaches_the_verdict_masked_and_whole"]),
- ]
+      ("M76 the page's own containers of card data not in the injected style", "phone.py",
+       'CARD_DATA_CONTAINERS = ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")\n',
+       "CARD_DATA_CONTAINERS = ()\n",
+       [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look",
+        f"{P}::test_the_hidden_containers_are_the_pages_own_and_hold_no_control_the_harness_taps"]),
+      ("M77 the style withheld while the content rule finds nothing", "phone.py",
+       "  if (!document.getElementById(styleId)) {\n",
+       "  if (marked.size && !document.getElementById(styleId)) {\n",
+       [f"{P}::test_the_injected_style_hides_the_pages_own_containers_whatever_their_content_at_every_look"]),
+  ]
 
 # repository files outside tests/hil that a test reads as an outside oracle
 READ_FROM_REPO = (
     "scripts/pcscd-bridge.py",  # the outside encoder of a stored message
     "static/js/nfc.js",  # the login page's address rule and its refusal sentence
-    "static/js/login.js",  # the schemes the login page accepts
+    "static/js/login.js",  # the schemes the login page accepts, and the containers it fills with card data
+    "templates/loginPage.ts",  # the login page's containers of card data, empty from load
     "scripts/dev/lib.mjs",  # the dev script's port pool
 )
 

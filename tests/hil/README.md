@@ -55,22 +55,31 @@ Other reports of the page are quoted in the reason and do not decide the verdict
 **Screenshots never hold a card's keys or identifier.** The login page shows them after a tap,
 and a screenshot keeps pixels. Before each of the four captures the harness asks the page to
 hide everything of the kind (`CARD_DATA_SCAN_EXPR` in `phone.py`: text holding a hex run as long
-as a key, an identifier or a CMAC, a tap parameter, every canvas, and form values). The page
-renders its keys after the Worker's answer, which the harness does not wait for, so one look is
-not enough: the page is looked at, the harness waits a moment (`screenshot_settle_s`, 0.3 s),
-and the page is looked at again. When the second look finds card data that was not there
-before, it is hidden, the wait is taken again, and the page is looked at once more. The image
-is written only when the page answered at every look, is the visible tab, nothing of the kind
-remains shown, and nothing new of it appeared at the last look. Otherwise no image is written
-and `notes.screenshots` in `summary.json` says which capture was skipped and why (one entry
-per capture). An entry for a written image says how many looks it rested on (`card_data_scans`)
-and how many elements were hidden at the last one (`card_data_hidden`). The page is asked to
-show everything again after each capture. The rule is by content, so an element the page adds
-later is covered without a list to maintain. The looks are made while a capture is prepared:
-they do not see a page that renders card data after the last of them, so each image is a check
-made at the time of its capture, not a promise about the page. The check with the second look
-is proved by the fakes and by reading; no capture on hardware has run it. Run 8 (below) wrote
-its images under the rule with one look.
+as a key, an identifier or a CMAC, a tap parameter, every canvas, and form values), and the
+page's own containers of it whatever their content (`CARD_DATA_CONTAINERS` in `phone.py`: the
+key preview of each view, the raw tap, and the identifier of the public card, which exist empty
+from load and are filled after the Worker's answer). The page renders its keys after the
+Worker's answer, which the harness does not wait for, so one look is not enough: the page is
+looked at, the harness waits a moment (`screenshot_settle_s`, 0.3 s), and the page is looked at
+again. When the second look finds card data that was not there before, it is hidden, the wait
+is taken again, and the page is looked at once more. The image is written only when the page
+answered at every look, is the visible tab, nothing of the kind remains shown, and nothing new
+of it appeared at the last look. Otherwise no image is written and `notes.screenshots` in
+`summary.json` says which capture was skipped and why (one entry per capture). An entry for a
+written image says how many looks it rested on (`card_data_scans`) and how many elements were
+hidden at the last one (`card_data_hidden`). The page is asked to show everything again after
+each capture. The looks are made while a capture is prepared: they do not see a page that
+renders card data after the last of them. The containers close that window for what lands in
+them, because their style is injected at the first look, before they are filled. For everything
+else the rule is by content, seen at a look: an element the page adds elsewhere later is
+covered at the next look without a list to maintain, and a render elsewhere after the last look
+is still captured, so each image is a check made at the time of its capture, not a promise
+about the page. A test holds the list of containers against the page's template and script,
+and that none of them holds the start button (the `Allow` prompt is Android's own, not in the
+page). The check with the second look is proved by the fakes and by reading, and ran once on
+hardware (run 9, below: two looks at each capture, nothing new at the second); a run with keys
+rendered inside the settle would prove the third look. The containers' rule is proved by the
+fakes and by reading; no capture on hardware has run it.
 
 Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
 service says whether a reader-mode client exists at all (`mEnableReader: true|false` in
@@ -200,10 +209,11 @@ that says nothing about NFC, a Worker log that could not be read taken for an em
 command output that is not UTF-8 crashing a read, the
 summary naming a witness the verdict did not have, an unread log reported as one without NFC
 lines, an image written although the page is hidden, still shows card data, or could not be
-read, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
+read, the page's own containers of card data left out of the injected style, the style withheld
+while the content rule finds nothing, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
-`scripts/dev/lib.mjs`).
+`templates/loginPage.ts`, `scripts/dev/lib.mjs`).
 
 The address decoder has a parity run of its own, by hand: the page's own `extractNdefUrl`,
 taken out of `static/js/nfc.js` as it is and run under `node`, against the Python decoder on a
@@ -275,6 +285,13 @@ The hardware runs of 2026-12-14 are in the campaign's handoff directory, `eviden
   data hidden before the after-tap capture. The after-tap image was checked by a scan of its
   rows of ink, not by eye: the five key rows keep their labels (`K0` to `K4`) with nothing
   beside them.
+- **Run 9**: as in run 8 (`--card-source=nucula --card-message=card`): all three verdicts
+   passed, the page held the reader for all 11 samples, and the Worker answered the page's card
+   request with HTTP 200. Android's log window after the mark was read: 526 lines, five of them
+   of the NFC service, and no dispatch line. This is the first run under the rule with the second
+   look: all four images were written with two looks at each capture and nothing new at the
+   second, with 6 elements of card data hidden before the tap and 13 after it. No run has had
+   keys render inside the settle, which would prove the third look.
 
 These runs showed, on this phone and this board:
 
@@ -298,8 +315,8 @@ No run has shown:
   how long a freshly opened tab takes to answer on the day;
 - that closing a covering tab makes the page visible and armed again: no run has met one (the
   stale tabs of runs 4 to 8 were closed before the page was opened);
-- the screenshot rule with its second look: run 8 wrote its images under the rule with one
-  look;
+- the screenshot rule with its third look, and with the page's own containers in the injected
+  style: run 9 wrote its images under the rule with two looks at each capture;
 - real timing: how long after the tap the Worker logs the request;
 - any card other than the one on the bench that day, and any card whose address is an
   absolute-URI record.

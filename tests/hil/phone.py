@@ -66,9 +66,23 @@ CARD_DATA_RESTORE_MARKER = "/* boltcard-hil: card-data restore */"
 # could not be hidden, and no image is written while it is not 0. The rule is by content, not by
 # element: a hex run as long as a key, an identifier or a CMAC, a tap parameter, every canvas (a QR
 # code is drawn into one), and form values.
-CARD_DATA_SCAN_EXPR = CARD_DATA_SCAN_MARKER + """(async () => {
+#
+# The looks are made while the capture is prepared and do not see what the page renders after the last
+# of them. The page's own containers of card data close that window for what lands in them: each exists
+# empty from load (`templates/loginPage.ts`) and is filled after the Worker's answer
+# (`static/js/login.js`), so the injected style hides them whatever their content and whenever they
+# land, at every look and not only when the content rule found something. A test holds this list against
+# the page, and that no control the harness taps is inside it. Everything else stays under the content
+# rule, seen at a look.
+CARD_DATA_CONTAINERS = ("pub-keys", "priv-keys", "undep-keys", "ndef-raw", "pub-uid-display")
+CARD_DATA_SCAN_EXPR = (
+    CARD_DATA_SCAN_MARKER
+    + """(async () => {
   const mark = "data-hil-card-data";
   const styleId = "hil-card-data-style";
+  const containers = """
+    + json.dumps(", ".join(f"#{name}" for name in CARD_DATA_CONTAINERS))
+    + """;
   const sensitive = /[0-9A-Fa-f]{12,}|[?&][pc]=[0-9A-Fa-f]{8,}/i;
   const notRendered = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "TITLE", "META", "LINK"]);
   const marked = new Set();
@@ -115,10 +129,11 @@ CARD_DATA_SCAN_EXPR = CARD_DATA_SCAN_MARKER + """(async () => {
   };
   scan(marked);
   for (const el of marked) el.setAttribute(mark, "1");
-  if (marked.size && !document.getElementById(styleId)) {
+  // at every look, with or without a find: the page's own containers are hidden before they are filled
+  if (!document.getElementById(styleId)) {
     const style = document.createElement("style");
     style.id = styleId;
-    style.textContent = "[" + mark + "] { visibility: hidden !important; }";
+    style.textContent = "[" + mark + "], " + containers + " { visibility: hidden !important; }";
     (document.head || document.documentElement).appendChild(style);
   }
   let timer = 0;
@@ -141,6 +156,7 @@ CARD_DATA_SCAN_EXPR = CARD_DATA_SCAN_MARKER + """(async () => {
     remaining: stillShown.size
   });
 })()"""
+)
 CARD_DATA_RESTORE_EXPR = CARD_DATA_RESTORE_MARKER + """(() => {
   const style = document.getElementById("hil-card-data-style");
   if (style) style.remove();

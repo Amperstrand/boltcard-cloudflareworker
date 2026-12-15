@@ -477,7 +477,9 @@ def _capture_hiding_card_data(
     meanwhile. An image is written only when the page was read at every look, is the visible tab,
     nothing of the kind remains shown and nothing new of it appeared at the last look. Anything
     else is recorded in `shots`, one entry per capture, with the reason. The looks are made while the
-    capture is prepared: they do not see a page that renders card data after the last of them.
+    capture is prepared: they do not see a page that renders card data after the last of them. What
+    lands in the page's own containers of it (`CARD_DATA_CONTAINERS` in `phone.py`) is hidden from the
+    first look on, whatever its content; a render anywhere else after the last look is still captured.
     """
     entry: dict[str, Any] = {"name": filename}
     try:
