@@ -1,4 +1,5 @@
-import { extractUIDAndCounter, validateCmac, validateCmacWithPercardFallback, buildMacWindowData } from "../boltCardHelper.js";
+import { extractTapDecodings, selectVerifiedTap, validateCmac, validateCmacWithPercardFallback, buildMacWindowData, logAmbiguousTap, AMBIGUOUS_TAP_MSG, UNDECODABLE_TAP_MSG } from "../boltCardHelper.js";
+import type { TapDecoding, TapProbe } from "../boltCardHelper.js";
 import type { CardStateRow, CardConfig, Env, CounterCheckResult } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { hexToBytes } from "../cryptoutils.js";
@@ -33,18 +34,25 @@ interface ValidateCardTapFailure {
 
 export type ValidateCardTapResult = ValidateCardTapSuccess | ValidateCardTapFailure;
 
-export async function validateCardTap(request: Request, env: Env, { pHex, cHex, context = "tap" }: ValidateCardTapOptions): Promise<ValidateCardTapResult> {
-  if (!pHex || !cHex) {
-    return { ok: false, status: 400, error: "Missing card parameters (p and c required)" };
-  }
+/** What the operator tap learned about one reading of the block, up to the card's K2 (issue #149). */
+interface AuthenticatedTap {
+  uidHex: string;
+  counterValue: number;
+  activeVersion: number;
+  config: CardConfig;
+  cardState: CardStateRow;
+  keyVersion: number;
+}
 
-  const decryption = extractUIDAndCounter(pHex, env);
-  if (!decryption.success) {
-    logger.warn(`${context}: failed to decrypt card`, { error: decryption.error });
-    return { ok: false, status: 400, error: "Could not read card — decryption failed" };
-  }
-
-  const { uidHex, ctr } = decryption;
+/**
+ * One reading of the block, through the checks a single reading gets today and
+ * in the same order: card state, key version (with the activation a proven key
+ * triggers, where it happens today: right after that reading's own MAC proof),
+ * card configuration and the card's K2. A reading that comes through is
+ * verified; any other meets the refusal a single reading gets today.
+ */
+async function authenticateReading(request: Request, env: Env, cHex: string, context: string, reading: TapDecoding): Promise<TapProbe<AuthenticatedTap, ValidateCardTapResult>> {
+  const { uidHex, ctr } = reading;
   const counterValue = parseInt(ctr, 16);
 
   let cardState: CardStateRow;
@@ -52,15 +60,15 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     cardState = await getCardState(env, uidHex);
   } catch (error: unknown) {
     logger.error(`${context}: card state check failed`, { uidHex, error: getErrorMessage(error) });
-    return { ok: false, status: 503, error: "Card state unavailable" };
+    return { verified: false, refusal: { ok: false, status: 503, error: "Card state unavailable" } };
   }
 
   if (cardState.state === CARD_STATE.TERMINATED) {
-    return { ok: false, status: 403, error: "Card has been terminated" };
+    return { verified: false, refusal: { ok: false, status: 403, error: "Card has been terminated" } };
   }
 
   if (cardState.state === CARD_STATE.WIPE_REQUESTED) {
-    return { ok: false, status: 403, error: "Card is pending wipe — re-program before use" };
+    return { verified: false, refusal: { ok: false, status: 403, error: "Card is pending wipe — re-program before use" } };
   }
 
   let activeVersion: number;
@@ -90,7 +98,7 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
         const detectedKeys = getDeterministicKeys(uidHex, env, detectedVersion);
         await activateCardProvingKeys(env, uidHex, activeVersion, detectedKeys.k2);
       } else {
-        return { ok: false, status: 403, error: "Card version mismatch — try again or re-program card" };
+        return { verified: false, refusal: { ok: false, status: 403, error: "Card version mismatch — try again or re-program card" } };
       }
     }
   } else if (cardState.state === CARD_STATE.ACTIVE || cardState.state === CARD_STATE.DISCOVERED) {
@@ -104,11 +112,11 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     config = (await getUidConfig(uidHex, env, activeVersion)) as CardConfig | null;
   } catch (error: unknown) {
     logger.error(`${context}: card config check failed`, { uidHex, error: getErrorMessage(error) });
-    return { ok: false, status: 503, error: "Card configuration unavailable" };
+    return { verified: false, refusal: { ok: false, status: 503, error: "Card configuration unavailable" } };
   }
   if (!config) {
     logger.warn(`${context}: UID not found in config`, { uidHex });
-    return { ok: false, status: 404, error: "Card not registered" };
+    return { verified: false, refusal: { ok: false, status: 404, error: "Card not registered" } };
   }
 
   if (config.K2) {
@@ -122,13 +130,49 @@ export async function validateCardTap(request: Request, env: Env, { pHex, cHex, 
     );
     if (!cmac_validated) {
       logger.warn(`${context}: CMAC validation failed`, { uidHex, error: cmac_error });
-      return { ok: false, status: 403, error: "Card authentication failed" };
+      return { verified: false, refusal: { ok: false, status: 403, error: "Card authentication failed" } };
     }
   }
 
   // The counter mark and the read row belong to the key version that
   // authenticated this tap (C3e): the K2 that just validated it.
   const keyVersion: number = config.K2 ? authenticatingKeyVersion(uidHex, config.K2, env, cardState) : activeVersion;
+
+  return { verified: true, value: { uidHex, counterValue, activeVersion, config, cardState, keyVersion } };
+}
+
+export async function validateCardTap(request: Request, env: Env, { pHex, cHex, context = "tap" }: ValidateCardTapOptions): Promise<ValidateCardTapResult> {
+  if (!pHex || !cHex) {
+    return { ok: false, status: 400, error: "Missing card parameters (p and c required)" };
+  }
+
+  const tap = extractTapDecodings(pHex, env);
+  if (!tap.success) {
+    logger.warn(`${context}: failed to decrypt card`, { error: tap.error });
+    return { ok: false, status: 400, error: "Could not read card — decryption failed" };
+  }
+
+  // Issue #149: the block may decode under more than one candidate key. Every
+  // reading is put to the card's second key and the one that verifies is the
+  // card. No reading verifies: the first reading's refusal is the answer, as
+  // a single reading gets it today. Two verify: the tap is refused and the
+  // finding is logged; the first of two is never picked.
+  const selection = await selectVerifiedTap(tap.decodings, (reading) => authenticateReading(request, env, cHex, context, reading));
+
+  if (selection.kind === "none") {
+    if (!selection.first) {
+      logger.warn(`${context}: failed to decrypt card`, { error: UNDECODABLE_TAP_MSG });
+      return { ok: false, status: 400, error: "Could not read card — decryption failed" };
+    }
+    return selection.first.refusal;
+  }
+
+  if (selection.kind === "ambiguous") {
+    logAmbiguousTap(context, tap.decodings, selection.verified);
+    return { ok: false, status: 403, error: AMBIGUOUS_TAP_MSG };
+  }
+
+  const { uidHex, counterValue, activeVersion, config, cardState, keyVersion } = selection.value;
 
   let replayResult: CounterCheckResult;
   try {

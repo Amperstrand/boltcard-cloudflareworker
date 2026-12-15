@@ -1,4 +1,5 @@
-import { extractUIDAndCounter, validateCmac } from "../boltCardHelper.js";
+import { extractTapDecodings, validateCmac } from "../boltCardHelper.js";
+import type { TapDecodings } from "../boltCardHelper.js";
 import { hexToBytes } from "../cryptoutils.js";
 import { deriveKeysFromHex } from "../keygenerator.js";
 import { getAllIssuerKeyCandidates, getPerCardKeys, getUniquePerCardK1s, fingerprintHex } from "./keyLookup.js";
@@ -39,6 +40,13 @@ export interface MatchResult {
   perCardOverride?: boolean;
   perCardSource?: string;
   versionAttempts?: CmacScanAttempt[];
+  /**
+   * Issue #149: two different readings of the block, or one reading under two
+   * second keys, both verified. That is a finding about the key set: no match
+   * is returned and the caller refuses the tap.
+   */
+  ambiguous?: true;
+  verifiedCount?: number;
 }
 
 /**
@@ -47,7 +55,8 @@ export interface MatchResult {
  */
 export interface MatchCardIssuerDeps {
   getCandidates?: (env: Env) => KeyCandidate[];
-  decrypt?: (pHex: string, issuerKeyHex: string, env: Env) => ReturnType<typeof extractUIDAndCounter>;
+  /** Every reading of the block under one key (issue #149), as the decode stage reports them. */
+  decode?: (pHex: string, issuerKeyHex: string, env: Env) => TapDecodings;
   scanCmac?: (
     uidHex: string,
     uidBytes: Uint8Array,
@@ -69,7 +78,7 @@ export async function matchCardIssuer(
   deps?: MatchCardIssuerDeps,
 ): Promise<MatchResult> {
   const getCandidatesFn = deps?.getCandidates ?? getAllIssuerKeyCandidates;
-  const decryptFn = deps?.decrypt ?? ((p, keyHex, e) => extractUIDAndCounter(p, { ...e, ISSUER_KEY: keyHex }));
+  const decodeFn = deps?.decode ?? ((p, keyHex, e) => extractTapDecodings(p, { ...e, ISSUER_KEY: keyHex }));
   const getCardStateFn = deps?.getCardState ?? getCardState;
   const getPerCardKeysFn = deps?.getPerCardKeys ?? getPerCardKeys;
   const validateCmacFn = deps?.validateCmac ?? validateCmac;
@@ -90,102 +99,135 @@ export async function matchCardIssuer(
 
   let anyDecrypted = false;
 
+  // Issue #149. The block may decode under more than one key, and a decoder
+  // that keeps the first plaintext beginning with the marker byte answers
+  // "no match" for a genuine card on about one read in 256 per unrelated key
+  // ahead of its own. Every reading under every key is put to the card's
+  // second key, and the verified ones are counted. Exactly one is the match;
+  // two are a finding about the key set and match nothing.
+  const verified: MatchResult[] = [];
+  const seenVerified = new Set<string>();
+  const consider = (match: MatchResult, verifyingK2: string): void => {
+    // The same (identifier, counter) under the same second key is one match,
+    // whichever key decoded the block and whichever loop found it.
+    const key = `${match.uidHex}:${match.ctr}:${verifyingK2.toLowerCase()}`;
+    if (seenVerified.has(key)) return;
+    seenVerified.add(key);
+    verified.push(match);
+  };
+
   for (const candidate of candidates) {
-    const decryption = decryptFn(pHex, candidate.hex, env);
-    if (!decryption.success) continue;
-    anyDecrypted = true;
+    const tap = decodeFn(pHex, candidate.hex, env);
+    if (!tap.success) continue;
 
-    const { uidHex, ctr } = decryption;
-    const uidBytes = hexToBytes(uidHex);
-    const ctrBytes = hexToBytes(ctr);
+    for (const { uidHex, ctr } of tap.decodings) {
+      anyDecrypted = true;
 
-    const cardState = await getCardStateFn(env, uidHex);
-    const latestVersion = cardState?.latest_issued_version || cardState?.active_version || 1;
+      const uidBytes = hexToBytes(uidHex);
+      const ctrBytes = hexToBytes(ctr);
 
-    const validCmacHex = /^[0-9a-fA-F]{16}$/.test(cHex);
-    const { matchedVersion, attempts } = validCmacHex
-      ? await scanCmacFn(uidHex, uidBytes, ctrBytes, cHex, candidate.hex, latestVersion)
-      : { matchedVersion: null, attempts: [] };
+      const cardState = await getCardStateFn(env, uidHex);
+      const latestVersion = cardState?.latest_issued_version || cardState?.active_version || 1;
 
-    if (matchedVersion !== null) {
-      const perCard = getPerCardKeysFn(uidHex);
-      logger.info("Issuer key identified via card tap", {
-        uidHex,
-        version: matchedVersion,
-        issuerLabel: candidate.label,
-        isPercard: !!perCard,
-      });
-      return {
-        matched: true,
-        uidHex,
-        ctr,
-        matchedVersion,
-        latestVersion,
-        issuerKey: candidate.hex,
-        issuerLabel: candidate.label,
-        issuerFingerprint: fingerprintHex(candidate.hex),
-        isPercard: !!perCard,
-        perCard,
-        cmacValid: true,
-        versionAttempts: attempts,
-      };
-    }
+      const validCmacHex = /^[0-9a-fA-F]{16}$/.test(cHex);
+      const { matchedVersion, attempts } = validCmacHex
+        ? await scanCmacFn(uidHex, uidBytes, ctrBytes, cHex, candidate.hex, latestVersion)
+        : { matchedVersion: null, attempts: [] };
 
-    const perCard = getPerCardKeysFn(uidHex);
-    if (perCard) {
-      const { cmac_validated: pcCmac } = validateCmacFn(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
-      if (pcCmac) {
-        return {
+      if (matchedVersion !== null) {
+        const perCard = getPerCardKeysFn(uidHex);
+        consider({
           matched: true,
           uidHex,
           ctr,
-          matchedVersion: latestVersion,
+          matchedVersion,
           latestVersion,
           issuerKey: candidate.hex,
           issuerLabel: candidate.label,
           issuerFingerprint: fingerprintHex(candidate.hex),
-          isPercard: true,
+          isPercard: !!perCard,
           perCard,
           cmacValid: true,
-          perCardOverride: true,
-          perCardSource: perCard.card_name || "recovered",
           versionAttempts: attempts,
-        };
+        }, deriveKeysFromHex(uidHex, candidate.hex, matchedVersion).k2);
+        continue;
+      }
+
+      const perCard = getPerCardKeysFn(uidHex);
+      if (perCard) {
+        const { cmac_validated: pcCmac } = validateCmacFn(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
+        if (pcCmac) {
+          consider({
+            matched: true,
+            uidHex,
+            ctr,
+            matchedVersion: latestVersion,
+            latestVersion,
+            issuerKey: candidate.hex,
+            issuerLabel: candidate.label,
+            issuerFingerprint: fingerprintHex(candidate.hex),
+            isPercard: true,
+            perCard,
+            cmacValid: true,
+            perCardOverride: true,
+            perCardSource: perCard.card_name || "recovered",
+            versionAttempts: attempts,
+          }, perCard.k2);
+        }
       }
     }
   }
 
   for (const entry of getUniquePerCardK1sFn()) {
-    const decryption = decryptFn(pHex, entry.k1, env);
-    if (!decryption.success) continue;
-    anyDecrypted = true;
+    const tap = decodeFn(pHex, entry.k1, env);
+    if (!tap.success) continue;
 
-    const { uidHex, ctr } = decryption;
-    const perCard = getPerCardKeysFn(uidHex);
-    if (!perCard) continue;
+    for (const { uidHex, ctr } of tap.decodings) {
+      anyDecrypted = true;
 
-    const uidBytes = hexToBytes(uidHex);
-    const ctrBytes = hexToBytes(ctr);
-    const { cmac_validated } = validateCmacFn(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
+      const perCard = getPerCardKeysFn(uidHex);
+      if (!perCard) continue;
 
-    if (cmac_validated) {
-      return {
-        matched: true,
-        uidHex,
-        ctr,
-        matchedVersion: 1,
-        latestVersion: 1,
-        issuerKey: entry.k1,
-        issuerLabel: perCard.card_name || "recovered",
-        issuerFingerprint: fingerprintHex(entry.k1),
-        isPercard: true,
-        perCard,
-        cmacValid: true,
-        perCardOverride: true,
-        perCardSource: perCard.card_name || "recovered",
-        versionAttempts: [],
-      };
+      const uidBytes = hexToBytes(uidHex);
+      const ctrBytes = hexToBytes(ctr);
+      const { cmac_validated } = validateCmacFn(uidBytes, ctrBytes, cHex, hexToBytes(perCard.k2));
+
+      if (cmac_validated) {
+        consider({
+          matched: true,
+          uidHex,
+          ctr,
+          matchedVersion: 1,
+          latestVersion: 1,
+          issuerKey: entry.k1,
+          issuerLabel: perCard.card_name || "recovered",
+          issuerFingerprint: fingerprintHex(entry.k1),
+          isPercard: true,
+          perCard,
+          cmacValid: true,
+          perCardOverride: true,
+          perCardSource: perCard.card_name || "recovered",
+          versionAttempts: [],
+        }, perCard.k2);
+      }
     }
+  }
+
+  if (verified.length === 1) return verified[0]!;
+
+  if (verified.length > 1) {
+    logger.warn("Issuer match refused: more than one candidate verified the tap (issue #149)", {
+      verified: verified.length,
+      uids: [...new Set(verified.map((match) => match.uidHex))],
+      issuerFingerprints: [...new Set(verified.map((match) => match.issuerFingerprint))],
+    });
+    return {
+      matched: false,
+      cmacValid: false,
+      decryptedWithoutVerification: anyDecrypted,
+      ambiguous: true,
+      verifiedCount: verified.length,
+    };
   }
 
   logger.info("No issuer key matched from card tap", {
