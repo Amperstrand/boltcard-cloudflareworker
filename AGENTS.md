@@ -426,7 +426,7 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - Deploy: `npm run deploy` (all tests → build_keys → wrangler deploy → live smoke test)
 - Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement + build-info + Playwright `testMatch` audit)
   - `npm run lint:innerhtml` — zero innerHTML tolerance, enforced by `scripts/check-innerhtml.js`
-  - `npm run lint:static-script` — all `/static/js/` script tags must use `staticScript()`, enforced by `scripts/check-static-script.js`; also verifies registry completeness (every `staticScript()` ref exists in `registry.ts` and `sync-js-exports.mjs`)
+  - `npm run lint:static-script` — all `/static/js/` script tags must use `staticScript()`, enforced by `scripts/check-static-script.js`; also verifies registry completeness (every `staticScript()` ref exists in `registry.ts` and `sync-js-exports.mjs`). It reads every place whose TypeScript can produce a page or a script's address — `PRODUCER_SOURCES` in the script: `templates/`, `handlers/`, `routes/`, `middleware/`, `utils/`, `card/`, `durableObjects/` and the root `.ts` files — and its twin test `tests/staticScriptAddressing.test.ts` reads the same list
 - Sync JS exports: `node scripts/sync-js-exports.mjs` (auto-regenerates `static/js/exports.ts` with SHA-256 hashes)
 
 ### Totals

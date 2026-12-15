@@ -131,7 +131,7 @@ describe("the script route reads the version from the address (issue #170)", () 
     expect(unversioned.headers.get("Cache-Control")).toBe(REVALIDATE);
   });
 
-  it("names the version only for a script: the manifest, the icon and the stylesheet keep their policies", async () => {
+  it("names the version only for a script and the stylesheet: the manifest and the icon keep their policies", async () => {
     const manifest = await request("/static/manifest.webmanifest?v=000000000000");
     expect(manifest.headers.get("Cache-Control")).toBe("public, max-age=3600");
     const icon = await request("/static/icons/bolt.svg?v=000000000000");

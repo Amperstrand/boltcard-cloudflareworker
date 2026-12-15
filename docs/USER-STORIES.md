@@ -426,6 +426,13 @@ As an integrator, I want a restore that carries reserved settings refused, so th
 - Given a restore whose card configuration contains reserved keys, when it is applied, then it is refused with 400 and the reserved keys are named.
 - Proven by: `tests/integration/restore-contract.test.ts` — "reserved keys planted in card_config.config_json surface as 400 with the DO error + reserved_keys"
 
+### IN-17 Get the script and the stylesheet of the build whose page I loaded
+As an integrator linking to the service, I want a page to name its scripts and its stylesheet under addresses that change with their content, so that a browser never keeps a year-old copy after a deploy.
+- Given a script or the stylesheet asked for under the address that carries its own hash, when it is served, then it is immutable for a year and carries that hash as its ETag; under a bare address or another version the same bytes are asked for again on every load.
+- Proven by: `tests/staticScriptCachePolicy.test.ts` — "GET and HEAD serve the versioned address immutable and every other form for revalidation"; `tests/stylesheetCachePolicy.test.ts` — "GET and HEAD serve the versioned address immutable and every other form for revalidation"; `tests/stylesheetCachePolicy.test.ts` — "names the stylesheet, on every page that carries it, under the address that carries its hash"; `tests/e2e/script-versioning.spec.ts` — "the stylesheet a page loads carries the hash of the bytes the Worker serves under it, and no other address is immutable (issue #197)"
+- Given a page, when it is written, then no script's address in it is built by hand, wherever in the Worker that page is written.
+- Proven by: `tests/staticScriptAddressing.test.ts` — "no source that can produce a page spells a script's address, and none but the helper reads a script's key itself"; `tests/staticScriptAddressing.test.ts` — "the audit reads every source of the list, and refuses a hand-built address wherever it is written (issue #196)"
+
 ## Stories without a test
 
 Ordered by risk. The first three concern money, card lifecycle or access control. The audit export and the shift report were listed here for defects E2-D1 to E2-D3; they are proven now (AU-02, AU-03).

@@ -18,11 +18,12 @@ interface Served {
 interface Seen {
   documents: Served[];
   scripts: Served[];
+  stylesheets: Served[];
   errors: string[];
 }
 
 function watch(page: Page): Seen {
-  const seen: Seen = { documents: [], scripts: [], errors: [] };
+  const seen: Seen = { documents: [], scripts: [], stylesheets: [], errors: [] };
   page.on("response", (response) => {
     const url = new URL(response.url());
     const headers = response.headers();
@@ -34,6 +35,7 @@ function watch(page: Page): Seen {
     };
     if (response.request().resourceType() === "document") seen.documents.push(served);
     if (url.pathname.startsWith("/static/js/")) seen.scripts.push(served);
+    if (url.pathname.startsWith("/static/css/")) seen.stylesheets.push(served);
   });
   page.on("pageerror", (error) => seen.errors.push(error.message));
   return seen;
@@ -137,4 +139,25 @@ test("a reload takes the page from the Worker and the unchanged scripts from the
   expect(fromTheWorker(seen.scripts.slice(firstLoad), known), "no script is asked for again").toEqual([]);
   expect(await page.evaluate(NFC_RAN)).toBe(true);
   expect(seen.errors).toEqual([]);
+});
+
+test("the stylesheet a page loads carries the hash of the bytes the Worker serves under it, and no other address is immutable (issue #197)", async ({ page, request }) => {
+  const seen = watch(page);
+  const response = await page.goto("/login");
+  await page.waitForLoadState("networkidle");
+  const named = [...(await response!.text()).matchAll(/<link rel="stylesheet" href="\/static\/css\/tailwind\.css\?v=([0-9a-f]{12})"/g)];
+  expect(named.length).toBe(1);
+  const hash = named[0]![1]!;
+  const address = `/static/css/tailwind.css?v=${hash}`;
+
+  const loaded = seen.stylesheets.find((entry) => entry.address === address);
+  expect(loaded, "the stylesheet is loaded by the browser under the address the page names").toBeDefined();
+  expect(loaded!.policy, address).toBe(IMMUTABLE);
+  const served = await request.get(address);
+  expect(served.headers()["etag"], address).toBe(`"${hash}"`);
+  expect(served.headers()["content-type"], address).toContain("text/css");
+
+  for (const other of ["/static/css/tailwind.css", `/static/css/tailwind.css?v=${OTHER_VERSION}`]) {
+    expect((await request.get(other)).headers()["cache-control"], other).toBe(REVALIDATE);
+  }
 });

@@ -49,6 +49,16 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The stylesheet is sent immutable for a year under one address only, the one that carries its own
+  hash, and that hash is its ETag; under a bare address or another version the same bytes come with
+  `public, max-age=0`, as a page script does since issue #170. It was sent immutable under any address
+  and without an ETag (issue #197, decision D-042). One policy serves the scripts and the stylesheet
+  (`static/cachePolicy.ts`).
+- The script-address lint and its twin test read one shared list of every place whose TypeScript can
+  produce a page or a script's address: the template, handler, route, middleware, utility, card and
+  Durable Object directories and the root files. The lint read the first three only, so a script's
+  address written by hand anywhere else escaped both (issue #196, decision D-042). A directory with
+  TypeScript on neither list now fails the test.
 - The health page's recent activity is answered as absent, not as an empty history, when the audit
   listing reads no event: when entries are listed and none can be read, and when the listing goes on
   through pages that hold none (a store does not list the keys it stepped over, expired or deleted;
