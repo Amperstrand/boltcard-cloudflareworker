@@ -198,7 +198,8 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     assert clear == LogcatClear(cleared=True, output="", returncode=0)
     mark = phone.logcat_mark()
     assert mark.timestamp == 1765610400.0
-    assert mark.read == "1765610400.000  1000  1001 I NfcService: enableReaderMode flags=0x8f"
+    # what the read answered, on one line with single spaces (the fake printed two)
+    assert mark.read == "1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f"
     assert mark.returncode == 0
     report = parse_nfc_logcat(phone.read_logcat_since(mark.timestamp))
     assert len(report.dispatch_events) == 1
@@ -959,9 +960,11 @@ def test_the_nfc_logging_flags_are_three_reads_that_write_nothing(tmp_path: Path
         ["-s", "SYNTH000001", "shell", "logcat", "-g"],
     ]
     command = nfc_logging_flags_command()
-    for name in NFC_LOGGING_PROPERTIES:
-        assert f"$(getprop {name})" in command, name
-    assert "$(settings get global verbose_logging)" in command and "$(settings get secure verbose_logging)" in command
+    assert command.startswith(
+        f"for k in {' '.join(NFC_LOGGING_PROPERTIES)}; do echo \"prop $k=[$(getprop $k)]\"; done; "
+        'echo "setting global.verbose_logging=[$(settings get global verbose_logging)]"; '
+        'echo "setting secure.verbose_logging=[$(settings get secure verbose_logging)]"'
+    ), "one loop over the named properties, then the two named settings: every part of it a read"
     for written in ("setprop", "settings put", "settings delete", "logcat -c", "getprop ro.", "reboot"):
         assert written not in command, written
     assert flags.service_lines == (FAKE_SERVICE_LINE,)
@@ -989,7 +992,7 @@ def test_the_flags_record_names_what_the_phone_did_not_answer_and_what_it_refuse
     # two properties and one setting answered, one of them empty and one null; the rest not reported
     flags = parsed(
         CommandResult(0, FAKE_SERVICE_LINE + "\n", ""),
-        "prop log.tag.Nfc=[]\nprop persist.nfc.verbose=1\nsetting global.verbose_logging=[null]\n",
+        "prop log.tag.Nfc=[]\nprop persist.nfc.verbose=[1]\nsetting global.verbose_logging=[null]\n",
         CommandResult(0, FAKE_BUFFER_LINE + "\n", ""),
     )
     assert flags.properties == tuple(
