@@ -206,9 +206,8 @@ describe("being locked out after too many login attempts (docs/USER-STORIES.md, 
   const form = { "Content-Type": "application/x-www-form-urlencoded" };
 
   // The limiters cut their window on the wall clock. Two minutes inside a quarter-hour window keeps
-  // every request of this story on one side of a boundary, whichever moment the gate runs. It also keeps
-  // this story clear of the shared counter of issue #209: today the login limiter and the request-wide
-  // limiter hold one counter whenever their windows start together.
+  // every request of this story on one side of a boundary, whichever moment the gate runs. The login
+  // counter is the story's whatever the request-wide counter holds (issue #209, rateLimitKeys.test.ts).
   beforeAll(() => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-15T10:02:00Z"));
