@@ -2467,8 +2467,9 @@ def test_a_quiet_android_log_leaves_the_leak_verdict_unjudged_through_the_real_m
     assert summary["notes"]["tag_leak_witness"]["no_dispatch_witness"] == ""
     assert summary["notes"]["tag_leak_witness"]["logcat_nfc_lines"] == 0
     assert summary["notes"]["nfc_logging_flags"] == _fake_flag_record()
-    # the three reads are reads: nothing was written to the phone for them
-    calls = [" ".join(json.loads(line)) for line in stack.adb_log.read_text(encoding="utf-8").splitlines()]
+    # the three reads are reads: nothing was written to the phone for them (the fake adb logs `-s <serial>` first)
+    logged = [json.loads(line) for line in stack.adb_log.read_text(encoding="utf-8").splitlines()]
+    calls = [" ".join(args[2:] if args[:1] == ["-s"] else args) for args in logged]
     reads = [c for c in calls if "mLog" in c or "getprop $k" in c or "logcat -g" in c]
     assert reads == ["shell " + NFC_SERVICE_LOGGING_COMMAND, "shell " + nfc_logging_flags_command(), "shell logcat -g"]
     first_read = calls.index(reads[0])
