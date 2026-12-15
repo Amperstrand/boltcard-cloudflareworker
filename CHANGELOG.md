@@ -49,6 +49,13 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The health page's recent activity is answered as absent, not as an empty history, when audit entries are
+  listed and none can be read (`listAuditEventsWithStatus()` throws for such a page and says how many it
+  listed, how many read as nothing and how many were not events). The public deployment answered an empty
+  recent activity once while 7,323 audit events were stored (issue #201; branch
+  `w3/audit-listing-read-nothing`). A listed entry that parses to something other than an object is skipped,
+  where it was kept as an event before.
+
 - A local Worker names its own loopback address. `npm run dev` and the Worker that `npm run
   test:e2e:local` starts pass `--host` to `wrangler dev`; without it the host of `request.url` is
   inferred from the first route in `wrangler.toml`, the production route, so the programming page's

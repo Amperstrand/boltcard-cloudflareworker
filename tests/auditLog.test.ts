@@ -168,6 +168,48 @@ describe("auditLog", () => {
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
+    // A page that listed keys and read no event is not a history (issue #201): the public
+    // deployment answered an empty "recent activity" once while thousands of events were stored.
+    it("lets a page through as a failure when every listed entry reads as nothing", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      warn.mockClear();
+      const env = {
+        UID_CONFIG: {
+          list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }, { name: "audit_log:2000-bbbb" }], list_complete: true, cursor: null }),
+          get: async () => null,
+        },
+      } as unknown as Env;
+      await expect(listAuditEventsWithStatus(env, { limit: 10 })).rejects.toThrow("none could be read");
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("Audit events are listed but none could be read", { listed: 2, missing: 2, malformed: 0 });
+    });
+
+    it("lists an empty history only for a page that lists nothing", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      warn.mockClear();
+      const env = { UID_CONFIG: { list: async () => ({ keys: [], list_complete: true, cursor: null }), get: async () => null } } as unknown as Env;
+      await expect(listAuditEventsWithStatus(env, { limit: 10 })).resolves.toEqual({ events: [], cursor: null });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("skips a listed entry that is not an event and keeps the rest", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      warn.mockClear();
+      const env = {
+        UID_CONFIG: {
+          list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }, { name: "audit_log:2000-bbbb" }, { name: "audit_log:3000-cccc" }], list_complete: true, cursor: null }),
+          get: async (key: string) => {
+            if (key === "audit_log:1000-aaaa") return null;
+            if (key === "audit_log:2000-bbbb") return "42";
+            return JSON.stringify({ id: "3000-cccc", timestamp: 3000, action: "topup" });
+          },
+        },
+      } as unknown as Env;
+      const result = await listAuditEventsWithStatus(env, { limit: 10 });
+      expect(result.events.map((e) => e.action)).toEqual(["topup"]);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
     it("lets a failed entry read through", async () => {
       const env = {
         UID_CONFIG: {

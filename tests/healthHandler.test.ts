@@ -240,6 +240,26 @@ describe("handleHealthData", () => {
     expect(data.recentEvents).toEqual([]);
   });
 
+  // A listing that read nothing is not an empty history (issue #201).
+  it("keeps answering, with the recent events absent, when the audit records are listed but none can be read", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const env = seededEnv();
+    const kv = env.UID_CONFIG;
+    await kv.put("audit_log:1000-aaaa", JSON.stringify({ id: "1000-aaaa", timestamp: 1000, action: "topup" }));
+    const originalGet = kv.get.bind(kv) as (key: string) => Promise<string | null>;
+    kv.get = (async (key: string) => (key.startsWith("audit_log:") ? null : originalGet(key))) as KVNamespace["get"];
+
+    const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
+
+    expect(resp.status).toBe(200);
+    const data = (await resp.json()) as { financials: VenueTotals; recentEvents: unknown[] | null };
+    expect(warn).toHaveBeenCalledWith("Audit events are listed but none could be read", { listed: 1, missing: 1, malformed: 0 });
+    expect(warn).toHaveBeenCalledWith("Failed to list audit events", { error: "Audit events are listed but none could be read" });
+    expect(data.recentEvents).toBeNull();
+    expect(JSON.stringify(data)).not.toContain("none could be read");
+    expect(data.financials).toEqual(aggregateVenueTotals([]));
+  });
+
   it("keeps answering, with the recent events absent, when the audit records cannot be read", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});

@@ -49,8 +49,9 @@ type AuditListOptions = { limit?: number; cursor?: string };
 
 /**
  * The audit listing for a report that must not answer "nothing happened" on a failed store read
- * (D-039): the listing and its reads throw, and the caller decides. An entry that does not parse
- * is skipped, as before.
+ * (D-039): the listing and its reads throw, and the caller decides. An entry that is not an event
+ * is skipped, as before; a page that listed entries and read no event throws too, for that is a
+ * store that could not be read, not an empty history (issue #201).
  */
 export async function listAuditEventsWithStatus(env: Env | undefined, { limit = AUDIT_LIST_DEFAULT_LIMIT, cursor }: AuditListOptions = {}) {
   if (!env?.UID_CONFIG) throw new Error("The store is not bound");
@@ -64,9 +65,28 @@ export async function listAuditEventsWithStatus(env: Env | undefined, { limit = 
   const values = await Promise.all(listResult.keys.map((key) => env.UID_CONFIG!.get(key.name)));
 
   const events: Record<string, unknown>[] = [];
+  let missing = 0;
+  let malformed = 0;
   for (const raw of values) {
-    if (!raw) continue;
-    try { events.push(JSON.parse(raw) as Record<string, unknown>); } catch { /* not an event */ }
+    if (!raw) { missing += 1; continue; }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        events.push(parsed as Record<string, unknown>);
+      } else {
+        malformed += 1;
+      }
+    } catch {
+      malformed += 1;
+    }
+  }
+  if (listResult.keys.length > 0 && events.length === 0) {
+    logger.warn("Audit events are listed but none could be read", {
+      listed: listResult.keys.length,
+      missing,
+      malformed,
+    });
+    throw new Error("Audit events are listed but none could be read");
   }
   events.sort((a, b) => (b.timestamp as number) - (a.timestamp as number));
 
