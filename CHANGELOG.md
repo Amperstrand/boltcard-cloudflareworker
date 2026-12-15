@@ -85,6 +85,21 @@ state; the full account of a change is in the pull request.
 - `/login` runs one card flow at a time: a tap during a running validation or wipe confirmation is ignored
   with a notice, a wipe can no longer be confirmed twice, and a flow that ran 30 s or more is superseded by
   the next tap (issue #140, pull request #158).
+- A tap that `/login` ignores, because a card flow is running, no longer uses up the scanner's 3 s
+  debounce window. Before, the retry that the page asks for after a failed validation could be dropped in
+  silence for up to 3 s. A page can now pass `accept` to `createNfcScanner()` (`static/js/nfc.js`), which
+  is asked before the window; a reading it refuses reaches nothing of the page. A card without an NDEF
+  record, which the page reads by its serial number, is no longer reported as a failed URL extraction on
+  every blank tap (issue #145, branch `w3/nfc-accept-terminated-view`).
+- The terminated view that `/login` shows 1.5 s after the operator confirms a wiped card belongs to the
+  card view that confirmed it. A rescan or another card's tap begins a new view, before or after the
+  terminate answers, and the old view's late answer and delayed view change nothing. Before, the
+  delayed view landed over the card scanned next, whose buttons then acted on the first card. A
+  rescan also clears the previous card's top-up form. An answer that is not a JSON object (an error
+  page, an empty body, a bare value) is said as what it is and reported, for a top-up, a wipe
+  confirmation and the wipe keys, instead of reading as an empty answer or as "Cannot read properties
+  of null" (issue #146, the follow-ups of pull request #148; branch
+  `w3/nfc-accept-terminated-view`).
 - The reconciliation dashboard and the shift report no longer exceed the card ledgers by the absorbed
   retries: a top-up or POS charge that carries an idempotency key is counted once in the shift summary,
   whichever shift answers its retry. The audit log still keeps every answer (D-039, pull request from branch

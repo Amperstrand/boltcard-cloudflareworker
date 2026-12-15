@@ -882,7 +882,10 @@ async function extractNdefUrl(records, prefixes) {
       }
     }
   }
-  if (typeof window.reportClientError === 'function') {
+  // A message without records is a card the pages read by its serial number: a supported input,
+  // not a failure to report (issue #145). It would otherwise use up a share of the client-error
+  // budget on every blank tap.
+  if (records.length > 0 && typeof window.reportClientError === 'function') {
     var summary = records.map(function(r) { return r.recordType + ':' + (r.mediaType || ''); }).join(', ');
     window.reportClientError(new Error('NDEF URL extraction failed: ' + summary + ' (prefixes: ' + acceptedPrefixes.join(',') + ')'), 'nfc.js:extractNdefUrl');
   }
@@ -1259,6 +1262,10 @@ var BoltcardNfc = (function initBoltcardNfc() {
   return api;
 })();
 
+// \`opts.accept\`, when given, is asked of every reading before the debounce window: a reading it
+// refuses leaves the window as it was, so the tap that follows counts from the last reading the
+// page took (issue #145). It must answer synchronously: a returned promise is taken as a yes. A
+// predicate that throws refuses the reading, and the page is not told.
 function createNfcScanner(opts) {
   window._nfcPageHandler = true;
   if (window._nfcGateAbort) { window._nfcGateAbort.abort(); window._nfcGateAbort = null; }
@@ -1268,6 +1275,7 @@ function createNfcScanner(opts) {
     onTap: null,
     onError: null,
     onStatus: null,
+    accept: null,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
     continuous: true,
     debounceMs: 1500
@@ -1280,6 +1288,11 @@ function createNfcScanner(opts) {
     },
     onReading: async function(event) {
       if (!sub.armed) return;
+      var taken = true;
+      if (typeof o.accept === 'function') {
+        try { taken = !!o.accept(); } catch (e) { taken = false; }
+      }
+      if (!taken) return;
       var now = Date.now();
       if (o.debounceMs > 0 && now - lastReadTime < o.debounceMs) return;
       lastReadTime = now;
@@ -1391,7 +1404,7 @@ function provenanceColor(p) {
   if (p === 'env_issuer') return 'text-emerald-400';
   return 'text-gray-300';
 }`;
-export const NFC_JS_HASH = "6062a400208c";
+export const NFC_JS_HASH = "4d030b16211c";
 
 export const NFC_GATE_JS = `// nfc-gate.js — passive NFC capture to prevent Android OS from intercepting taps
 (function() {
@@ -4423,6 +4436,11 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     return flow !== flowSeq;
   }
 
+  // The status line for a tap the page cannot take yet.
+  function sayStillProcessing() {
+    document.getElementById('scan-status').textContent = 'Still processing the previous card. Wait for it to finish, then tap again.';
+  }
+
   function settleFlow(flow, promise) {
     function done() {
       if (flow === flowSeq) flowBusy = false;
@@ -4434,12 +4452,22 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     continuous: true,
     debounceMs: 3000,
     prefixes: ['lnurlw://', 'lnurlp://', 'https://'],
+    // Asked before the scanner's debounce window (issue #145). A tap refused here is seen and said,
+    // but leaves the window as it was: the retry that follows counts from the last tap the page
+    // took, not from this one.
+    accept: function() {
+      if (!flowBusyNow()) return true;
+      sayStillProcessing();
+      return false;
+    },
     onTap: function(tap) {
       if (!acceptTap()) {
-        // The tap was seen; say so instead of dropping it in silence.
-        document.getElementById('scan-status').textContent = 'Still processing the previous card. Wait for it to finish, then tap again.';
+        // A flow that is past its bound was retired above; this is the same refusal, kept for a page
+        // that reaches it: the tap was seen, and is said so instead of dropped in silence.
+        sayStillProcessing();
         return;
       }
+      beginCardView();
       clearErrors();
       var statusEl = document.getElementById('scan-status');
       if (tap.url) {
@@ -4560,6 +4588,24 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   var currentTerminatedUid = null;
   var topUpInFlight = false;
   var topUpSeq = 0;
+  // The card view on screen (issue #146). A rescan, or another card's tap, begins a new one; an
+  // answer that a previous view asked for (a terminate, a top-up) then changes nothing. The
+  // terminated view that follows a confirmed wipe a second and a half later belongs to the view
+  // that confirmed it.
+  var viewSeq = 0;
+  var terminatedViewTimer = null;
+
+  function beginCardView() {
+    viewSeq++;
+    cancelPendingTerminatedView();
+  }
+
+  function cancelPendingTerminatedView() {
+    if (terminatedViewTimer !== null) {
+      clearTimeout(terminatedViewTimer);
+      terminatedViewTimer = null;
+    }
+  }
 
   // Event delegation for data-action buttons
   document.addEventListener('click', function(e) {
@@ -4945,6 +4991,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   function confirmWipedCard() {
     var uid = currentTerminatedUid;
     if (!uid) return;
+    var view = viewSeq;
     var btn = document.getElementById('wiped-confirm-btn');
     var status = document.getElementById('wiped-confirm-status');
     btn.disabled = true;
@@ -4958,15 +5005,20 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: uid, action: 'terminate' }),
-    }).then(function(resp) { return resp.json().then(function(data) { return { ok: resp.ok, data: data }; }); })
+    }).then(parseJsonResponse)
     .then(function(result) {
+      // The operator has scanned again: this answer is for a card no longer on screen.
+      if (view !== viewSeq) return;
       if (result.ok && result.data.success) {
         status.className = 'mt-3 text-center text-sm text-emerald-400';
         status.textContent = 'Card terminated. Ready for re-provision at version ' + (result.data.keyVersion || 2) + '.';
         btn.textContent = 'TERMINATED';
         btn.classList.remove('bg-red-600', 'hover:bg-red-500');
         btn.classList.add('bg-gray-600');
-        setTimeout(function() {
+        cancelPendingTerminatedView();
+        terminatedViewTimer = setTimeout(function() {
+          terminatedViewTimer = null;
+          if (view !== viewSeq) return;
           showTerminatedCard({
             uidHex: uid,
             keyVersion: result.data.keyVersion || 2,
@@ -4979,6 +5031,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       }
     }).catch(function(e) {
       if (typeof window.reportClientError === 'function') window.reportClientError(e, 'login.js:terminate');
+      if (view !== viewSeq) return;
       status.className = 'mt-3 text-center text-sm text-red-400';
       status.textContent = 'Error: ' + e.message;
       btn.disabled = false;
@@ -5003,7 +5056,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ uid: uid, action: 'request-wipe' }),
-    }).then(function(resp) { return resp.json().then(function(data) { return { ok: resp.ok, data: data }; }); })
+    }).then(parseJsonResponse)
     .then(function(result) {
       if (result.ok && result.data.success) {
         btn.textContent = 'WIPE KEYS RETRIEVED';
@@ -5038,6 +5091,17 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     } else {
       btn.classList.remove('opacity-50');
     }
+  }
+
+  // Nothing of the previous card's top-up stays on the next card's view.
+  function resetTopUpForm() {
+    var statusEl = document.getElementById('topup-status');
+    if (statusEl) {
+      statusEl.textContent = '';
+      statusEl.classList.add('hidden');
+    }
+    var amountInput = document.getElementById('topup-amount');
+    if (amountInput) amountInput.value = '';
   }
 
   function topUpBalance() {
@@ -5090,9 +5154,15 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
 
   function parseJsonResponse(resp) {
     return resp.text().then(function(text) {
-      var data = {};
+      var data;
       if (text) {
-        try { data = JSON.parse(text); } catch (e) { data = {}; }
+        try { data = JSON.parse(text); } catch (e) { data = undefined; }
+      }
+      if (!data || typeof data !== 'object' || Array.isArray(data)) {
+        // An error page, an empty body, or a bare value: said as what it is and reported (issue
+        // #146), instead of being read as an answer with nothing in it, or as a "Cannot read
+        // properties of null".
+        throw new Error('The server sent no JSON object (HTTP ' + resp.status + ')');
       }
       return { ok: resp.ok, status: resp.status, data: data };
     });
@@ -5255,13 +5325,15 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     topUpSeq++;
     topUpInFlight = false;
     setTopUpButtonBusy(false);
+    resetTopUpForm();
+    beginCardView();
     hideAllViews();
     document.getElementById('login-view').classList.remove('hidden');
     document.getElementById('scan-status').textContent = 'Scanning... tap your card';
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "70704f54d9c9";
+export const LOGIN_JS_HASH = "bf7adb61343c";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)
