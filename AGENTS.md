@@ -408,9 +408,11 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - Manual: `node scripts/live-flag-verify.mjs <base>` records posture without asserting; `--expect default-off` hardens it.
 
 ### Tier 3: Smoke Tests
-- Run: `npm run live:smoke` (post-deploy, 5 HTTP requests to live worker)
-- Minimal health check — verifies deploy is alive + cache busting on script tags
-- Checks login page and card dashboard for `?v=` on all `/static/js/` script tags
+- Run: `npm run live:smoke -- <BASE_URL>` (post-deploy, 6 HTTP requests to the deployment named; the pipeline runs `node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me`)
+- The base URL is required: without one the script refuses (exit 2) — a run cannot reach production by default
+- Minimal health check — verifies deploy is alive + cache busting on script tags; checks login page and card dashboard for `?v=` on all `/static/js/` script tags
+- A failing check is tried again for up to `SMOKE_SETTLE_MS` (60 s), every `SMOKE_RETRY_DELAY_MS` (5 s): an edge may answer from the previous deploy for a moment. No request is waited for longer than `SMOKE_REQUEST_TIMEOUT_MS` (15 s). A failed check prints the answer's headers with every value that is not safe to log masked
+- Its tests (`tests/ci/liveSmoke.test.ts`) run it under `tests/ci/liveSmokePreload.mjs`, which answers its requests from a list and guards the network modules; never run the script by hand
 
 ### Commands
 - Run all: `npm run test:all` (unit → DO → integration)
@@ -585,7 +587,7 @@ Integration tests (`npm run test:integration`) exercise the same flows in-proces
 
 ### Optional (out of scope for default cloud setup)
 
-- `npm run deploy` / `npm run live:smoke` — need Cloudflare credentials and remote bindings
+- `npm run deploy` / `npm run live:smoke -- <BASE_URL>` — need Cloudflare credentials and remote bindings
 - Playwright (`npx playwright test`) — refuses to run without an explicit `PLAYWRIGHT_BASE_URL` (loopback unless `PLAYWRIGHT_ALLOW_REMOTE=1`; on a loopback target the browser reaches no other host); use `npm run test:e2e:local`
 - Physical NTAG424 or PCSCD bridge (`scripts/pcscd-bridge.py`) — hardware only
 

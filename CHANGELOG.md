@@ -59,6 +59,15 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The post-deploy smoke script (`scripts/live-smoke-test.mjs`) refuses to run without a base URL (exit 2)
+  instead of naming production by default, so that a run without an argument reaches nothing. Every
+  request is abandoned after `SMOKE_REQUEST_TIMEOUT_MS` (15 s) and the failure line names the request. A
+  failing check is tried again for up to `SMOKE_SETTLE_MS` (60 s), every `SMOKE_RETRY_DELAY_MS` (5 s),
+  because an edge may answer from the previous deploy for a moment after the version read-back passed. A
+  failed check prints the answer's headers, with every value that is not safe to log masked. `npm run
+  deploy` names production itself (`npm run live:smoke -- https://boltcardpoc.psbt.me`). The script's
+  tests run it under a harness that answers its requests from a list and guards the network modules
+  (issue #198, pull request PRNUM).
 - The wipe endpoint (`GET /wipe?uid=…`, behind the wipe page) terminates a card that a tap discovered,
   as it terminates an active card. It handed such a card its wipe keys and left it able to withdraw: a
   card in `discovered` is served like an active card at every tap and was left out of the one state
