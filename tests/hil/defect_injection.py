@@ -59,8 +59,9 @@ MUTATIONS = [
      "    for name in names:\n        write_executable(guard_dir / name",
      "    for name in []:\n        write_executable(guard_dir / name",
      [f"{H}::test_network_guard_catches_an_unfaked_binary_invocation"]),
-    ("M11b logcat window starts at boot, not at the mark", "verdicts.py",
-     "        logcat_mark = phone.logcat_mark()\n", "        logcat_mark = 0.0\n", [H]),
+    ("M11b the log never cleared before the mark, the summary saying it was", "verdicts.py",
+     "            logcat_clear = phone.clear_logcat()\n",
+     '            logcat_clear = LogcatClear(cleared=True, output="", returncode=0)\n', [H]),
     ("M12 serial redaction disabled", "evidence.py",
      '            out = out.replace(clean, "<REDACTED_SERIAL>")', "            pass", [H]),
     ("M13 no tap observed counted as pass", "verdicts.py",
@@ -321,11 +322,14 @@ MUTATIONS = [
        '            raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
        "        ver = int(item, 10)\n",
        ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
-      ("M84 a malformed --versions value quoted in the error line", "card_keys.py",
-       'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
-       'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer: {item!r}") from None\n',
-       ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
-    ]
+       ("M84 a malformed --versions value quoted in the error line", "card_keys.py",
+        'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
+        'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer: {item!r}") from None\n',
+        ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
+     ("M85 an unmarked read falls back to a bounded tail of the log", "phone.py",
+      '        return self._adb("shell", "logcat", "-d", "-v", "epoch", timeout=timeout).text\n',
+      '        return self._adb("shell", "logcat", "-d", "-v", "epoch", "-t", "500", timeout=timeout).text\n', [P]),
+     ]
 
 # repository files outside tests/hil that a test reads as an outside oracle
 READ_FROM_REPO = (

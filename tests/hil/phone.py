@@ -22,7 +22,6 @@ from .bench import DEFAULT_BENCH_HOST
 
 CHROME_PACKAGE = "com.android.chrome"
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
-DEFAULT_LOGCAT_UNMARKED_TAIL_LINES = 500
 
 DEFAULT_HOLD_STATE_EXPR = """(async () => {
   const out = {};
@@ -348,6 +347,30 @@ class NfcLogcatReport:
         return self.read_ok and bool(self.raw_lines)
 
 
+@dataclass(frozen=True)
+class LogcatMark:
+    """Where the window of Android's log starts, and the read that took it.
+
+    `timestamp` is the time of the newest line in the log, or 0.0 when the read held no line with one:
+    the log was empty, or its last line was not an entry. A window read without a timestamp is the
+    whole log, so `read` keeps what the phone answered, and `returncode` how the read ended, that the
+    two can be told apart in the evidence of a run.
+    """
+
+    timestamp: float
+    read: str
+    returncode: int = 0
+
+
+@dataclass(frozen=True)
+class LogcatClear:
+    """The outcome of clearing Android's log: whether the phone accepted it, and what it said."""
+
+    cleared: bool
+    output: str
+    returncode: int = 0
+
+
 def cdp_program() -> str:
     """The DevTools program for the bench host: this repository's `cdp.py`, run there as `python3 -c <text>`."""
     return Path(__file__).with_name("cdp.py").read_text(encoding="utf-8")
@@ -500,13 +523,6 @@ def logcat_last_timestamp(logcat_text: str) -> float:
         if match:
             newest = max(newest, float(match.group(1)))
     return newest
-
-
-def format_logcat_since_arg(mark: float) -> str:
-    """Format a `-T` bound for Android `logcat`: epoch `sssss.mmm` when marked, bounded tail otherwise."""
-    if math.isfinite(mark) and mark > 0.0:
-        return f"{mark:.3f}"
-    return str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
 
 
 def filter_logcat_after(logcat_text: str, boundary: float) -> str:
@@ -1111,13 +1127,36 @@ class Phone:
         out = self._adb("shell", "dumpsys nfc | grep -aE 'mEnableReader'", check=False, timeout=15.0).text
         return parse_nfc_reader_mode(out)
 
-    def logcat_mark(self) -> float:
-        """Timestamp of the newest log line right now; the log buffer itself is never cleared."""
-        out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-t", "1", check=False).text
-        return logcat_last_timestamp(out)
+    def clear_logcat(self, *, timeout: float = 20.0) -> LogcatClear:
+        """Clear Android's log on the phone (`logcat -c`, the default buffers and no other), once, under the lease.
+
+        A refused clear is not an error: the caller is told in the return value and goes on, because the
+        window of a run can still be bounded by the mark.
+        """
+        res = self._adb("shell", "logcat", "-c", check=False, timeout=timeout)
+        return LogcatClear(cleared=res.returncode == 0, output=" ".join((res.text + res.stderr).split()), returncode=res.returncode)
+
+    def logcat_mark(self) -> LogcatMark:
+        """The newest log line's time right now, and what the read of it answered.
+
+        The read is one line (`-t 1`); a line that is not an entry (a buffer's heading, for one)
+        gives no timestamp, and the window is then read whole.
+        """
+        res = self._adb("shell", "logcat", "-d", "-v", "epoch", "-t", "1", check=False)
+        return LogcatMark(
+            timestamp=logcat_last_timestamp(res.text),
+            read=" ".join((res.text + res.stderr).split()),
+            returncode=res.returncode,
+        )
 
     def read_logcat_since(self, mark: float, *, timeout: float = 20.0) -> str:
-        """Read logcat bounded at `mark` and keep only the lines logged strictly after `mark`."""
-        since_arg = format_logcat_since_arg(mark)
-        out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-T", since_arg, timeout=timeout).text
-        return filter_logcat_after(out, mark)
+        """Read the lines logged strictly after `mark`, bounded on the phone by `-T <mark>`.
+
+        Without a mark the read is the whole log, with no bound. It used to be a tail of the last few
+        hundred lines, which is not the window of a run: what the phone logged since the mark was cut
+        off when more than that many lines came after it (issue #189). No other caller needs a tail.
+        """
+        if math.isfinite(mark) and mark > 0.0:
+            out = self._adb("shell", "logcat", "-d", "-v", "epoch", "-T", f"{mark:.3f}", timeout=timeout).text
+            return filter_logcat_after(out, mark)
+        return self._adb("shell", "logcat", "-d", "-v", "epoch", timeout=timeout).text

@@ -19,10 +19,10 @@ from .phone import (
     CARD_DATA_RESTORE_EXPR,
     CARD_DATA_SCAN_EXPR,
     CHROME_PACKAGE,
-    DEFAULT_LOGCAT_UNMARKED_TAIL_LINES,
     PNG_MAGIC,
     CdpError,
     CommandResult,
+    LogcatClear,
     LocalAdbTransport,
     Phone,
     PhoneError,
@@ -32,7 +32,6 @@ from .phone import (
     SshAdbTransport,
     cdp_eval_local,
     filter_logcat_after,
-    format_logcat_since_arg,
     logcat_last_timestamp,
     parse_foreground_app,
     parse_nfc_logcat,
@@ -98,6 +97,8 @@ def _write_fake_adb(tmp_path: Path, *, locked: bool = False) -> tuple[Path, Path
                     print("<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>")
                     print('<hierarchy><node text="Start NFC Scan" bounds="[100,200][300,260]" /><node text="Allow" bounds="[600,1200][800,1300]" /></hierarchy>')
                     print("UI hierchary dumped to: /dev/tty")
+                    sys.exit(0)
+                if cmd[:3] == ["shell", "logcat", "-c"]:
                     sys.exit(0)
                 if "logcat -d" in joined:
                     if "-t" in cmd:
@@ -173,9 +174,14 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
 
     phone.setup_cdp_forward(9222)
     phone.setup_reverse(8895)
+    # the log is cleared first, then the mark is taken with what the phone answered to that one read
+    clear = phone.clear_logcat()
+    assert clear == LogcatClear(cleared=True, output="", returncode=0)
     mark = phone.logcat_mark()
-    assert mark == 1765610400.0
-    report = parse_nfc_logcat(phone.read_logcat_since(mark))
+    assert mark.timestamp == 1765610400.0
+    assert mark.read == "1765610400.000  1000  1001 I NfcService: enableReaderMode flags=0x8f"
+    assert mark.returncode == 0
+    report = parse_nfc_logcat(phone.read_logcat_since(mark.timestamp))
     assert len(report.dispatch_events) == 1
     ev = report.dispatch_events[0]
     assert ev.action == "android.nfc.action.NDEF_DISCOVERED"
@@ -195,7 +201,11 @@ def test_phone_over_fake_adb_script(tmp_path: Path) -> None:
     assert any("uiautomator dump /dev/tty" in line for line in flat)
     assert not any("hil-ui.xml" in line for line in flat)
     assert any("logcat -d -v epoch -T 1765610400.000" in line for line in flat)
-    assert not any("logcat" in c and "-c" in c for c in calls)
+    # the one clear: the default buffers only, and nothing written to the phone besides the taps and the key event
+    assert [c for c in calls if "logcat" in c and "-c" in c] == [
+        ["-s", "SYNTH000001", "shell", "logcat", "-c"]
+    ]
+    assert not any(c[:1] == ["shell"] and any(w in c for w in ("setprop", "reboot", "pm ", "stop")) for c in calls)
     assert not any("getprop" in line and "imei" in line for line in flat)
 
 
@@ -446,19 +456,53 @@ def test_read_logcat_since_bounds_the_adb_command_by_the_mark() -> None:
         ("shell", "logcat", "-d", "-v", "epoch", "-T", "1765610405.250"),
     )
 
-    unmarked = phone.read_logcat_since(0.0)
-    assert "after-mark" in unmarked
-    _, unmarked_args = transport.adb_calls[-1]
-    assert "-T" in unmarked_args
-    t_value = unmarked_args[unmarked_args.index("-T") + 1]
-    assert t_value == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
-    assert "-t" not in unmarked_args
-    assert "-c" not in unmarked_args
-    assert format_logcat_since_arg(1765610400.123) == "1765610400.123"
-    assert format_logcat_since_arg(-5.0) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
-    assert format_logcat_since_arg(float("nan")) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
-    assert format_logcat_since_arg(float("inf")) == str(DEFAULT_LOGCAT_UNMARKED_TAIL_LINES)
 
+def test_an_unmarked_read_takes_the_whole_buffer_and_never_a_tail() -> None:
+    """Issue #189. Without a mark the read used to ask for `-T 500`: a tail of the log, on which no verdict may rest.
+    The fake phone answers the mark read with a buffer's heading, which carries no timestamp, as every hardware
+    run's buffer may have; the read must then be the whole log, bounded by nothing."""
+    dump = (
+        "1765610399.900 1000 1001 I NfcService: before\n"
+        "1765610405.500 1000 1001 I NfcService: after\n"
+        "1765610406.000 1000 999 I ActivityManager: still after\n"
+    )
+    seen: list[tuple[str, ...]] = []
+
+    def handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
+        seen.append(args)
+        if "-t" in args:
+            return CommandResult(0, "--------- beginning of main\n", "")
+        return CommandResult(0, dump, "")
+
+    phone = Phone("SYNTH000001", ScriptedPhoneTransport(handler))
+
+    mark = phone.logcat_mark()
+    assert mark.timestamp == 0.0, "a line that is not a log entry gives no mark"
+    for unmarked in (mark.timestamp, 0.0, -5.0, float("nan")):
+        seen.clear()
+        window = phone.read_logcat_since(unmarked)
+        assert window == dump, "the whole buffer, the oldest line included"
+        assert seen == [("shell", "logcat", "-d", "-v", "epoch")], "no bound of any kind: no -T, no tail -t"
+    assert not hasattr(phone, "format_logcat_since_arg")
+
+
+def test_a_refused_clear_is_returned_and_raises_nothing() -> None:
+    """The clear may be refused by the phone: the caller is told in the return value and the run is not stopped."""
+    outputs = {
+        ("shell", "logcat", "-c"): CommandResult(1, "", "logcat: Unable to clear the log device! Permission denied\n"),
+    }
+
+    def handler(_serial: str, args: tuple[str, ...], _binary: bool) -> CommandResult:
+        return outputs[tuple(args)]
+
+    phone = Phone("SYNTH000001", ScriptedPhoneTransport(handler))
+    assert phone.clear_logcat() == LogcatClear(
+        cleared=False, returncode=1, output="logcat: Unable to clear the log device! Permission denied"
+    )
+    # a mark read that fails is a mark of 0.0 with the phone's words beside it
+    outputs[("shell", "logcat", "-d", "-v", "epoch", "-t", "1")] = CommandResult(1, "", "logcat: read failed\n")
+    mark = phone.logcat_mark()
+    assert (mark.timestamp, mark.returncode, mark.read) == (0.0, 1, "logcat: read failed")
 
 
 # ---------------------------------------------------------------- the live tab, stale tabs, the permission

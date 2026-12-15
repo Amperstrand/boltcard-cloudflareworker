@@ -31,6 +31,7 @@ from .evidence import EvidenceRun, redact_report, redact_text
 from .phone import (
     CHROME_PACKAGE,
     CdpError,
+    LogcatClear,
     NfcLogcatReport,
     PageState,
     Phone,
@@ -716,6 +717,15 @@ def run_phone_reader_hold_session(
             # Without the log as it stood before the tap, no request in it can be told new: the log is left out.
             before_worker_log = ""
             worker_log_error = f"before the tap ({redact_report(str(exc), extra_tokens=evidence.redact_tokens)})"
+        # The window of Android's log starts here, under the lease the harness holds for the whole session. The
+        # log is cleared first, so that the window is what the phone logs from here on, and never a tail of the
+        # buffer (issue #189). A clear the phone refuses does not stop the run: the summary says so, and the
+        # window is then bounded by the mark alone.
+        logcat_cleared_at = _utc_now()
+        try:
+            logcat_clear = phone.clear_logcat()
+        except PhoneError as exc:
+            logcat_clear = LogcatClear(cleared=False, output=str(exc), returncode=-1)
         logcat_mark = phone.logcat_mark()
         not_presented = ""
         try:
@@ -756,7 +766,7 @@ def run_phone_reader_hold_session(
             except (PhoneError, CdpError):
                 page_after_tap = None
             try:
-                logcat_text = phone.read_logcat_since(logcat_mark)
+                logcat_text = phone.read_logcat_since(logcat_mark.timestamp)
                 logcat_read_error = ""
             except PhoneError as exc:
                 # a log that could not be read witnessed nothing; that is not the same as one without a dispatch
@@ -822,8 +832,11 @@ def run_phone_reader_hold_session(
             "logcat_read_error": logcat_report.read_error,
             "logcat_window_lines": logcat_report.window_lines,
             "logcat_nfc_lines": len(logcat_report.raw_lines),
-            "logcat_mark": logcat_mark,
+            "logcat_mark": logcat_mark.timestamp,
             "no_dispatch_witness": verdict_leak.evidence["no_dispatch_witness"],
+            # the log was cleared before the mark, when the harness's clock said so (issue #189)
+            "logcat_cleared": logcat_clear.cleared,
+            "logcat_cleared_at": logcat_cleared_at,
         }
 
         summary_path = evidence.write_summary(

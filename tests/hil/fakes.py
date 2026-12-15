@@ -589,20 +589,29 @@ if cmd and cmd[0] == "shell":
         print('<hierarchy><node text="Start NFC Scan" bounds="[10,20][30,40]" /></hierarchy>')
         print("UI hierchary dumped to: /dev/tty")
         sys.exit(0)
+    if cmd[:3] == ["shell", "logcat", "-c"]:
+        # the harness clears the log once, before it takes the mark: what was logged before is gone
+        state["cleared"] = True
+        state_path.write_text(json.dumps(state), encoding="utf-8")
+        sys.exit(0)
     if "logcat" in joined:
+        # before the clear the buffer held one line more; the line between the clear and the mark stays
+        before_clear = [] if state.get("cleared") else ["1765610399.900 1000 1001 I NfcService: disableReaderMode"]
+        after_tap = []
+        if state.get("marked"):
+            # Android goes on logging other things after the mark; the state "nfc_log_quiet" is the phone of
+            # hardware run 7, whose log after the mark held no line about NFC although the page read the tag
+            after_tap.append("1765610406.100 1000 999 I ActivityManager: Top process state change to TOP")
+            if not state.get("nfc_log_quiet"):
+                after_tap.append("1765610406.000 1000 1001 I NfcService: disableReaderMode")
         if "-t" in cmd:
             state["marked"] = True
             state_path.write_text(json.dumps(state), encoding="utf-8")
             print("1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f")
-            sys.exit(0)
-        print("1765610399.900 1000 1001 I NfcService: disableReaderMode")
-        print("1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f")
-        if state.get("marked"):
-            # Android goes on logging other things after the mark; the state "nfc_log_quiet" is the phone of
-            # hardware run 7, whose log after the mark held no line about NFC although the page read the tag
-            print("1765610406.100 1000 999 I ActivityManager: Top process state change to TOP")
-            if not state.get("nfc_log_quiet"):
-                print("1765610406.000 1000 1001 I NfcService: disableReaderMode")
+        else:
+            # one buffer for every read, bounded or whole: the harness's own filter cuts what is not after the mark
+            for line in before_clear + ["1765610400.000 1000 1001 I NfcService: enableReaderMode flags=0x8f"] + after_tap:
+                print(line)
         sys.exit(0)
     sys.exit(0)
 sys.exit(0)
@@ -610,7 +619,7 @@ sys.exit(0)
 
 
 def write_fake_adb(path: Path, *, state_path: Path, log_path: Path, reported_serial: str = "") -> Path:
-    """A fake `adb`: echoes the serial, answers the state queries, and remembers the logcat mark."""
+    """A fake `adb`: echoes the serial, answers the state queries, remembers the logcat mark and the clear."""
     return write_executable(
         path,
         script_source(_FAKE_ADB_BODY, state=str(state_path), log=str(log_path), reported_serial=reported_serial),

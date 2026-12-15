@@ -9,6 +9,7 @@ holds only decoys for the real tools, and loopback-only fake Worker and DevTools
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -108,6 +109,8 @@ POST_TAP_LOGCAT = {
         "cmp=ComponentInfo{com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity} (has extras)}",
     ],
     "covered": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
+    # the phone refuses to clear its log: the buffer keeps its older lines, and the mark still bounds the window
+    "refused_clear": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
     "page_refused": [],
     "old_report": [],
     "no_tap": [],
@@ -147,6 +150,7 @@ POST_TAP_WORKER_LOG = {
     "happy": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "hold_dropped": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "covered": "[wrangler:info] POST /login 200 OK (11ms)\n",
+    "refused_clear": "[wrangler:info] POST /login 200 OK (11ms)\n",
     "os_dispatch": "[wrangler:info] GET /?p=AABB&c=CCDD 200 OK (9ms)\n",
     "page_refused": PAGE_REFUSAL_LOG,
     "old_report": "",
@@ -164,6 +168,8 @@ EXPECTED_STATUSES = {
     "leak_external": ("pass", "inconclusive", "fail"),
     "os_dispatch": ("pass", "fail", "fail"),
     "covered": ("fail", "pass", "pass"),
+    # the clear is refused: the run goes on and the mark alone bounds a sound window
+    "refused_clear": ("pass", "pass", "pass"),
     "page_refused": ("pass", "fail", "inconclusive"),
     "old_report": ("pass", "inconclusive", "inconclusive"),
     "no_tap": ("pass", "inconclusive", "inconclusive"),
@@ -180,6 +186,7 @@ TAP_SEEN_BY_PAGE = {
     "happy",
     "hold_dropped",
     "covered",
+    "refused_clear",
     "quiet_log",
     "empty_log",
     "failed_log",
@@ -317,12 +324,21 @@ def _run_scenario(
             if scenario == "no_tap":
                 return CommandResult(0, xml + "\nUI hierchary dumped to: /dev/tty\n", "")
             return CommandResult(0, "UI hierchary dumped to: /dev/tty\n<?xml version='1.0' ?>\n" + xml + "\n", "")
+        if args[:3] == ("shell", "logcat", "-c"):
+            # the harness clears the log once, before the mark: what was logged before is gone
+            state["log_cleared"] = True
+            if scenario == "refused_clear":
+                return CommandResult(1, "", "logcat: Unable to clear the log device! Permission denied\n")
+            return CommandResult(0, "", "")
         if "logcat" in joined:
             if "-t" in args:
                 return CommandResult(0, PRE_TAP_LOGCAT[-1] + "\n", "")
             if scenario == "failed_log":
                 return CommandResult(1, "", LOG_READ_FAILURE + "\n")
-            lines = list(PRE_TAP_LOGCAT) + (POST_TAP_LOGCAT[scenario] if state["tapped"] else [])
+            # one buffer for every read, bounded or whole: nothing from before the clear once it came, then the
+            # mark's line, then the tap's lines; the harness's own filter cuts what is not after the mark
+            held = ([] if state.get("log_cleared") else list(PRE_TAP_LOGCAT[:-1])) + [PRE_TAP_LOGCAT[-1]]
+            lines = held + (POST_TAP_LOGCAT[scenario] if state["tapped"] else [])
             return CommandResult(0, "\n".join(lines) + "\n", "")
         return CommandResult(0, "", "")
 
@@ -424,7 +440,12 @@ def test_scenario_produces_the_expected_three_verdicts(tmp_path: Path, scenario:
     assert state["order"] == ["forward", "close_tabs", "grant", "open"] + (
         ["close_covering_tabs"] if scenario in SELF_ARMED else []
     ) + ["unforward"]
-    assert not any("logcat" in c and "-c" in c for c in state["adb_calls"]), "the harness must never clear logcat"
+    # the log is cleared once, with the default buffers, and the mark is taken right after (issue #189)
+    logcat_calls = [c for c in state["adb_calls"] if c[:2] == ("shell", "logcat")]
+    assert logcat_calls[0] == ("shell", "logcat", "-c")
+    assert logcat_calls[1] == ("shell", "logcat", "-d", "-v", "epoch", "-t", "1")
+    assert sum("-c" in c for c in logcat_calls) == 1
+    assert not any("-b" in c for c in logcat_calls)
     assert not any("input" in c and "text" in c for c in state["adb_calls"])
     assert any("uiautomator" in c and c[-1] == "/dev/tty" for c in state["adb_calls"])
 
@@ -572,24 +593,26 @@ def test_the_summary_says_what_the_leak_verdict_rested_on(tmp_path: Path) -> Non
 
     happy = summary("happy")["notes"]
     assert happy["worker_log_read_error"] == ""
-    assert happy["tag_leak_witness"] == {
+    assert _without_clear_stamps(happy["tag_leak_witness"]) == {
         "logcat_read_ok": True,
         "logcat_read_error": "",
         "logcat_window_lines": 1,
         "logcat_nfc_lines": 1,
         "logcat_mark": 1765610400.0,
         "no_dispatch_witness": "android logcat",
+        "logcat_cleared": True,
     }
 
     quiet = summary("quiet_log")
     assert quiet["verdicts"]["tag_leak"] == "inconclusive"
-    assert quiet["notes"]["tag_leak_witness"] == {
+    assert _without_clear_stamps(quiet["notes"]["tag_leak_witness"]) == {
         "logcat_read_ok": True,
         "logcat_read_error": "",
         "logcat_window_lines": 1,
         "logcat_nfc_lines": 0,
         "logcat_mark": 1765610400.0,
         "no_dispatch_witness": "",
+        "logcat_cleared": True,
     }
 
     failed = summary("failed_log")["notes"]["tag_leak_witness"]
@@ -599,6 +622,52 @@ def test_the_summary_says_what_the_leak_verdict_rested_on(tmp_path: Path) -> Non
 
     assert "before the tap (" in summary("log_before_unreadable")["notes"]["worker_log_read_error"]
     assert "during the tap window (" in summary("log_after_unreadable")["notes"]["worker_log_read_error"]
+
+
+def _without_clear_stamps(witness: dict[str, Any]) -> dict[str, Any]:
+    """The leak verdict's witness without `logcat_cleared_at`, which is the clock of the run and is checked apart."""
+    return {key: value for key, value in witness.items() if key != "logcat_cleared_at"}
+
+
+STAMP = r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z"
+
+
+def test_the_log_is_cleared_once_before_the_mark_and_the_summary_records_it(tmp_path: Path) -> None:
+    """Issue #189. Every hardware run kept a window of the same 526 lines: the mark was 0.0 each time, and the
+    "window" was a tail of the log. The log is now cleared under the lease before the mark is taken."""
+    _, verdicts, evidence, state = _run_scenario(tmp_path, scenario="happy")
+
+    logcat_calls = [c for c in state["adb_calls"] if c[:2] == ("shell", "logcat")]
+    # once, the default buffers only (no -b), and nothing between the clear and the mark read
+    assert logcat_calls[0] == ("shell", "logcat", "-c")
+    assert logcat_calls[1] == ("shell", "logcat", "-d", "-v", "epoch", "-t", "1")
+    assert sum("-c" in c for c in logcat_calls) == 1
+    # the window is read since the mark that was taken after the clear
+    assert ("shell", "logcat", "-d", "-v", "epoch", "-T", "1765610400.000") in logcat_calls
+
+    witness = json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["tag_leak_witness"]
+    assert witness["logcat_cleared"] is True
+    assert re.fullmatch(STAMP, witness["logcat_cleared_at"])
+    # the clear is stamped before the first verdict of the run was recorded
+    assert witness["logcat_cleared_at"] <= verdicts[0]["ts"]
+    assert witness["logcat_mark"] == 1765610400.0
+
+
+def test_a_refused_clear_does_not_stop_the_run_and_the_summary_says_so(tmp_path: Path) -> None:
+    """Issue #189. A phone that refuses the clear is recorded as not cleared; the mark alone then bounds the window."""
+    result, _, evidence, _ = _run_scenario(tmp_path, scenario="refused_clear")
+
+    assert (result.verdict_reader_hold.status, result.verdict_tap_to_origin.status, result.verdict_tag_leak.status) == (
+        "pass",
+        "pass",
+        "pass",
+    )
+    witness = json.loads(evidence.summary_path.read_text(encoding="utf-8"))["notes"]["tag_leak_witness"]
+    assert witness["logcat_cleared"] is False
+    assert re.fullmatch(STAMP, witness["logcat_cleared_at"])
+    assert witness["logcat_mark"] == 1765610400.0
+    # nothing from before the mark is in the kept lines, clear or no clear
+    assert "example.org/old" not in evidence.logcat_path.read_text(encoding="utf-8")
 
 
 SCREENSHOT_NAMES = ["00-initial.png", "01-after-permission.png", "02-hold-end.png", "03-after-tap.png"]
@@ -1643,7 +1712,15 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
     assert reverses == [[f"tcp:{status.port}", f"tcp:{status.port}"], ["--remove", f"tcp:{status.port}"]]
     forwards = [call[2:] for call in adb_calls if call[2:3] == ["forward"]]
     assert forwards == [["forward", f"tcp:{cdp.port}", "localabstract:chrome_devtools_remote"], ["forward", "--remove", f"tcp:{cdp.port}"]]
-    assert not any("logcat" in call and "-c" in call for call in adb_calls)
+    # the log is cleared once, with the default buffers only, and the mark is taken right after it (issue #189)
+    logcat_calls = [call[2:] for call in adb_calls if call[2:4] == ["shell", "logcat"]]
+    assert logcat_calls[0] == ["shell", "logcat", "-c"]
+    assert logcat_calls[1] == ["shell", "logcat", "-d", "-v", "epoch", "-t", "1"]
+    assert sum("-c" in call for call in logcat_calls) == 1
+    assert not any("-b" in call for call in logcat_calls)
+    witness = summary["notes"]["tag_leak_witness"]
+    assert witness["logcat_cleared"] is True
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", witness["logcat_cleared_at"])
     assert adb_calls[0][2:3] == ["getprop"] or any("getprop" in call for call in adb_calls[:3])
     lg_calls = [entry["args"] for entry in read_jsonl(tmp_path / "labgrid_calls.jsonl")]
     assert lg_calls.index(["-p", PHONE_PLACE, "acquire"]) < lg_calls.index(["-p", CAMERA_PLACE, "acquire"])
