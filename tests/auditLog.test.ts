@@ -1,7 +1,11 @@
-import { vi } from "vitest";
+import { afterEach, vi } from "vitest";
 import { recordAuditEvent, _listAuditEvents, listAuditEventsWithStatus } from "../utils/auditLog.js";
 import type { Env } from "../types/core.js";
 import { logger } from "../utils/logger.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 type KvStore = Record<string, { value: string; opts?: { expirationTtl?: number } }>;
 
@@ -168,11 +172,10 @@ describe("auditLog", () => {
       expect(warn).toHaveBeenCalledTimes(1);
     });
 
-    // A page that listed keys and read no event is not a history (issue #201): the public
-    // deployment answered an empty "recent activity" once while thousands of events were stored.
+    // A page that read no event is not a history (issue #201): the public deployment answered an
+    // empty "recent activity" once while thousands of events were stored.
     it("lets a page through as a failure when every listed entry reads as nothing", async () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-      warn.mockClear();
       const env = {
         UID_CONFIG: {
           list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }, { name: "audit_log:2000-bbbb" }], list_complete: true, cursor: null }),
@@ -181,33 +184,93 @@ describe("auditLog", () => {
       } as unknown as Env;
       await expect(listAuditEventsWithStatus(env, { limit: 10 })).rejects.toThrow("none could be read");
       expect(warn).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith("Audit events are listed but none could be read", { listed: 2, missing: 2, malformed: 0 });
+      expect(warn).toHaveBeenCalledWith("Audit events are listed but none could be read", { listed: 2, missing: 2, malformed: 0, more: false });
     });
 
-    it("lists an empty history only for a page that lists nothing", async () => {
+    it("lists an empty history only for a listing that ends without listing one entry", async () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-      warn.mockClear();
       const env = { UID_CONFIG: { list: async () => ({ keys: [], list_complete: true, cursor: null }), get: async () => null } } as unknown as Env;
       await expect(listAuditEventsWithStatus(env, { limit: 10 })).resolves.toEqual({ events: [], cursor: null });
       expect(warn).not.toHaveBeenCalled();
     });
 
-    it("skips a listed entry that is not an event and keeps the rest", async () => {
+    // A store does not list the keys it stepped over: a page can be empty with more behind it.
+    it("follows a page that reads no event when the listing goes on, and lists what the next page holds", async () => {
       const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
-      warn.mockClear();
+      const cursors: unknown[] = [];
       const env = {
         UID_CONFIG: {
-          list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }, { name: "audit_log:2000-bbbb" }, { name: "audit_log:3000-cccc" }], list_complete: true, cursor: null }),
+          list: async (options: { cursor?: string }) => {
+            cursors.push(options.cursor);
+            return options.cursor === "c1"
+              ? { keys: [{ name: "audit_log:3000-cccc" }], list_complete: true, cursor: "" }
+              : { keys: [], list_complete: false, cursor: "c1" };
+          },
+          get: async () => JSON.stringify({ id: "3000-cccc", timestamp: 3000, action: "topup" }),
+        },
+      } as unknown as Env;
+      await expect(listAuditEventsWithStatus(env, { limit: 10 })).resolves.toEqual({
+        events: [{ id: "3000-cccc", timestamp: 3000, action: "topup" }],
+        cursor: null,
+      });
+      expect(cursors).toEqual([undefined, "c1"]);
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("lets a listing through as a failure when every page it follows reads no event", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      let lists = 0;
+      const env = {
+        UID_CONFIG: {
+          list: async () => {
+            lists += 1;
+            return { keys: [], list_complete: false, cursor: "c" + lists };
+          },
+          get: async () => null,
+        },
+      } as unknown as Env;
+      await expect(listAuditEventsWithStatus(env, { limit: 10 })).rejects.toThrow("none could be read");
+      expect(lists).toBe(4);
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("Audit events are listed but none could be read", { listed: 0, missing: 0, malformed: 0, more: true });
+    });
+
+    it("keeps the cursor of the listing when a page reads events and the listing goes on", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const env = {
+        UID_CONFIG: {
+          list: async (options: { cursor?: string }) => ({
+            keys: options.cursor ? [] : [{ name: "audit_log:3000-cccc" }],
+            list_complete: false,
+            cursor: "c1",
+          }),
+          get: async () => JSON.stringify({ id: "3000-cccc", timestamp: 3000, action: "topup" }),
+        },
+      } as unknown as Env;
+      await expect(listAuditEventsWithStatus(env, { limit: 10 })).resolves.toEqual({
+        events: [{ id: "3000-cccc", timestamp: 3000, action: "topup" }],
+        cursor: "c1",
+      });
+      expect(warn).not.toHaveBeenCalled();
+    });
+
+    it("skips a listed entry that is not an event, keeps the rest, and says so", async () => {
+      const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+      const env = {
+        UID_CONFIG: {
+          list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }, { name: "audit_log:2000-bbbb" }, { name: "audit_log:2500-bbbb" }, { name: "audit_log:3000-cccc" }], list_complete: true, cursor: "" }),
           get: async (key: string) => {
             if (key === "audit_log:1000-aaaa") return null;
             if (key === "audit_log:2000-bbbb") return "42";
+            if (key === "audit_log:2500-bbbb") return "null";
             return JSON.stringify({ id: "3000-cccc", timestamp: 3000, action: "topup" });
           },
         },
       } as unknown as Env;
       const result = await listAuditEventsWithStatus(env, { limit: 10 });
       expect(result.events.map((e) => e.action)).toEqual(["topup"]);
-      expect(warn).not.toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn).toHaveBeenCalledWith("Audit events are listed and some could not be read", { listed: 4, missing: 1, malformed: 2 });
     });
 
     it("lets a failed entry read through", async () => {
