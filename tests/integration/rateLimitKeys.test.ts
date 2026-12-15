@@ -1,7 +1,7 @@
 // Integration tests for issue #209: every limiter holds a counter of its own.
 // They go through the Worker's entry point, where the request-wide limiter lives, with the real KV API
-// under the RATE_LIMITS name, and with the clock pinned where the windows of the limiters start
-// together: the first minute of each quarter-hour.
+// under the RATE_LIMITS name, and with the clock pinned where each limiter's window starts with the
+// request-wide one: for login, the first minute of a quarter-hour; for error reports, any minute.
 
 import { env } from "cloudflare:test";
 import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
@@ -9,6 +9,8 @@ import worker from "../../index.js";
 
 const WINDOW_START = Date.parse("2026-12-15T10:00:00Z") / 1000;
 
+// The clock stands still inside a describe, so the counters a test leaves are those the next test in
+// the same describe starts with: one test per describe, each under its own address.
 function pinTheClock(isoTime: string): void {
   beforeAll(() => {
     vi.useFakeTimers({ toFake: ["Date"] });

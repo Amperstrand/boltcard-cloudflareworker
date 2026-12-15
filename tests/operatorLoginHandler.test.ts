@@ -153,6 +153,43 @@ describe("POST /operator/login", () => {
     const json = await res.json() as Record<string, unknown>;
     expect(json.reason).toMatch(/too many/i);
   });
+
+  it("keeps a counter of its own: the request-wide counter of the address does not use up its login attempts", async () => {
+    const kvStore: Record<string, string> = {};
+    const env = makeEnv({
+      RATE_LIMITS: {
+        // Whatever the window, the request-wide counter of this address reads "full".
+        get: async (key: string) => (/^1\.2\.3\.4:\d+$/.test(key) ? "100" : (kvStore[key] ?? null)),
+        put: async (key: string, val: string) => { kvStore[key] = val; },
+      },
+    });
+
+    const res = await handleRequest(
+      new Request("https://test.local/operator/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", "CF-Connecting-IP": "1.2.3.4" },
+        body: "pin=9999",
+      }),
+      env,
+    );
+    expect(res.status).toBe(200);
+    expect(Object.keys(kvStore)).toEqual([expect.stringMatching(/^login:1\.2\.3\.4:\d+$/)]);
+
+    // Without the address header the counter is the one every such request shares, as before.
+    const anonymous = await handleRequest(
+      new Request("https://test.local/operator/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "pin=9999",
+      }),
+      env,
+    );
+    expect(anonymous.status).toBe(200);
+    expect(Object.keys(kvStore)).toEqual([
+      expect.stringMatching(/^login:1\.2\.3\.4:\d+$/),
+      expect.stringMatching(/^login:unknown:\d+$/),
+    ]);
+  });
 });
 
 describe("POST /operator/logout", () => {
