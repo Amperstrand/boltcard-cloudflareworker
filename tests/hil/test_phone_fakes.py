@@ -24,6 +24,10 @@ from .phone import (
     CommandResult,
     LogcatClear,
     LocalAdbTransport,
+    NFC_LOGGING_PROPERTIES,
+    NFC_LOGGING_REASON_LIMIT,
+    NFC_SERVICE_LOGGING_COMMAND,
+    NfcLoggingFlags,
     Phone,
     PhoneError,
     PhoneLockedError,
@@ -33,8 +37,10 @@ from .phone import (
     cdp_eval_local,
     filter_logcat_after,
     logcat_last_timestamp,
+    nfc_logging_flags_command,
     parse_foreground_app,
     parse_nfc_logcat,
+    parse_nfc_logging_flags,
     parse_nfc_reader_mode,
     parse_page_state,
     CardDataScan,
@@ -89,6 +95,19 @@ def _write_fake_adb(tmp_path: Path, *, locked: bool = False) -> tuple[Path, Path
                     sys.exit(0)
                 if "getprop ro.serialno" in joined:
                     print(serial)
+                    sys.exit(0)
+                # the reads of the NFC logging flags (issue #189): synthetic answers
+                if "dumpsys nfc" in joined and "mEnableReader" not in joined:
+                    print("mLoggingEnabled=false")
+                    sys.exit(0)
+                if "getprop $k" in joined:
+                    for name in {NFC_LOGGING_PROPERTIES!r}:
+                        print("prop " + name + "=[" + ("0" if name == "ro.debuggable" else "") + "]")
+                    print("setting global.verbose_logging=[null]")
+                    print("setting secure.verbose_logging=[null]")
+                    sys.exit(0)
+                if "logcat -g" in joined:
+                    print("main: ring buffer is 256 KiB (250 KiB consumed), max entry is 4096 B, max payload is 4068 B")
                     sys.exit(0)
                 if "dumpsys activity activities" in joined:
                     print("topResumedActivity=ActivityRecord{{abc u0 com.android.chrome/org.chromium.chrome.browser.ChromeTabbedActivity t42}}")
@@ -918,3 +937,108 @@ def test_scan_and_restore_go_through_the_transport_apart_from_the_page_state_rea
         "/* boltcard-hil: card-data restore ",
     ]
 
+
+
+# One buffer size line and one line of the service's record; synthetic.
+FAKE_BUFFER_LINE = "main: ring buffer is 256 KiB (250 KiB consumed), max entry is 4096 B, max payload is 4068 B"
+FAKE_SERVICE_LINE = "mLoggingEnabled=false"
+
+
+def test_the_nfc_logging_flags_are_three_reads_that_write_nothing(tmp_path: Path) -> None:
+    """Issue #189. What decides whether the phone's NFC service logs is read by name (never with a bare `getprop`,
+    which prints every property of the phone, its serial among them), with the log's buffer sizes; the reads write
+    nothing, and every answer of the fake phone is synthetic."""
+    fake_adb, log_file = _write_fake_adb(tmp_path)
+    phone = Phone("SYNTH000001", LocalAdbTransport(adb_bin=str(fake_adb)))
+
+    flags = phone.nfc_logging_flags()
+
+    assert [json.loads(line) for line in log_file.read_text(encoding="utf-8").splitlines()] == [
+        ["-s", "SYNTH000001", "shell", NFC_SERVICE_LOGGING_COMMAND],
+        ["-s", "SYNTH000001", "shell", nfc_logging_flags_command()],
+        ["-s", "SYNTH000001", "shell", "logcat", "-g"],
+    ]
+    command = nfc_logging_flags_command()
+    for name in NFC_LOGGING_PROPERTIES:
+        assert f"$(getprop {name})" in command, name
+    assert "$(settings get global verbose_logging)" in command and "$(settings get secure verbose_logging)" in command
+    for written in ("setprop", "settings put", "settings delete", "logcat -c", "getprop ro.", "reboot"):
+        assert written not in command, written
+    assert flags.service_lines == (FAKE_SERVICE_LINE,)
+    assert flags.properties == tuple((name, "0" if name == "ro.debuggable" else "<unset>") for name in NFC_LOGGING_PROPERTIES)
+    assert flags.settings == (("global.verbose_logging", "<unset>"), ("secure.verbose_logging", "<unset>"))
+    assert flags.buffer_lines == (FAKE_BUFFER_LINE,)
+    assert flags.errors == ()
+    assert flags.to_dict() == {
+        "service_lines": [FAKE_SERVICE_LINE],
+        "properties": {name: "0" if name == "ro.debuggable" else "<unset>" for name in NFC_LOGGING_PROPERTIES},
+        "settings": {"global.verbose_logging": "<unset>", "secure.verbose_logging": "<unset>"},
+        "buffer_lines": [FAKE_BUFFER_LINE],
+        "errors": [],
+    }
+
+
+def test_the_flags_record_names_what_the_phone_did_not_answer_and_what_it_refused() -> None:
+    """Issue #189. An empty or `null` value is `<unset>`, a value the phone never printed is `<not reported>`, and a
+    read that failed is an error with what the phone said. `grep` answering 1 is no failure: no line matched."""
+    read = CommandResult(0, "", "")
+
+    def parsed(service: CommandResult, answer: str, sizes: CommandResult = read) -> NfcLoggingFlags:
+        return parse_nfc_logging_flags(service, CommandResult(0, answer, ""), sizes)
+
+    # two properties and one setting answered, one of them empty and one null; the rest not reported
+    flags = parsed(
+        CommandResult(0, FAKE_SERVICE_LINE + "\n", ""),
+        "prop log.tag.Nfc=[]\nprop persist.nfc.verbose=1\nsetting global.verbose_logging=[null]\n",
+        CommandResult(0, FAKE_BUFFER_LINE + "\n", ""),
+    )
+    assert flags.properties == tuple(
+        (name, {"log.tag.Nfc": "<unset>", "persist.nfc.verbose": "1"}.get(name, "<not reported>"))
+        for name in NFC_LOGGING_PROPERTIES
+    )
+    assert flags.settings == (("global.verbose_logging", "<unset>"), ("secure.verbose_logging", "<not reported>"))
+    assert flags.errors == ()
+    assert flags.summary() == (
+        "dumpsys nfc: mLoggingEnabled=false; properties: log.tag.Nfc=<unset>, log.tag.NfcService=<not reported>, "
+        "log.tag.NfcDispatcher=<not reported>, persist.log.tag.Nfc=<not reported>, persist.nfc.debug=<not reported>, "
+        "persist.nfc.verbose=1, persist.sys.nfc.verbose_logging=<not reported>, ro.debuggable=<not reported>, "
+        "ro.build.type=<not reported>, ro.build.version.release=<not reported>; "
+        "settings: global.verbose_logging=<unset>, secure.verbose_logging=<not reported>; "
+        "buffers: main: ring buffer is 256 KiB (250 KiB consumed), max entry is 4096 B, max payload is 4068 B"
+    )
+
+    # nothing at all was answered: said so for each part
+    empty = parsed(CommandResult(0, "", ""), "", CommandResult(0, "", ""))
+    assert empty.summary() == (
+        "dumpsys nfc: no line about logging; properties: " + ", ".join(f"{name}=<not reported>" for name in NFC_LOGGING_PROPERTIES)
+        + "; settings: global.verbose_logging=<not reported>, secure.verbose_logging=<not reported>; buffers: not reported"
+    )
+
+    # grep answering 1 is "no line matched"; anything else the read refused, or said, is an error
+    quiet = parse_nfc_logging_flags(CommandResult(1, "", ""), CommandResult(0, "", ""), read)
+    assert quiet.errors == () and quiet.service_lines == ()
+    refused = parse_nfc_logging_flags(
+        CommandResult(2, "", "dumpsys: Permission denied\n"),
+        CommandResult(0, "getprop: not found\n", ""),
+        CommandResult(1, "", "logcat: Unable to open log device!\n"),
+    )
+    assert refused.errors == (
+        "dumpsys nfc (exit 2): dumpsys: Permission denied",
+        "getprop and settings get: getprop: not found",
+        "logcat -g (exit 1): logcat: Unable to open log device!",
+    )
+    assert refused.summary().endswith(
+        "not read: dumpsys nfc (exit 2): dumpsys: Permission denied; "
+        "getprop and settings get: getprop: not found; logcat -g (exit 1): logcat: Unable to open log device!"
+    )
+
+    # a summary longer than its limit is cut with a mark, and the record can be masked line by line
+    long = NfcLoggingFlags(service_lines=("x" * 1000,), properties=(), settings=(), buffer_lines=())
+    assert long.summary().endswith(" ...") and len(long.summary()) == NFC_LOGGING_REASON_LIMIT + 4
+    masked = refused.redacted(lambda line: line.replace("Permission denied", "<refused>"))
+    assert masked.errors[0] == "dumpsys nfc (exit 2): dumpsys: <refused>"
+    assert NfcLoggingFlags.unread("adb is gone").errors == ("adb is gone",)
+    assert NfcLoggingFlags.unread("adb is gone").summary() == (
+        "dumpsys nfc: no line about logging; properties: none reported; settings: none reported; buffers: not reported; "
+        "not read: adb is gone"
+    )

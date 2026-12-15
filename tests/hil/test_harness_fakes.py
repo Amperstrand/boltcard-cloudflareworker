@@ -63,12 +63,17 @@ from .phone import (
     CommandResult,
     LogcatClear,
     LogcatMark,
+    NFC_LOGGING_PROPERTIES,
+    NFC_SERVICE_LOGGING_COMMAND,
+    NfcLoggingFlags,
     NfcLogcatReport,
     is_card_data_restore,
     PageState,
     Phone,
     ScriptedPhoneTransport,
+    nfc_logging_flags_command,
     parse_nfc_logcat,
+    parse_nfc_logging_flags,
     parse_page_state,
 )
 from .site import PINNED_WORKER_PORT, LocalWorkerSite, SiteCommandRunner, WorkerRequest
@@ -127,6 +132,49 @@ POST_TAP_LOGCAT = {
     "log_after_unreadable": ["1765610406.000 1000 1001 I NfcService: disableReaderMode"],
 }
 PAGE_REFUSAL = "NDEF URL extraction failed: url (prefixes: lnurlw://,lnurlp://,https://)"
+
+# What the fake phone answers about its NFC logging (issue #189). All of it is synthetic: a made-up record of the
+# service, properties that are empty but three about the build and one switch left on, and one buffer size line.
+FAKE_NFC_LOGGING: dict[str, Any] = {
+    "service": ["mLoggingEnabled=false", "debug flags: 0x0", "verbose logging: off"],
+    "properties": {
+        "ro.debuggable": "0",
+        "ro.build.type": "user",
+        "ro.build.version.release": "13",
+        "persist.nfc.verbose": "1",
+    },
+    "settings": {"global.verbose_logging": "null", "secure.verbose_logging": "null"},
+    "buffers": ["main: ring buffer is 256 KiB (250 KiB consumed), max entry is 4096 B, max payload is 4068 B"],
+}
+
+
+def _fake_flag_values() -> str:
+    """The phone's answer to the read of the named properties and settings, in the form the harness parses."""
+    lines = [f"prop {name}=[{FAKE_NFC_LOGGING['properties'].get(name, '')}]" for name in NFC_LOGGING_PROPERTIES]
+    lines += [f"setting {name}=[{value}]" for name, value in FAKE_NFC_LOGGING["settings"].items()]
+    return "\n".join(lines) + "\n"
+
+
+def _fake_flag_record() -> dict[str, Any]:
+    """The same answers as the record the harness keeps of them."""
+    return {
+        "service_lines": list(FAKE_NFC_LOGGING["service"]),
+        "properties": {name: FAKE_NFC_LOGGING["properties"].get(name, "<unset>") for name in NFC_LOGGING_PROPERTIES},
+        "settings": {name: "<unset>" for name in FAKE_NFC_LOGGING["settings"]},
+        "buffer_lines": list(FAKE_NFC_LOGGING["buffers"]),
+        "errors": [],
+    }
+
+
+# The same answers as the verdict names them, on one line.
+FAKE_NFC_LOGGING_SUMMARY = (
+    "dumpsys nfc: mLoggingEnabled=false, debug flags: 0x0, verbose logging: off; "
+    "properties: log.tag.Nfc=<unset>, log.tag.NfcService=<unset>, log.tag.NfcDispatcher=<unset>, "
+    "persist.log.tag.Nfc=<unset>, persist.nfc.debug=<unset>, persist.nfc.verbose=1, "
+    "persist.sys.nfc.verbose_logging=<unset>, ro.debuggable=0, ro.build.type=user, ro.build.version.release=13; "
+    "settings: global.verbose_logging=<unset>, secure.verbose_logging=<unset>; "
+    "buffers: main: ring buffer is 256 KiB (250 KiB consumed), max entry is 4096 B, max payload is 4068 B"
+)
 
 
 def _client_error_log(message: str) -> str:
@@ -272,12 +320,15 @@ def _run_scenario(
     screenshot_is_png: bool = True,
     options: dict[str, Any] | None = None,
     logcat_replies: dict[str, CommandResult] | None = None,
+    flags_replies: dict[str, CommandResult] | None = None,
 ) -> tuple[HarnessRunResult, list[dict[str, Any]], EvidenceRun, dict[str, Any]]:
     """`order` receives what the session did to the browser, in order (forward, close_tabs, grant, open).
 
     `logcat_replies` is what the phone answers to the clear of the log (`clear`), to the mark read (`mark`) and to
-    the read of the window (`window`) instead of its usual answers.
+    the read of the window (`window`) instead of its usual answers. `flags_replies` is what it answers to the
+    three reads of its NFC logging flags (`service`, `properties`, `sizes`).
     """
+    flags = flags_replies or {}
     clock = _Clock()
     state: dict[str, Any] = {
         "tapped": False,
@@ -310,6 +361,16 @@ def _run_scenario(
             return CommandResult(0, "mWakefulness=Awake\nmStayOn=false\nisKeyguardShowing=false\n", "")
         if "settings get secure nfc_on" in joined:
             return CommandResult(0, "1\n", "")
+        # the reads of the NFC logging flags (issue #189): synthetic answers unless the scenario gives its own
+        if "dumpsys nfc" in joined and "mEnableReader" not in joined:
+            reply = flags.get("service")
+            return reply if reply is not None else CommandResult(0, "\n".join(FAKE_NFC_LOGGING["service"]) + "\n", "")
+        if "getprop $k" in joined:
+            reply = flags.get("properties")
+            return reply if reply is not None else CommandResult(0, _fake_flag_values(), "")
+        if args[:3] == ("shell", "logcat", "-g"):
+            reply = flags.get("sizes")
+            return reply if reply is not None else CommandResult(0, "\n".join(FAKE_NFC_LOGGING["buffers"]) + "\n", "")
         if "dumpsys nfc" in joined:
             # the page hidden means no reader-mode client: the NFC service reports reader mode off
             # (the NFC service is asked after the page, so the hidden page was call 2 and this sees 3)
@@ -560,22 +621,25 @@ def test_no_tap_is_inconclusive_not_a_pass(tmp_path: Path) -> None:
 
 def test_a_log_that_witnessed_nothing_leaves_the_leak_verdict_unjudged_through_the_session(tmp_path: Path) -> None:
     """Finding 1. The tap arrived (the page and the Worker saw it); Android's log said nothing about NFC."""
-    for scenario, cause in (
-        ("quiet_log", "its 1 line(s) after the mark are not about NFC"),
-        ("empty_log", "nothing was logged after the mark"),
-        ("failed_log", "it could not be read (adb ['shell', 'logcat', '-d', '-v'] failed (rc=1): " + LOG_READ_FAILURE + ")"),
+    lead = "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+    named = "; the phone's NFC logging flags as read under the lease: " + FAKE_NFC_LOGGING_SUMMARY
+    for scenario, cause, flags_read in (
+        ("quiet_log", "its 1 line(s) after the mark are not about NFC", True),
+        ("empty_log", "nothing was logged after the mark", True),
+        ("failed_log", "it could not be read (adb ['shell', 'logcat', '-d', '-v'] failed (rc=1): " + LOG_READ_FAILURE + ")", False),
     ):
         result, verdicts, evidence, _ = _run_scenario(tmp_path / scenario, scenario=scenario)
 
         assert result.verdict_tap_to_origin.status == "pass", scenario
         leak = result.verdict_tag_leak
         assert leak.status == "inconclusive" and leak.passed is False, scenario
-        assert leak.reason == (
-            "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: " + cause
-        ), scenario
+        # a window that was read and says nothing names the phone's NFC logging flags; an unread one does not
+        assert leak.reason == lead + cause + (named if flags_read else ""), scenario
+        assert (leak.evidence["nfc_logging_flags"] is not None) is flags_read, scenario
         assert leak.evidence["no_dispatch_witness"] == "", scenario
         summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
         assert summary["verdicts"]["tag_leak"] == "inconclusive", scenario
+        assert (summary["notes"]["nfc_logging_flags"] is not None) is flags_read, scenario
         assert verdicts[2]["status"] == "inconclusive", scenario
 
 
@@ -845,6 +909,66 @@ def test_an_empty_or_unread_window_writes_an_empty_text_and_the_summary_says_whi
     unread_notes = json.loads(unread[2].summary_path.read_text(encoding="utf-8"))["notes"]
     assert unread_notes["logcat_window_text"] == {"file": "logcat-window.txt", "lines": 0, "kept": 0, "cut": False}
     assert unread_notes["tag_leak_witness"]["logcat_read_ok"] is False
+
+
+def test_a_silent_window_names_the_phones_nfc_logging_flags_and_writes_nothing(tmp_path: Path) -> None:
+    """Issue #189. A window that was read and says nothing about NFC cannot show that nothing was dispatched, and
+    the runs 8 to 11 cannot say whether the phone was logging its NFC service at all. The verdict then names what
+    decides that, read under the lease, and stays `inconclusive`. Every answer of the fake phone is synthetic."""
+    _, verdicts, evidence, state = _run_scenario(tmp_path, scenario="quiet_log")
+
+    assert verdicts[2]["status"] == "inconclusive" and verdicts[2]["passed"] is False
+    assert verdicts[2]["reason"] == (
+        "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        "its 1 line(s) after the mark are not about NFC; "
+        "the phone's NFC logging flags as read under the lease: " + FAKE_NFC_LOGGING_SUMMARY
+    )
+    assert verdicts[2]["evidence"]["nfc_logging_flags"] == _fake_flag_record()
+    summary = json.loads(evidence.summary_path.read_text(encoding="utf-8"))
+    assert summary["notes"]["nfc_logging_flags"] == _fake_flag_record()
+
+    calls = [" ".join(c) for c in state["adb_calls"]]
+    # three reads, once each: the service's own record, the named properties and settings, the buffer sizes
+    reads = [c for c in calls if "mLog" in c or "getprop $k" in c or "logcat -g" in c]
+    assert reads == ["shell " + NFC_SERVICE_LOGGING_COMMAND, "shell " + nfc_logging_flags_command(), "shell logcat -g"]
+    # and nothing written by the step: the clear stays the one write to the log of the run, and it came before
+    assert sum("logcat -c" in c for c in calls) == 1
+    first_read = calls.index(reads[0])
+    written = ("setprop", "settings put", "settings delete", "reboot", "pm clear", "logcat -c")
+    assert not any(word in call for call in calls[first_read:] for word in written)
+
+
+def test_flags_that_could_not_be_read_are_said_so_and_the_verdict_goes_on(tmp_path: Path) -> None:
+    """Issue #189. A refused read of the flags is in the reason and in the evidence, masked; nothing is invented."""
+    _, verdicts, evidence, _ = _run_scenario(
+        tmp_path,
+        scenario="quiet_log",
+        flags_replies={
+            "service": CommandResult(1, "", "dumpsys: Permission denied (SYNTHSERIAL99)\n"),
+            "sizes": CommandResult(2, "", "logcat: Unable to open log device!\n"),
+        },
+    )
+
+    assert verdicts[2]["status"] == "inconclusive"
+    assert verdicts[2]["reason"] == (
+        "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
+        "its 1 line(s) after the mark are not about NFC; "
+        "the phone's NFC logging flags as read under the lease: dumpsys nfc: no line about logging; "
+        "properties: log.tag.Nfc=<unset>, log.tag.NfcService=<unset>, log.tag.NfcDispatcher=<unset>, "
+        "persist.log.tag.Nfc=<unset>, persist.nfc.debug=<unset>, persist.nfc.verbose=1, "
+        "persist.sys.nfc.verbose_logging=<unset>, ro.debuggable=0, ro.build.type=user, ro.build.version.release=13; "
+        "settings: global.verbose_logging=<unset>, secure.verbose_logging=<unset>; buffers: not reported; "
+        "not read: dumpsys nfc (exit 1): dumpsys: Permission denied (<REDACTED_SERIAL>); "
+        "logcat -g (exit 2): logcat: Unable to open log device!"
+    )
+    record = verdicts[2]["evidence"]["nfc_logging_flags"]
+    assert record["service_lines"] == [] and record["buffer_lines"] == []
+    assert record["errors"] == [
+        "dumpsys nfc (exit 1): dumpsys: Permission denied (<REDACTED_SERIAL>)",
+        "logcat -g (exit 2): logcat: Unable to open log device!",
+    ]
+    assert "SYNTHSERIAL99" not in evidence.verdicts_path.read_text(encoding="utf-8")
+    assert "SYNTHSERIAL99" not in evidence.summary_path.read_text(encoding="utf-8")
 
 
 SCREENSHOT_NAMES = ["00-initial.png", "01-after-permission.png", "02-hold-end.png", "03-after-tap.png"]
@@ -1937,6 +2061,9 @@ def test_end_to_end_hil_run_passes_with_full_fake_stack(tmp_path: Path) -> None:
         "1765610406.100 1000 999 I ActivityManager: Top process state change to TOP",
         "1765610406.000 1000 1001 I NfcService: disableReaderMode",
     ]
+    # the window says something about NFC: the phone's NFC logging flags are not read
+    assert json.loads((run_dirs[0] / "summary.json").read_text(encoding="utf-8"))["notes"]["nfc_logging_flags"] is None
+    assert "logcat -g" not in stack.adb_log.read_text(encoding="utf-8")
     assert len(list((run_dirs[0] / "screenshots").glob("*.png"))) == 4
     summary = json.loads((run_dirs[0] / "summary.json").read_text(encoding="utf-8"))
     assert summary["worker_origin"] == f"http://127.0.0.1:{status.port}"
@@ -2327,12 +2454,22 @@ def test_a_quiet_android_log_leaves_the_leak_verdict_unjudged_through_the_real_m
     ]
     assert verdicts[2]["reason"] == (
         "a tap was observed, but Android's log cannot witness that no tag was dispatched to any app: "
-        "its 1 line(s) after the mark are not about NFC"
+        "its 1 line(s) after the mark are not about NFC; "
+        # the window was read and says nothing about NFC: the phone's NFC logging flags, named (issue #189)
+        "the phone's NFC logging flags as read under the lease: " + FAKE_NFC_LOGGING_SUMMARY
     )
     summary = json.loads((run_dir / "summary.json").read_text(encoding="utf-8"))
     assert summary["verdicts"]["tag_leak"] == "inconclusive"
     assert summary["notes"]["tag_leak_witness"]["no_dispatch_witness"] == ""
     assert summary["notes"]["tag_leak_witness"]["logcat_nfc_lines"] == 0
+    assert summary["notes"]["nfc_logging_flags"] == _fake_flag_record()
+    # the three reads are reads: nothing was written to the phone for them
+    calls = [" ".join(json.loads(line)) for line in stack.adb_log.read_text(encoding="utf-8").splitlines()]
+    reads = [c for c in calls if "mLog" in c or "getprop $k" in c or "logcat -g" in c]
+    assert reads == ["shell " + NFC_SERVICE_LOGGING_COMMAND, "shell " + nfc_logging_flags_command(), "shell logcat -g"]
+    first_read = calls.index(reads[0])
+    written = ("setprop", "settings put", "settings delete", "reboot", "pm clear", "logcat -c")
+    assert not any(word in call for call in calls[first_read:] for word in written)
     assert "Top process state change" not in (run_dir / "logcat-nfc.txt").read_text(encoding="utf-8")
     assert stack.holders() == {}
     assert stack.guard_hits() == []

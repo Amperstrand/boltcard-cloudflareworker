@@ -344,6 +344,14 @@ MUTATIONS = [
       "        kept = list(lines[:LOGCAT_WINDOW_KEEP_LINES])\n",
       "        kept = list(lines)\n",
       ["test_evidence_fakes.py", f"{H}::test_the_windows_text_is_kept_masked_and_bounded"]),
+     ("M90 the NFC logging flags left out of the reason of a silent window", "verdicts.py",
+      "                reason += f\"; the phone's NFC logging flags as read under the lease: {nfc_logging_flags.summary()}\"\n",
+      "                pass\n",
+      [f"{H}::test_a_silent_window_names_the_phones_nfc_logging_flags_and_writes_nothing"]),
+     ("M91 the NFC logging flags said read and never read", "verdicts.py",
+      "                nfc_logging_flags = phone.nfc_logging_flags()\n",
+      '                nfc_logging_flags = NfcLoggingFlags.unread("not read")\n',
+      [f"{H}::test_a_silent_window_names_the_phones_nfc_logging_flags_and_writes_nothing"]),
      ]
 
 # repository files outside tests/hil that a test reads as an outside oracle

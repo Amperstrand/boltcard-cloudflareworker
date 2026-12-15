@@ -49,6 +49,23 @@ lines about NFC may be older than the tap: such a window never passes the verdic
 `inconclusive`, and the reason names both the phone's answers; a dispatch line in it still
 fails the verdict, and the reason says the line may be older than the tap.
 
+When the window was read and says nothing about NFC, the verdict also reads what decides
+whether the phone's NFC service logs anything, and names it (issue #189). Three reads under
+the lease, and nothing written: the service's own record (`dumpsys nfc`, the lines that
+mention logging, debug or verbose), the system properties that decide it, each read by name
+(`log.tag.Nfc`, `log.tag.NfcService`, `log.tag.NfcDispatcher`, `persist.log.tag.Nfc`,
+`persist.nfc.debug`, `persist.nfc.verbose`, `persist.sys.nfc.verbose_logging`, and
+`ro.debuggable`, `ro.build.type`, `ro.build.version.release`, which say what was built and
+whether debug logging is possible at all) with the two settings `global` and `secure`
+`verbose_logging`, and the sizes of the log's buffers (`logcat -g`). A bare `getprop` is never
+run: it prints every property of the phone, its serial among them. The reason ends with
+"the phone's NFC logging flags as read under the lease: ..." and its status stays what the
+log made it. A read that fails is named as such, with what the phone said, and nothing is
+invented. The whole record is in the verdict's evidence and in `notes.nfc_logging_flags` of
+`summary.json` (`service_lines`, `properties`, `settings`, `buffer_lines`, `errors`; null
+when the flags were not read). The flags are read for a window that was read and silent, not
+for one that holds a line about NFC and not for one that could not be read.
+
 **The window was a tail until issue #189.** `logcat_mark()` gives 0.0 when its one-line read
 holds no timestamped line, and a window without a mark was read as `-T 500`: the last lines of
 the buffer, not the lines since the mark. Every hardware run that keeps a record of it took
@@ -263,7 +280,8 @@ while the content rule finds nothing, the port of the harness's own address, or 
 debugger socket, read outside its guard, the Worker port not pinned, the log never cleared
 before the mark, an unmarked read falling back to a tail of the log, the mark read's own
 answer left out of the evidence, a window that cannot be bounded to the tap taken for a
-witness, the window's kept text not masked or not bounded, and so on), and requires a test to
+witness, the window's kept text not masked or not bounded, the NFC logging flags left out of
+the reason of a silent window or said read and never read, and so on), and requires a test to
 fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
@@ -494,7 +512,9 @@ What a run does and does not do:
   reads the whole buffer with no bound at all (it used to read `-T 500`, a tail: issue #189),
   while decoding text `adb` output with UTF-8 replacement (keeping
   binary `screencap -p` byte-exact), leaves no file on the phone (`uiautomator dump /dev/tty`),
-  and removes the `adb forward` and `adb reverse` entries it created.
+  and removes the `adb forward` and `adb reverse` entries it created. When the window of the
+  tap is silent it reads the phone's NFC logging flags with three reads (`dumpsys nfc`, the
+  named `getprop` loop with two `settings get`, `logcat -g`) and writes nothing for them.
 
 Evidence is written under the run directory: `verdicts.jsonl`, `samples.jsonl`,
 `logcat-nfc.txt`, `logcat-window.txt`, `worker-requests.log`, `summary.json`,
@@ -676,6 +696,17 @@ board's port is opened.
   `logcat_cleared_at` and `logcat_mark` of the next run first: a clear accepted and a mark of
   0.0 means the buffer was empty after the clear and the window was read whole, which is
   sound; a clear refused and a mark of 0.0 means the window is the whole, un-cleared buffer.
+  `logcat_mark_read` and `logcat_clear_output` hold what the phone answered to both.
+- When the window of the next run is silent, read `notes.nfc_logging_flags` of `summary.json`
+  and the end of the verdict's reason: they say whether the phone's NFC service was set to log
+  anything, which the records of runs 8 to 11 cannot. Before the run, confirm that the three
+  reads are answered and not refused (`dumpsys nfc | grep -aiE 'verbos|debug|logcat|logging|mLog'`,
+  the named `getprop` loop and the two `settings get`, `logcat -g`): a refusal is recorded in
+  `errors`, with what the phone said, and the verdict goes on. A property that does not exist
+  on this build answers `<unset>`, not an error; the list of properties read is
+  `NFC_LOGGING_PROPERTIES` in `phone.py`, and a property this build has and the list lacks is
+  the thing to add to it. `logcat-window.txt` holds the window's lines, for whatever else the
+  run asks.
 - Read `summary.json` `notes` of the next run first: `stale_tabs_closed`, `nfc_permission_grant`,
   `covering_tabs_closed`, `nfc_service_reader_mode`, `page_before_presentation`. If the grant
   is refused, the run stops before the page is opened; open the page once by hand on that

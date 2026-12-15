@@ -22,6 +22,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Any
 
+from .phone import NFC_LOGGING_PROPERTIES
+
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
 
@@ -573,6 +575,36 @@ if cmd and cmd[0] == "shell":
     if "settings get secure nfc_on" in joined:
         print("1")
         sys.exit(0)
+    # What decides whether the NFC service logs anything (issue #189): three reads, synthetic answers, and the
+    # state key "nfc_logging" changes them: service (lines), properties (name to value), settings, buffers
+    # (lines), refuse (what each read answers when it fails).
+    logging = state.get("nfc_logging", {})
+    if "dumpsys nfc" in joined and "mEnableReader" not in joined:
+        if logging.get("refuse"):
+            sys.stderr.write(logging["refuse"])
+            sys.exit(1)
+        for line in logging.get("service", ["mLoggingEnabled=false", "debug flags: 0x0", "verbose logging: off"]):
+            print(line)
+        sys.exit(0)
+    if "getprop $k" in joined:
+        if logging.get("refuse"):
+            sys.stderr.write(logging["refuse"])
+            sys.exit(1)
+        values = {name: "" for name in __NFC_PROPERTIES__}
+        values.update({"ro.debuggable": "0", "ro.build.type": "user", "ro.build.version.release": "13"})
+        values.update(logging.get("properties", {}))
+        for name in __NFC_PROPERTIES__:
+            print(f"prop {name}=[{values[name]}]")
+        print("setting global.verbose_logging=[" + logging.get("settings", {}).get("global.verbose_logging", "null") + "]")
+        print("setting secure.verbose_logging=[" + logging.get("settings", {}).get("secure.verbose_logging", "null") + "]")
+        sys.exit(0)
+    if "logcat -g" in joined:
+        if logging.get("refuse"):
+            sys.stderr.write(logging["refuse"])
+            sys.exit(1)
+        for line in logging.get("buffers", ["main: ring buffer is 256 KiB (250 KiB consumed), max entry is 4096 B, max payload is 4068 B"]):
+            print(line)
+        sys.exit(0)
     if "dumpsys nfc" in joined:
         # the line the hand run greps for: on only while a reader-mode client (the page) exists
         print("State: on")
@@ -618,11 +650,24 @@ sys.exit(0)
 """
 
 
-def write_fake_adb(path: Path, *, state_path: Path, log_path: Path, reported_serial: str = "") -> Path:
+def write_fake_adb(
+    path: Path,
+    *,
+    state_path: Path,
+    log_path: Path,
+    reported_serial: str = "",
+    nfc_properties: Sequence[str] = NFC_LOGGING_PROPERTIES,
+) -> Path:
     """A fake `adb`: echoes the serial, answers the state queries, remembers the logcat mark and the clear."""
     return write_executable(
         path,
-        script_source(_FAKE_ADB_BODY, state=str(state_path), log=str(log_path), reported_serial=reported_serial),
+        script_source(
+            _FAKE_ADB_BODY,
+            state=str(state_path),
+            log=str(log_path),
+            reported_serial=reported_serial,
+            nfc_properties=list(nfc_properties),
+        ),
     )
 
 
