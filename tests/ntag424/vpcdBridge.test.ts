@@ -1,6 +1,17 @@
 import { describe, expect, it } from "vitest";
-import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { deriveKeysFromHex } from "@ntag424/crypto";
@@ -33,9 +44,20 @@ const REPO_ROOT = path.resolve(".");
 const BRIDGE_PATH = path.join(REPO_ROOT, "tools", "ntag424", "vpcd-bridge.mjs");
 
 const SYNTHETIC_UID = "04b10000000001";
-const SYNTHETIC_ISSUER_KEY = "00000000000000000000000000000001";
+/** The public development key of the repository: the card test keys are public on purpose. */
+const PUBLIC_KEY = "00000000000000000000000000000001";
+/** Synthetic: a repeated pattern, the key of nothing. It stands for an issuer key that is not public. */
+const STAND_IN = "5ec12e7a5ec12e7a5ec12e7a5ec12e7a";
 const WORKER_ORIGIN = "https://boltcard.example";
+const KEY_NAMES = ["k0", "k1", "k2", "k3", "k4"] as const;
 const ZEROS = new Uint8Array(16);
+/** Every test here starts Node processes that compile the card model; on a loaded host that takes a while. */
+const SPAWNED_BRIDGE_TIMEOUT = { timeout: 60_000 };
+/** How long to wait for a bridge to end on its own before concluding that it keeps running. */
+const KEEPS_RUNNING_AFTER_MS = 10_000;
+/** The five card keys the Worker derives from the synthetic stand-in. */
+const STAND_IN_KEYS = KEY_NAMES.map((name) => deriveKeysFromHex(SYNTHETIC_UID, STAND_IN, 1)[name]);
+const STAND_IN_SECRETS = [STAND_IN, ...STAND_IN_KEYS];
 
 interface BridgeRpcResponse {
   ok: boolean;
@@ -45,28 +67,125 @@ interface BridgeRpcResponse {
 }
 
 interface SpawnedBridge {
+  pid: number;
   stdin: { write(data: string): void; end(): void };
   stdout: {
     on(event: "data", cb: (chunk: Uint8Array | string) => void): void;
     on(event: "end", cb: () => void): void;
+    destroy(): void;
   };
+  stderr: { on(event: "data", cb: (chunk: Uint8Array | string) => void): void };
   exitCode: number | null;
   kill(signal?: string): void;
   once(event: "exit", cb: () => void): void;
+  once(event: "close", cb: (code: number | null) => void): void;
+}
+
+interface Captured {
+  stdout: string;
+  stderr: string;
+}
+
+interface ScriptResult extends Captured {
+  code: number;
+}
+
+interface RunOptions {
+  input?: string;
+  env?: Record<string, string | undefined>;
+  umask?: string;
+}
+
+function spawnBridge(args: string[], env: Record<string, string | undefined>, umask?: string): SpawnedBridge {
+  // Through a shell only to set the umask of the process, as on a host with another default.
+  const command =
+    umask === undefined ? ["node", BRIDGE_PATH, ...args] : ["sh", "-c", 'umask "$1"; shift; exec node "$@"', "sh", umask, BRIDGE_PATH, ...args];
+  const [program, ...rest] = command;
+  if (program === undefined) throw new Error("no program to start");
+  return spawn(program, rest, {
+    cwd: REPO_ROOT,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, ISSUER_KEY: "", VPCSC_ISSUER_KEY: "", ...env },
+  }) as unknown as SpawnedBridge;
+}
+
+function capture(proc: SpawnedBridge): Captured & { closed: Promise<number> } {
+  let stdout = "";
+  let stderr = "";
+  proc.stdout.on("data", (chunk: Uint8Array | string) => {
+    stdout += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+  });
+  proc.stderr.on("data", (chunk: Uint8Array | string) => {
+    stderr += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
+  });
+  return {
+    get stdout() {
+      return stdout;
+    },
+    get stderr() {
+      return stderr;
+    },
+    closed: new Promise((resolve) => {
+      proc.once("close", (code) => resolve(code ?? -1));
+    }),
+  };
+}
+
+/** Starts the bridge with the given arguments, feeds it `input`, closes its input and waits for the end. */
+function runBridge(args: string[], options: RunOptions = {}): Promise<ScriptResult> {
+  return new Promise((resolve) => {
+    const proc = spawnBridge(args, options.env ?? {}, options.umask);
+    const seen = capture(proc);
+    void seen.closed.then((code) => resolve({ code, stdout: seen.stdout, stderr: seen.stderr }));
+    if (options.input !== undefined) proc.stdin.write(options.input);
+    proc.stdin.end();
+  });
+}
+
+/**
+ * Starts the bridge and waits for it to end. One that refused is gone, with what it wrote. One
+ * that is still up after `KEEPS_RUNNING_AFTER_MS` shows what every process on the host can read
+ * from its command line, and is ended then.
+ */
+async function whileRunning(args: string[]): Promise<{ running: boolean; commandLine: string | null; result: ScriptResult | null }> {
+  return new Promise((resolve) => {
+    const proc = spawnBridge(args, {});
+    const seen = capture(proc);
+    let settled = false;
+    const done = (value: { running: boolean; commandLine: string | null; result: ScriptResult | null }) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(value);
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      let commandLine: string | null = null;
+      try {
+        commandLine = execFileSync("ps", ["-o", "args=", "-p", String(proc.pid)], { encoding: "utf8" }).trim();
+      } catch {
+        commandLine = null;
+      }
+      proc.stdin.end();
+      done({ running: true, commandLine, result: null });
+    }, KEEPS_RUNNING_AFTER_MS);
+    void seen.closed.then((code) =>
+      done({ running: false, commandLine: null, result: { code, stdout: seen.stdout, stderr: seen.stderr } }),
+    );
+  });
 }
 
 class BridgeClient {
   private proc: SpawnedBridge;
+  private seen: Captured & { closed: Promise<number> };
   private buffer = "";
   private lineQueue: string[] = [];
   private waiters: Array<{ resolve: (line: string) => void; reject: (err: Error) => void }> = [];
   private closed = false;
 
   constructor(args: string[]) {
-    this.proc = spawn("node", [BRIDGE_PATH, ...args], {
-      cwd: REPO_ROOT,
-      stdio: ["pipe", "pipe", "pipe"],
-    }) as unknown as SpawnedBridge;
+    this.proc = spawnBridge(args, {});
+    this.seen = capture(this.proc);
     this.proc.stdout.on("data", (chunk: Uint8Array | string) => {
       this.buffer += typeof chunk === "string" ? chunk : new TextDecoder().decode(chunk);
       let idx = this.buffer.indexOf("\n");
@@ -99,8 +218,17 @@ class BridgeClient {
     });
   }
 
+  send(line: string): void {
+    this.proc.stdin.write(`${line}\n`);
+  }
+
   async rpc(req: Record<string, unknown>): Promise<BridgeRpcResponse> {
-    this.proc.stdin.write(JSON.stringify(req) + "\n");
+    this.send(JSON.stringify(req));
+    return this.readAnswer();
+  }
+
+  /** The next answer on standard output, whichever request it answers. */
+  async readAnswer(): Promise<BridgeRpcResponse> {
     const line = await this.nextLine();
     return JSON.parse(line) as BridgeRpcResponse;
   }
@@ -113,7 +241,16 @@ class BridgeClient {
     return hexToBytes(res.hex);
   }
 
-  async close(): Promise<void> {
+  /** Everything the bridge wrote so far, on both of its outputs. */
+  written(): string {
+    return this.seen.stdout + this.seen.stderr;
+  }
+
+  errors(): string {
+    return this.seen.stderr;
+  }
+
+  async close(): Promise<number> {
     this.proc.stdin.end();
     await new Promise<void>((resolve) => {
       if (this.proc.exitCode !== null) {
@@ -123,12 +260,13 @@ class BridgeClient {
       const timer = setTimeout(() => {
         this.proc.kill("SIGKILL");
         resolve();
-      }, 3000);
+      }, KEEPS_RUNNING_AFTER_MS);
       this.proc.once("exit", () => {
         clearTimeout(timer);
         resolve();
       });
     });
+    return this.proc.exitCode ?? -1;
   }
 }
 
@@ -161,76 +299,128 @@ async function readNdefUrlOverBridge(bridge: BridgeClient): Promise<string> {
   return url;
 }
 
-describe("vpcd-bridge.mjs JSON-lines transport", () => {
-  it("serves pre-personalised boltcard taps accepted by the Worker and rotates counters", async () => {
-    const bridge = new BridgeClient([
-      "--uid",
-      SYNTHETIC_UID.toUpperCase(),
-      "--issuer-key",
-      SYNTHETIC_ISSUER_KEY,
-      "--url-base",
-      WORKER_ORIGIN,
-    ]);
-    try {
-      const uidRes = await bridge.rpc({ op: "uid" });
-      expect(uidRes.ok).toBe(true);
-      expect(uidRes.hex).toBe(SYNTHETIC_UID.toUpperCase());
+interface Bench {
+  dir: string;
+  keyFile: string;
+  stateFile: string;
+}
 
-      const initState = await bridge.rpc({ op: "state" });
-      expect(initState.ok).toBe(true);
-      const initSdm = (initState.state as { files: Array<{ sdm: { macInputOffset: number; macOffset: number } }> })
-        .files[1]?.sdm;
-      expect(initSdm?.macInputOffset).toBe(initSdm?.macOffset);
+/** A private directory with a key file of mode 0600, holding `keyText` (the synthetic stand-in by default). */
+async function withBench(body: (bench: Bench) => Promise<void>, keyText = `${STAND_IN}\n`): Promise<void> {
+  const dir = mkdtempSync(path.join(tmpdir(), "vpcd-bridge-"));
+  const keyFile = path.join(dir, "issuer-key.txt");
+  writeFileSync(keyFile, keyText, { mode: 0o600 });
+  try {
+    await body({ dir, keyFile, stateFile: path.join(dir, "card.json") });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
 
-      const badOp = await bridge.rpc({ op: "does_not_exist" });
-      expect(badOp.ok).toBe(false);
+/** A card that is personalised from the key file `keyFile`: what the bench passes, and no state file. */
+function argsFor(keyFile: string, extra: string[] = []): string[] {
+  return ["--uid", SYNTHETIC_UID, "--url-base", WORKER_ORIGIN, "--issuer-key-file", keyFile, ...extra];
+}
 
-      const env = buildCardTestEnv({
-        uid: SYNTHETIC_UID,
-        issuerKey: SYNTHETIC_ISSUER_KEY,
-        balance: 25000,
-      });
+function spellings(hex: string): string[] {
+  const lower = hex.toLowerCase().replace(/^0x/, "");
+  const upper = lower.toUpperCase();
+  return [lower, upper, `0x${lower}`, `0X${upper}`];
+}
 
-      const url1 = await readNdefUrlOverBridge(bridge);
-      const res1 = await handleRequest(new Request(url1), env);
-      expect(res1.status).toBe(200);
-      const body1 = (await res1.json()) as { tag?: string; k1?: string };
-      expect(body1.tag).toBe("withdrawRequest");
-      expect(body1.k1).toBe(new URL(url1).searchParams.get("c"));
-
-      expect((await bridge.rpc({ op: "reset" })).ok).toBe(true);
-
-      const url2 = await readNdefUrlOverBridge(bridge);
-      expect(url2).not.toBe(url1);
-      const res2 = await handleRequest(new Request(url2), env);
-      expect(res2.status).toBe(200);
-      const body2 = (await res2.json()) as { tag?: string; k1?: string };
-      expect(body2.tag).toBe("withdrawRequest");
-      expect(body2.k1).toBe(new URL(url2).searchParams.get("c"));
-    } finally {
-      await bridge.close();
+/** How many of `secrets` a text holds, in any of the spellings the tools accept. */
+function countSecrets(text: string, secrets: string[]): number {
+  let count = 0;
+  for (const secret of secrets) {
+    for (const spelling of spellings(secret)) {
+      if (text.includes(spelling)) count += 1;
     }
+  }
+  return count;
+}
+
+function expectNothingSecret(result: Captured, secrets: string[], name: string): void {
+  expect(countSecrets(result.stdout + result.stderr, secrets), `${name}: standard output or standard error holds a key`).toBe(0);
+}
+
+function expectRefusal(result: ScriptResult, name: string, pattern: RegExp): void {
+  expect(result.code, `${name}: exit status`).toBe(2);
+  expect(result.stdout, `${name}: standard output`).toBe("");
+  expect(result.stderr, `${name}: exactly one line on standard error, and so no stack trace`).toMatch(/^[^\n]+\n$/);
+  expect(result.stderr, `${name}: the line`).toMatch(pattern);
+}
+
+function fingerprint(hex: string): string {
+  return createHash("sha256").update(hex.toLowerCase()).digest("hex").slice(0, 16);
+}
+
+function modeOf(file: string): number {
+  return statSync(file).mode & 0o777;
+}
+
+describe("vpcd-bridge.mjs JSON-lines transport", SPAWNED_BRIDGE_TIMEOUT, () => {
+  it("serves pre-personalised boltcard taps accepted by the Worker and rotates counters", async () => {
+    // The key file holds the synthetic stand-in, padded and in upper case: the file's key is the card's.
+    await withBench(async (bench) => {
+      const bridge = new BridgeClient(argsFor(bench.keyFile));
+      try {
+        const uidRes = await bridge.rpc({ op: "uid" });
+        expect(uidRes.ok).toBe(true);
+        expect(uidRes.hex).toBe(SYNTHETIC_UID.toUpperCase());
+
+        const initState = await bridge.rpc({ op: "state" });
+        expect(initState.ok).toBe(true);
+        const initSdm = (initState.state as { files: Array<{ sdm: { macInputOffset: number; macOffset: number } }> })
+          .files[1]?.sdm;
+        expect(initSdm?.macInputOffset).toBe(initSdm?.macOffset);
+
+        const badOp = await bridge.rpc({ op: "does_not_exist" });
+        expect(badOp.ok).toBe(false);
+
+        const env = buildCardTestEnv({
+          uid: SYNTHETIC_UID,
+          issuerKey: STAND_IN,
+          balance: 25000,
+        });
+
+        const url1 = await readNdefUrlOverBridge(bridge);
+        const res1 = await handleRequest(new Request(url1), env);
+        expect(res1.status).toBe(200);
+        const body1 = (await res1.json()) as { tag?: string; k1?: string };
+        expect(body1.tag).toBe("withdrawRequest");
+        expect(body1.k1).toBe(new URL(url1).searchParams.get("c"));
+
+        expect((await bridge.rpc({ op: "reset" })).ok).toBe(true);
+
+        const url2 = await readNdefUrlOverBridge(bridge);
+        expect(url2).not.toBe(url1);
+        const res2 = await handleRequest(new Request(url2), env);
+        expect(res2.status).toBe(200);
+        const body2 = (await res2.json()) as { tag?: string; k1?: string };
+        expect(body2.tag).toBe("withdrawRequest");
+        expect(body2.k1).toBe(new URL(url2).searchParams.get("c"));
+
+        expectNothingSecret({ stdout: bridge.written(), stderr: "" }, STAND_IN_SECRETS, "a session");
+      } finally {
+        expect(await bridge.close()).toBe(0);
+      }
+    }, `  ${STAND_IN.toUpperCase()} \n`);
   });
 
   it("persists state-file across restarts: personalise fresh card, restart, tap, and verify key enforcement", async () => {
     const dir = mkdtempSync(path.join(tmpdir(), "ntag424-bridge-"));
     const stateFile = path.join(dir, "card.json");
-    const derived = deriveKeysFromHex(SYNTHETIC_UID, SYNTHETIC_ISSUER_KEY, 1);
+    const derived = deriveKeysFromHex(SYNTHETIC_UID, PUBLIC_KEY, 1);
 
     try {
-      const bridge1 = new BridgeClient([
-        "--uid",
-        SYNTHETIC_UID.toUpperCase(),
-        "--fresh",
-        "--state-file",
-        stateFile,
-      ]);
+      const bridge1 = new BridgeClient(["--uid", SYNTHETIC_UID.toUpperCase(), "--fresh", "--state-file", stateFile]);
       try {
         const state1 = await bridge1.rpc({ op: "state" });
         expect(state1.ok).toBe(true);
       } finally {
-        await bridge1.close();
+        expect(await bridge1.close()).toBe(0);
       }
+      expect(modeOf(stateFile)).toBe(0o600);
 
       const { Ntag424Card } = await import("../../tools/ntag424/index.js");
       const card = Ntag424Card.fromJSON(readFileSync(stateFile, "utf8"));
@@ -283,7 +473,7 @@ describe("vpcd-bridge.mjs JSON-lines transport", () => {
       try {
         const env = buildCardTestEnv({
           uid: SYNTHETIC_UID,
-          issuerKey: SYNTHETIC_ISSUER_KEY,
+          issuerKey: PUBLIC_KEY,
           balance: 10000,
         });
         tap1Url = await readNdefUrlOverBridge(bridge2);
@@ -297,7 +487,7 @@ describe("vpcd-bridge.mjs JSON-lines transport", () => {
       try {
         const env = buildCardTestEnv({
           uid: SYNTHETIC_UID,
-          issuerKey: SYNTHETIC_ISSUER_KEY,
+          issuerKey: PUBLIC_KEY,
           balance: 10000,
         });
         const tap2Url = await readNdefUrlOverBridge(bridge3);
@@ -313,5 +503,373 @@ describe("vpcd-bridge.mjs JSON-lines transport", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file", SPAWNED_BRIDGE_TIMEOUT, () => {
+  it("--help prints the usage, which offers the file as the only way to give the key", async () => {
+    const result = await runBridge(["--help"]);
+
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    expect(result.stdout).toMatch(/^Serve the NTAG 424 DNA card model over JSON lines/);
+    expect(result.stdout).toMatch(/usage: node tools\/ntag424\/vpcd-bridge\.mjs/);
+    expect(result.stdout).toMatch(/--issuer-key-file <path>/);
+    expect(result.stdout).not.toMatch(/--issuer-key(?!-file)/);
+    expect(result.stdout).toMatch(/read only from the file named by --issuer-key-file/);
+  });
+
+  it("a key given as an argument is never on the command line of a bridge that keeps running", async () => {
+    const alive = await whileRunning(["--uid", SYNTHETIC_UID, "--issuer-key", STAND_IN]);
+    expect(
+      countSecrets(alive.commandLine ?? "", [STAND_IN]),
+      "the argument is on the command line of the running bridge, where every process on the host can read it",
+    ).toBe(0);
+    expect(alive.running, "the bridge that was given a key as an argument stays up").toBe(false);
+    expectNothingSecret(alive.result ?? { stdout: "", stderr: "" }, [STAND_IN], "a key as an argument");
+    expectRefusal(alive.result ?? { code: -1, stdout: "", stderr: "" }, "a key as an argument", /issuer key/);
+  });
+
+  it("refuses a key given as an argument, whatever it is given to, without echoing it", async () => {
+    await withBench(async (bench) => {
+      const prefix = ["--uid", SYNTHETIC_UID, "--url-base", WORKER_ORIGIN];
+      const fileArgs = ["--issuer-key-file", bench.keyFile];
+      const outArgs = ["--state-file", bench.stateFile];
+      // Whatever spelling and whatever it is given to, the refusal is the one that names the argument.
+      const carries = /An argument carries something shaped like an issuer key/;
+      const cases: Array<{ name: string; args: string[]; line: RegExp }> = [
+        { name: "to the removed --issuer-key option", args: [...prefix, ...outArgs, "--issuer-key", STAND_IN], line: carries },
+        {
+          name: "to the removed --issuer-key option beside a valid key file",
+          args: [...prefix, ...fileArgs, ...outArgs, "--issuer-key", STAND_IN],
+          line: carries,
+        },
+        { name: "in place of the key file path", args: [...prefix, "--issuer-key-file", STAND_IN, ...outArgs], line: carries },
+        {
+          name: "in place of the key file path, 0x and upper case",
+          args: [...prefix, "--issuer-key-file", `0X${STAND_IN.toUpperCase()}`, ...outArgs],
+          line: carries,
+        },
+        {
+          name: "as the card identifier",
+          args: ["--uid", STAND_IN, "--url-base", WORKER_ORIGIN, ...fileArgs, ...outArgs],
+          line: carries,
+        },
+        { name: "as the url base", args: ["--uid", SYNTHETIC_UID, "--url-base", STAND_IN, ...fileArgs, ...outArgs], line: carries },
+        { name: "as the state file path", args: [...prefix, ...fileArgs, "--state-file", path.join(bench.dir, STAND_IN)], line: carries },
+        { name: "as the key version", args: [...prefix, ...fileArgs, ...outArgs, "--version", STAND_IN], line: carries },
+        { name: "on its own", args: [...prefix, ...fileArgs, ...outArgs, STAND_IN], line: carries },
+        {
+          name: "inside a longer hex run in the key file path",
+          args: [...prefix, "--issuer-key-file", `/nowhere/${STAND_IN}f`, ...outArgs],
+          line: /issuer key file/,
+        },
+      ];
+      const results = await Promise.all(cases.map((testCase) => runBridge(testCase.args)));
+
+      for (const [index, testCase] of cases.entries()) {
+        const result = results[index];
+        if (result === undefined) throw new Error("missing result");
+        expectNothingSecret(result, [STAND_IN], testCase.name);
+        expectRefusal(result, testCase.name, testCase.line);
+      }
+      expect(existsSync(bench.stateFile)).toBe(false);
+      expect(existsSync(path.join(bench.dir, STAND_IN))).toBe(false);
+
+      // A longer hex run is not a key shape: a path that holds one is served like any other.
+      const deeper = path.join(bench.dir, `${STAND_IN}f`, "card.json");
+      const accepted = await runBridge([...prefix, ...fileArgs, "--state-file", deeper], { input: '{"op":"uid"}\n' });
+      expect(accepted.code).toBe(0);
+      expect(existsSync(deeper)).toBe(true);
+    });
+  });
+
+  it("takes the key from nowhere else: no option takes it, there is no built-in key, and no environment variable is looked at", async () => {
+    await withBench(async (bench) => {
+      const prefix = ["--uid", SYNTHETIC_UID, "--url-base", WORKER_ORIGIN];
+      const cases: Array<{ name: string; env: Record<string, string> }> = [
+        { name: "no key file option", env: {} },
+        { name: "ISSUER_KEY in the environment", env: { ISSUER_KEY: STAND_IN } },
+        { name: "VPCSC_ISSUER_KEY in the environment", env: { VPCSC_ISSUER_KEY: STAND_IN } },
+        { name: "both environment variables holding the public key", env: { ISSUER_KEY: PUBLIC_KEY, VPCSC_ISSUER_KEY: PUBLIC_KEY } },
+      ];
+      const results = await Promise.all(
+        cases.map((testCase, index) =>
+          runBridge([...prefix, "--state-file", path.join(bench.dir, `without-file-${index}.json`)], { env: testCase.env }),
+        ),
+      );
+
+      for (const [index, testCase] of cases.entries()) {
+        const result = results[index];
+        if (result === undefined) throw new Error("missing result");
+        expectNothingSecret(result, STAND_IN_SECRETS, testCase.name);
+        expectRefusal(result, testCase.name, /--issuer-key-file/);
+        expect(existsSync(path.join(bench.dir, `without-file-${index}.json`)), `${testCase.name}: no state file`).toBe(false);
+      }
+    });
+  });
+
+  it("the key file path works: the card is personalised with the file's key and with no other", async () => {
+    await withBench(async (bench) => {
+      const bridge = new BridgeClient(argsFor(bench.keyFile));
+      try {
+        const url = await readNdefUrlOverBridge(bridge);
+        const underStandIn = await handleRequest(new Request(url), buildCardTestEnv({ uid: SYNTHETIC_UID, issuerKey: STAND_IN, balance: 100 }));
+        const underPublic = await handleRequest(new Request(url), buildCardTestEnv({ uid: SYNTHETIC_UID, issuerKey: PUBLIC_KEY, balance: 100 }));
+        expect(underStandIn.status, "the Worker that holds the file's key").toBe(200);
+        expect(underPublic.status, "the Worker that holds another key").toBe(400);
+      } finally {
+        await bridge.close();
+      }
+    });
+  });
+
+  it("ends a missing key file in one clean error line, and writes nothing", async () => {
+    await withBench(async (bench) => {
+      const absent = await runBridge(argsFor(path.join(bench.dir, "absent.txt"), ["--state-file", bench.stateFile]));
+      expectRefusal(absent, "absent file", /issuer key file does not exist/);
+
+      symlinkSync(path.join(bench.dir, "gone.txt"), path.join(bench.dir, "dangling.txt"));
+      const viaDangling = await runBridge(argsFor(path.join(bench.dir, "dangling.txt"), ["--state-file", bench.stateFile]));
+      expectRefusal(viaDangling, "symbolic link to nothing", /issuer key file does not exist|symbolic link/);
+      expect(existsSync(bench.stateFile)).toBe(false);
+    });
+  });
+
+  it("refuses a key file that is a symbolic link, a directory, or open to others", async () => {
+    await withBench(async (bench) => {
+      symlinkSync(bench.keyFile, path.join(bench.dir, "link.txt"));
+      const viaLink = await runBridge(argsFor(path.join(bench.dir, "link.txt"), ["--state-file", bench.stateFile]));
+      expectRefusal(viaLink, "symbolic link to a key file", /symbolic link/);
+      expect(existsSync(bench.stateFile)).toBe(false);
+
+      const viaDirectory = await runBridge(argsFor(bench.dir, ["--state-file", bench.stateFile]));
+      expectRefusal(viaDirectory, "a directory", /not a regular file/);
+      expect(existsSync(bench.stateFile)).toBe(false);
+
+      const open = [0o644, 0o664, 0o640, 0o604, 0o620, 0o602];
+      for (const mode of open) {
+        chmodSync(bench.keyFile, mode);
+        const result = await runBridge(argsFor(bench.keyFile, ["--state-file", bench.stateFile]));
+        expectRefusal(result, `mode ${mode.toString(8)}`, /open to others.*0600/);
+      }
+      expect(existsSync(bench.stateFile)).toBe(false);
+
+      const closed = [0o600, 0o400, 0o700];
+      for (const mode of closed) {
+        chmodSync(bench.keyFile, mode);
+        const result = await runBridge(argsFor(bench.keyFile), { input: '{"op":"uid"}\n' });
+        expect(result.code, `mode ${mode.toString(8)}: exit status`).toBe(0);
+        expect(result.stderr, `mode ${mode.toString(8)}`).toBe("");
+        expect(JSON.parse(result.stdout)).toEqual({ ok: true, hex: SYNTHETIC_UID.toUpperCase() });
+      }
+    });
+  });
+
+  it("ends a wrong key file in one clean error line, without quoting it", async () => {
+    const cases: Array<{ name: string; content: string | Buffer; line: RegExp }> = [
+      { name: "empty file", content: "", line: /empty.*32 hex characters/ },
+      { name: "whitespace only", content: " \n\t\n", line: /empty.*32 hex characters/ },
+      { name: "short key", content: `${STAND_IN.slice(0, 31)}\n`, line: /32 hex characters/ },
+      { name: "long key", content: `${STAND_IN}0\n`, line: /32 hex characters/ },
+      { name: "non-hex key", content: `z${STAND_IN.slice(1)}\n`, line: /32 hex characters/ },
+      { name: "key with a comment", content: `${STAND_IN} # bench\n`, line: /32 hex characters/ },
+      { name: "two keys", content: `${STAND_IN}\n${PUBLIC_KEY}\n`, line: /32 hex characters/ },
+      { name: "an environment line", content: `ISSUER_KEY=${STAND_IN}\n`, line: /32 hex characters/ },
+      { name: "a JSON document", content: `{"issuer_key": "${STAND_IN}"}\n`, line: /32 hex characters/ },
+      { name: "a PEM-looking block", content: `-----BEGIN KEY-----\n${STAND_IN}\n-----END KEY-----\n`, line: /32 hex characters/ },
+      { name: "a binary blob", content: Buffer.alloc(48, 0xab), line: /32 hex characters/ },
+      { name: "too large to be a key file", content: "ab".repeat(3000), line: /too large/ },
+    ];
+    const results = await Promise.all(
+      cases.map(async (testCase) => {
+        const dir = mkdtempSync(path.join(tmpdir(), "vpcd-bridge-wrong-"));
+        try {
+          const keyFile = path.join(dir, "issuer-key.txt");
+          const stateFile = path.join(dir, "card.json");
+          writeFileSync(keyFile, testCase.content, { mode: 0o600 });
+          return { result: await runBridge(argsFor(keyFile, ["--state-file", stateFile])), stateWritten: existsSync(stateFile) };
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+    );
+    for (const [index, testCase] of cases.entries()) {
+      const run = results[index];
+      if (run === undefined) throw new Error("missing result");
+      expectNothingSecret(run.result, [STAND_IN, PUBLIC_KEY], testCase.name);
+      expectRefusal(run.result, testCase.name, testCase.line);
+      expect(run.stateWritten, `${testCase.name}: no state file`).toBe(false);
+    }
+  });
+
+  it("needs no key file for a factory-fresh card or for a card restored from its state file", async () => {
+    await withBench(async (bench) => {
+      const fresh = await runBridge(["--uid", SYNTHETIC_UID, "--fresh", "--state-file", bench.stateFile], { input: '{"op":"uid"}\n' });
+      expect(fresh.code).toBe(0);
+      expect(fresh.stderr).toBe("");
+      expect(existsSync(bench.stateFile)).toBe(true);
+
+      const restored = await runBridge(["--state-file", bench.stateFile], { input: '{"op":"uid"}\n' });
+      expect(restored.code).toBe(0);
+      expect(restored.stderr).toBe("");
+      expect(JSON.parse(restored.stdout)).toEqual({ ok: true, hex: SYNTHETIC_UID.toUpperCase() });
+    });
+  });
+
+  it("keeps the issuer key and the card keys out of everything it writes to standard output and standard error", async () => {
+    await withBench(async (bench) => {
+      const saved = path.join(bench.dir, "saved.json");
+      const bridge = new BridgeClient(argsFor(bench.keyFile, ["--state-file", bench.stateFile]));
+      try {
+        expect((await bridge.rpc({ op: "uid" })).hex).toBe(SYNTHETIC_UID.toUpperCase());
+        expect((await bridge.rpc({ op: "reset" })).ok).toBe(true);
+
+        // The state answer names each card key by fingerprint and carries none of them.
+        const state = await bridge.rpc({ op: "state" });
+        const shown = state.state as Record<string, unknown>;
+        expect("keysHex" in shown, "the state answer carries the card keys").toBe(false);
+        expect(shown.keyFingerprints).toEqual(STAND_IN_KEYS.map(fingerprint));
+
+        const url = await readNdefUrlOverBridge(bridge);
+        expect(
+          (await handleRequest(new Request(url), buildCardTestEnv({ uid: SYNTHETIC_UID, issuerKey: STAND_IN, balance: 100 }))).status,
+        ).toBe(200);
+        expect((await bridge.rpc({ op: "save", path: saved })).ok).toBe(true);
+        expect((await bridge.rpc({ op: "no_such_op" })).ok).toBe(false);
+        bridge.send("not json");
+        expect((await bridge.readAnswer()).ok).toBe(false);
+        expect((await bridge.rpc({ op: "uid" })).ok).toBe(true);
+      } finally {
+        expect(await bridge.close()).toBe(0);
+      }
+
+      const written = bridge.written();
+      expect(countSecrets(written, STAND_IN_SECRETS), "standard output or standard error holds the issuer key or a card key").toBe(0);
+      expect(written).not.toMatch(/\n\s+at /);
+
+      // What persists the card does hold the keys, for its owner alone.
+      for (const file of [bench.stateFile, saved]) {
+        expect(modeOf(file), `${path.basename(file)}: mode`).toBe(0o600);
+        expect(countSecrets(readFileSync(file, "utf8"), [STAND_IN_KEYS[1] ?? ""]), `${path.basename(file)}: holds the card`).toBe(1);
+      }
+    });
+  });
+
+  it("creates a state file with mode 0600 whatever the umask is, and closes one it is given to its owner", async () => {
+    await withBench(async (bench) => {
+      for (const umask of ["022", "077", "700"]) {
+        const stateFile = path.join(bench.dir, `card-umask-${umask}.json`);
+        const result = await runBridge(argsFor(bench.keyFile, ["--state-file", stateFile]), { input: '{"op":"uid"}\n', umask });
+        expect(result.code, `umask ${umask}: exit status`).toBe(0);
+        expect(result.stderr, `umask ${umask}`).toBe("");
+        expect(modeOf(stateFile), `umask ${umask}: mode`).toBe(0o600);
+      }
+
+      const loose = path.join(bench.dir, "loose.json");
+      writeFileSync(loose, readFileSync(path.join(bench.dir, "card-umask-022.json")));
+      chmodSync(loose, 0o644);
+      const tightened = await runBridge(["--state-file", loose], { input: '{"op":"uid"}\n' });
+      expect(tightened.code).toBe(0);
+      expect(modeOf(loose)).toBe(0o600);
+    });
+  });
+
+  it("ends a state file it cannot use in one clean line, never a stack trace", async () => {
+    await withBench(async (bench) => {
+      const directory = path.join(bench.dir, "a-directory");
+      mkdirSync(directory);
+      const viaDirectory = await runBridge(["--state-file", directory], { input: '{"op":"uid"}\n' });
+      expectRefusal(viaDirectory, "a directory as the state file", /state file/);
+
+      writeFileSync(path.join(bench.dir, "a-file"), "not a directory");
+      const underAFile = await runBridge(argsFor(bench.keyFile, ["--state-file", path.join(bench.dir, "a-file", "card.json")]), {
+        input: '{"op":"uid"}\n',
+      });
+      expectRefusal(underAFile, "a state file under a path that is a file", /state file/);
+
+      // Started well, then the state file is replaced by a directory before the bridge ends.
+      const valid = path.join(bench.dir, "valid.json");
+      expect((await runBridge(["--uid", SYNTHETIC_UID, "--fresh", "--state-file", valid], { input: '{"op":"uid"}\n' })).code).toBe(0);
+      const bridge = new BridgeClient(["--state-file", valid]);
+      try {
+        expect((await bridge.rpc({ op: "uid" })).ok).toBe(true);
+        rmSync(valid);
+        mkdirSync(valid);
+      } finally {
+        expect(await bridge.close()).toBe(2);
+      }
+      expect(bridge.errors()).toMatch(/^[^\n]+\n$/);
+      expect(bridge.errors()).toMatch(/Cannot write the state file/);
+    });
+  });
+
+  it("a stack trace never carries the value: a corrupt state file is answered in one line that repeats nothing from it", async () => {
+    await withBench(async (bench) => {
+      // A card key (derived here from the synthetic stand-in) placed where the bridge must refuse the file.
+      const placed = STAND_IN_KEYS[1] ?? "";
+      const corrupt = `{"schema":"${placed}"}\n`;
+      writeFileSync(bench.stateFile, corrupt);
+      const result = await runBridge(["--state-file", bench.stateFile], { input: '{"op":"uid"}\n' });
+      expect(countSecrets(result.stdout + result.stderr, [placed]), "the answer repeats the value the state file carried").toBe(0);
+      expectRefusal(result, "a corrupt state file", /state file/);
+      expect(readFileSync(bench.stateFile, "utf8")).toBe(corrupt);
+    });
+  });
+
+  it("a broken standard output ends in one clean line, never a stack trace", async () => {
+    await withBench(async (bench) => {
+      const proc = spawnBridge(argsFor(bench.keyFile), {});
+      const seen = capture(proc);
+      // Whoever reads the bridge's output is gone before it answers its first request.
+      proc.stdout.destroy();
+      proc.stdin.write('{"op":"uid"}\n');
+      const code = await seen.closed;
+      expect(code).toBe(2);
+      expectNothingSecret({ stdout: seen.stdout, stderr: seen.stderr }, STAND_IN_SECRETS, "a broken standard output");
+      expect(seen.stderr).toMatch(/^[^\n]+\n$/);
+      expect(seen.stderr).toMatch(/standard output/);
+    });
+  });
+
+  it("refuses what it cannot start with in one clean line", async () => {
+    await withBench(async (bench) => {
+      const prefix = ["--uid", SYNTHETIC_UID, "--url-base", WORKER_ORIGIN];
+      const fileArgs = ["--issuer-key-file", bench.keyFile];
+      const outArgs = ["--state-file", bench.stateFile];
+      const cases: Array<{ name: string; args: string[]; line: RegExp }> = [
+        { name: "unknown option", args: [...prefix, ...fileArgs, ...outArgs, "--bogus", "1"], line: /--help/ },
+        { name: "option without value", args: [...prefix, ...fileArgs, ...outArgs, "--version"], line: /--help/ },
+        { name: "key file option without value", args: [...prefix, "--issuer-key-file", ...outArgs], line: /--help/ },
+        { name: "key file option followed by --fresh", args: [...prefix, "--issuer-key-file", "--fresh", ...outArgs], line: /--help/ },
+        { name: "state file option without value", args: [...prefix, ...fileArgs, "--state-file"], line: /--help/ },
+        { name: "stray argument", args: [...prefix, ...fileArgs, ...outArgs, "1"], line: /--help/ },
+        { name: "version zero", args: [...prefix, ...fileArgs, ...outArgs, "--version", "0"], line: /--version/ },
+        { name: "version not a number", args: [...prefix, ...fileArgs, ...outArgs, "--version", "abc"], line: /--version/ },
+        { name: "version fractional", args: [...prefix, ...fileArgs, ...outArgs, "--version", "1.5"], line: /--version/ },
+        { name: "version past 16 bits", args: [...prefix, ...fileArgs, ...outArgs, "--version", "65536"], line: /--version/ },
+        { name: "counter zero", args: [...prefix, ...fileArgs, ...outArgs, "--start-counter", "0"], line: /--start-counter/ },
+        { name: "counter past 24 bits", args: [...prefix, ...fileArgs, ...outArgs, "--start-counter", "16777216"], line: /--start-counter/ },
+        { name: "counter not a number", args: [...prefix, ...fileArgs, ...outArgs, "--start-counter", "x"], line: /--start-counter/ },
+        { name: "mac input offset not a number", args: [...prefix, ...fileArgs, ...outArgs, "--mac-input-offset", "x"], line: /--mac-input-offset/ },
+        { name: "mac input offset fractional", args: [...prefix, ...fileArgs, ...outArgs, "--mac-input-offset", "7.5"], line: /--mac-input-offset/ },
+      ];
+      const results = await Promise.all(cases.map((testCase) => runBridge(testCase.args)));
+
+      for (const [index, testCase] of cases.entries()) {
+        const result = results[index];
+        if (result === undefined) throw new Error("missing result");
+        expectNothingSecret(result, [STAND_IN], testCase.name);
+        expectRefusal(result, testCase.name, testCase.line);
+      }
+      expect(existsSync(bench.stateFile)).toBe(false);
+
+      const last = await runBridge(
+        [...prefix, ...fileArgs, ...outArgs, "--version", "65535", "--start-counter", "16777215", "--mac-input-offset", "7"],
+        { input: '{"op":"uid"}\n' },
+      );
+      expect(last.code).toBe(0);
+      expect(last.stderr).toBe("");
+    });
   });
 });
