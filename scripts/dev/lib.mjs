@@ -30,6 +30,45 @@ export const PERSIST_EPHEMERAL = "ephemeral";
 export const PERSIST_PERSISTENT = "persistent";
 
 /**
+ * The arguments `npm run dev` and the Playwright web server give `wrangler dev`.
+ *
+ * `--host` is what `wrangler dev` puts into `request.url`. Without it the host is
+ * inferred from the first configured route, which is the production route, so
+ * every local page handed out links that named production (issue #157). With it
+ * the Worker sees the loopback address it listens on, and each environment its
+ * own port. The Worker always listens on `DEV_HOST`; `hostname` is only the name
+ * it is reached by (the Playwright suite may be pointed at `localhost`).
+ *
+ * @param {{ port: number, persistDir: string, hostname?: string }} options
+ * @returns {string[]} The arguments after `wrangler dev`.
+ */
+export function wranglerDevArgs({ port, persistDir, hostname = DEV_HOST }) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new DevEnvError(`wranglerDevArgs: "${port}" is not a valid port.`);
+  }
+  if (typeof persistDir !== "string" || persistDir.trim() === "") {
+    throw new DevEnvError("wranglerDevArgs: the storage path is empty.");
+  }
+  // A name to put before the port, and nothing else: no URL, port, brackets, or a
+  // leading dash that would read as the next option.
+  if (typeof hostname !== "string" || !/^[A-Za-z0-9][A-Za-z0-9.-]*$/.test(hostname)) {
+    throw new DevEnvError(`wranglerDevArgs: "${hostname}" is not a host name.`);
+  }
+  return [
+    "--ip",
+    DEV_HOST,
+    "--port",
+    String(port),
+    "--host",
+    `${hostname}:${port}`,
+    "--persist-to",
+    persistDir,
+    "--show-interactive-dev-session",
+    "false",
+  ];
+}
+
+/**
  * Parse a user-supplied port.
  * @param {unknown} value
  * @returns {number | null} The port, or null when malformed or outside 1-65535.

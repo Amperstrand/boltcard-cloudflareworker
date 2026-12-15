@@ -134,8 +134,13 @@ boltcard-cloudflareworker/
 ### 4. Running the Development Server
 
 ```bash
-wrangler dev
+npm run dev
 ```
+
+`npm run dev` starts `wrangler dev` on a loopback port, passes the address as the Worker's
+own host (without `--host` a local Worker hands out links that name the production route,
+issue #157) and prints `WORKER_URL=...`. `npm run dev:stop` stops it. Details:
+[`docs/LOCAL-DEVELOPMENT.md`](docs/LOCAL-DEVELOPMENT.md).
 
 ### 5. Building and Deployment
 

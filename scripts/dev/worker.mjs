@@ -52,6 +52,7 @@ import {
   resolvePortPolicy,
   selectPort,
   tailLines,
+  wranglerDevArgs,
 } from "./lib.mjs";
 
 export {
@@ -72,6 +73,7 @@ export {
   resolvePortPolicy,
   selectPort,
   tailLines,
+  wranglerDevArgs,
 } from "./lib.mjs";
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..", "..");
@@ -401,14 +403,7 @@ export async function startEnvironment({ repoRoot = REPO_ROOT, env = process.env
     [
       ...wrangler.args,
       "dev",
-      "--ip",
-      DEV_HOST,
-      "--port",
-      String(port),
-      "--persist-to",
-      persistDir,
-      "--show-interactive-dev-session",
-      "false",
+      ...wranglerDevArgs({ port, persistDir }),
     ],
     { cwd: repoRoot, detached: true, stdio: ["ignore", logFd, logFd] }
   );

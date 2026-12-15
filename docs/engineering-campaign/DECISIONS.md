@@ -17,6 +17,7 @@ never taken by the campaign.
 | D-008 | Evidence stays local: `/root/handoffs/boltcard-campaign-2026-12/evidence/` (raw) and `docs/engineering-campaign/evidence/` (curated). | Publishing is out of scope; secrets and card identifiers must be redacted. | active |
 | D-009 | Posture flags stay default-OFF and protocol compatibility is unchanged. Changing either needs an explicit migration proposal. | Existing documented production posture. | active |
 | D-010 | Cryptographic truth is a published vector or an independent implementation, never the implementation under test. A discrepancy is proven against the spec before any code changes. | Anti-self-confirmation principle. | active |
+| D-040 | A local Worker names the address it is reached on: the dev tooling passes `--host 127.0.0.1:<port>` to `wrangler dev` and never infers the host from the configured routes; against a loopback Worker the Playwright suite's browser reaches no other host. | Under `wrangler dev` without `--host` the host of `request.url` comes from the first route in `wrangler.toml`, the production route, so the programming page's deep link and every other local link named the production deployment and a developer's browser was pointed at it for keys; a red run of the browser suite sent its taps there. | Adopted 2026-12-13 (owner's standing directive to fix, deploy and prove; issues #157 and #152, pull request from branch `w3/dev-loopback-host`). |
 
 ## Toolchain
 
