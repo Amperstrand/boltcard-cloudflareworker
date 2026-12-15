@@ -5,6 +5,32 @@ import { fileURLToPath } from "url";
 
 const DEFAULT_ROOT = join(import.meta.dirname, "..");
 
+/**
+ * Every place whose TypeScript can produce a page or a script's address. The lint and its test
+ * (tests/staticScriptAddressing.test.ts) read this one list (issue #196). `stylesheet` says whether
+ * the stylesheet's address is checked there too: routes/ is left out of that check because one
+ * route names the stylesheet's path as its route.
+ */
+export const PRODUCER_SOURCES = Object.freeze([
+  { dir: "templates", stylesheet: true },
+  { dir: "handlers", stylesheet: true },
+  { dir: "routes", stylesheet: false },
+  { dir: "middleware", stylesheet: true },
+  { dir: "utils", stylesheet: true },
+  { dir: "card", stylesheet: true },
+  { dir: "durableObjects", stylesheet: true },
+  { rootFiles: true, stylesheet: true },
+]);
+
+/** Directories with TypeScript that produce no page and no script's address, and why. */
+export const NON_PRODUCER_DIRS = Object.freeze({
+  static: "generated script text, the service worker and the asset tables, which name addresses by design",
+  tools: "bench and reader tools, served by nothing",
+  types: "type declarations",
+  tests: "tests spell addresses on purpose",
+  scripts: "build and pipeline scripts",
+});
+
 function lineNumberAt(content, offset) {
   let line = 1;
   for (let i = 0; i < offset; i++) {
@@ -20,13 +46,11 @@ function hasValidTailwindCssQuery(query) {
   );
 }
 
-export function auditStaticScriptsFromMap({
-  templateFiles,
-  handlerFiles,
-  routeFiles = {},
-  registryContent,
-  syncContent,
-}) {
+/**
+ * The audit over sources already read: `{ file, content, checksStylesheet }` each. `file` names the
+ * source in every violation.
+ */
+export function auditStaticScriptsFromSources(sources, registryContent, syncContent) {
   const violations = [];
   const usedFiles = new Set();
 
@@ -79,14 +103,8 @@ export function auditStaticScriptsFromMap({
     }
   }
 
-  for (const [file, content] of Object.entries(templateFiles)) {
-    checkFile(file, content, true);
-  }
-  for (const [file, content] of Object.entries(handlerFiles)) {
-    checkFile(file, content, true);
-  }
-  for (const [file, content] of Object.entries(routeFiles)) {
-    checkFile(file, content, false);
+  for (const { file, content, checksStylesheet } of sources) {
+    checkFile(file, content, checksStylesheet);
   }
 
   const registryFiles = new Set(
@@ -124,37 +142,52 @@ export function auditStaticScriptsFromMap({
   };
 }
 
+/** The audit over named file maps: templates and handlers with the stylesheet check, routes without it, and any other source with it. */
+export function auditStaticScriptsFromMap({
+  templateFiles,
+  handlerFiles,
+  routeFiles = {},
+  otherFiles = {},
+  registryContent,
+  syncContent,
+}) {
+  const sources = [];
+  const add = (files, checksStylesheet) => {
+    for (const [file, content] of Object.entries(files)) sources.push({ file, content, checksStylesheet });
+  };
+  add(templateFiles, true);
+  add(handlerFiles, true);
+  add(routeFiles, false);
+  add(otherFiles, true);
+  return auditStaticScriptsFromSources(sources, registryContent, syncContent);
+}
+
+function readSource(rootDir, source) {
+  if (source.rootFiles) {
+    return readdirSync(rootDir)
+      .filter((file) => file.endsWith(".ts") && !file.endsWith(".d.ts") && !file.endsWith(".config.ts"))
+      .sort()
+      .map((file) => ({ file, content: readFileSync(join(rootDir, file), "utf8"), checksStylesheet: source.stylesheet }));
+  }
+  const dir = join(rootDir, source.dir);
+  return readdirSync(dir)
+    .filter((file) => file.endsWith(".ts"))
+    .sort()
+    .map((file) => ({
+      file: `${source.dir}/${file}`,
+      content: readFileSync(join(dir, file), "utf8"),
+      checksStylesheet: source.stylesheet,
+    }));
+}
+
 export function auditStaticScripts(options = {}) {
   const rootDir = options.rootDir ?? DEFAULT_ROOT;
-  const templatesDir = join(rootDir, "templates");
-  const handlersDir = join(rootDir, "handlers");
-
-  const templateFiles = {};
-  for (const file of readdirSync(templatesDir).filter((f) => f.endsWith(".ts")).sort()) {
-    templateFiles[file] = readFileSync(join(templatesDir, file), "utf8");
-  }
-
-  const handlerFiles = {};
-  for (const file of readdirSync(handlersDir).filter((f) => f.endsWith(".ts")).sort()) {
-    handlerFiles[file] = readFileSync(join(handlersDir, file), "utf8");
-  }
-
-  const routesDir = join(rootDir, "routes");
-  const routeFiles = {};
-  for (const file of readdirSync(routesDir).filter((f) => f.endsWith(".ts")).sort()) {
-    routeFiles[file] = readFileSync(join(routesDir, file), "utf8");
-  }
+  const sources = PRODUCER_SOURCES.flatMap((source) => readSource(rootDir, source));
 
   const registryContent = readFileSync(join(rootDir, "static", "js", "registry.ts"), "utf8");
   const syncContent = readFileSync(join(rootDir, "scripts", "sync-js-exports.mjs"), "utf8");
 
-  return auditStaticScriptsFromMap({
-    templateFiles,
-    handlerFiles,
-    routeFiles,
-    registryContent,
-    syncContent,
-  });
+  return auditStaticScriptsFromSources(sources, registryContent, syncContent);
 }
 
 const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);

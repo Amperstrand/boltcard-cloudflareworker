@@ -15,6 +15,8 @@ export const COVERAGE_INCLUDE = [
   "templates/**/*.ts",
   "static/js/registry.ts",
   "static/pwa-assets.ts",
+  "static/cachePolicy.ts",
+  "static/stylesheet.ts",
 ];
 
 /**

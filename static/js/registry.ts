@@ -39,6 +39,7 @@ import {
   TEST_ERROR_JS, TEST_ERROR_JS_HASH,
 } from "./exports.js";
 import { errorResponse } from "../../utils/responses.js";
+import { cacheControlFor } from "../cachePolicy.js";
 
 interface StaticFileEntry {
   content: string;
@@ -99,8 +100,6 @@ export function getStaticJsHashes(): Record<string, string> {
   return hashes;
 }
 
-const IMMUTABLE_CACHE_CONTROL = "public, max-age=31536000, immutable";
-const REVALIDATE_CACHE_CONTROL = "public, max-age=0";
 
 export function serveStaticJs(
   file: string | undefined,
@@ -111,7 +110,7 @@ export function serveStaticJs(
 
   const entry = STATIC_JS_FILES[file]!;
   const etag = `"${entry.hash}"`;
-  const cacheControl = version === entry.hash ? IMMUTABLE_CACHE_CONTROL : REVALIDATE_CACHE_CONTROL;
+  const cacheControl = cacheControlFor(version, entry.hash);
 
   if (ifNoneMatch === etag) {
     return new Response(null, { status: 304, headers: { ETag: etag, "Cache-Control": cacheControl } });

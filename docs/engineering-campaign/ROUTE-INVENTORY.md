@@ -9,20 +9,20 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 
 | File | Method | Path | Guard | Card auth | Tests by path | Browser | By handler |
 |---|---|---|---|---|---|---|---|
-| `routes/public.ts` | GET | `/status` | none | no | 15 | 2 | 2 |
+| `routes/public.ts` | GET | `/status` | none | no | 17 | 3 | 2 |
 | `routes/public.ts` | GET | `/api/fake-invoice` | none | no | 11 | 0 | 1 |
 | `routes/public.ts` | ALL | `/boltcards/api/v1/lnurl/cb*` | withHostPinning | yes | 33 | 1 | 10 |
 | `routes/public.ts` | GET | `/2fa` | redirect only | yes | 5 | 2 | 0 |
-| `routes/public.ts` | GET | `/login` | redirect only | no | 66 | 13 | 0 |
-| `routes/public.ts` | POST | `/login` | noStore | no | 66 | 13 | 4 |
-| `routes/public.ts` | GET | `/pos` | redirect only | ? | 50 | 9 | 0 |
+| `routes/public.ts` | GET | `/login` | redirect only | no | 71 | 14 | 0 |
+| `routes/public.ts` | POST | `/login` | noStore | no | 71 | 14 | 4 |
+| `routes/public.ts` | GET | `/pos` | redirect only | ? | 51 | 9 | 0 |
 | `routes/public.ts` | GET | `/lnurlp/cb` | withHostPinning | yes | 10 | 1 | 1 |
 | `routes/public.ts` | GET | `/api/verify-identity` | none | yes | 6 | 2 | 1 |
 | `routes/public.ts` | POST | `/api/identity/profile` | none | yes | 3 | 1 | 1 |
 | `routes/public.ts` | GET | `/api/vc/keys` | withKeyEndpointAuth | no | 6 | 3 | 0 |
-| `routes/public.ts` | POST | `/api/balance-check` | noStore | yes | 12 | 2 | 3 |
+| `routes/public.ts` | POST | `/api/balance-check` | noStore | yes | 13 | 2 | 3 |
 | `routes/public.ts` | POST | `/api/client-error` | none | no | 6 | 3 | 1 |
-| `routes/public.ts` | GET | `/credential` | none | yes | 7 | 4 | 0 |
+| `routes/public.ts` | GET | `/credential` | none | yes | 8 | 4 | 0 |
 | `routes/public.ts` | GET | `/api/credential` | noStore | yes | 4 | 2 | 0 |
 | `routes/public.ts` | GET | `/api/credential/issuer` | none | yes | 1 | 1 | 0 |
 | `routes/public.ts` | POST | `/api/verify-credential` | none | yes | 2 | 2 | 0 |
@@ -34,19 +34,19 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/public.ts` | GET | `/verify` | none | no | 8 | 4 | 0 |
 | `routes/public.ts` | GET | `/decode` | none | no | 1 | 0 | 0 |
 | `routes/public.ts` | GET | `/api/decode` | none | no | 1 | 0 | 0 |
-| `routes/public.ts` | GET | `/identity` | none | yes | 9 | 3 | 0 |
-| `routes/public.ts` | GET | `/card` | none | yes | 98 | 22 | 1 |
-| `routes/public.ts` | GET | `/virtual` | none | no | 23 | 12 | 0 |
+| `routes/public.ts` | GET | `/identity` | none | yes | 11 | 3 | 0 |
+| `routes/public.ts` | GET | `/card` | none | yes | 103 | 23 | 1 |
+| `routes/public.ts` | GET | `/virtual` | none | no | 24 | 12 | 0 |
 | `routes/public.ts` | GET | `/card/info` | noStore | yes | 26 | 13 | 5 |
 | `routes/public.ts` | POST | `/api/card/lock` | none | yes | 12 | 4 | 2 |
 | `routes/public.ts` | POST | `/api/card/reactivate` | none | yes | 10 | 2 | 2 |
-| `routes/public.ts` | GET | `/nfc-uid` | none | no | 1 | 1 | 0 |
-| `routes/public.ts` | GET | `/` | none | no | 331 | 43 | 0 |
-| `routes/operator.ts` | GET | `/operator/login` | none | no | 30 | 7 | 0 |
-| `routes/operator.ts` | POST | `/operator/login` | redirect only | no | 30 | 7 | 0 |
+| `routes/public.ts` | GET | `/nfc-uid` | none | no | 3 | 1 | 0 |
+| `routes/public.ts` | GET | `/` | none | no | 340 | 45 | 0 |
+| `routes/operator.ts` | GET | `/operator/login` | none | no | 31 | 7 | 0 |
+| `routes/operator.ts` | POST | `/operator/login` | redirect only | no | 31 | 7 | 0 |
 | `routes/operator.ts` | POST | `/operator/logout` | redirect only | no | 5 | 0 | 0 |
-| `routes/operator.ts` | GET | `/operator` | withOperatorAuth | ? | 98 | 20 | 0 |
-| `routes/operator.ts` | GET | `/operator/pos` | withOperatorAuth | no | 41 | 9 | 0 |
+| `routes/operator.ts` | GET | `/operator` | withOperatorAuth | ? | 99 | 20 | 0 |
+| `routes/operator.ts` | GET | `/operator/pos` | withOperatorAuth | no | 42 | 9 | 0 |
 | `routes/operator.ts` | POST | `/operator/pos/charge` | withOperatorAuth | yes | 28 | 5 | 6 |
 | `routes/operator.ts` | GET | `/operator/pos/menu` | withOperatorAuth | no | 6 | 2 | 0 |
 | `routes/operator.ts` | PUT | `/operator/pos/menu` | withOperatorAuth | no | 6 | 2 | 0 |
@@ -61,7 +61,7 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/operator.ts` | GET | `/operator/void/transactions` | withOperatorAuth | yes | 4 | 1 | 3 |
 | `routes/operator.ts` | GET | `/operator/reconciliation` | withOperatorAuth | no | 12 | 4 | 1 |
 | `routes/operator.ts` | GET | `/operator/reconciliation/data` | withOperatorAuth | no | 12 | 4 | 1 |
-| `routes/operator.ts` | GET | `/operator/cards` | withOperatorAuth | no | 28 | 6 | 1 |
+| `routes/operator.ts` | GET | `/operator/cards` | withOperatorAuth | no | 29 | 6 | 1 |
 | `routes/operator.ts` | GET | `/operator/cards/data` | withOperatorAuth | no | 5 | 2 | 1 |
 | `routes/operator.ts` | POST | `/operator/cards/batch` | withOperatorAuth | no | 14 | 2 | 1 |
 | `routes/operator.ts` | POST | `/operator/cards/repair` | withOperatorAuth | no | 2 | 0 | 1 |
@@ -80,7 +80,7 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/api.ts` | ALL | `/api/v1/pull-payments/:pullPaymentId/boltcards` | withKeyEndpointAuth | yes | 29 | 1 | 5 |
 | `routes/api.ts` | GET | `/api/bulk-wipe-keys` | withOperatorAuth | no | 2 | 0 | 0 |
 | `routes/api.ts` | POST | `/api/bulk-wipe-keys` | withOperatorAuth | no | 2 | 0 | 0 |
-| `routes/admin.ts` | GET | `/debug` | withOperatorAuth | no | 14 | 5 | 1 |
+| `routes/admin.ts` | GET | `/debug` | withOperatorAuth | no | 16 | 5 | 1 |
 | `routes/admin.ts` | GET | `/test-error` | withOperatorAuth | no | 1 | 1 | 0 |
 | `routes/admin.ts` | GET | `/experimental/nfc` | redirect only | ? | 1 | 0 | 0 |
 | `routes/admin.ts` | GET | `/experimental/activate` | withOperatorAuth | no | 11 | 2 | 2 |
@@ -91,27 +91,28 @@ Regenerate from the repository root with `python3 scripts/route-inventory.py > d
 | `routes/admin.ts` | GET | `/experimental/analytics` | withOperatorAuth | no | 3 | 0 | 0 |
 | `routes/admin.ts` | GET | `/experimental/analytics/data` | withOperatorAuth | no | 1 | 0 | 0 |
 | `routes/admin.ts` | POST | `/activate/form` | withOperatorAuth | no | 7 | 0 | 2 |
-| `routes/admin.ts` | GET | `/nfc` | redirect only | ? | 20 | 8 | 0 |
+| `routes/admin.ts` | GET | `/nfc` | redirect only | ? | 26 | 9 | 0 |
 | `routes/admin.ts` | GET | `/activate` | redirect only | ? | 26 | 3 | 0 |
 | `routes/admin.ts` | GET | `/activate/form` | redirect only | ? | 7 | 0 | 0 |
 | `routes/admin.ts` | GET | `/wipe` | withOperatorAuth | ? | 14 | 3 | 0 |
 | `routes/admin.ts` | GET | `/bulkwipe` | redirect only | ? | 3 | 0 | 0 |
 | `routes/admin.ts` | GET | `/analytics` | redirect only | ? | 8 | 0 | 0 |
 | `routes/admin.ts` | GET | `/analytics/data` | withOperatorAuth | no | 2 | 0 | 0 |
-| `routes/static.ts` | GET | `/static/js/:file` | none | no | 23 | 2 | 0 |
-| `routes/static.ts` | HEAD | `/static/js/:file` | none | no | 23 | 2 | 0 |
+| `routes/static.ts` | GET | `/static/js/:file` | none | no | 29 | 3 | 0 |
+| `routes/static.ts` | HEAD | `/static/js/:file` | none | no | 29 | 3 | 0 |
 | `routes/static.ts` | GET | `/sw.js` | none | no | 2 | 2 | 0 |
-| `routes/static.ts` | GET | `/static/manifest.webmanifest` | none | no | 2 | 2 | 0 |
-| `routes/static.ts` | GET | `/static/icons/bolt.svg` | none | no | 2 | 2 | 0 |
+| `routes/static.ts` | GET | `/static/manifest.webmanifest` | none | no | 4 | 2 | 0 |
+| `routes/static.ts` | GET | `/static/icons/bolt.svg` | none | no | 4 | 2 | 0 |
 | `routes/static.ts` | GET | `/favicon.ico` | none | no | 1 | 0 | 0 |
-| `routes/static.ts` | GET | `/static/css/tailwind.css` | none | no | 6 | 1 | 0 |
-| `routes/static.ts` | GET | `/sw-clear` | none | no | 0 | 0 | 0 |
-| `index.ts` | ALL | `*` | none | no | 175 | 26 | 0 |
+| `routes/static.ts` | GET | `/static/css/tailwind.css` | none | no | 10 | 2 | 0 |
+| `routes/static.ts` | HEAD | `/static/css/tailwind.css` | none | no | 10 | 2 | 0 |
+| `routes/static.ts` | GET | `/sw-clear` | none | no | 2 | 1 | 0 |
+| `index.ts` | ALL | `*` | none | no | 180 | 28 | 0 |
 
 ## Summary
 
-- 98 registrations on 6 files; 46 behind the operator session; 2 behind the key-endpoint gate; 50 with no guard (public, card-authenticated inside the handler where marked).
-- 3 routes have no test reference by path or by handler name: `POST /api/client-log`, `OPTIONS /api/client-log`, `GET /sw-clear`.
+- 99 registrations on 6 files; 46 behind the operator session; 2 behind the key-endpoint gate; 51 with no guard (public, card-authenticated inside the handler where marked).
+- 2 routes have no test reference by path or by handler name: `POST /api/client-log`, `OPTIONS /api/client-log`.
 - Routes that authenticate the card tap with a CMAC: 28.
 - Operator-session routes that take a card identifier or act on cards without a CMAC of their own (19): `/operator/pos`, `/operator/pos/menu`, `/operator/pos/menu`, `/api/pos/menu`, `/operator/cards`, `/operator/cards/data`, `/operator/cards/batch`, `/operator/cards/repair`, `/operator/cards/:uid/export`, `/operator/cards/:uid/restore`, `/operator/health/cards`, `/api/debug/virtual-card-keys`, `/api/keys`, `/api/keys`, `/api/bulk-wipe-keys`, `/api/bulk-wipe-keys`, `/experimental/wipe`, `/experimental/bulkwipe`, `/wipe`. The operator session is their authorization.
 - Reachable WITHOUT an operator session and not CMAC-authenticated (4): `POST /login`, `GET /api/vc/keys`, `GET /nfc-uid`, `GET /operator/login`. Two of them carry the owner-decided key-endpoint gate as a route wrapper (`/api/vc/keys`, the pull-payment key endpoint); the UID-only `POST /login` applies the same gate inside its handler since `dddb510` (ORCH-1), and an unverified p/c tap is refused with `403` since PR #139 (OWNER-12 closed, owner confirmation requested on issue #133); the rest are public pages, demo features or logging endpoints. Read each against SECURITY-FINDINGS.md before changing it.
