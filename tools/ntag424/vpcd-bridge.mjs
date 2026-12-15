@@ -60,7 +60,8 @@ with: one line on standard error, exit status 2, nothing on standard output, no 
 
 Nothing the bridge writes to standard output or standard error carries the issuer key or a card
 key: the answer to "state" names the card's keys by fingerprint. The state file does hold them,
-since it is what restores the card: keep it where only its owner can read it.`;
+since it is what restores the card: keep it where only its owner can read it. A state file the
+bridge cannot load is refused in a line that quotes nothing from it.`;
 
 const HINT = " Run with --help for the usage.";
 
@@ -252,10 +253,28 @@ async function main() {
 
   let card;
   if (restore) {
+    let text;
     try {
-      card = model.Ntag424Card.fromJSON(readFileSync(opts.stateFile, "utf-8"));
-    } catch (err) {
-      fail(`Cannot read the state file: ${shown(err)}`);
+      text = readFileSync(opts.stateFile, "utf-8");
+    } catch {
+      fail("Cannot read the state file.");
+    }
+    let state;
+    try {
+      // Parsed here and not by the model's loader: a JSON parser's own message quotes the start of
+      // what it could not read, and a key file named here by mistake begins with the key.
+      state = JSON.parse(text);
+    } catch {
+      fail("The state file is not JSON: it is not a card state this bridge wrote, and nothing of it is repeated here.");
+    }
+    try {
+      card = model.Ntag424Card.fromJSON(state);
+    } catch {
+      // The model's messages name what the file holds, field by field.
+      fail(
+        "The state file is not a card state this model can load: it was not written by this bridge, or it is damaged, " +
+          "or it comes from another version of the model. Nothing of it is repeated here.",
+      );
     }
   } else if (opts.fresh) {
     try {

@@ -222,7 +222,10 @@ refused before the bridge loads anything: one line on standard error, exit statu
 output, no state file written, and the value is not repeated. Every other refusal ends the same way, never
 with a stack trace: a key file that is missing, a symbolic link, open to others, or holds anything but one
 key; an unknown option, an option without its value, a version or a counter outside its range; a state file
-that cannot be read or written, at the start or at the end; a standard output that nobody reads any more.
+that cannot be read or written, at the start or at the end; a state file that is not JSON, or that is JSON but
+not a card state the model can load (one fixed line each, quoting nothing from the file, so a key file named as
+the state file by mistake ends there without a character of the key); a standard output that nobody reads any
+more.
 
 Nothing the bridge writes to standard output or standard error carries the issuer key or a card key: the
 answer to `{"op":"state"}` names the card's five keys by SHA-256 fingerprint (`keyFingerprints`, beside

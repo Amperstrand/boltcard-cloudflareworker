@@ -343,6 +343,15 @@ function expectNothingSecret(result: Captured, secrets: string[], name: string):
   expect(countSecrets(result.stdout + result.stderr, secrets), `${name}: standard output or standard error holds a key`).toBe(0);
 }
 
+/** Whether `text` holds a run of `length` consecutive characters of `value`, in either case. */
+function holdsARun(text: string, value: string, length = 6): boolean {
+  const folded = text.toLowerCase();
+  for (let start = 0; start + length <= value.length; start++) {
+    if (folded.includes(value.slice(start, start + length).toLowerCase())) return true;
+  }
+  return false;
+}
+
 function expectRefusal(result: ScriptResult, name: string, pattern: RegExp): void {
   expect(result.code, `${name}: exit status`).toBe(2);
   expect(result.stdout, `${name}: standard output`).toBe("");
@@ -814,6 +823,80 @@ describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file",
       expect(countSecrets(result.stdout + result.stderr, [placed]), "the answer repeats the value the state file carried").toBe(0);
       expectRefusal(result, "a corrupt state file", /state file/);
       expect(readFileSync(bench.stateFile, "utf8")).toBe(corrupt);
+    });
+  });
+
+  it("a state file that is not JSON, a key file named as the state file for one, ends in one fixed line that quotes nothing", async () => {
+    // Synthetic, the key of nothing. It begins with a letter because a JSON parser that quotes what it could not
+    // read quotes the first characters of the file, and of a file that begins with a digit it names the digit alone.
+    const letterFirst = "ab12cd34ab12cd34ab12cd34ab12cd34";
+    const cases: Array<{ name: string; content: string; value: string }> = [
+      { name: "a key file holding a key that begins with a letter", content: `${letterFirst}\n`, value: letterFirst },
+      { name: "the same key in upper case", content: `${letterFirst.toUpperCase()}\n`, value: letterFirst },
+      { name: "a key file with a comment after the key", content: `${letterFirst} # bench\n`, value: letterFirst },
+      { name: "a key file holding a key that begins with a digit", content: `${STAND_IN}\n`, value: STAND_IN },
+      { name: "a key file holding the public development key", content: `${PUBLIC_KEY}\n`, value: PUBLIC_KEY },
+      { name: "a card state cut short", content: `{"schema":"ntag424-model/1","uidHex":"${SYNTHETIC_UID}","keysHex":["${letterFirst}`, value: letterFirst },
+      { name: "text", content: "not a card state\n", value: letterFirst },
+      { name: "an empty file", content: "", value: letterFirst },
+    ];
+    const results = await Promise.all(
+      cases.map(async (testCase) => {
+        const dir = mkdtempSync(path.join(tmpdir(), "vpcd-bridge-not-json-"));
+        try {
+          const stateFile = path.join(dir, "card.json");
+          writeFileSync(stateFile, testCase.content, { mode: 0o600 });
+          const result = await runBridge(["--state-file", stateFile], { input: '{"op":"uid"}\n' });
+          return { result, leftAsItWas: readFileSync(stateFile, "utf8") === testCase.content };
+        } finally {
+          rmSync(dir, { recursive: true, force: true });
+        }
+      }),
+    );
+
+    for (const [index, testCase] of cases.entries()) {
+      const run = results[index];
+      if (run === undefined) throw new Error("missing result");
+      const printed = run.result.stdout + run.result.stderr;
+      expectNothingSecret(run.result, [testCase.value], testCase.name);
+      expect(holdsARun(printed, testCase.value), `${testCase.name}: a run of what the file holds is repeated`).toBe(false);
+      expectRefusal(
+        run.result,
+        testCase.name,
+        /^The state file is not JSON: it is not a card state this bridge wrote, and nothing of it is repeated here\.$/,
+      );
+      expect(run.leftAsItWas, `${testCase.name}: the file is left as it was`).toBe(true);
+    }
+  });
+
+  it("a state file that is JSON but not a card state this model can load ends in one fixed line that quotes nothing", async () => {
+    // Synthetic: the first half of a key-shaped run. It is too short for the redaction of a refusal, which masks
+    // runs of thirty-two hex characters and longer, and it is what the model's own message names in each case here.
+    const fragment = "ab12cd34ab12cd34";
+    await withBench(async (bench) => {
+      // A card state this bridge wrote, damaged afterwards in a field the model's message names by name.
+      expect((await runBridge(["--uid", SYNTHETIC_UID, "--fresh", "--state-file", bench.stateFile], { input: '{"op":"uid"}\n' })).code).toBe(0);
+      const written = JSON.parse(readFileSync(bench.stateFile, "utf8")) as { files: Array<{ fileNo: string; size: number }> };
+      const damaged = written.files.map((file, index) => (index === 0 ? { ...file, fileNo: fragment, size: file.size + 1 } : file));
+      const digitsOnly = "12345678123456781234567812345678";
+      const cases: Array<{ name: string; content: string; value: string }> = [
+        { name: "an unknown schema", content: `{"schema":"${fragment}"}\n`, value: fragment },
+        { name: "a damaged file table", content: `${JSON.stringify({ ...written, files: damaged })}\n`, value: fragment },
+        { name: "a key of digits alone, which is JSON: a number", content: `${digitsOnly}\n`, value: digitsOnly },
+      ];
+      for (const testCase of cases) {
+        writeFileSync(bench.stateFile, testCase.content, { mode: 0o600 });
+        const result = await runBridge(["--state-file", bench.stateFile], { input: '{"op":"uid"}\n' });
+        const printed = result.stdout + result.stderr;
+        expectNothingSecret(result, [testCase.value], testCase.name);
+        expect(holdsARun(printed, testCase.value), `${testCase.name}: a run of what the file holds is repeated`).toBe(false);
+        expectRefusal(
+          result,
+          testCase.name,
+          /^The state file is not a card state this model can load: it was not written by this bridge, or it is damaged, or it comes from another version of the model\. Nothing of it is repeated here\.$/,
+        );
+        expect(readFileSync(bench.stateFile, "utf8"), `${testCase.name}: the file is left as it was`).toBe(testCase.content);
+      }
     });
   });
 
