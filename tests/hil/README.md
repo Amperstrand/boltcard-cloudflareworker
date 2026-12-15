@@ -93,7 +93,10 @@ identifier or the tap's address, and holds each of them to the list. The check w
 is proved by the fakes and by reading, and
 ran once on hardware (run 9, below: two looks at each capture, nothing new at the second); a run
 with keys rendered inside the settle would prove the third look. The containers' rule is proved by
-the fakes and by reading; no capture on hardware has run it.
+the fakes and by reading, and ran once on hardware (run 10, below: four images written under it,
+two looks at each, nothing new at the second). That run does not show a container filling after the
+last look, which is the window the containers close, and its count of hidden elements does not by
+itself witness that the style was applied.
 
 Each sample has two witnesses. The page says what it holds (`holdState`), and the phone's NFC
 service says whether a reader-mode client exists at all (`mEnableReader: true|false` in
@@ -276,8 +279,9 @@ failure path, and classifies observations correctly. They say nothing about the 
 the real Chrome build, the real Android logcat format on the day, or the real labgrid
 coordinator under contention. Those need a hardware run.
 
-The hardware runs of 2026-12-14 are in the campaign's handoff directory, `evidence/W4`
-(`hardware-run3` to `hardware-run8`, each with its `pytest.out` and its run directory):
+The hardware runs are in the campaign's handoff directory, each with its `pytest.out` and its run
+directory: runs 3 to 9 of 2026-12-14 under `evidence/W4` (`hardware-run3` to `hardware-run9`),
+and run 10 of 2026-12-15 under `evidence/W5` (`hardware-run10`):
 
 - **Run 3**: the page never held the reader (the start button was not found, and no manual
   coordinates were given). `reader_hold` failed, `tag_leak` failed, `tap_to_origin` was
@@ -308,12 +312,21 @@ The hardware runs of 2026-12-14 are in the campaign's handoff directory, `eviden
    look: all four images were written with two looks at each capture and nothing new at the
    second, with 6 elements of card data hidden before the tap and 13 after it. No run has had
    keys render inside the settle, which would prove the third look.
+- **Run 10**: as in runs 8 and 9 (`--card-source=nucula --card-message=card`), on 2026-12-15:
+  `reader_hold` and `tap_to_origin` passed (the page held the reader for all 11 samples; the Worker
+  answered the page's card request with HTTP 200), and `tag_leak` was `inconclusive`: Android's log
+  window after the mark was read, 526 lines, and none of them was about NFC (above, under
+  `tag_leak`), so the leak test of that run ended failed. This is the first run with the page's own
+  containers of card data in the injected style. All four images were written, with two looks at
+  each capture and nothing new at the second, and with 6 elements of card data hidden before each
+  of the three captures before the tap and 13 after it. The run does not show a container filling
+  after the last look, and the counts do not by themselves witness that the style was applied.
 
 These runs showed, on this phone and this board:
 
 - that `nfc url` and `nfc ndef` on the board make the phone's Chrome read the tag and send the
-  card request to the Worker (runs 6 to 8);
-- that the real card's stored message is read back and presented (runs 7 and 8);
+  card request to the Worker (runs 6 to 10);
+- that the real card's stored message is read back and presented (runs 7 to 10);
 - that `Browser.grantPermissions` is accepted on this Chrome build without a refusal (every
   run). In run 3 the page did not hold the reader afterwards. The page held the reader for the
   whole window in runs 4 to 8, after a manual `Allow` on that address (issue #128): from run 4
@@ -331,8 +344,10 @@ No run has shown:
   how long a freshly opened tab takes to answer on the day;
 - that closing a covering tab makes the page visible and armed again: no run has met one (the
   stale tabs of runs 4 to 8 were closed before the page was opened);
-- the screenshot rule with its third look, and with the page's own containers in the injected
-  style: run 9 wrote its images under the rule with two looks at each capture;
+- the screenshot rule with its third look (runs 9 and 10 wrote their images with two looks at each
+  capture), and a container of card data filling after a capture's last look: run 10 is the first
+  run with the page's own containers in the injected style, and it shows no such fill, so the
+  window the containers close is still unproved on hardware;
 - real timing: how long after the tap the Worker logs the request;
 - any card other than the one on the bench that day, and any card whose address is an
   absolute-URI record.
