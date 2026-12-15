@@ -229,7 +229,7 @@ while the content rule finds nothing, the port of the harness's own address, or 
 debugger socket, read outside its guard, the Worker port not pinned, and so on), and requires a test to fail for each. A mutated copy that cannot be imported does not
 count as a kill. The copy includes the few repository files a test reads as an outside
 oracle (`scripts/pcscd-bridge.py`, `static/js/nfc.js`, `static/js/login.js`,
-`templates/loginPage.ts`, `scripts/dev/lib.mjs`).
+`templates/loginPage.ts`, `scripts/dev/lib.mjs`, `tests/conformance/ntag424-vectors/vectors.json`).
 
 The address decoder has a parity run of its own, by hand: the page's own `extractNdefUrl`,
 taken out of `static/js/nfc.js` as it is and run under `node`, against the Python decoder on a

@@ -241,3 +241,34 @@ def test_issuer_key_file_rejects_world_readable_mode(tmp_path: Path, capsys: pyt
     rc_ok = main(["derive", "--uid", SYNTHETIC_UID, "--out", str(out_ok), "--issuer-key-file", str(loose)])
     assert rc_ok == 0
     assert json.loads(out_ok.read_text(encoding="utf-8"))["is_public_default_issuer"] is False
+
+
+def test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    p_hex, c_hex = build_synthetic_tap(SYNTHETIC_UID, 3, version=1)
+    pasted_key = derive_keys(SYNTHETIC_UID).k1
+    assert not pasted_key.isdigit()
+    malformed = ["abc", pasted_key, "1,0,x", "0x10", " 7 ,abc", f"{pasted_key},1"]
+    positions = [1, 1, 3, 1, 2, 1]
+
+    for index, (spec, position) in enumerate(zip(malformed, positions)):
+        rc = main(["verify", "--p", p_hex, "--c", c_hex, "--versions", spec])
+        captured = capsys.readouterr()
+
+        assert rc == 1, f"case {index}"
+        assert captured.out == "", f"case {index}"
+        assert captured.err.startswith("error:"), f"case {index}"
+        assert captured.err.endswith("\n") and captured.err.count("\n") == 1, f"case {index}"
+        assert "Traceback" not in captured.err, f"case {index}"
+        assert "malformed --versions value" in captured.err, f"case {index}"
+        assert f"item {position} is not a decimal integer" in captured.err, f"case {index}"
+        for value in (spec, pasted_key, p_hex, c_hex):
+            assert value not in captured.err, f"case {index}"
+
+    for spec in (" 1 , 0 ", "1,,2"):
+        rc = main(["verify", "--p", p_hex, "--c", c_hex, "--versions", spec])
+        captured = capsys.readouterr()
+        assert rc == 0
+        assert json.loads(captured.out)["version"] == 1
+        assert captured.err == ""

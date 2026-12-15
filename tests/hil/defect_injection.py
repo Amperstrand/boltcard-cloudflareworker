@@ -314,6 +314,17 @@ MUTATIONS = [
        'raise CardLibraryError(f"{stage} failed ({type(exc).__name__})") from exc\n',
        ["test_acr_capture.py::test_a_card_library_failure_ends_in_one_clean_error_line",
         "test_acr_capture.py::test_standalone_handoff_with_no_card_ends_in_one_clean_error_line"]),
+      ("M83 a malformed --versions value ends in a trace-back", "card_keys.py",
+       "        try:\n"
+       "            ver = int(item, 10)\n"
+       "        except ValueError:\n"
+       '            raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
+       "        ver = int(item, 10)\n",
+       ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
+      ("M84 a malformed --versions value quoted in the error line", "card_keys.py",
+       'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer") from None\n',
+       'raise CardKeyError(f"malformed --versions value: item {position} is not a decimal integer: {item!r}") from None\n',
+       ["test_card_keys.py::test_cli_verify_with_a_malformed_versions_value_ends_in_one_clean_error_line"]),
     ]
 
 # repository files outside tests/hil that a test reads as an outside oracle
@@ -323,6 +334,7 @@ READ_FROM_REPO = (
     "static/js/login.js",  # the schemes the login page accepts, and the containers it fills with card data
     "templates/loginPage.ts",  # the login page's containers of card data, empty from load
     "scripts/dev/lib.mjs",  # the dev script's port pool
+    "tests/conformance/ntag424-vectors/vectors.json",  # the canonical vectors of the key derivation
 )
 
 
