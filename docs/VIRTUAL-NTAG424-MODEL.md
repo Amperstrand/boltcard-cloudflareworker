@@ -13,7 +13,7 @@ A pure-APDU TypeScript software model of the NXP NTAG 424 DNA contactless IC, ca
 
 ## Runtime Requirement
 
-- `tools/ntag424/vpcd-bridge.mjs` and `tools/ntag424/render-taps.mjs` import TypeScript modules directly using `node:module` `registerHooks` (`tools/ntag424/ts-resolve.mjs`), which requires **Node.js 22.15 or later**. Because `tests/ntag424/vpcdBridge.test.ts` and `tests/ntag424/renderTaps.test.ts` spawn `vpcd-bridge.mjs` and `render-taps.mjs` unconditionally during `npm test`, running the unit tier also requires Node 22.15+.
+- `tools/ntag424/vpcd-bridge.mjs` and `tools/ntag424/render-taps.mjs` import TypeScript modules directly using `node:module` `registerHooks` (`tools/ntag424/ts-resolve.mjs`), which requires **Node.js 22.18 or later**: `registerHooks` arrived in 22.15.0, and loading the model as these tools do also needs type stripping on by default, which arrived in 22.18.0 (on a release before it both tools end in one line that names 22.18). Because `tests/ntag424/vpcdBridge.test.ts` and `tests/ntag424/renderTaps.test.ts` spawn `vpcd-bridge.mjs` and `render-taps.mjs` unconditionally during `npm test`, running the unit tier also requires Node 22.18+.
 
 ## Sources of Truth
 

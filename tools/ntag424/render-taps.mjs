@@ -301,7 +301,7 @@ async function loadModel() {
       verifyCmac: lib.verifyCmac,
     };
   } catch (err) {
-    fail(`Cannot load the card model (Node.js 22.15 or later is required): ${shown(err)}`);
+    fail(`Cannot load the card model (Node.js 22.18 or later is required): ${shown(err)}`);
   }
 }
 

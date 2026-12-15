@@ -380,6 +380,16 @@ describe("tools/ntag424/render-taps.mjs", () => {
     });
   });
 
+  it("names the Node.js release it needs when the card model cannot be loaded", async () => {
+    await withBench(`${PUBLIC_KEY}\n`, async (bench) => {
+      // With type stripping switched off, as it is by default on a release of the same line before 22.18.
+      const result = await runScript(argsFor(bench), { env: { NODE_OPTIONS: "--no-experimental-strip-types" } });
+
+      expectRefusal(result, "no type stripping", /^Cannot load the card model \(Node\.js 22\.18 or later is required\): /);
+      expect(existsSync(bench.out)).toBe(false);
+    });
+  });
+
   it("ends a missing key file in one clean error line", async () => {
     await withBench(`${PUBLIC_KEY}\n`, async (bench) => {
       const missing = await attemptOn(bench, { keyFile: path.join(bench.dir, "absent.txt") });

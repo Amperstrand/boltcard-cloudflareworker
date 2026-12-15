@@ -558,6 +558,19 @@ describe("tools/ntag424/vpcd-bridge.mjs: the issuer key comes only from a file",
     });
   });
 
+  it("names the Node.js release it needs when the card model cannot be loaded", async () => {
+    await withBench(async (bench) => {
+      // With type stripping switched off, as it is by default on a release of the same line before 22.18.
+      const result = await runBridge(argsFor(bench.keyFile, ["--state-file", bench.stateFile]), {
+        env: { NODE_OPTIONS: "--no-experimental-strip-types" },
+        input: '{"op":"uid"}\n',
+      });
+
+      expectRefusal(result, "no type stripping", /^Cannot load the card model \(Node\.js 22\.18 or later is required\): /);
+      expect(existsSync(bench.stateFile)).toBe(false);
+    });
+  });
+
   it("a key given as an argument is never on the command line of a bridge that keeps running", async () => {
     const alive = await whileRunning(["--uid", SYNTHETIC_UID, "--issuer-key", STAND_IN]);
     expect(

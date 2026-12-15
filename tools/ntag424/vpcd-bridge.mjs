@@ -263,7 +263,7 @@ async function loadModel() {
     const [card, crypto] = await Promise.all([import("./card.ts"), import("./crypto.ts")]);
     return { Ntag424Card: card.Ntag424Card, bytesToHex: crypto.bytesToHex, hexToBytes: crypto.hexToBytes };
   } catch (err) {
-    fail(`Cannot load the card model (Node.js 22.15 or later is required): ${shown(err)}`);
+    fail(`Cannot load the card model (Node.js 22.18 or later is required): ${shown(err)}`);
   }
 }
 
