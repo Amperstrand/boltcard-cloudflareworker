@@ -321,20 +321,25 @@ once (D-039). The venue totals cover every shift found; the per-shift table list
 `shiftsOmitted`). A record listing that stops at its bound (100 pages) reports `truncated: true` (D-023) and
 the shift report repeats it in the `X-Shift-Report-Truncated` header and a banner on the page. A card's
 balance is read from the Durable Object, never from a summary. A store read that fails fails the report
-(500): the report readers throw. `/operator/health/data` catches the failure and answers with zero
-financial totals, and `listShiftSummaries()` / `getShiftSummary()` (hints, the ledger model harness and
-tests) answer empty. The pages are
+(500): the report readers throw. `/operator/health/data` catches the failure and answers with the figure
+absent (`financials` or `recentEvents` is `null`; D-041), and `listShiftSummaries()` / `getShiftSummary()`
+and `_listAuditEvents()` (hints, the ledger model harness, the pages that show an empty list, and tests)
+answer empty. The pages are
 `/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
 (`routes/operator.ts`).
 
 The health page reads the store in bounded requests (D-041). `/operator/health/data` carries the probes,
 the financial totals and the recent events, and no card. `/operator/health/cards` counts the cards of one
 page of the card index (at most 1,000 cards, one store read each) and names the next page; the page adds
-the pages up and says how many cards could not be read. Its figures are absent from the data answer
-(`cards` is null there), so that none is read as a zero. Before, one request read every card and then the
-shift records: on the public deployment that was about 8,000 store reads before the shift records, the
-reads that followed failed in the same invocation, and the page answered zero financial totals and no
-recent events (issue #168).
+the pages up and says how many cards could not be read (a listed record whose read fails or that is not
+what `indexCard()` writes counts as unread). Its figures are absent from the data answer (`cards` is null
+there), so that none is read as a zero; the data answer's own figures are absent the same way when their
+records could not be read, and the page shows a dash and says so. The cards change slowly: the page counts
+them on the first load, on a manual refresh, and on an automatic refresh (every 30 s) once the last count
+is five minutes old; the note under Card Overview says when they were last counted. Before, one request
+read every card and then the shift records: on the public deployment that was about 8,000 store reads
+before the shift records, the reads that followed failed in the same invocation, and the page answered
+zero financial totals and no recent events (issue #168).
 
 ## 9. Browser code
 

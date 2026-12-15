@@ -5,8 +5,8 @@ import { htmlResponse } from "../utils/responses.js";
 import { BUILD_REVISION } from "../utils/buildInfo.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
 import { CARD_INDEX_PREFIX } from "../utils/cardIndex.js";
-import { aggregateVenueTotals, listShiftSummariesWithStatus } from "../utils/shiftSummary.js";
-import { _listAuditEvents } from "../utils/auditLog.js";
+import { listShiftSummariesWithStatus, type VenueTotals } from "../utils/shiftSummary.js";
+import { _listAuditEventsWithStatus } from "../utils/auditLog.js";
 import { CARD_STATE } from "../utils/constants.js";
 import { renderHealthPage } from "../templates/healthPage.js";
 
@@ -73,17 +73,18 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
   };
 
   // Every shift, like the other reports (D-039). The health page itself stays
-  // available when the shift records cannot be read.
-  let financialTotals = aggregateVenueTotals([]);
+  // available when these records cannot be read: the figure is then absent (null),
+  // never zero, which would read as a venue where nothing was ever paid in.
+  let financialTotals: VenueTotals | null = null;
   try {
     financialTotals = (await listShiftSummariesWithStatus(env)).totals;
   } catch (e: unknown) {
     logger.warn("Failed to aggregate financial totals", { error: getErrorMessage(e) });
   }
 
-  let recentEvents: Record<string, unknown>[] = [];
+  let recentEvents: Record<string, unknown>[] | null = null;
   try {
-    const result = await _listAuditEvents(env, { limit: 10 });
+    const result = await _listAuditEventsWithStatus(env, { limit: 10 });
     recentEvents = result.events;
   } catch (e: unknown) {
     logger.warn("Failed to list audit events", { error: getErrorMessage(e) });
@@ -120,6 +121,19 @@ const MAX_CURSOR_LENGTH = 512;
 
 type IndexedCard = { uid: string; state: string; balance?: number; updatedAt: number };
 
+/** What `indexCard()` writes (utils/cardIndex.ts), and nothing else that parses. */
+function isIndexedCard(value: unknown): value is IndexedCard {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  const isFiniteNumber = (n: unknown): boolean => typeof n === 'number' && Number.isFinite(n);
+  return (
+    typeof record.uid === 'string' &&
+    typeof record.state === 'string' &&
+    isFiniteNumber(record.updatedAt) &&
+    (record.balance === undefined || isFiniteNumber(record.balance))
+  );
+}
+
 function emptyCardCounts(): Record<string, number> {
   return {
     [CARD_STATE.ACTIVE]: 0,
@@ -138,8 +152,9 @@ function emptyCardCounts(): Record<string, number> {
  * Every indexed card is read with its own store read. In the data request above, that was about
  * 8,000 reads before the shift records on the public deployment, and the reads that followed
  * failed in the same invocation: the page answered zero financial activity (issue #168). So the
- * page asks for the cards one index page at a time, and no request grows with the installation.
- * A card whose read fails is counted as unread and said so; it is not dropped as if absent.
+ * page asks for the cards one index page at a time, and no request grows with the number of cards.
+ * A listed record that cannot be read, or that is not a card, is counted as unread and said so; it is
+ * not dropped as if absent. A cursor the store does not know ends the listing there, as an empty page.
  */
 export async function handleHealthCards(request: Request, env: Env): Promise<Response> {
   const auth = requireOperator(request, env);
@@ -163,20 +178,29 @@ export async function handleHealthCards(request: Request, env: Env): Promise<Res
   const cards: IndexedCard[] = [];
   let unread = 0;
   for (let i = 0; i < reads.length; i++) {
-    const key = page.keys[i]!;
     const read = reads[i]!;
     if (read.status === 'rejected') {
       unread++;
-      logger.warn("Health cards page: a card could not be read", { key: key.name, error: getErrorMessage(read.reason) });
       continue;
     }
     // Gone between the listing and the read: not a card any more.
     if (read.value === null) continue;
+    let record: unknown;
     try {
-      cards.push(JSON.parse(read.value) as IndexedCard);
-    } catch (e: unknown) {
-      logger.warn("Health cards page: a card could not be parsed", { key: key.name, error: getErrorMessage(e) });
+      record = JSON.parse(read.value);
+    } catch {
+      record = undefined;
     }
+    if (isIndexedCard(record)) {
+      cards.push(record);
+    } else {
+      unread++;
+    }
+  }
+  // One line per page, with the counts and without the keys: the public deployment has about
+  // eight pages, and this runs on every count of the health page.
+  if (unread > 0) {
+    logger.warn("Health cards page: some cards could not be read", { listed: page.keys.length, unread });
   }
 
   const cardCounts = emptyCardCounts();

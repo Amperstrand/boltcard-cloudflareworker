@@ -51,7 +51,7 @@ export function renderHealthPage(): string {
 
         <div>
           <p class="text-sm font-semibold text-gray-400 mb-2">Card Overview</p>
-          <p id="cards-note" class="hidden text-xs text-amber-400 mb-2"></p>
+          <p id="cards-note" class="hidden text-xs text-gray-500 mb-2"></p>
           <div class="grid grid-cols-3 gap-3">
             <div class="bg-gray-800 border border-gray-700 rounded-xl p-3 text-center">
               <p class="text-xs text-gray-500 uppercase tracking-wider mb-1">Total</p>
@@ -82,6 +82,7 @@ export function renderHealthPage(): string {
 
         <div>
           <p class="text-sm font-semibold text-gray-400 mb-2">Financial Summary</p>
+          <p id="figures-note" class="hidden text-xs text-amber-400 mb-2"></p>
           <div class="bg-gray-800 border border-gray-700 rounded-xl p-4 space-y-2">
             <div class="flex justify-between items-center">
               <span class="text-sm text-gray-400">Top-ups</span>

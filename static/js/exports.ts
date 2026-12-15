@@ -8561,6 +8561,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
   var eventsTbody = document.getElementById('events-tbody');
   var noEvents = document.getElementById('no-events');
   var cardsNote = document.getElementById('cards-note');
+  var figuresNote = document.getElementById('figures-note');
 
   var refreshTimer = null;
   var firstLoad = true;
@@ -8674,21 +8675,42 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     kvLatency.textContent = lat.kvMs != null ? lat.kvMs + ' ms' : '\\u2014';
     doLatency.textContent = lat.doMs != null ? lat.doMs + ' ms' : 'n/a';
 
-    var f = data.financials || {};
-    finTopupCount.textContent = formatNum(f.topupCount) + ' txns';
-    finTopupTotal.textContent = formatNum(f.topupTotal);
-    finChargeCount.textContent = formatNum(f.chargeCount) + ' txns';
-    finChargeTotal.textContent = formatNum(f.chargeTotal);
-    finRefundCount.textContent = formatNum(f.refundCount) + ' txns';
-    finRefundTotal.textContent = formatNum(f.refundTotal);
-    finVoidCount.textContent = formatNum(f.voidCount) + ' txns';
-    finVoidTotal.textContent = formatNum(f.voidTotal);
-    finOutstanding.textContent = formatNum(f.outstandingBalance);
-    finNetCash.textContent = formatNum(f.netCashIn);
+    // The financial figures are absent when they could not be read (D-041). They are then shown
+    // as unread, never as zero: zero would read as a venue where nothing was ever paid in.
+    var f = data.financials;
+    if (f) {
+      finTopupCount.textContent = formatNum(f.topupCount) + ' txns';
+      finTopupTotal.textContent = formatNum(f.topupTotal);
+      finChargeCount.textContent = formatNum(f.chargeCount) + ' txns';
+      finChargeTotal.textContent = formatNum(f.chargeTotal);
+      finRefundCount.textContent = formatNum(f.refundCount) + ' txns';
+      finRefundTotal.textContent = formatNum(f.refundTotal);
+      finVoidCount.textContent = formatNum(f.voidCount) + ' txns';
+      finVoidTotal.textContent = formatNum(f.voidTotal);
+      finOutstanding.textContent = formatNum(f.outstandingBalance);
+      finNetCash.textContent = formatNum(f.netCashIn);
+      setFiguresNote('');
+    } else {
+      finTopupCount.textContent = '\\u2014 txns';
+      finTopupTotal.textContent = '\\u2014';
+      finChargeCount.textContent = '\\u2014 txns';
+      finChargeTotal.textContent = '\\u2014';
+      finRefundCount.textContent = '\\u2014 txns';
+      finRefundTotal.textContent = '\\u2014';
+      finVoidCount.textContent = '\\u2014 txns';
+      finVoidTotal.textContent = '\\u2014';
+      finOutstanding.textContent = '\\u2014';
+      finNetCash.textContent = '\\u2014';
+      setFiguresNote('The financial summary could not be read. It is not zero.');
+    }
 
     eventsTbody.replaceChildren();
-    var events = data.recentEvents || [];
-    if (events.length === 0) {
+    var events = data.recentEvents;
+    if (!events) {
+      noEvents.textContent = 'The recent activity could not be read.';
+      noEvents.classList.remove('hidden');
+    } else if (events.length === 0) {
+      noEvents.textContent = 'No recent activity';
       noEvents.classList.remove('hidden');
     } else {
       noEvents.classList.add('hidden');
@@ -8733,9 +8755,21 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     return { cards: {}, seen: { last1h: 0, last24h: 0, last7d: 0 }, topBalances: [] };
   }
 
-  function setCardsNote(text) {
+  function setFiguresNote(text) {
+    if (!figuresNote) return;
+    figuresNote.textContent = text;
+    if (text) {
+      figuresNote.classList.remove('hidden');
+    } else {
+      figuresNote.classList.add('hidden');
+    }
+  }
+
+  // A warning is amber; the time of the last count is gray, and stays.
+  function setCardsNote(text, warn) {
     if (!cardsNote) return;
     cardsNote.textContent = text;
+    cardsNote.className = 'text-xs mb-2 ' + (warn ? 'text-amber-400' : 'text-gray-500');
     if (text) {
       cardsNote.classList.remove('hidden');
     } else {
@@ -8751,7 +8785,8 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
 
     topBalancesTbody.replaceChildren();
     var top = figures.topBalances || [];
-    if (top.length === 0) {
+    // "No cards with balance" says the cards were counted and none has one.
+    if (top.length === 0 && figures.counted) {
       noTopBalances.classList.remove('hidden');
     } else {
       noTopBalances.classList.add('hidden');
@@ -8810,9 +8845,29 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
   }
 
   // The cards are counted one index page per request (issue #168), so that no request grows
-  // with the installation. The pages are added up here, and what could not be read is said.
+  // with the number of cards. The pages are added up here, and what could not be read is said.
   var cardsRequestId = 0;
   var MAX_CARD_PAGES = 1000;
+  // The cards change slowly: they are counted on the first load and on a manual refresh, and on an
+  // automatic refresh once the last count is this old. The note says when they were last counted.
+  var CARDS_MAX_AGE_MS = 5 * 60 * 1000;
+  var cardsCountedAt = null;
+
+  function cardsDue() {
+    return cardsCountedAt === null || Date.now() - cardsCountedAt >= CARDS_MAX_AGE_MS;
+  }
+
+  function countedAt(clock) {
+    return ' Counted at ' + formatClock(clock) + '.';
+  }
+
+  function countFailure(pages, why, shownCountAt) {
+    if (pages > 0) return 'The cards could not be counted (' + why + '). What is shown is incomplete.';
+    if (shownCountAt) {
+      return 'The cards could not be counted again (' + why + '). Shown: the count of ' + formatClock(shownCountAt) + '.';
+    }
+    return 'The cards could not be counted (' + why + ').';
+  }
 
   async function loadCards() {
     var id = ++cardsRequestId;
@@ -8820,15 +8875,19 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     var cursor = null;
     var pages = 0;
     var unread = 0;
-    renderCardFigures(emptyCardFigures());
-    setCardsNote('Counting cards\\u2026');
+    var shownCountAt = cardsCountedAt;
+    // A count that runs again keeps the figures of the last one until its first page is in.
+    if (!shownCountAt) renderCardFigures(emptyCardFigures());
+    setCardsNote('Counting cards\\u2026', false);
     try {
       do {
         var resp = await fetch('/operator/health/cards' + (cursor ? '?cursor=' + encodeURIComponent(cursor) : ''));
+        if (resp.redirected) {
+          if (id === cardsRequestId) setCardsNote('The session has ended. Reload the page to sign in again.', true);
+          return;
+        }
         if (!resp.ok) {
-          if (id === cardsRequestId) {
-            setCardsNote('The cards could not be counted (HTTP ' + resp.status + '). What is shown is incomplete.');
-          }
+          if (id === cardsRequestId) setCardsNote(countFailure(pages, 'HTTP ' + resp.status, shownCountAt), true);
           return;
         }
         var page = await resp.json();
@@ -8837,22 +8896,21 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
         unread += (page.read && Number(page.read.unread)) || 0;
         cursor = page.nextCursor || null;
         pages += 1;
-        // A newer load has started: its figures replace these.
+        // A newer count has started: its figures replace these.
         if (id !== cardsRequestId) return;
         renderCardFigures(figures);
       } while (cursor && pages < MAX_CARD_PAGES);
     } catch (e) {
-      if (id === cardsRequestId) {
-        setCardsNote('The cards could not be counted (' + (e.message || 'network error') + '). What is shown is incomplete.');
-      }
+      if (id === cardsRequestId) setCardsNote(countFailure(pages, e.message || 'network error', shownCountAt), true);
       return;
     }
+    cardsCountedAt = Date.now();
     if (unread > 0) {
-      setCardsNote(unread + (unread === 1 ? ' card could' : ' cards could') + ' not be read. The counts are short by that many.');
+      setCardsNote(unread + (unread === 1 ? ' card could' : ' cards could') + ' not be read. The counts are short by that many.' + countedAt(cardsCountedAt), true);
     } else if (cursor) {
-      setCardsNote('Stopped after ' + MAX_CARD_PAGES + ' pages. The counts are incomplete.');
+      setCardsNote('Stopped after ' + MAX_CARD_PAGES + ' pages. The counts are incomplete.' + countedAt(cardsCountedAt), true);
     } else {
-      setCardsNote('');
+      setCardsNote('Cards counted at ' + formatClock(cardsCountedAt) + '.', false);
     }
   }
 
@@ -8862,6 +8920,10 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
     }
     try {
       var resp = await fetch('/operator/health/data');
+      if (resp.redirected) {
+        showError('The session has ended. Reload the page to sign in again.');
+        return;
+      }
       if (!resp.ok) {
         showError('Failed to load data (HTTP ' + resp.status + ')');
         return;
@@ -8873,9 +8935,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
       showError('Network error: ' + (e.message || 'Could not reach server'));
       return;
     }
-    // The cards change slowly: they are counted on the first load and on a manual refresh,
-    // not on every automatic one.
-    if (withCards) {
+    if (withCards || cardsDue()) {
       await loadCards();
     }
   }
@@ -8903,7 +8963,7 @@ export const HEALTH_JS = `// health.js — classic script (no import/export)
   loadData(true);
   startAutoRefresh();
 })();`;
-export const HEALTH_JS_HASH = "50dd1c0a17a6";
+export const HEALTH_JS_HASH = "071e27ceb09c";
 
 export const CREDENTIAL_JS = `(function () {
   "use strict";

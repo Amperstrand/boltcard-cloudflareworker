@@ -1,4 +1,4 @@
-import { recordAuditEvent, _listAuditEvents } from "../utils/auditLog.js";
+import { recordAuditEvent, _listAuditEvents, _listAuditEventsWithStatus } from "../utils/auditLog.js";
 import type { Env } from "../types/core.js";
 
 type KvStore = Record<string, { value: string; opts?: { expirationTtl?: number } }>;
@@ -130,6 +130,33 @@ describe("auditLog", () => {
       const env = { UID_CONFIG: { list: async () => { throw new Error("KV down"); } } } as unknown as Env;
       const result = await _listAuditEvents(env);
       expect(result.events).toEqual([]);
+    });
+  });
+
+  describe("_listAuditEventsWithStatus", () => {
+    it("lists what the best-effort reader lists", async () => {
+      const env = makeKvEnv();
+      await recordAuditEvent(env, { action: "topup", uidHex: "04aaaaaaaaaaaa", details: { amount: 100 } });
+      await recordAuditEvent(env, { action: "charge", uidHex: "04bbbbbbbbbbbb", details: { amount: 25 } });
+      const result = await _listAuditEventsWithStatus(env);
+      expect(result.events.map((e) => e.action).sort()).toEqual(["charge", "topup"]);
+      expect(result).toEqual(await _listAuditEvents(env));
+    });
+
+    // A report must not answer "nothing happened" because the store could not be read (D-039).
+    it("lets a failed listing through", async () => {
+      const env = { UID_CONFIG: { list: async () => { throw new Error("KV down"); } } } as unknown as Env;
+      await expect(_listAuditEventsWithStatus(env)).rejects.toThrow("KV down");
+    });
+
+    it("lets a failed entry read through", async () => {
+      const env = {
+        UID_CONFIG: {
+          list: async () => ({ keys: [{ name: "audit_log:1000-aaaa" }], list_complete: true, cursor: null }),
+          get: async () => { throw new Error("KV down"); },
+        },
+      } as unknown as Env;
+      await expect(_listAuditEventsWithStatus(env)).rejects.toThrow("KV down");
     });
   });
 });

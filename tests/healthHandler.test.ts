@@ -208,7 +208,7 @@ describe("handleHealthData", () => {
     expect(data.financials.netCashIn).toBe(20500);
   });
 
-  it("keeps answering, with zero financial totals, when the shift records cannot be read", async () => {
+  it("keeps answering, with the financial totals absent, when the shift records cannot be read", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     const env = seededEnv();
@@ -224,8 +224,32 @@ describe("handleHealthData", () => {
     const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
 
     expect(resp.status).toBe(200);
-    const data = (await resp.json()) as { financials: VenueTotals };
+    const data = (await resp.json()) as { financials: VenueTotals | null; recentEvents: unknown[] | null };
     expect(warn).toHaveBeenCalledWith("Failed to aggregate financial totals", { error: "store down" });
+    // Absent, not zero: a failed read must not read as a venue where nothing was ever paid in.
+    expect(data.financials).toBeNull();
+    expect(data.financials).not.toEqual(aggregateVenueTotals([]));
+    // The recent events were read; there are none.
+    expect(data.recentEvents).toEqual([]);
+  });
+
+  it("keeps answering, with the recent events absent, when the audit records cannot be read", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const env = seededEnv();
+    const kv = env.UID_CONFIG;
+    const originalList = kv.list.bind(kv);
+    kv.list = (async (options?: KVNamespaceListOptions) => {
+      if (options?.prefix === "audit_log:") throw new Error("store down");
+      return originalList(options);
+    }) as KVNamespace["list"];
+
+    const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
+
+    expect(resp.status).toBe(200);
+    const data = (await resp.json()) as { financials: VenueTotals; recentEvents: unknown[] | null };
+    expect(warn).toHaveBeenCalledWith("Failed to list audit events", { error: "store down" });
+    expect(data.recentEvents).toBeNull();
     expect(data.financials).toEqual(aggregateVenueTotals([]));
   });
 
@@ -324,7 +348,46 @@ describe("handleHealthCards", () => {
     expect(status).toBe(200);
     expect(body.read).toEqual({ listed: 15, unread: 1 });
     expect(body.cards.total).toBe(14);
-    expect(warn).toHaveBeenCalledWith("Health cards page: a card could not be read", expect.objectContaining({ error: "store down" }));
+    // One line per page, with the counts: the public deployment has about eight pages, and the
+    // per-card lines would be logged on every count.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Health cards page: some cards could not be read", { listed: 15, unread: 1 });
+  });
+
+  it("counts a record that is not a card as unread, not as a card and not as a failed request", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new PagedKV();
+    seedFifteen(kv);
+    kv.store.set(`${CARD_INDEX_PREFIX}04eeeeeeeeeeee`, "{\"state\":");
+    kv.store.set(`${CARD_INDEX_PREFIX}04ffffffffffe0`, "null");
+    kv.store.set(`${CARD_INDEX_PREFIX}04ffffffffffe1`, JSON.stringify({ uid: "04ffffffffffe1" }));
+    kv.store.set(`${CARD_INDEX_PREFIX}04ffffffffffe2`, JSON.stringify({ uid: "04ffffffffffe2", state: "active", updatedAt: "yesterday" }));
+    kv.store.set(`${CARD_INDEX_PREFIX}04ffffffffffe3`, JSON.stringify({ uid: "04ffffffffffe3", state: "active", updatedAt: Date.now(), balance: "500" }));
+
+    const { status, body } = await fetchCards(kv);
+
+    expect(status).toBe(200);
+    expect(body.read).toEqual({ listed: 20, unread: 5 });
+    expect(body.cards.total).toBe(15);
+    expect(body.cards.active).toBe(14);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Health cards page: some cards could not be read", { listed: 20, unread: 5 });
+    expect(JSON.stringify(body)).not.toContain("store down");
+  });
+
+  it("counts the seen windows by the age of the index record", async () => {
+    const kv = new PagedKV();
+    const now = Date.now();
+    const ages = [30 * 60 * 1000, 2 * HOUR, 30 * HOUR, 8 * 24 * HOUR];
+    ages.forEach((age, i) => {
+      const uid = `04aa0000000${i}`;
+      kv.store.set(`${CARD_INDEX_PREFIX}${uid}`, cardJson(uid, "active", 0, now - age));
+    });
+
+    const { body } = await fetchCards(kv);
+
+    expect(body.cards.total).toBe(4);
+    expect(body.seen).toEqual({ last1h: 1, last24h: 2, last7d: 3 });
   });
 
   it("fails the request when the page cannot be listed, instead of answering an empty page", async () => {
@@ -337,6 +400,8 @@ describe("handleHealthCards", () => {
 
     expect(status).toBe(500);
     expect(body.cards).toBeUndefined();
+    // The store's own words stay in the log.
+    expect(JSON.stringify(body)).not.toContain("store down");
   });
 
   it("refuses a cursor that is empty or too long", async () => {

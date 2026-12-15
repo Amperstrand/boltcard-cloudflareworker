@@ -45,36 +45,42 @@ export async function recordAuditEvent(env: Env | undefined, { action, uidHex, o
   }
 }
 
-export async function _listAuditEvents(env: Env | undefined, { limit = AUDIT_LIST_DEFAULT_LIMIT, cursor }: { limit?: number; cursor?: string } = {}) {
+type AuditListOptions = { limit?: number; cursor?: string };
+
+/**
+ * The audit listing for a report that must not answer "nothing happened" on a failed store read
+ * (D-039): the listing and its reads throw, and the caller decides. An entry that does not parse
+ * is skipped, as before.
+ */
+export async function _listAuditEventsWithStatus(env: Env | undefined, { limit = AUDIT_LIST_DEFAULT_LIMIT, cursor }: AuditListOptions = {}) {
+  if (!env?.UID_CONFIG) throw new Error("The store is not bound");
+
+  const listResult = await env.UID_CONFIG.list({
+    prefix: AUDIT_PREFIX,
+    limit,
+    cursor: cursor || undefined,
+  });
+
+  const values = await Promise.all(listResult.keys.map((key) => env.UID_CONFIG!.get(key.name)));
+
+  const events: Record<string, unknown>[] = [];
+  for (const raw of values) {
+    if (!raw) continue;
+    try { events.push(JSON.parse(raw) as Record<string, unknown>); } catch { /* not an event */ }
+  }
+  events.sort((a, b) => (b.timestamp as number) - (a.timestamp as number));
+
+  return {
+    events,
+    cursor: listResult.list_complete ? null : (listResult as { cursor?: string }).cursor,
+  };
+}
+
+/** The best-effort listing: a failed read answers empty, and is logged. */
+export async function _listAuditEvents(env: Env | undefined, options: AuditListOptions = {}) {
   if (!env?.UID_CONFIG) return { events: [], cursor: null as string | null };
-
   try {
-    const listResult = await env.UID_CONFIG.list({
-      prefix: AUDIT_PREFIX,
-      limit,
-      cursor: cursor || undefined,
-    });
-
-    const events: Record<string, unknown>[] = [];
-    const values = await Promise.all(
-      listResult.keys.map((key) =>
-        env.UID_CONFIG!.get(key.name).then((raw) => {
-          if (!raw) return null;
-          try { return JSON.parse(raw); } catch { return null; }
-        }).catch(() => null)
-      )
-    );
-
-    for (const entry of values) {
-      if (entry) events.push(entry);
-    }
-
-    events.sort((a, b) => (b.timestamp as number) - (a.timestamp as number));
-
-    return {
-      events,
-      cursor: listResult.list_complete ? null : (listResult as { cursor?: string }).cursor,
-    };
+    return await _listAuditEventsWithStatus(env, options);
   } catch (e: unknown) {
     logger.warn("Failed to list audit events", { error: getErrorMessage(e) });
     return { events: [], cursor: null as string | null };

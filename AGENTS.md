@@ -244,7 +244,7 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 | GET | `/operator/cards/:uid/export` | `handleCardExport()` | Export card DO state (JSON) |
 | POST | `/operator/cards/:uid/restore` | `handleCardRestore()` | Restore card DO state from export |
 | GET | `/operator/health` | `handleHealthPage()` | Operator health dashboard page |
-| GET | `/operator/health/data` | `handleHealthData()` | Operator health dashboard data (JSON: system, latency, financial totals, recent events; `cards` is null) |
+| GET | `/operator/health/data` | `handleHealthData()` | Operator health dashboard data (JSON: system, latency, financial totals, recent events; `cards` is null; an unread figure is `null`, never zero) |
 | GET | `/operator/health/cards` | `handleHealthCards()` | Health dashboard card figures, one page of the card index per request (JSON, `cursor` names the next page) |
 | GET | `/operator/audit/export` | `handleAuditExport()` | Operator audit log export |
 | GET | `/operator/shift/report` | `handleShiftReportPage()` | Operator shift report page |
