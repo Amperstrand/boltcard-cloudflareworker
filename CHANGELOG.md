@@ -58,6 +58,20 @@ state; the full account of a change is in the pull request.
   story was checked against a defect injection, each caught (pull request #207).
 
 ### Fixed
+- A shift record or an audit event that is listed but cannot be read is not dropped as if it were
+  absent. The shift reader counted what it read and nothing else, so the venue totals were those of the
+  records it could read and `/operator/health/data` answered them as `financials`. The reader now counts
+  the listed records the store answered nothing for and those that are not a record. A listing that could
+  read none of them throws, as the audit reader does since issue #202, so the shift report and the
+  reconciliation data answer 500 and the health page shows the financial figures as unread. One that
+  could read some answers `unread`: the reconciliation data carries it and its page says so, the shift
+  report repeats it in the `X-Shift-Report-Unread` header and a banner, and the health data leaves
+  `financials` absent, as it now does when the listing stopped at its page bound. While no record has
+  been read, a page that reads none is followed three pages at the most, as the audit reader does. The
+  audit export answers `X-Audit-Export-Unread` with the number of listed entries it could not read and
+  logs them in one line, where it logged one line per malformed entry and nothing for a listed entry
+  that answered nothing; an export that could read no event although events are listed, or while the
+  store says there is more, answers 500 (issue #204, decision D-044, pull request #PRNUM).
 - The recent activity of the health page (`/operator/health`) lists the newest audit events, newest
   first, where it listed the ten oldest surviving ones. A store lists a prefix from its first key, so
   the page is read backwards from the clock: the widest aligned range of the clock's timestamp that one

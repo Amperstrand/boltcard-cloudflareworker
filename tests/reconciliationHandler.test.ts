@@ -36,7 +36,7 @@ vi.mock("../utils/shiftSummary.js", async (importOriginal) => {
   const listShiftSummaries = vi.fn();
   const listShiftSummariesWithStatus = vi.fn(async (env: unknown) => {
     const summaries = await listShiftSummaries(env as never);
-    return { summaries, totals: actual.aggregateVenueTotals(summaries), totalShifts: summaries.length, truncated: false };
+    return { summaries, totals: actual.aggregateVenueTotals(summaries), totalShifts: summaries.length, truncated: false, unread: 0 };
   });
   return { ...actual, listShiftSummaries, listShiftSummariesWithStatus };
 });
@@ -289,6 +289,7 @@ describe("shift-record listing bound in the reconciliation data", () => {
       totals: { ...zeroVenueTotals, topupTotal: 500 },
       totalShifts: 1,
       truncated: true,
+      unread: 0,
     });
 
     const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
@@ -317,7 +318,7 @@ describe("shift-record listing bound in the reconciliation data", () => {
       voidTotal: 0,
     };
     const totals = { ...zeroVenueTotals, topupCount: 205, topupTotal: 20500, outstandingBalance: 20500, netCashIn: 20500 };
-    mockListShiftSummariesWithStatus.mockResolvedValueOnce({ summaries: [listed], totals, totalShifts: 205, truncated: false });
+    mockListShiftSummariesWithStatus.mockResolvedValueOnce({ summaries: [listed], totals, totalShifts: 205, truncated: false, unread: 0 });
 
     const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
 
@@ -342,5 +343,44 @@ describe("shift-record listing bound in the reconciliation data", () => {
     expect(res.status).toBe(200);
     const body = (await res.json()) as { truncated?: boolean };
     expect(body.truncated).toBe(false);
+  });
+
+  // A listed record that cannot be read is not dropped as if it were absent:
+  // the response says how many, for the totals are short by them (issue #204).
+  it("the response says how many shift records could not be read", async () => {
+    mockListShiftSummariesWithStatus.mockResolvedValueOnce({
+      summaries: [],
+      totals: { ...zeroVenueTotals, topupTotal: 500 },
+      totalShifts: 1,
+      truncated: false,
+      unread: 2,
+    });
+
+    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { unread?: number }).unread).toBe(2);
+  });
+
+  it("a listing that read every record answers zero", async () => {
+    mockListShiftSummaries.mockResolvedValue([]);
+    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { unread?: number }).unread).toBe(0);
+  });
+
+  it("answers 500 when the shift records are listed but none can be read", async () => {
+    const env = makeAuthedEnv();
+    env.UID_CONFIG = {
+      list: async () => ({ keys: [{ name: "shift_op:shift-gone-1:000000000001000-0" }], list_complete: true, cacheStatus: null }),
+      get: async () => null,
+    } as unknown as KVNamespace;
+    const actual = await vi.importActual<typeof import("../utils/shiftSummary.js")>("../utils/shiftSummary.js");
+    mockListShiftSummariesWithStatus.mockImplementationOnce(actual.listShiftSummariesWithStatus);
+
+    const resp = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), env);
+
+    expect(resp.status).toBe(500);
+    expect(await resp.text()).not.toContain("none could be read");
   });
 });

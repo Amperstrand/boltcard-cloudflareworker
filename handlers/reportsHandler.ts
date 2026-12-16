@@ -34,6 +34,8 @@ interface CollectedAuditEvents {
   pagesRead: number;
   truncated: boolean;
   truncatedReason: AuditExportTruncatedReason | null;
+  /** The listed entries that could not be read: the store answered nothing, or not an event (issue #204). */
+  unread: number;
 }
 
 function csvEscape(value: unknown): string {
@@ -67,6 +69,10 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
   let pagesRead = 0;
   let truncated = false;
   let truncatedReason: AuditExportTruncatedReason | null = null;
+  // What could not be read is counted and said once: it used to be dropped without a trace (issue #204).
+  let missing = 0;
+  let malformed = 0;
+  let listComplete = true;
 
   for (let page = 0; page < maxPages; page++) {
     if (page > 0 && now() - startedAt >= timeBudgetMs) {
@@ -81,6 +87,7 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
       cursor,
     });
     pagesRead += 1;
+    listComplete = listResult.list_complete;
 
     const pageKeys: string[] = [];
     for (const key of listResult.keys) {
@@ -99,14 +106,19 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
       const batch = pageKeys.slice(i, i + KV_GET_BATCH_SIZE);
       const raws = await Promise.all(batch.map((name) => kv.get(name)));
       for (const raw of raws) {
-        if (raw === null) continue;
+        if (raw === null) {
+          missing += 1;
+          continue;
+        }
         try {
           const parsed: unknown = JSON.parse(raw);
           if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
             events.push(parsed as Record<string, unknown>);
+          } else {
+            malformed += 1;
           }
         } catch {
-          logger.warn("Skipping malformed audit event JSON during export");
+          malformed += 1;
         }
       }
     }
@@ -119,6 +131,23 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
       truncated = true;
       truncatedReason = "page_limit";
     }
+  }
+
+  // Events listed but none read, or pages that stay empty while the store says
+  // there is more: a store that could not be read, not an empty audit log.
+  const listed = seenKeys.size;
+  if (events.length === 0 && (listed > 0 || !listComplete)) {
+    logger.warn("Audit export: events are listed but none could be read", {
+      pages: pagesRead,
+      listed,
+      missing,
+      malformed,
+      more: !listComplete,
+    });
+    throw new Error("Audit events are listed but none could be read");
+  }
+  if (missing + malformed > 0) {
+    logger.warn("Audit export: some listed events could not be read", { pages: pagesRead, listed, missing, malformed });
   }
 
   events.sort((a, b) => {
@@ -136,7 +165,7 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
     });
   }
 
-  return { events, pagesRead, truncated, truncatedReason };
+  return { events, pagesRead, truncated, truncatedReason, unread: missing + malformed };
 }
 
 export async function handleAuditExport(
@@ -165,6 +194,7 @@ export async function handleAuditExport(
       "X-Audit-Export-Truncated": collected.truncated ? "true" : "false",
       "X-Audit-Export-Pages": String(collected.pagesRead),
       "X-Audit-Export-Count": String(events.length),
+      "X-Audit-Export-Unread": String(collected.unread),
     };
     if (collected.truncated && collected.truncatedReason) {
       commonHeaders["X-Audit-Export-Truncated-Reason"] = collected.truncatedReason;
@@ -226,6 +256,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
     let totals: VenueTotals;
     let scopeLabel: string;
     let truncated = false;
+    let unread = 0;
     let omittedShifts = 0;
 
     if (hasShiftParam) {
@@ -239,12 +270,14 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
       summaries = [single.summary];
       totals = aggregateVenueTotals(summaries);
       truncated = single.truncated;
+      unread = single.unread;
       scopeLabel = `Shift ${single.summary.shiftId}`;
     } else {
       const listing = await listShiftSummariesWithStatus(env);
       summaries = listing.summaries;
       totals = listing.totals;
       truncated = listing.truncated;
+      unread = listing.unread;
       omittedShifts = listing.totalShifts - listing.summaries.length;
       scopeLabel = "All shifts";
     }
@@ -289,6 +322,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
   <h1>Shift Report</h1>
   <p class="meta">Generated ${now} · Scope: ${escapeHtml(scopeLabel)} · Version ${BUILD_REVISION} · Currency: ${escapeHtml(currency)}</p>
   ${truncated ? `<div id="truncation-warning" role="alert" style="background:#78350f;border:1px solid #f59e0b;color:#fef3c7;padding:0.75rem 1rem;border-radius:0.5rem;margin-bottom:1rem;font-size:0.875rem">Warning: shift records were truncated at the listing limit. Displayed totals are incomplete.</div>` : ""}
+  ${unread > 0 ? `<div id="unread-warning" role="alert" style="background:#7f1d1d;border:1px solid #ef4444;color:#fee2e2;padding:0.75rem 1rem;border-radius:0.5rem;margin-bottom:1rem;font-size:0.875rem">Warning: ${unread.toLocaleString()} shift record${unread === 1 ? "" : "s"} could not be read. Displayed totals are incomplete.</div>` : ""}
   ${omittedShifts > 0 ? `<div id="listing-note" role="status" style="color:#9ca3af;padding:0.5rem 0;margin-bottom:1rem;font-size:0.8125rem">Table: the ${summaries.length.toLocaleString()} most recent of the ${(summaries.length + omittedShifts).toLocaleString()} shifts found. Totals: every shift found.</div>` : ""}
   <button id="print-report-btn" type="button" class="no-print" style="background:#10b981;color:white;border:none;padding:0.5rem 1rem;border-radius:0.5rem;cursor:pointer;margin-bottom:1rem">Print / Save PDF</button>
 
@@ -346,6 +380,7 @@ export async function handleShiftReportPage(request: Request, env: Env): Promise
       headers: {
         "Content-Type": "text/html; charset=utf-8",
         "X-Shift-Report-Truncated": truncated ? "true" : "false",
+        "X-Shift-Report-Unread": String(unread),
       },
     });
   } catch (e: unknown) {

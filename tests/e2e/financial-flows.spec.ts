@@ -311,4 +311,44 @@ test.describe(`Reconciliation Page (${provider.name} provider)`, () => {
     await expect(page.locator("#listing-note")).toHaveText("");
     await expect(warning).toBeHidden();
   });
+
+  // A listed record that could not be read is not dropped as if it were absent:
+  // the page says how many, for the totals are short by them (issue #204).
+  test("reconciliation page says how many shift records could not be read, and warns only when there are some", async ({ page }) => {
+    await operatorLogin(page);
+
+    const venueTotals = {
+      topupCount: 1, topupTotal: 500, chargeCount: 0, chargeTotal: 0,
+      refundCount: 0, refundTotal: 0, voidCount: 0, voidTotal: 0,
+      outstandingBalance: 500, netCashIn: 500,
+    };
+    let payload: Record<string, unknown> = { summaries: [], venueTotals, truncated: false, totalShifts: 1, shiftsOmitted: 1, unread: 0 };
+    await page.route("**/operator/reconciliation/data", async (route) => {
+      await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(payload) });
+    });
+
+    await page.goto("/operator/reconciliation", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#as-of")).toContainText("As of");
+    const unread = page.locator("#unread-warning");
+    // Every record read: no warning.
+    await expect(unread).toBeHidden();
+
+    // Two records listed but not read: the totals shown are short by them.
+    payload = { summaries: [], venueTotals, truncated: false, totalShifts: 1, shiftsOmitted: 1, unread: 2 };
+    await page.locator("#refresh-btn").click();
+    await expect(unread).toBeVisible();
+    await expect(unread).toHaveText("Warning: 2 shift records could not be read. Displayed totals are incomplete.");
+    await expect(unread).toHaveAttribute("role", "alert");
+    await page.screenshot({ path: "test-results/reconciliation-unread.png" });
+
+    // One record.
+    payload = { summaries: [], venueTotals, truncated: false, totalShifts: 1, shiftsOmitted: 1, unread: 1 };
+    await page.locator("#refresh-btn").click();
+    await expect(unread).toHaveText("Warning: 1 shift record could not be read. Displayed totals are incomplete.");
+
+    // Read again: the warning goes away.
+    payload = { summaries: [], venueTotals, truncated: false, totalShifts: 1, shiftsOmitted: 1, unread: 0 };
+    await page.locator("#refresh-btn").click();
+    await expect(unread).toBeHidden();
+  });
 });

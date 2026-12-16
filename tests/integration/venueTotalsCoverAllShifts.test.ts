@@ -18,6 +18,7 @@ interface ReconResponse {
   totalShifts: number;
   shiftsOmitted: number;
   truncated: boolean;
+  unread: number;
   venueTotals: { topupCount: number; topupTotal: number; outstandingBalance: number; netCashIn: number };
 }
 
@@ -66,6 +67,8 @@ describe("venue totals cover every shift", () => {
     expect(after.summaries).toHaveLength(200);
     expect(after.shiftsOmitted).toBe(after.totalShifts - after.summaries.length);
     expect(after.shiftsOmitted).toBe(before.totalShifts + SEEDED_SHIFTS - 200);
+    // Every listed shift record was read (issue #204).
+    expect(after.unread).toBe(0);
     expect(after.truncated).toBe(false);
   });
 
@@ -74,6 +77,7 @@ describe("venue totals cover every shift", () => {
     const resp = await apiFetch("/operator/shift/report");
     expect(resp.status).toBe(200);
     expect(resp.headers.get("X-Shift-Report-Truncated")).toBe("false");
+    expect(resp.headers.get("X-Shift-Report-Unread")).toBe("0");
     const html = await resp.text();
 
     const topups = html.match(/<div class="total-label">Top-ups<\/div>\s*<div class="total-value[^"]*"[^>]*>([^<]+)<\/div>/)?.[1]?.trim();
@@ -82,6 +86,7 @@ describe("venue totals cover every shift", () => {
       `Table: the ${reconNow.summaries.length.toLocaleString()} most recent of the ${reconNow.totalShifts.toLocaleString()} shifts found. Totals: every shift found.`,
     );
     expect(html).not.toContain('id="truncation-warning"');
+    expect(html).not.toContain('id="unread-warning"');
     expect((html.match(/<tbody[^>]*>([\s\S]*?)<\/tbody>/i)?.[1]?.match(/<tr\b/gi) ?? []).length).toBe(reconNow.summaries.length);
   });
 });

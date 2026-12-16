@@ -71,6 +71,8 @@ describe("Audit trail export and shift report", () => {
       expect(exportResp.headers.get("Content-Disposition")).toMatch(/attachment; filename="audit-export-\d+\.json"/);
       expect(exportResp.headers.get("Cache-Control")).toContain("no-store");
       expect(exportResp.headers.get("X-Audit-Export-Truncated")).toBe("false");
+      // Every listed event was read (issue #204).
+      expect(exportResp.headers.get("X-Audit-Export-Unread")).toBe("0");
 
       const events = (await exportResp.json()) as AuditExportEvent[];
       const forCard = events.filter((ev) => ev.uid === uid);
@@ -95,6 +97,8 @@ describe("Audit trail export and shift report", () => {
       expect(exportResp.headers.get("Content-Type")).toContain("text/csv");
       expect(exportResp.headers.get("Content-Disposition")).toMatch(/attachment; filename="audit-export-\d+\.csv"/);
       expect(exportResp.headers.get("X-Audit-Export-Truncated")).toBe("false");
+      // Every listed event was read (issue #204).
+      expect(exportResp.headers.get("X-Audit-Export-Unread")).toBe("0");
 
       const csv = await exportResp.text();
       const lines = csv.split("\n");
