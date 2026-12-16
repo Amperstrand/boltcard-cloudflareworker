@@ -118,6 +118,20 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect(events.filter((event) => event.uid === uid).map((event) => event.action)).toEqual(["terminate", "request_wipe"]);
   });
 
+  it("the wipe page's terminate is in the audit export under the operator's shift, with the card's former state", async () => {
+    const uid = makeUid();
+    const { k1, k2 } = deriveKeys(uid);
+    expect((await cardTap(uid, k1, k2, 1)).status).toBe(200);
+    expect((await apiFetch(`/wipe?uid=${uid}`)).status).toBe(200);
+
+    const exported = await apiFetch("/operator/audit/export?format=json");
+    const own = ((await exported.json()) as Array<{ uid: string | null; action: string; operator: string | null; details: Record<string, unknown> }>).filter((event) => event.uid === uid);
+    expect(own).toEqual([
+      { id: expect.any(String), timestamp: expect.any(Number), action: "terminate", uid, operator: expect.any(String), details: { via: "wipe_page", previous_state: "discovered" } },
+    ]);
+    expect(own[0]?.operator).toBeTruthy();
+  });
+
   it("answers, for a card that is already terminated, the keys of the key version it carried, as it did the first time", async () => {
     const uid = makeUid();
     // Provisioned, activated and stopped on its first key version, then provisioned again and activated
