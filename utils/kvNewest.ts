@@ -13,8 +13,8 @@
  *   What was found by then is the newest of what was read to its end.
  *
  * A key is a timestamp in full (`timestampDigits` characters, a number written without leading zeros
- * lost), then anything: the search depends on no other position's characters. Keys dated beyond the clock are not answered, and ranges above the clock's are
- * not searched.
+ *  * lost), then anything: the search depends on no other position's characters. Keys dated beyond the
+ * clock are not answered, and ranges above the clock's are not searched.
  *
  * A page that shows no key while saying there are more is followed `emptyPageSteps` pages; one that
  * stays empty hides its range. At the clock's own range, at a range walked back to, or inside a range
@@ -22,9 +22,9 @@
  * newest. A wider range is asked only to find where to start, and its first page holds the oldest
  * keys there are: there such a page is not followed, and the search goes on to the next narrower
  * range. When the ranges read hold fewer keys than are wanted, that page is asked for again and
- * followed: one that shows keys now, or says its range is at its end, hid nothing that lasts, and
- * what was found stands; one that stays empty may hold keys that belong among the newest, and the
- * search is hidden.
+ * followed, as a range walked back to is: one that lists again, or says its range is at its end,
+ * passes, and what was found stands; one that stays empty may hold keys that belong among the
+ * newest, and the search is hidden.
  *
  * Two premises. A hidden page's keys lie before its cursor, at the start of its range, so they are
  * older than everything the search reads nearer the clock. And a listing shows every key the store
@@ -90,7 +90,7 @@ export async function newestKeyNames(
 
   const showsNothing = (page: Page): boolean => page.keys.length === 0;
 
-  /** A page that shows no key while saying there are more: the store hides the range. */
+  /** Whether a page shows no key while saying there are more. */
   const hides = (page: Page): boolean => showsNothing(page) && !page.list_complete;
 
   const dated = (name: string) => name.slice(prefix.length, prefix.length + digits);
@@ -201,9 +201,9 @@ export async function newestKeyNames(
   }
 
   // Fewer keys than are wanted were found behind a wide range's empty first page. Ask for each
-  // such page once more and follow it: one that shows keys now, or says its range is at its end,
-  // hid nothing that lasts, and what was found stands; one that stays empty may hold keys that
-  // belong among the newest, and the search is hidden.
+  // such page once more and follow it, as a range walked back to is: one that lists again, or says
+  // its range is at its end, passes, and what was found stands; one that stays empty may hold keys
+  // that belong among the newest, and the search is hidden.
   if (!hidden && !exhausted && hiddenScopes.length > 0 && names.length < want) {
     for (const scope of hiddenScopes) {
       page = await listRange(scope);

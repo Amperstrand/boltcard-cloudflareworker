@@ -65,10 +65,10 @@ state; the full account of a change is in the pull request.
   activity as unread after four listings, although every range near the clock lists. A wide range is
   asked only to find where to start, so such a page there is now passed and the search goes on to
   the next narrower range. The pass holds when the ranges read hold as many events as are wanted.
-  When they hold fewer, the page is asked for again and followed: one that shows events now hid
-  nothing that lasts, and what was found stands; one that stays empty may hold events that belong
-  among the newest, and the search is hidden as before — the rule of #201, that a listing which goes
-  on through empty pages is not an empty history. At the clock's own range, at a range walked back
+  When they hold fewer, the page is asked for again and followed, as a range walked back to is: one
+  that lists again passes, and what was found stands; one that stays empty may hold events that
+  belong among the newest, and the search is hidden as before — the rule of #201, that a listing
+  which goes on through empty pages is not an empty history. At the clock's own range, at a range walked back
   to and inside a range read in order, such a page still ends the search. A store whose whole-prefix
   listing alone hides, with fewer events than are shown, costs five listings on that prefix instead
   of four; a store that hides every listing costs sixteen instead of four, within the budget of 40;

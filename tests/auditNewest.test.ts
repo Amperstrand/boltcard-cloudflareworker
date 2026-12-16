@@ -392,7 +392,7 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
   // A wide range is asked only to find where to start, and its first page holds the oldest keys: a
   // hidden page there moves the search on to the next narrower range. Only a hidden range that may
   // hold the newest stops it (issue #214).
-  it("answers the newest when only the whole prefix hides its first page, one listing more than a healthy store", async () => {
+  it("answers the newest when only the whole prefix hides, one listing more than a healthy store", async () => {
     for (const seed of [3, 5, 8]) {
       const kv = new OrderedKV();
       const all = await seedStore(kv, seed, 40);
@@ -694,7 +694,7 @@ describe("listNewestAuditEvents: what the health page shows as its recent activi
     expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: 3, listings: 7 });
   });
 
-  it("answers the newest events when only the whole prefix hides its first page", async () => {
+  it("answers the newest events when only the whole prefix hides", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     const kv = new OrderedKV();
