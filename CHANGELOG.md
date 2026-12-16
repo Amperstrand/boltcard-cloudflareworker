@@ -58,6 +58,21 @@ state; the full account of a change is in the pull request.
   story was checked against a defect injection, each caught (pull request #207).
 
 ### Fixed
+- The search for the newest audit events no longer stops at a hidden first page of a wide range. It
+  asks ever narrower ranges of the clock's timestamp where to start, and a listing that stayed empty
+  while the store says there is more hid the range at every level alike: a store that hid a page in
+  its whole-prefix listing alone, the first pages, which hold the oldest keys, answered the recent
+  activity as unread after four listings, although every range near the clock lists. A wide range is
+  asked only to find where to start, so such a page there is now passed and the search goes on to
+  the next narrower range. The pass holds when the ranges read hold as many events as are wanted.
+  When they hold fewer, the page is asked for again and followed, as a range walked back to is: one
+  that lists again passes, and what was found stands; one that stays empty may hold events that
+  belong among the newest, and the search is hidden as before — the rule of #201, that a listing
+  which goes on through empty pages is not an empty history. At the clock's own range, at a range walked back
+  to and inside a range read in order, such a page still ends the search. A store whose whole-prefix
+  listing alone hides, with fewer events than are shown, costs five listings on that prefix instead
+  of four; a store that hides every listing costs sixteen instead of four, within the budget of 40;
+  both answer as before (issue #214, decision D-043 as amended, pull request #215).
 - A shift record or an audit event that is listed but cannot be read is not dropped as if it were
   absent. The shift reader counted what it read and nothing else, so the venue totals were those of the
   records it could read and `/operator/health/data` answered them as `financials`. The reader now counts

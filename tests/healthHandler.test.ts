@@ -329,7 +329,10 @@ describe("handleHealthData", () => {
 
     const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
 
-    expect(lists).toBe(4);
+    // A wide range that hides its first page is narrowed, not followed (issue #214). The ranges
+    // nearer the clock hold nothing here, so the page is asked for again and followed, as a range
+    // walked back to is; it stays empty, and the events stay unread. The whole prefix is asked once more than before, five in all.
+    expect(lists).toBe(5);
     expect(warn).toHaveBeenCalledWith("Audit events are listed but none could be read", { listed: 0, missing: 0, malformed: 0, more: true });
     expect(warn).toHaveBeenCalledWith("Failed to list audit events", { error: "Audit events are listed but none could be read" });
     const data = (await resp.json()) as { financials: VenueTotals; recentEvents: unknown[] | null };

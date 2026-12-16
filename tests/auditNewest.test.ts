@@ -129,8 +129,25 @@ const hex = (i: number) => i.toString(16).padStart(8, "0");
 /** The start of the aligned range of `size` milliseconds that holds `at`. */
 const rangeStart = (at: number, size: number) => Math.floor(at / size) * size;
 
+const newestIn = (kv: KVNamespace, shape: KeyShape = SHAPE, want = 10, maxListings = AUDIT_NEWEST_MAX_LISTINGS) =>
+  newestKeyNames(kv, PREFIX, want, maxListings, String(NOW), shape);
 const newest = (kv: OrderedKV, shape: KeyShape = SHAPE, want = 10, maxListings = AUDIT_NEWEST_MAX_LISTINGS) =>
-  newestKeyNames(kv.namespace(), PREFIX, want, maxListings, String(NOW), shape);
+  newestIn(kv.namespace(), shape, want, maxListings);
+
+/** The store, where the first listing of each of `scopes` shows an empty page that says there is more, once. */
+function emptyOnce(kv: OrderedKV, ...scopes: string[]): KVNamespace {
+  const once = new Set(scopes);
+  return {
+    list: async (options: { prefix?: string; limit?: number; cursor?: string } = {}) => {
+      if (options.cursor === undefined && once.delete(options.prefix ?? "")) {
+        kv.listings += 1;
+        kv.scopes.push(options.prefix ?? "");
+        return { keys: [], list_complete: false, cursor: "0" };
+      }
+      return kv.list(options);
+    },
+  } as unknown as KVNamespace;
+}
 
 function envWith(kv: OrderedKV): Parameters<typeof listNewestAuditEvents>[0] {
   return { UID_CONFIG: kv.namespace() } as unknown as Parameters<typeof listNewestAuditEvents>[0];
@@ -368,7 +385,187 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
       },
     };
     const found = await newestKeyNames(hiding as unknown as KVNamespace, PREFIX, 10, AUDIT_NEWEST_MAX_LISTINGS, String(NOW), SHAPE);
-    expect(found).toEqual({ names: [], listings: 4, exhausted: false, hidden: true });
+    // Twelve wide ranges at one listing each, then the clock's own, stepped as ever (issue #214).
+    expect(found).toEqual({ names: [], listings: 16, exhausted: false, hidden: true });
+  });
+
+  // A wide range is asked only to find where to start, and its first page holds the oldest keys: a
+  // hidden page there moves the search on to the next narrower range. Only a hidden range that may
+  // hold the newest stops it (issue #214).
+  it("answers the newest when only the whole prefix hides, one listing more than a healthy store", async () => {
+    for (const seed of [3, 5, 8]) {
+      const kv = new OrderedKV();
+      const all = await seedStore(kv, seed, 40);
+      kv.hiding.add(PREFIX);
+      const healthy = new OrderedKV();
+      await seedStore(healthy, seed, 40);
+
+      const found = await newest(kv);
+      const cost = await newest(healthy);
+
+      expect(found.names, `seed ${seed}`).toEqual(all.slice(-10));
+      expect(found.hidden, `seed ${seed}`).toBe(false);
+      expect(found.exhausted, `seed ${seed}`).toBe(false);
+      expect(found.listings, `seed ${seed}`).toBe(cost.listings + 1);
+    }
+  });
+
+  it("answers forty-five thousand events' newest, in a healthy store's six listings, when the whole prefix hides", async () => {
+    const seedMany = async (kv: OrderedKV) => {
+      for (let i = 0; i < 45000; i++) await kv.put(`${PREFIX}${NOW - 1000 - i * Math.floor((90 * DAY) / 45000) + ((i * 7919) % 1727)}-${hex(i)}`, "{}");
+    };
+    const kv = new OrderedKV();
+    await seedMany(kv);
+    const healthy = new OrderedKV();
+    await seedMany(healthy);
+    kv.hiding.add(PREFIX);
+
+    const found = await newest(kv);
+
+    expect(found.names).toEqual(truthOf(healthy));
+    expect(found.hidden).toBe(false);
+    expect(found.listings).toBe(6);
+  });
+
+  it("on three hundred stores whose whole prefix hides, answers exactly the newest keys", async () => {
+    for (let seed = 1; seed <= 300; seed++) {
+      const kv = new OrderedKV();
+      const count = Math.floor(generator(seed * 7919)() * 3000);
+      await seedStore(kv, seed, count);
+      kv.hiding.add(PREFIX);
+
+      const found = await newest(kv);
+
+      expect(found.names, `seed ${seed}`).toEqual(truthOf(kv));
+      expect(found.hidden, `seed ${seed}`).toBe(false);
+      expect(found.exhausted, `seed ${seed}`).toBe(false);
+      expect(found.listings, `seed ${seed}`).toBeLessThanOrEqual(AUDIT_NEWEST_MAX_LISTINGS);
+    }
+  });
+
+  it("still stops at a hidden range it walks back into, after a wide one was passed", async () => {
+    const kv = new OrderedKV();
+    const range = rangeStart(NOW, 10 ** 8);
+    for (let i = 0; i < 3; i++) await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5);
+    for (let i = 0; i < 1200; i++) await putEvent(kv, range - 10 ** 8 + ((i * 7919) % (10 ** 8 - 1000)), () => 0.5);
+    for (let i = 0; i < 7; i++) await putEvent(kv, range - 2 * 10 ** 8 + 5000 + i * 1000, () => 0.5);
+    kv.hiding.add(PREFIX);
+    kv.hiding.add(PREFIX + String(range - 10 ** 8).slice(0, 5));
+
+    const found = await newest(kv, SHAPE, 10, 1000);
+
+    expect(found.hidden).toBe(true);
+    expect(found.names).toHaveLength(3);
+  });
+
+  it("still stops when the clock's own range hides, in sixteen listings", async () => {
+    const kv = new OrderedKV();
+    // More than a page inside the clock's hundred milliseconds, dated beyond the clock: the search
+    // narrows from the widest range down to the clock's own ten.
+    const x = rangeStart(NOW, 100);
+    for (let i = 0; i < 1200; i++) await kv.put(`${PREFIX}${x + (i % 100)}-${hex(i)}`, "{}");
+    kv.hiding.add(PREFIX + String(NOW).slice(0, 12));
+
+    const found = await newest(kv);
+
+    expect(found).toEqual({ names: [], listings: 16, exhausted: false, hidden: true });
+  });
+
+  it("a hiding whole prefix with fewer keys than are wanted is hidden, not a short history", async () => {
+    const kv = new OrderedKV();
+    const all: string[] = [];
+    for (let i = 0; i < 3; i++) all.push(await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5));
+    kv.hiding.add(PREFIX);
+
+    const found = await newest(kv);
+
+    expect(found.names).toEqual(all.sort());
+    expect(found.hidden).toBe(true);
+  });
+
+  it("hides behind a whole prefix that stays empty until the ranges read hold as many keys as are wanted", async () => {
+    for (let count = 0; count <= 12; count++) {
+      const kv = new OrderedKV();
+      const random = generator(11);
+      const all: string[] = [];
+      for (let i = 0; i < count; i++) all.push(await putEvent(kv, NOW - 1000 - i * 1000, random));
+      kv.hiding.add(PREFIX);
+
+      const found = await newest(kv);
+
+      // Up to nine: the page is asked for again and followed, four listings, and stays empty.
+      expect(found.hidden, `${count} keys`).toBe(count < 10);
+      expect(found.exhausted, `${count} keys`).toBe(false);
+      expect(found.names, `${count} keys`).toEqual(all.sort().slice(-10));
+      expect(found.listings, `${count} keys`).toBe(count < 10 ? 7 : 2);
+    }
+  });
+
+  it("asks again for each wide page that showed nothing, when fewer keys than are wanted were found", async () => {
+    const kv = new OrderedKV();
+    const all: string[] = [];
+    for (let i = 0; i < 3; i++) all.push(await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5));
+    // The widest range and the clock's first digit each show an empty page once.
+
+    const found = await newestIn(emptyOnce(kv, PREFIX, PREFIX + "1"));
+
+    // Asked once each, then asked again, once each; the seven empty two-digit ranges before the
+    // clock's lie between.
+    expect(found).toEqual({ names: all.sort(), listings: 12, exhausted: false, hidden: false });
+    expect(kv.scopes.filter((scope) => scope === PREFIX)).toHaveLength(2);
+    expect(kv.scopes.filter((scope) => scope === PREFIX + "1")).toHaveLength(2);
+  });
+
+  it("answers a small store whose whole-prefix listing showed an empty page once, as before", async () => {
+    for (const count of [1, 3, 9, 10]) {
+      const kv = new OrderedKV();
+      const random = generator(13);
+      const all: string[] = [];
+      for (let i = 0; i < count; i++) all.push(await putEvent(kv, NOW - 1000 - i * 1000, random));
+      const found = await newestIn(emptyOnce(kv, PREFIX));
+
+      expect(found.names, `${count} keys`).toEqual(all.sort().slice(-10));
+      expect(found.hidden, `${count} keys`).toBe(false);
+      // Ten keys are enough: the page is not asked for again. Fewer: it is, and shows its keys.
+      expect(found.listings, `${count} keys`).toBe(count < 10 ? 4 : 2);
+    }
+  });
+
+  it("says it was cut short when the budget ends while a hidden wide page is asked for again", async () => {
+    const kv = new OrderedKV();
+    const all: string[] = [];
+    for (let i = 0; i < 3; i++) all.push(await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5));
+    kv.hiding.add(PREFIX);
+
+    const found = await newest(kv, SHAPE, 10, 5);
+
+    // Three listings to find the three keys; the second ask of the whole prefix gets two.
+    expect(found).toEqual({ names: all.sort(), listings: 5, exhausted: true, hidden: false });
+  });
+
+  it("counts only keys dated no later than the clock toward passing a hidden wide range", async () => {
+    const kv = new OrderedKV();
+    const onTime: string[] = [];
+    for (let i = 0; i < 3; i++) onTime.push(await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5));
+    for (let i = 0; i < 10; i++) await putEvent(kv, NOW + 100 + i, () => 0.5);
+    kv.hiding.add(PREFIX);
+
+    const found = await newest(kv);
+
+    expect(found.names).toEqual(onTime.sort());
+    expect(found.hidden).toBe(true);
+  });
+
+  it("is cut short by its budget, and not called hidden, when every range hides and the budget is smaller", async () => {
+    let listings = 0;
+    const hiding = {
+      list: async () => {
+        listings += 1;
+        return { keys: [], list_complete: false, cursor: String(listings) };
+      },
+    };
+    const found = await newestKeyNames(hiding as unknown as KVNamespace, PREFIX, 10, 10, String(NOW), SHAPE);
+    expect(found).toEqual({ names: [], listings: 10, exhausted: true, hidden: false });
   });
 
   it("on three hundred stores of random shape, answers exactly the newest keys, within the budget", async () => {
@@ -482,6 +679,32 @@ describe("listNewestAuditEvents: what the health page shows as its recent activi
     expect(found.listings).toBeLessThan(AUDIT_NEWEST_MAX_LISTINGS);
     await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("Audit events are listed but the newest could not be read");
     expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: found.names.length, listings: found.listings });
+  });
+
+  it("refuses, as before, when the whole prefix hides and fewer events than are wanted exist", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new OrderedKV();
+    for (let i = 0; i < 3; i++) await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5);
+    kv.hiding.add(PREFIX);
+
+    await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("Audit events are listed but the newest could not be read");
+    expect(warn).toHaveBeenCalledTimes(1);
+    // The whole prefix was asked once, not followed; asked again and followed, it stayed empty.
+    expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: 3, listings: 7 });
+  });
+
+  it("answers the newest events when only the whole prefix hides", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new OrderedKV();
+    const all = await seedStore(kv, 3, 40);
+    kv.hiding.add(PREFIX);
+
+    const result = await listNewestAuditEvents(envWith(kv));
+
+    expect(result.events.map((event) => event.id)).toEqual(all.slice(-10).map((name) => name.slice(PREFIX.length).split("-")[0]).reverse());
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("does not show an event dated beyond the clock", async () => {
