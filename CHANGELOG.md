@@ -70,7 +70,7 @@ state; the full account of a change is in the pull request.
   inside a range read in order, such a page still ends the search. A store whose whole-prefix listing
   alone hides is asked once instead of four times; a store that hides every listing is asked sixteen
   times instead of four, within the budget of 40, and answers as before (issue #214, decision D-043 as
-  amended, pull request #PRNUM).
+  amended, pull request #215).
 - A shift record or an audit event that is listed but cannot be read is not dropped as if it were
   absent. The shift reader counted what it read and nothing else, so the venue totals were those of the
   records it could read and `/operator/health/data` answered them as `financials`. The reader now counts
