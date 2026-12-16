@@ -26,6 +26,7 @@ export interface WorkflowStep {
   uses?: string;
   run?: string;
   env?: Record<string, unknown>;
+  "timeout-minutes"?: number;
 }
 
 export interface WorkflowJob {
