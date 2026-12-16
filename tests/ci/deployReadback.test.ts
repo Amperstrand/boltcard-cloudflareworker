@@ -51,6 +51,9 @@ describe("deploy version read-back (scripts/ci/check-deploy-version.sh and ci.ym
     expect(prodSteps[prodCheckIdx]?.run).toContain("https://boltcardpoc.psbt.me");
     expect(prodSteps[prodCheckIdx]?.env).toBeUndefined();
     expect(prodSteps[prodSmokeIdx]?.run).toContain("node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me");
+    // The smoke reads the deployment: a bound on its step, and no credential in its environment.
+    expect(prodSteps[prodSmokeIdx]?.["timeout-minutes"]).toBe(10);
+    expect(prodSteps[prodSmokeIdx]?.env).toBeUndefined();
   });
 
   it("does not expose CLOUDFLARE_API_TOKEN to either revision read-back step", () => {

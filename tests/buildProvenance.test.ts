@@ -248,7 +248,7 @@ describe("manual deploy script provenance", () => {
     expect(wranglerStep).toContain('--define "__BUILD_REVISION__:\\"$REV\\""');
 
     const revStepIndex = steps.findIndex((s) => s === "REV=$(git rev-parse --short HEAD)");
-    const smokeStepIndex = steps.findIndex((s) => s === "npm run live:smoke");
+    const smokeStepIndex = steps.findIndex((s) => s === "npm run live:smoke -- https://boltcardpoc.psbt.me");
     expect(revStepIndex).toBeGreaterThan(-1);
     expect(deployStepIndex).toBeGreaterThan(revStepIndex);
     expect(smokeStepIndex).toBeGreaterThan(deployStepIndex);

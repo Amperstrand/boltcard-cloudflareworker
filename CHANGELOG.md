@@ -66,6 +66,17 @@ state; the full account of a change is in the pull request.
   answers nothing rather than fewer than the newest; keys dated beyond the clock are not shown (issue
   #203, pull request #PRNUM).
 
+- The post-deploy smoke script (`scripts/live-smoke-test.mjs`) refuses to run without a base URL (exit 2)
+  instead of naming production by default, so that a run without an argument reaches nothing. Every
+  request is abandoned after `SMOKE_REQUEST_TIMEOUT_MS` (15 s), and the failure line names the request
+  and, when it is not a timeout, the cause. A failing check is tried again for up to `SMOKE_SETTLE_MS`
+  (60 s), every `SMOKE_RETRY_DELAY_MS` (5 s), because an edge may answer from the previous deploy for a
+  moment after the version read-back passed; the three settings are bounded, and a value outside the
+  bounds refuses the run. A failed check prints the answer's headers, with every value that is not safe
+  to log masked. `npm run deploy` names production itself (`npm run live:smoke --
+  https://boltcardpoc.psbt.me`); the workflow's production step is bounded at ten minutes and no longer
+  hands the script an API token it never read. The script's tests run it under a harness that answers
+  its requests from a list and refuses the entry points to the network (issue #198, pull request #211).
 - The login limit and the client-error limit each keep a counter of their own. Keyed by address
   alone, they were the request-wide counter of the same address whenever the windows started together:
   in the first minute of every quarter-hour five ordinary requests from an address used up its login
