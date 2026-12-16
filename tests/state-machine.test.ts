@@ -59,8 +59,8 @@ function makeRequest(path: string, method: string = "GET", body: Record<string, 
 //   terminated, wipe_requested and any unknown state (403); auto-discovers
 //   new/pending; keys_delivered auto-activates on CMAC match.
 // handleLnurlpPayment: callback — decrypts p, validates CMAC, checks replay.
-// handleTerminateAction: requires active or wipe_requested state.
-// handleRequestWipeAction: requires active state.
+// handleTerminateAction: requires active, discovered or wipe_requested state (issue #208).
+// handleRequestWipeAction: requires active or discovered state (issue #208).
 
 interface Transition {
   status: number;
@@ -79,8 +79,8 @@ const T: Record<string, Record<string, Transition>> = {
     refund:       { status: 200, note: "validateCardTap: ok, full refund of 0 → credits 0" },
     lock:         { status: 400, note: "resolveCardAuth: state=new, not active/discovered → rejected" },
     reactivate:   { status: 400, note: "resolveCardAuth: state=new, not terminated" },
-    wipe:         { status: 400, note: "handleTerminateAction: state=new, not active/wipe_requested" },
-    terminate:    { status: 400, note: "handleTerminateAction: state=new, not active/wipe_requested" },
+    wipe:         { status: 400, note: "handleTerminateAction: state=new, not active/discovered/wipe_requested" },
+    terminate:    { status: 400, note: "handleTerminateAction: state=new, not active/discovered/wipe_requested" },
     balanceCheck: { status: 200, note: "validateCardTap: new state resolves, returns balance=0" },
     cardInfo:     { status: 200, note: "resolveCardIdentity with skipCmac: returns info for new card" },
     identifyCard: { status: 200, note: "decrypts + CMAC scan, always works" },
@@ -96,8 +96,8 @@ const T: Record<string, Record<string, Transition>> = {
     refund:       { status: 200, note: "validateCardTap: ok, credits" },
     lock:         { status: 400, note: "resolveCardAuth: state=pending, not active/discovered" },
     reactivate:   { status: 400, note: "resolveCardAuth: state=pending, not terminated" },
-    wipe:         { status: 400, note: "handleRequestWipeAction: state=pending, not active" },
-    terminate:    { status: 400, note: "handleTerminateAction: state=pending, not active/wipe_requested" },
+    wipe:         { status: 400, note: "handleRequestWipeAction: state=pending, not active/discovered" },
+    terminate:    { status: 400, note: "handleTerminateAction: state=pending, not active/discovered/wipe_requested" },
     balanceCheck: { status: 200, note: "validateCardTap: pending state, deterministic K2, balance=0" },
     cardInfo:     { status: 200, note: "resolveCardIdentity: skipCmac, returns pending state info" },
     identifyCard: { status: 200, note: "identifies card regardless of state" },
@@ -113,8 +113,8 @@ const T: Record<string, Record<string, Transition>> = {
     refund:       { status: 200, toState: CARD_STATE.ACTIVE, note: "validateCardTap auto-activates, credits" },
     lock:         { status: 400, note: "resolveCardAuth: state=keys_delivered, not active/discovered" },
     reactivate:   { status: 400, note: "resolveCardAuth: not terminated" },
-    wipe:         { status: 400, note: "state=keys_delivered, not active" },
-    terminate:    { status: 400, note: "state=keys_delivered, not active/wipe_requested" },
+    wipe:         { status: 400, note: "state=keys_delivered, not active/discovered" },
+    terminate:    { status: 400, note: "state=keys_delivered, not active/discovered/wipe_requested" },
     balanceCheck: { status: 200, toState: CARD_STATE.ACTIVE, note: "validateCardTap auto-activates, returns balance" },
     cardInfo:     { status: 200, note: "resolveCardIdentity: skipCmac, returns keys_delivered info" },
     identifyCard: { status: 200, note: "identifies card" },
@@ -129,8 +129,8 @@ const T: Record<string, Record<string, Transition>> = {
     refund:       { status: 200, note: "validateCardTap passes, credits balance" },
     lock:         { status: 200, toState: CARD_STATE.TERMINATED, note: "discovered is lockable (active-like)" },
     reactivate:   { status: 400, note: "not terminated" },
-    wipe:         { status: 400, note: "state=discovered, not active" },
-    terminate:    { status: 400, note: "state=discovered, not active/wipe_requested" },
+    wipe:         { status: 200, toState: CARD_STATE.WIPE_REQUESTED, note: "served like active: its wipe keys are the operator's to request (issue #208)" },
+    terminate:    { status: 200, toState: CARD_STATE.TERMINATED, note: "served like active: the operator can stop it, as from the wipe page (issue #208)" },
     balanceCheck: { status: 200, note: "validateCardTap passes, returns balance" },
     cardInfo:     { status: 200, note: "returns card info with CMAC" },
     identifyCard: { status: 200, note: "identifies card" },
@@ -180,7 +180,7 @@ const T: Record<string, Record<string, Transition>> = {
     lock:         { status: 400, note: "already terminated" },
     reactivate:   { status: 200, toState: CARD_STATE.KEYS_DELIVERED, note: "terminated → keys_delivered via deliverKeys" },
     wipe:         { status: 400, note: "not active state" },
-    terminate:    { status: 400, note: "not active/wipe_requested" },
+    terminate:    { status: 400, note: "not active/discovered/wipe_requested" },
     balanceCheck: { status: 403, note: "validateCardTap rejects terminated" },
     cardInfo:     { status: 200, note: "terminated cards return limited info via skipCmac path" },
     identifyCard: { status: 200, note: "identify works, reports terminated state" },

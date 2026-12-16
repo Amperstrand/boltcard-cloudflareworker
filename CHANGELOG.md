@@ -58,6 +58,21 @@ state; the full account of a change is in the pull request.
   story was checked against a defect injection, each caught (pull request #207).
 
 ### Fixed
+
+- A card that a tap discovered (`discovered`) is served like an active one at every tap, so the
+  paths that stop an active card or hand out its wipe keys now treat it like one. The login page
+  offers it its wipe section, terminates it and hands out its wipe keys (`POST /login`, actions
+  `terminate` and `request-wipe`); the batch `wipe` action requests its wipe keys instead of
+  skipping it; the keep-version reset flow (`onExisting=KeepVersion`) hands out its wipe keys to a
+  tap that verifies and marks the card for wiping, instead of answering 409. The keys are those of
+  the deployment's issuer key at the version the card is served with — the card's own when it was
+  discovered under that key; for a card discovered under another key they are not the card's own,
+  and the card is stopped on the server all the same. Batch `reprovision` still requires the card to be terminated first, as
+  for an active card. Two refusal messages name one more state. The wipe page's terminate, and the login page's terminate and request-wipe, now write
+  an audit record (`terminate`, `request_wipe`) naming the page and the card's former state, so a
+  card an operator stopped is in the audit export whichever page it was stopped from; the records
+  carry no amount and leave the shift totals as they were (issue #208, decision D-045, pull
+  request #217).
 - The search for the newest audit events no longer stops at a hidden first page of a wide range. It
   asks ever narrower ranges of the clock's timestamp where to start, and a listing that stayed empty
   while the store says there is more hid the range at every level alike: a store that hid a page in

@@ -8,7 +8,7 @@ import { getCardState, deliverKeys, setCardConfig, requestWipe, markPending, res
 import { jsonResponse, buildBoltCardResponse, errorResponse } from "../utils/responses.js";
 import { parseValidatedBody, fetchBoltCardKeysBodySchema } from "../utils/schemas.js";
 import { getRequestOrigin, validateUid } from "../utils/validation.js";
-import { DEFAULT_PULL_PAYMENT_ID, DEFAULT_FALLBACK_HOST, CARD_STATE, PAYMENT_METHOD, UID_VALIDATION_MSG } from "../utils/constants.js";
+import { DEFAULT_PULL_PAYMENT_ID, DEFAULT_FALLBACK_HOST, CARD_STATE, PAYMENT_METHOD, UID_VALIDATION_MSG, isCardUsable } from "../utils/constants.js";
 import { classifyIssuerKey } from "../utils/keyLookup.js";
 import type { ClassifyResult } from "../utils/keyLookup.js";
 import { logger } from "../utils/logger.js";
@@ -196,8 +196,9 @@ async function handleResetFlow(lnurlw: string, env: Env, baseUrl: string): Promi
     const selection = await selectVerifiedTap(tap.decodings, async (reading) => {
       const cardState: CardStateRow = await getCardState(env, reading.uidHex);
 
-      if (cardState.state !== CARD_STATE.ACTIVE && cardState.state !== CARD_STATE.TERMINATED && cardState.state !== CARD_STATE.NEW && cardState.state !== CARD_STATE.WIPE_REQUESTED) {
-        return { verified: false, refusal: errorResponse("Card must be active or terminated to retrieve wipe keys", 409) };
+      // A card that a tap discovered is served like an active one, and this flow asks for the card's own tap (issue #208).
+      if (!isCardUsable(cardState.state) && cardState.state !== CARD_STATE.TERMINATED && cardState.state !== CARD_STATE.NEW && cardState.state !== CARD_STATE.WIPE_REQUESTED) {
+        return { verified: false, refusal: errorResponse("Card must be active, discovered or terminated to retrieve wipe keys", 409) };
       }
 
       const wipeVersion: number = resolveActiveVersion(cardState);
@@ -233,7 +234,8 @@ async function handleResetFlow(lnurlw: string, env: Env, baseUrl: string): Promi
     const { uidHex } = selection.decoding;
     const { cardState, wipeVersion } = selection.value;
 
-    if (cardState.state === CARD_STATE.ACTIVE) {
+    // A card that a tap discovered is served like an active one: it is marked for wiping the same way (issue #208).
+    if (isCardUsable(cardState.state)) {
       await requestWipe(env, uidHex);
     }
 

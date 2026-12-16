@@ -4525,7 +4525,8 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
                   showTerminatedCard(result);
                 } else if (result.cardState === 'wipe_requested') {
                   followUp = autoConfirmWipe(result, uidFlow);
-                } else if (result.cardState === 'active') {
+                } else if (result.cardState === 'active' || result.cardState === 'discovered') {
+                  // A card that a tap discovered is served like an active one (issue #208).
                   showWipedCard(result);
                 } else {
                   showPrivateCard(result);
@@ -4925,7 +4926,8 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     document.getElementById('priv-fetch-wipe-btn').classList.add('bg-red-600', 'hover:bg-red-500');
     document.getElementById('priv-wipe-status').classList.add('hidden');
     document.getElementById('priv-wipe-result').classList.add('hidden');
-    if (result.cardState === 'active') {
+    // A card that a tap discovered is served like an active one: its wipe keys are asked for the same way (issue #208).
+    if (result.cardState === 'active' || result.cardState === 'discovered') {
       wipeSection.classList.remove('hidden');
     } else if (result.cardState === 'wipe_requested') {
       wipeSection.classList.remove('hidden');
@@ -4976,6 +4978,10 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     setCurrentProgrammingEndpoint(result.programmingEndpoint);
     var version = result.keyVersion || 1;
     document.getElementById('wiped-uid-display').textContent = 'UID: ' + result.uidHex.toUpperCase();
+    // The state as the Worker has it: a card that a tap discovered is asked to confirm the same way (issue #208).
+    var wipedState = result.cardState || 'active';
+    document.getElementById('wiped-state').textContent = wipedState;
+    document.getElementById('wiped-state-detail').textContent = wipedState;
     document.getElementById('wiped-version').textContent = version;
     document.getElementById('wiped-key-version').textContent = version;
     document.getElementById('wiped-next-version').textContent = version + 1;
@@ -5333,7 +5339,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "bf7adb61343c";
+export const LOGIN_JS_HASH = "610af35fefbd";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

@@ -5,7 +5,7 @@ import { getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
 import { terminateCard, requestWipe, getCardState, deliverKeys, resolveActiveVersion } from "../replayProtection.js";
 import { validateUid } from "../utils/validation.js";
-import { CARD_STATE, BATCH_MAX_CARDS, UID_VALIDATION_MSG } from "../utils/constants.js";
+import { CARD_STATE, BATCH_MAX_CARDS, UID_VALIDATION_MSG, isCardUsable } from "../utils/constants.js";
 import { logger } from "../utils/logger.js";
 import { recordAuditEvent } from "../utils/auditLog.js";
 import { parseValidatedBody, batchActionSchema, type BatchActionBody } from "../utils/schemas.js";
@@ -67,7 +67,8 @@ export async function handleCardBatchAction(request: Request, env: Env, session:
         await terminateCard(env, uid);
         results.push({ uid, status: "terminated" });
       } else if (action === "wipe") {
-        if (cardState.state !== CARD_STATE.ACTIVE && cardState.state !== CARD_STATE.KEYS_DELIVERED) {
+        // A card that a tap discovered is served like an active one: its wipe is requested the same way (issue #208).
+        if (!isCardUsable(cardState.state) && cardState.state !== CARD_STATE.KEYS_DELIVERED) {
           results.push({ uid, status: "skipped", reason: `cannot wipe card in ${cardState.state} state` });
           continue;
         }

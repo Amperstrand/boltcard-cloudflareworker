@@ -420,7 +420,7 @@ export function renderLoginPage({ host, defaultProgrammingEndpoint }: LoginPageO
 
       <div class="bg-amber-900/30 border border-amber-500/40 rounded-lg p-4 mb-4">
         <p class="text-amber-300 font-bold text-sm mb-1">No NDEF record found on this card</p>
-        <p class="text-amber-200/70 text-xs mb-1">This card is registered as <span class="text-amber-300 font-semibold">active</span> (version <span id="wiped-version" class="font-mono">1</span>) but has no NDEF data.</p>
+        <p class="text-amber-200/70 text-xs mb-1">This card is registered as <span id="wiped-state" class="text-amber-300 font-semibold">active</span> (version <span id="wiped-version" class="font-mono">1</span>) but has no NDEF data.</p>
         <p class="text-amber-200/70 text-xs">This usually means the card has been physically wiped or factory reset.</p>
       </div>
 
@@ -428,7 +428,7 @@ export function renderLoginPage({ host, defaultProgrammingEndpoint }: LoginPageO
         <p class="text-xs text-gray-500 uppercase tracking-wider mb-3">Card Details</p>
         <div class="space-y-2 text-sm">
           <div class="flex justify-between"><span class="text-gray-500">Key Version</span><span id="wiped-key-version" class="font-mono text-gray-300">1</span></div>
-          <div class="flex justify-between"><span class="text-gray-500">State in System</span><span class="font-mono text-amber-400">active</span></div>
+          <div class="flex justify-between"><span class="text-gray-500">State in System</span><span id="wiped-state-detail" class="font-mono text-amber-400">active</span></div>
           <div class="flex justify-between"><span class="text-gray-500">NDEF Found</span><span class="font-mono text-red-400">No</span></div>
         </div>
       </div>

@@ -150,6 +150,26 @@ describe("handleCardBatchAction", () => {
     expect(json.results[0].status).toBe("activated");
   });
 
+  it("wipes discovered cards, as it wipes active ones", async () => {
+    const env = makeEnv();
+    setCardState(env.CARD_REPLAY as any, "ff000000000001", "discovered");
+    const resp = await batchReq(env, { uids: ["ff000000000001"], action: "wipe" });
+    const json = await resp.json() as Record<string, any>;
+    expect(json.results[0].status).toBe("wipe_requested");
+    const s = (env.CARD_REPLAY as any).__cardStates.get("ff000000000001");
+    expect(s.state).toBe("wipe_requested");
+  });
+
+  it("still skips discovered cards on reprovision, as it skips active ones", async () => {
+    const env = makeEnv();
+    setCardState(env.CARD_REPLAY as any, "ff000000000001", "discovered");
+    const resp = await batchReq(env, { uids: ["ff000000000001"], action: "reprovision" });
+    const json = await resp.json() as Record<string, any>;
+    expect(json.results[0].status).toBe("skipped");
+    expect(json.results[0].reason).toContain("must be terminated");
+    expect((env.CARD_REPLAY as any).__cardStates.get("ff000000000001").state).toBe("discovered");
+  });
+
   it("skips already active cards on activate", async () => {
     const env = makeEnv();
     setCardState(env.CARD_REPLAY as any, "ff000000000001", "active");

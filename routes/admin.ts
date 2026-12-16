@@ -21,10 +21,10 @@ export function registerAdminRoutes(router: AppRouter): void {
   router.get("/experimental/activate", withOperatorAuth((request, env) => handleActivatePage(request, env)));
   router.get("/experimental/activate/form", withOperatorAuth(() => handleActivateForm()));
   router.post("/experimental/activate/form", withOperatorAuth((request, env) => handleActivateCardSubmit(request, env)));
-  router.get("/experimental/wipe", withOperatorAuth((request, env) => {
+  router.get("/experimental/wipe", withOperatorAuth((request, env, session) => {
     const url = new URL(request.url);
     const uid = url.searchParams.get("uid");
-    if (uid) return handleReset(uid, env, getRequestOrigin(request));
+    if (uid) return handleReset(uid, env, getRequestOrigin(request), session);
     return handleWipePage(request, env);
   }));
   router.get("/experimental/bulkwipe", withOperatorAuth((request) => handleBulkWipePage(request)));
@@ -42,10 +42,10 @@ export function registerAdminRoutes(router: AppRouter): void {
   router.get("/activate/form", (request) => {
     return redirect(new URL(request.url).origin + "/experimental/activate/form", 302);
   });
-  router.get("/wipe", withOperatorAuth((request, env) => {
+  router.get("/wipe", withOperatorAuth((request, env, session) => {
     const url = new URL(request.url);
     const uid = url.searchParams.get("uid");
-    if (uid) return handleReset(uid, env, getRequestOrigin(request));
+    if (uid) return handleReset(uid, env, getRequestOrigin(request), session);
     return redirect(url.origin + "/experimental/wipe", 302);
   }));
   router.get("/bulkwipe", (request) => {

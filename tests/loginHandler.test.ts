@@ -342,9 +342,96 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(json).toMatchObject({
       status: "ERROR",
       success: false,
-      error: expect.stringMatching(/Only active cards can request wipe keys/i),
-      reason: expect.stringMatching(/Only active cards can request wipe keys/i),
+      error: expect.stringMatching(/Only active or discovered cards can request wipe keys/i),
+      reason: expect.stringMatching(/Only active or discovered cards can request wipe keys/i),
     });
+  });
+
+  /** A card nobody provisioned, which a tap identified with a known issuer key. */
+  function discoverActionCard(replay: ReturnType<typeof makeReplayNamespace>): void {
+    replay.__cardStates.set(ACTION_UID, {
+      state: "discovered",
+      latest_issued_version: 1,
+      active_version: null,
+      activated_at: null,
+      terminated_at: null,
+      keys_delivered_at: null,
+      wipe_keys_fetched_at: null,
+      balance: 0,
+    });
+  }
+
+  /** The audit events `env` writes from now on. */
+  function auditPuts(testEnv: Env): Array<Record<string, unknown>> {
+    const entries: Array<Record<string, unknown>> = [];
+    const put = testEnv.UID_CONFIG.put.bind(testEnv.UID_CONFIG);
+    testEnv.UID_CONFIG.put = (async (key: string, value: string) => {
+      if (key.startsWith("audit_log:")) entries.push(JSON.parse(value) as Record<string, unknown>);
+      await put(key, value);
+    }) as KVNamespace["put"];
+    return entries;
+  }
+
+  test("request-wipe hands out the wipe keys of a card that a tap discovered, as of an active one, and writes the audit log", async () => {
+    const replay = makeReplayNamespace();
+    discoverActionCard(replay);
+    const testEnv = makeEnv(replay);
+    const audit = auditPuts(testEnv);
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "request-wipe" }, testEnv);
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Record<string, any>;
+    expect(json).toMatchObject({ success: true, uidHex: ACTION_UID, cardState: "wipe_requested", keyVersion: 1 });
+    expect(replay.__cardStates.get(ACTION_UID)!.state).toBe("wipe_requested");
+    expect(audit).toEqual([
+      {
+        id: expect.any(String),
+        timestamp: expect.any(Number),
+        action: "request_wipe",
+        uid: ACTION_UID,
+        operator: "test-shift",
+        details: { via: "login_page", previous_state: "discovered", version: 1 },
+      },
+    ]);
+  });
+
+  test("terminate stops a card that a tap discovered, as an active one, and writes the audit log", async () => {
+    const replay = makeReplayNamespace();
+    discoverActionCard(replay);
+    const testEnv = makeEnv(replay);
+    const audit = auditPuts(testEnv);
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "terminate" }, testEnv);
+
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Record<string, any>;
+    expect(json).toMatchObject({ success: true, uidHex: ACTION_UID, cardState: "terminated" });
+    expect(replay.__cardStates.get(ACTION_UID)!.state).toBe("terminated");
+    expect(audit).toEqual([
+      {
+        id: expect.any(String),
+        timestamp: expect.any(Number),
+        action: "terminate",
+        uid: ACTION_UID,
+        operator: "test-shift",
+        details: { via: "login_page", previous_state: "discovered" },
+      },
+    ]);
+  });
+
+  test("a terminate is not undone by an audit log that cannot be written", async () => {
+    const replay = makeReplayNamespace();
+    discoverActionCard(replay);
+    const testEnv = makeEnv(replay);
+    testEnv.UID_CONFIG.put = (async () => {
+      throw new Error("store down");
+    }) as KVNamespace["put"];
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "terminate" }, testEnv);
+
+    expect(response.status).toBe(200);
+    expect(replay.__cardStates.get(ACTION_UID)!.state).toBe("terminated");
   });
 
   test("request-wipe returns wipe payload for active cards", async () => {
@@ -371,7 +458,7 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(json.wipeJson).toContain('"action": "wipe"');
   });
 
-  test("terminate rejects cards that are not active or wipe_requested", async () => {
+  test("terminate rejects cards that are not active, discovered or wipe_requested", async () => {
     const response = await makeRequest(
       "/login",
       "POST",
