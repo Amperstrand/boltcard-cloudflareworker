@@ -1,8 +1,12 @@
 import { logger } from "./logger.js";
 import { getErrorMessage } from "../utils/logger.js";
 import type { Env } from "../types/core.js";
-import { AUDIT_LOG_TTL, AUDIT_LIST_DEFAULT_LIMIT, AUDIT_LIST_EMPTY_PAGE_STEPS } from "./constants.js";
+import {
+  AUDIT_LOG_TTL, AUDIT_LIST_DEFAULT_LIMIT, AUDIT_LIST_EMPTY_PAGE_STEPS,
+  AUDIT_NEWEST_LIMIT, AUDIT_NEWEST_MAX_LISTINGS, AUDIT_NEWEST_PAGE_SIZE,
+} from "./constants.js";
 import { updateShiftSummary } from "./shiftSummary.js";
+import { newestKeyNames, type KeyShape } from "./kvNewest.js";
 
 const AUDIT_PREFIX = "audit_log:";
 
@@ -98,6 +102,67 @@ export async function listAuditEventsWithStatus(env: Env | undefined, { limit = 
   events.sort((a, b) => (b.timestamp as number) - (a.timestamp as number));
 
   return { events, cursor: next ?? null };
+}
+
+/** An audit key after its prefix: thirteen digits of milliseconds, a hyphen, eight hex characters. */
+const AUDIT_KEY_SHAPE: KeyShape = {
+  timestampDigits: 13,
+  alphabetAt: (position) => (position < 13 ? "0123456789" : position === 13 ? "-" : "0123456789abcdef"),
+  emptyPageSteps: AUDIT_LIST_EMPTY_PAGE_STEPS,
+  pageSize: AUDIT_NEWEST_PAGE_SIZE,
+};
+
+/**
+ * The newest audit events, newest first: what a page shows as its recent activity. The listing reader
+ * above starts at the oldest key; this one finds the last keys of the prefix by a bounded search
+ * (`newestKeyNames`) and reads them. It answers like that reader when the store cannot be read
+ * (D-039): events listed but none readable, or a search cut short by its budget, throw, and the
+ * caller decides. A store that lists nothing and says it is complete is empty.
+ */
+export async function listNewestAuditEvents(
+  env: Env | undefined,
+  { limit = AUDIT_NEWEST_LIMIT, maxListings = AUDIT_NEWEST_MAX_LISTINGS }: { limit?: number; maxListings?: number } = {},
+) {
+  if (!env?.UID_CONFIG) throw new Error("The store is not bound");
+
+  const found = await newestKeyNames(env.UID_CONFIG, AUDIT_PREFIX, limit, maxListings, String(Date.now()), AUDIT_KEY_SHAPE);
+  if (found.exhausted) {
+    logger.warn("The newest audit events were not found within the listing budget", { found: found.names.length, listings: found.listings });
+    throw new Error(`The newest audit events were not found within ${maxListings} listings`);
+  }
+  if (found.names.length === 0 && found.hidden) {
+    logger.warn("Audit events are listed but none could be read", { listed: 0, missing: 0, malformed: 0, more: true });
+    throw new Error("Audit events are listed but none could be read");
+  }
+
+  let missing = 0;
+  let malformed = 0;
+  const events: Record<string, unknown>[] = [];
+  const values = await Promise.all(found.names.map((name) => env.UID_CONFIG!.get(name)));
+  for (const raw of values) {
+    if (raw === null) { missing += 1; continue; }
+    try {
+      const parsed: unknown = JSON.parse(raw);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        events.push(parsed as Record<string, unknown>);
+      } else {
+        malformed += 1;
+      }
+    } catch {
+      malformed += 1;
+    }
+  }
+
+  if (events.length === 0 && found.names.length > 0) {
+    logger.warn("Audit events are listed but none could be read", { listed: found.names.length, missing, malformed, more: false });
+    throw new Error("Audit events are listed but none could be read");
+  }
+  if (missing + malformed > 0) {
+    logger.warn("Audit events are listed and some could not be read", { listed: found.names.length, missing, malformed });
+  }
+  events.sort((a, b) => (b.timestamp as number) - (a.timestamp as number));
+
+  return { events, listings: found.listings };
 }
 
 /**

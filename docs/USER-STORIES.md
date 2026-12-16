@@ -374,6 +374,8 @@ As an auditor, I want a health page with status, latency, activity and the large
 - Proven by: `tests/e2e/health-dashboard.spec.ts` — "shows dashes, not a half count, once a count has failed half way"
 - Given audit entries that are listed but none can be read, when the health data is asked for, then the recent events are absent, not an empty history, and the cause is written to the log once.
 - Proven by: `tests/healthHandler.test.ts` — "keeps answering, with the recent events absent, when the audit records are listed but none can be read"; `tests/healthHandler.test.ts` — "keeps answering, with the recent events absent, when the audit listing goes on through empty pages"
+- Given more audit events than the page shows, when the health data is asked for, then the recent activity is the newest events, newest first, whatever their dates, and not the oldest surviving ones (issue #203).
+- Proven by: `tests/healthHandler.test.ts` — "shows the ten newest audit events, newest first, whatever their dates"; `tests/auditNewest.test.ts` — "on three hundred stores of random shape, answers exactly the newest keys, within the budget"; `tests/auditNewest.test.ts` — "finds them in a burst that lies in the middle of its range, where walking from either end is long"
 
 ### AU-09 Keep the health data closed
 As an auditor, I want the health data refused without a session, so that card balances are not public.

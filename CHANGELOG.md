@@ -58,6 +58,13 @@ state; the full account of a change is in the pull request.
   story was checked against a defect injection, each caught (pull request #207).
 
 ### Fixed
+- The recent activity of the health page (`/operator/health`) lists the newest audit events, newest
+  first, where it listed the ten oldest surviving ones. A store lists a prefix from its first key, so
+  the page is read backwards from the clock: the widest aligned range of the clock's timestamp that one
+  page holds whole, then the ranges before it, entering a range too full for a page at its last key
+  shown, within a budget of 40 listings (`listNewestAuditEvents()`, `utils/kvNewest.ts`). Cut short, it
+  answers nothing rather than fewer than the newest; keys dated beyond the clock are not shown (issue
+  #203, pull request #PRNUM).
 
 - The login limit and the client-error limit each keep a counter of their own. Keyed by address
   alone, they were the request-wide counter of the same address whenever the windows started together:
