@@ -153,15 +153,15 @@ export async function newestKeyNames(
     // A wide range is asked only to find where to start, and its first page holds the oldest keys
     // there are: a page of it that shows no key is narrowed, not followed. Only at the clock's own
     // range may the newest lie behind such a page (issue #214).
-    const widest = level > 1;
-    page = await listRange(prefix + range, undefined, !widest);
+    const wide = level > 1;
+    page = await listRange(prefix + range, undefined, !wide);
     if (page === null) {
       exhausted = true;
       stopped = true;
       break;
     }
     if (showsNothing(page) && !page.list_complete) {
-      if (widest) {
+      if (wide) {
         wideHidden = true;
         continue;
       }

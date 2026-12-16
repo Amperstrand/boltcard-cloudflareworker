@@ -466,6 +466,19 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
     expect(found.hidden).toBe(true);
   });
 
+  it("counts only keys dated no later than the clock toward passing a hidden wide range", async () => {
+    const kv = new OrderedKV();
+    const onTime: string[] = [];
+    for (let i = 0; i < 3; i++) onTime.push(await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5));
+    for (let i = 0; i < 10; i++) await putEvent(kv, NOW + 100 + i, () => 0.5);
+    kv.hiding.add(PREFIX);
+
+    const found = await newest(kv);
+
+    expect(found.names).toEqual(onTime.sort());
+    expect(found.hidden).toBe(true);
+  });
+
   it("is cut short by its budget, and hidden all the same, when every range hides and the budget is smaller", async () => {
     let listings = 0;
     const hiding = {
