@@ -67,11 +67,12 @@ state; the full account of a change is in the pull request.
   could read some answers `unread`: the reconciliation data carries it and its page says so, the shift
   report repeats it in the `X-Shift-Report-Unread` header and a banner, and the health data leaves
   `financials` absent, as it now does when the listing stopped at its page bound. While no record has
-  been read, a page that reads none is followed three pages at the most, as the audit reader does. The
+  been read, a page that reads none is followed three pages at the most, as the audit reader does. A
+  listing the store says is incomplete and gives no cursor for is cut, and says so in `truncated`. The
   audit export answers `X-Audit-Export-Unread` with the number of listed entries it could not read and
   logs them in one line, where it logged one line per malformed entry and nothing for a listed entry
   that answered nothing; an export that could read no event although events are listed, or while the
-  store says there is more, answers 500 (issue #204, decision D-044, pull request #PRNUM).
+  store says there is more, answers 500 (issue #204, decision D-044, pull request #213).
 - The recent activity of the health page (`/operator/health`) lists the newest audit events, newest
   first, where it listed the ten oldest surviving ones. A store lists a prefix from its first key, so
   the page is read backwards from the clock: the widest aligned range of the clock's timestamp that one

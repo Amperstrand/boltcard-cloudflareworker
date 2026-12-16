@@ -723,6 +723,25 @@ describe("shift records that are listed but cannot be read", () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
+  it("a store that says there is more and gives no way on is a cut listing, and says so", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    // The types say a cursor comes with an incomplete page; a store that gives none is the case.
+    const cut = { keys: [named("shift_op:shift-a:1", record("shift-a", 500, 1000))], list_complete: false, cacheStatus: null } as unknown as KVNamespaceListResult<unknown>;
+    const store = pagedStore([cut]);
+
+    const listing = await listShiftSummariesWithStatus(store.env);
+
+    expect(store.cursors).toEqual([undefined]);
+    expect(listing.totals.topupTotal).toBe(500);
+    expect(listing.truncated).toBe(true);
+    expect(listing.unread).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Shift summary listing stopped before the store said it was complete; the totals are incomplete",
+      { pages: 1, records: 1, reason: "no_cursor" },
+    );
+  });
+
   it("a store that lists nothing and says it is complete is an empty history", async () => {
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
     const listing = await listShiftSummariesWithStatus(makeEnv(createMockKV()));

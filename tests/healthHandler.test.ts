@@ -305,7 +305,10 @@ describe("handleHealthData", () => {
     const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
 
     expect(resp.status).toBe(200);
-    expect(warn).toHaveBeenCalledWith("Shift summary listing stopped at the page bound; the totals are incomplete", { pages: 100, records: 1 });
+    expect(warn).toHaveBeenCalledWith(
+      "Shift summary listing stopped before the store said it was complete; the totals are incomplete",
+      { pages: 100, records: 1, reason: "page_bound" },
+    );
     const data = (await resp.json()) as { financials: VenueTotals | null };
     expect(data.financials).toBeNull();
   });

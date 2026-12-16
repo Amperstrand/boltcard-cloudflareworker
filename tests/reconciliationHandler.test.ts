@@ -362,11 +362,20 @@ describe("shift-record listing bound in the reconciliation data", () => {
     expect(((await res.json()) as { unread?: number }).unread).toBe(2);
   });
 
+  // Through the real reader, as the 500 case below is.
   it("a listing that read every record answers zero", async () => {
-    mockListShiftSummaries.mockResolvedValue([]);
-    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), makeAuthedEnv());
+    const env = makeAuthedEnv();
+    const record = { shiftId: "shift-whole-1", action: "topup", amount: 500, ts: 1000 };
+    await env.UID_CONFIG.put("shift_op:shift-whole-1:000000000001000-0", JSON.stringify(record));
+    const actual = await vi.importActual<typeof import("../utils/shiftSummary.js")>("../utils/shiftSummary.js");
+    mockListShiftSummariesWithStatus.mockImplementationOnce(actual.listShiftSummariesWithStatus);
+
+    const res = await handleReconciliationData(new Request(RECONCILIATION_DATA_URL), env);
+
     expect(res.status).toBe(200);
-    expect(((await res.json()) as { unread?: number }).unread).toBe(0);
+    const body = (await res.json()) as { unread?: number; venueTotals: { topupTotal: number } };
+    expect(body.unread).toBe(0);
+    expect(body.venueTotals.topupTotal).toBe(500);
   });
 
   it("answers 500 when the shift records are listed but none can be read", async () => {

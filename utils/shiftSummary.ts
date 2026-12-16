@@ -180,7 +180,7 @@ function mergeLegacySummary(map: Map<string, ShiftSummary>, legacy: ShiftSummary
 
 interface ShiftOpRead {
   records: ShiftOpRecord[];
-  /** True when the listing stopped at MAX_LIST_PAGES before KV said it was complete. */
+  /** True when the listing stopped before KV said it was complete: at MAX_LIST_PAGES, or when KV said there is more and gave no cursor. */
   truncated: boolean;
   /** The listed records that could not be read: the store answered nothing, or not a record (issue #204). */
   unread: number;
@@ -207,10 +207,13 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
   let malformed = 0;
   let cursor: string | undefined;
   let truncated = false;
+  let cutReason: "page_bound" | "no_cursor" | null = null;
   let more = false;
+  let pageListings = 0;
 
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const pageResult = await kv.list<ShiftOpRecord>({ prefix, cursor });
+    pageListings += 1;
     const unreadKeys: string[] = [];
     for (const key of pageResult.keys) {
       // One key counts once, whatever the pages return.
@@ -242,8 +245,16 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
 
     if (pageResult.list_complete) break;
     cursor = pageResult.cursor;
-    if (!cursor) break;
-    if (page === MAX_LIST_PAGES - 1) truncated = true;
+    if (!cursor) {
+      // The store says there is more and gives no way on: what was listed is not all of it.
+      truncated = true;
+      cutReason = "no_cursor";
+      break;
+    }
+    if (page === MAX_LIST_PAGES - 1) {
+      truncated = true;
+      cutReason = "page_bound";
+    }
     if (records.length === 0 && page >= AUDIT_LIST_EMPTY_PAGE_STEPS) {
       more = true;
       break;
@@ -251,9 +262,10 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
   }
 
   if (truncated) {
-    logger.warn("Shift summary listing stopped at the page bound; the totals are incomplete", {
-      pages: MAX_LIST_PAGES,
+    logger.warn("Shift summary listing stopped before the store said it was complete; the totals are incomplete", {
+      pages: pageListings,
       records: records.length,
+      reason: cutReason,
     });
   }
 
