@@ -29,7 +29,7 @@ class OrderedKV {
   readonly scopes: string[] = [];
   /** Ranges whose listing answers an empty page that says there is more, as a store in a bad state can. */
   readonly hiding = new Set<string>();
-  /** Pages a listing answers empty while saying there is more, by range and cursor. */
+  /** Pages a listing answers empty while saying there is more, by range and cursor; `*@cursor` for every range. */
   readonly hidingPages = new Set<string>();
   private readonly unreadable = new Set<string>();
   failReads = false;
@@ -55,7 +55,7 @@ class OrderedKV {
   }> {
     this.listings += 1;
     this.scopes.push(options.prefix ?? "");
-    if (this.hiding.has(options.prefix ?? "") || this.hidingPages.has(`${options.prefix ?? ""}@${options.cursor ?? ""}`)) {
+    if (this.hiding.has(options.prefix ?? "") || this.hidingPages.has(`${options.prefix ?? ""}@${options.cursor ?? ""}`) || this.hidingPages.has(`*@${options.cursor ?? ""}`)) {
       return { keys: [], list_complete: false, cursor: "hide" };
     }
     const keys = [...this.store.keys()].filter((key) => key.startsWith(options.prefix ?? "")).sort();
@@ -437,7 +437,7 @@ describe("listNewestAuditEvents: what the health page shows as its recent activi
     const kv = new OrderedKV();
     const random = generator(5);
     for (let i = 0; i < 3000; i++) await putEvent(kv, NOW - 3 * DAY, random);
-    kv.hidingPages.add(`${PREFIX}${NOW - 3 * DAY}@1000`);
+    kv.hidingPages.add("*@1000");
     const found = await newest(kv);
     expect(found.hidden).toBe(true);
     expect(found.listings).toBeLessThan(11);
