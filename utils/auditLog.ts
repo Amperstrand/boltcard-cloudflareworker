@@ -116,8 +116,8 @@ const AUDIT_KEY_SHAPE: KeyShape = {
  * The newest audit events, newest first: what a page shows as its recent activity. The listing reader
  * above starts at the oldest key; this one finds the last keys of the prefix by a bounded search
  * (`newestKeyNames`) and reads them. It answers like that reader when the store cannot be read
- * (D-039): events listed but none readable, or a search cut short by its budget, throw, and the
- * caller decides. A store that lists nothing and says it is complete is empty.
+ * (D-039): events listed but none readable, a range the store hid, or a search cut short by its
+ * budget, throw, and the caller decides. A store that lists nothing and says it is complete is empty.
  */
 export async function listNewestAuditEvents(
   env: Env | undefined,
@@ -130,9 +130,14 @@ export async function listNewestAuditEvents(
     logger.warn("The newest audit events were not found within the listing budget", { found: found.names.length, listings: found.listings });
     throw new Error(`The newest audit events were not found within ${maxListings} listings`);
   }
-  if (found.names.length === 0 && found.hidden) {
-    logger.warn("Audit events are listed but none could be read", { listed: 0, missing: 0, malformed: 0, more: true });
-    throw new Error("Audit events are listed but none could be read");
+  if (found.hidden) {
+    if (found.names.length === 0) {
+      logger.warn("Audit events are listed but none could be read", { listed: 0, missing: 0, malformed: 0, more: true });
+      throw new Error("Audit events are listed but none could be read");
+    }
+    // A range the store did not show may hold the newest: what was found is not the recent activity.
+    logger.warn("Audit events are listed but the newest could not be read", { found: found.names.length, listings: found.listings });
+    throw new Error("Audit events are listed but the newest could not be read");
   }
 
   let missing = 0;

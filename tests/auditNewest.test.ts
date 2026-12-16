@@ -27,6 +27,8 @@ class OrderedKV {
   readonly store = new Map<string, string>();
   listings = 0;
   readonly scopes: string[] = [];
+  /** Ranges whose listing answers an empty page that says there is more, as a store in a bad state can. */
+  readonly hiding = new Set<string>();
   private readonly unreadable = new Set<string>();
   failReads = false;
 
@@ -51,6 +53,7 @@ class OrderedKV {
   }> {
     this.listings += 1;
     this.scopes.push(options.prefix ?? "");
+    if (this.hiding.has(options.prefix ?? "")) return { keys: [], list_complete: false, cursor: "hide" };
     const keys = [...this.store.keys()].filter((key) => key.startsWith(options.prefix ?? "")).sort();
     const from = options.cursor ? Number(options.cursor) : 0;
     const page = keys.slice(from, from + (options.limit ?? 1000));
@@ -114,6 +117,10 @@ async function seedSpan(kv: OrderedKV, seed: number, count: number, from: number
   return keys.sort();
 }
 
+const hex = (i: number) => i.toString(16).padStart(8, "0");
+/** The start of the aligned range of `size` milliseconds that holds `at`. */
+const rangeStart = (at: number, size: number) => Math.floor(at / size) * size;
+
 const newest = (kv: OrderedKV, shape: KeyShape = SHAPE, want = 10, maxListings = AUDIT_NEWEST_MAX_LISTINGS) =>
   newestKeyNames(kv.namespace(), PREFIX, want, maxListings, String(NOW), shape);
 
@@ -170,14 +177,89 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
     expect(found.exhausted).toBe(false);
   });
 
-  it("enters a full range at its last key shown, not its first: thirty listings where the first would need thirty-five", async () => {
+  it("reads a full range in order to its end, whatever its keys look like: three thousand in one millisecond, in eleven listings", async () => {
     const kv = new OrderedKV();
-    const random = generator(8);
     const all = [];
-    for (let i = 0; i < 3000; i++) all.push(await putEvent(kv, NOW - 3 * DAY, random));
-    const found = await newest(kv, SHAPE, 10, 400);
+    const random = generator(5);
+    for (let i = 0; i < 3000; i++) all.push(await putEvent(kv, NOW - 3 * DAY, random, i % 2 ? "topup" : "pos_charge"));
+    const found = await newest(kv);
     expect(found.names).toEqual(all.sort().slice(-10));
-    expect(found.listings).toBe(29);
+    expect(found.listings).toBe(11);
+  });
+
+  // The reviewer's repros: stores where an earlier search answered older events as the newest, without a flag.
+  const truthOf = (kv: OrderedKV) => [...kv.store.keys()].filter((key) => key.startsWith(PREFIX) && key.slice(PREFIX.length, PREFIX.length + 13) <= String(NOW)).sort().slice(-10);
+  it("answers the events after a burst, when the burst fills more than a page inside one range", async () => {
+    const kv = new OrderedKV();
+    const t0 = rangeStart(NOW - 2 * DAY, 10 ** 7);
+    for (let i = 0; i < 1500; i++) await putEvent(kv, t0 + 60000 + ((i * 7919) % 60000), () => 0.5);
+    for (let i = 0; i < 15; i++) await putEvent(kv, t0 + 2 * 10 ** 6 + i * 10 ** 5, () => 0.5);
+    const found = await newest(kv);
+    expect(found.exhausted).toBe(false);
+    expect(found.names).toEqual(truthOf(kv));
+    expect(found.listings).toBe(9);
+  });
+
+  it("answers the events after a page that holds just over a thousand keys of one millisecond", async () => {
+    const kv = new OrderedKV();
+    const x = rangeStart(NOW - 3 * DAY, 10);
+    for (let i = 0; i < 999; i++) await kv.put(`${PREFIX}${x + 6}-${hex(i)}`, "{}");
+    await kv.put(`${PREFIX}${x + 9}-a0000000`, "{}");
+    await kv.put(`${PREFIX}${x + 9}-a0000001`, "{}");
+    for (let i = 0; i < 40; i++) await kv.put(`${PREFIX}${NOW - 20 * DAY - i * 1000}-b${i.toString(16).padStart(7, "0")}`, "{}");
+    const found = await newest(kv);
+    expect(found.exhausted).toBe(false);
+    expect(found.names).toEqual(truthOf(kv));
+  });
+
+  it("answers the events after five pages of one millisecond and the two after it", async () => {
+    const kv = new OrderedKV();
+    const x = rangeStart(NOW - DAY, 10 ** 4) + 2000;
+    for (let i = 0; i < 5100; i++) await kv.put(`${PREFIX}${x}-${hex(i)}`, "{}");
+    for (let i = 0; i < 900; i++) await kv.put(`${PREFIX}${x + 1 + (i % 2)}-b${i.toString(16).padStart(7, "0")}`, "{}");
+    const found = await newest(kv);
+    expect(found.exhausted).toBe(false);
+    expect(found.names).toEqual(truthOf(kv));
+  });
+
+  it("gives a key dated beyond the clock no place among the newest", async () => {
+    const kv = new OrderedKV();
+    for (let i = 0; i < 3000; i++) await putEvent(kv, NOW - 1000 - i * 28000, () => 0.5);
+    await kv.put(`${PREFIX}${NOW + 1}-ffffffff`, "{}");
+    const found = await newest(kv);
+    expect(found.names).toEqual(truthOf(kv));
+    expect(found.names).toHaveLength(10);
+  });
+
+  it("answers keys whose characters lie outside the positions' alphabets", async () => {
+    const kv = new OrderedKV();
+    const x = rangeStart(NOW - 3600_000, 10);
+    for (let i = 0; i < 1000; i++) await kv.put(`${PREFIX}${x}-0${i.toString(16).padStart(7, "0")}`, "{}");
+    for (let i = 0; i < 200; i++) await kv.put(`${PREFIX}${x}-Z${i.toString(16).padStart(7, "0")}`, "{}");
+    const found = await newest(kv, SHAPE, 10, 1000);
+    expect(found.names).toEqual(truthOf(kv));
+  });
+
+  it("spends one listing on a few hundred events and six on forty-five thousand spread over ninety days", async () => {
+    const few = new OrderedKV();
+    for (let i = 0; i < 300; i++) await putEvent(few, NOW - 1000 - i * Math.floor((60 * DAY) / 300), () => 0.5);
+    expect((await newest(few)).listings).toBe(1);
+    const many = new OrderedKV();
+    for (let i = 0; i < 45000; i++) await many.put(`${PREFIX}${NOW - 1000 - i * Math.floor((90 * DAY) / 45000) + ((i * 7919) % 1727)}-${hex(i)}`, "{}");
+    const found = await newest(many);
+    expect(found.names).toEqual(truthOf(many));
+    expect(found.listings).toBe(6);
+  });
+
+  it("is cut short, and says so, when forty-five thousand events lie within one range", async () => {
+    const kv = new OrderedKV();
+    for (let i = 0; i < 45000; i++) await kv.put(`${PREFIX}${NOW - 1000 - ((i * 7919) % 200000)}-${hex(i)}`, "{}");
+    const found = await newest(kv);
+    expect(found.exhausted).toBe(true);
+    expect(found.listings).toBe(AUDIT_NEWEST_MAX_LISTINGS);
+    // What was found is kept, the newest of what was seen; that it is not known to be the newest is the flag.
+    expect(found.names.length).toBeLessThanOrEqual(10);
+    expect(found.names.every((name) => kv.store.has(name))).toBe(true);
   });
 
   it("finds them in a burst that lies in the middle of its range, where walking from either end is long", async () => {
@@ -325,6 +407,22 @@ describe("listNewestAuditEvents: what the health page shows as its recent activi
     await seedStore(kv, 3, 30);
     kv.failReads = true;
     await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("store down");
+  });
+
+  it("refuses when the store hides a range that may hold the newest, and names no other events in its place", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new OrderedKV();
+    const range = rangeStart(NOW, 10 ** 8);
+    for (let i = 0; i < 3; i++) await putEvent(kv, NOW - 1000 - i * 1000, () => 0.5);
+    for (let i = 0; i < 1200; i++) await putEvent(kv, range - 10 ** 8 + ((i * 7919) % (10 ** 8 - 1000)), () => 0.5);
+    for (let i = 0; i < 7; i++) await putEvent(kv, range - 2 * 10 ** 8 + 5000 + i * 1000, () => 0.5);
+    kv.hiding.add(PREFIX + String(range - 10 ** 8).slice(0, 5));
+    const found = await newest(kv, SHAPE, 10, 1000);
+    expect(found.hidden).toBe(true);
+    expect(found.names.length).toBeGreaterThan(0);
+    await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("Audit events are listed but the newest could not be read");
+    expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: found.names.length, listings: found.listings });
   });
 
   it("does not show an event dated beyond the clock", async () => {

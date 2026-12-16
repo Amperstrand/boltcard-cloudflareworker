@@ -7,17 +7,16 @@
  *
  * - the widest aligned range of the clock's timestamp that one page holds whole is read, and its last
  *   keys are the newest; if they are not enough, the ranges before it, one at a time;
- * - a range too full for a page (`newestOfDense`) is entered at its last key shown, which is the
- *   oldest key of the part that holds the newest: the widest range around that key that a page holds
- *   whole is read, then what lies after it, up to the range's end;
+ * - a range too full for a page is read in order to its end, a page at a time, keeping the newest
+ *   keys each page shows: a page may end where the newest straddle two pages;
  * - every listing counts against a budget; when it runs out, `exhausted` says the answer is cut short.
  *   What was found by then is still the newest of what was seen.
  *
- * A key is a timestamp in full (`timestampDigits` characters, a number without leading zeros lost),
- * then anything; each position has its alphabet, lowest first. Keys dated beyond the clock are not
- * answered, and ranges above the clock's are not searched.
+ * A key is a timestamp in full (`timestampDigits` characters, a number written without leading zeros
+ * lost), then anything. Keys dated beyond the clock are not answered, and ranges above the clock's are
+ * not searched. A page that shows no key while saying there are more hides its range: `hidden` says
+ * so, and what was found is then not known to be the newest.
  */
-
 export interface KeyShape {
   /** How many leading positions of a key after its prefix form its timestamp. */
   timestampDigits: number;
@@ -56,9 +55,9 @@ export async function newestKeyNames(
   let exhausted = false;
   let hidden = false;
 
-  /** One range's first page that shows a key, or its last empty one. Null when the budget is spent. */
-  const listRange = async (scope: string): Promise<Page | null> => {
-    let cursor: string | undefined;
+  /** One range's page from `start` (its first when omitted) that shows a key, or its last empty one. Null when the budget is spent. */
+  const listRange = async (scope: string, start?: string): Promise<Page | null> => {
+    let cursor: string | undefined = start;
     for (let step = 0; ; step++) {
       if (listings >= maxListings) return null;
       listings++;
@@ -77,8 +76,14 @@ export async function newestKeyNames(
     return true;
   };
 
-  /** A page's newest keys, as many as are wanted. */
-  const newestOf = (page: Page): string[] => page.keys.slice(Math.max(0, page.keys.length - want)).map((key) => key.name);
+  const dated = (name: string) => name.slice(prefix.length, prefix.length + digits);
+  const beforeClock = (name: string) => dated(name) <= clock;
+
+  /** A page's newest keys dated no later than the clock, as many as are wanted. */
+  const newestOf = (page: Page): string[] => {
+    const onTime = page.keys.filter((key) => beforeClock(key.name));
+    return onTime.slice(Math.max(0, onTime.length - want)).map((key) => key.name);
+  };
 
   /** Keep the newest of what was seen: a later key displaces an earlier one. */
   const add = (keys: string[]): void => {
@@ -88,52 +93,23 @@ export async function newestKeyNames(
     if (names.length > want) names = names.slice(names.length - want);
   };
 
-  /** The range after `range`, while it lies inside `within`; null at its end. */
-  const rangeAfter = (range: string, within: string): string | null => {
-    const alphabet = shape.alphabetAt(range.length - prefix.length - 1);
-    const next = alphabet[alphabet.indexOf(range[range.length - 1]!) + 1];
-    if (next === undefined) return null;
-    const after = `${range.slice(0, -1)}${next}`;
-    return after.startsWith(within) ? after : null;
-  };
+  const cursorOf = (page: Page): string | undefined => (page as { cursor?: string }).cursor || undefined;
 
   /** The newest keys of a range too full for a page. `page` is the range's first page. */
   const newestOfDense = async (scope: string, page: Page): Promise<void> => {
-    // The oldest key of the part that holds the newest: nothing before it is needed, for a page of
-    // newer keys was seen.
-    const pivot = page.keys[page.keys.length - 1]!.name;
-    let around = scope;
-    for (let level = scope.length - prefix.length + 1; ; level++) {
-      const deeper = prefix + pivot.slice(prefix.length, prefix.length + level);
-      // The pivot is a whole key that others extend: not a shape this search knows. Stop there.
-      const last = deeper === around;
-      around = deeper;
-      const held = await listRange(around);
-      if (held === null) {
+    // Read on in order, a page at a time: the range's last page ends at its newest keys, whatever
+    // the keys look like. What each page shows is kept, for the newest may straddle two pages.
+    add(newestOf(page));
+    while (!page.list_complete) {
+      const next = await listRange(scope, cursorOf(page));
+      if (next === null) {
         exhausted = true;
         return;
       }
-      if (hides(held) || showsNothing(held)) return;
-      if (held.list_complete || last) {
-        add(newestOf(held));
-        // What lies after, up to the end of the range, is newer still.
-        for (let after = rangeAfter(around, scope); after !== null; after = rangeAfter(after, scope)) {
-          const later = await listRange(after);
-          if (later === null) {
-            exhausted = true;
-            return;
-          }
-          if (hides(later)) return;
-          if (showsNothing(later)) continue;
-          if (later.list_complete) {
-            add(newestOf(later));
-            continue;
-          }
-          await newestOfDense(after, later);
-          if (exhausted) return;
-        }
-        return;
-      }
+      if (hides(next)) return;
+      if (showsNothing(next)) return;
+      page = next;
+      add(newestOf(page));
     }
   };
 
@@ -157,7 +133,7 @@ export async function newestKeyNames(
         continue;
       }
       await newestOfDense(prefix + from, page);
-      if (exhausted) return;
+      if (exhausted || hidden) return;
     }
   };
 
@@ -186,10 +162,9 @@ export async function newestKeyNames(
     } else {
       // Even ten milliseconds of the clock hold more than a page.
       await newestOfDense(prefix + range, page);
-      if (!exhausted) await walkBack(range);
+      if (!exhausted && !hidden) await walkBack(range);
     }
   }
 
-  const dated = (name: string) => name.slice(prefix.length, prefix.length + digits);
-  return { names: names.filter((name) => dated(name) <= clock), listings, exhausted, hidden };
+  return { names: names.filter((name) => beforeClock(name)), listings, exhausted, hidden };
 }

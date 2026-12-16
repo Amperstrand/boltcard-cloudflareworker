@@ -61,10 +61,11 @@ state; the full account of a change is in the pull request.
 - The recent activity of the health page (`/operator/health`) lists the newest audit events, newest
   first, where it listed the ten oldest surviving ones. A store lists a prefix from its first key, so
   the page is read backwards from the clock: the widest aligned range of the clock's timestamp that one
-  page holds whole, then the ranges before it, entering a range too full for a page at its last key
-  shown, within a budget of 40 listings (`listNewestAuditEvents()`, `utils/kvNewest.ts`). Cut short, it
-  answers nothing rather than fewer than the newest; keys dated beyond the clock are not shown (issue
-  #203, pull request #PRNUM).
+  page holds whole, then the ranges before it; a range too full for a page is read in order to its end
+  (`listNewestAuditEvents()`, `utils/kvNewest.ts`). The search spends at most 40 listings: one for a
+  store of up to a thousand events. Cut short, or when the store hides a range, it answers nothing
+  rather than fewer than the newest; keys dated beyond the clock are not shown (issue #203, pull
+  request #212).
 
 - The post-deploy smoke script (`scripts/live-smoke-test.mjs`) refuses to run without a base URL (exit 2)
   instead of naming production by default, so that a run without an argument reaches nothing. Every
