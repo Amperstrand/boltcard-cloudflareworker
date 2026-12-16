@@ -4978,6 +4978,10 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     setCurrentProgrammingEndpoint(result.programmingEndpoint);
     var version = result.keyVersion || 1;
     document.getElementById('wiped-uid-display').textContent = 'UID: ' + result.uidHex.toUpperCase();
+    // The state as the Worker has it: a card that a tap discovered is asked to confirm the same way (issue #208).
+    var wipedState = result.cardState || 'active';
+    document.getElementById('wiped-state').textContent = wipedState;
+    document.getElementById('wiped-state-detail').textContent = wipedState;
     document.getElementById('wiped-version').textContent = version;
     document.getElementById('wiped-key-version').textContent = version;
     document.getElementById('wiped-next-version').textContent = version + 1;
@@ -5335,7 +5339,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "ea8191099ff0";
+export const LOGIN_JS_HASH = "610af35fefbd";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

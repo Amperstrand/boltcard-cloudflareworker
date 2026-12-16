@@ -731,6 +731,23 @@ test.describe("Login page one card flow at a time (issue #140)", () => {
       await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(2));
     });
 
+    test("a blank tap of a card that a tap discovered is asked to confirm the wipe as an active one is, and the view names that state (issue #208)", async ({ page }) => {
+      await installMockNdef(page);
+      await mockLogin(page, async ({ route }) => {
+        await json(route, uidCard(3, "discovered"));
+      });
+
+      await openLogin(page);
+      await tapBlank(page, 3);
+
+      await loginPostsReached(page, 1);
+      await quiesced(page);
+      await expect(page.locator("#wiped-detection-view")).toBeVisible();
+      await expect(page.locator("#wiped-uid-display")).toHaveText(uidText(3));
+      await expect(page.locator("#wiped-state")).toHaveText("discovered");
+      await expect(page.locator("#wiped-state-detail")).toHaveText("discovered");
+    });
+
     test("the delayed terminated view of a confirmed card does not land over a newly scanned card (#146)", async ({
       page,
     }) => {

@@ -469,7 +469,8 @@ test.describe("NFC Scanning UI", () => {
     await expect(wipeBtn).toHaveText("GET WIPE KEYS");
     await expect(wipeBtn).toBeEnabled();
 
-    // The button asks the Worker for the wipe keys of that card.
+    // The button asks the Worker for the wipe keys of that card. (The suite's Worker is started without
+    // an issuer key, so that request is answered with an error here; the request is what this case checks.)
     const asked = page.waitForRequest((request) => {
       if (!request.url().endsWith("/login") || request.method() !== "POST") return false;
       return (request.postDataJSON() as { action?: string }).action === "request-wipe";

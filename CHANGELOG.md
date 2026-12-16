@@ -66,7 +66,8 @@ state; the full account of a change is in the pull request.
   skipping it; the keep-version reset flow (`onExisting=KeepVersion`) hands out its wipe keys to a
   tap that verifies and marks the card for wiping, instead of answering 409. The keys are those of
   the deployment's issuer key at the version the card is served with — the card's own when it was
-  discovered under that key. Batch `reprovision` still requires the card to be terminated first, as
+  discovered under that key; for a card discovered under another key they are not the card's own,
+  and the card is stopped on the server all the same. Batch `reprovision` still requires the card to be terminated first, as
   for an active card. Two refusal messages name one more state. The wipe page's terminate, and the login page's terminate and request-wipe, now write
   an audit record (`terminate`, `request_wipe`) naming the page and the card's former state, so a
   card an operator stopped is in the audit export whichever page it was stopped from; the records
