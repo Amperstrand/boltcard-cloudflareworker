@@ -29,6 +29,8 @@ class OrderedKV {
   readonly scopes: string[] = [];
   /** Ranges whose listing answers an empty page that says there is more, as a store in a bad state can. */
   readonly hiding = new Set<string>();
+  /** Pages a listing answers empty while saying there is more, by range and cursor. */
+  readonly hidingPages = new Set<string>();
   private readonly unreadable = new Set<string>();
   failReads = false;
 
@@ -53,7 +55,9 @@ class OrderedKV {
   }> {
     this.listings += 1;
     this.scopes.push(options.prefix ?? "");
-    if (this.hiding.has(options.prefix ?? "")) return { keys: [], list_complete: false, cursor: "hide" };
+    if (this.hiding.has(options.prefix ?? "") || this.hidingPages.has(`${options.prefix ?? ""}@${options.cursor ?? ""}`)) {
+      return { keys: [], list_complete: false, cursor: "hide" };
+    }
     const keys = [...this.store.keys()].filter((key) => key.startsWith(options.prefix ?? "")).sort();
     const from = options.cursor ? Number(options.cursor) : 0;
     const page = keys.slice(from, from + (options.limit ?? 1000));
@@ -420,7 +424,23 @@ describe("listNewestAuditEvents: what the health page shows as its recent activi
     kv.hiding.add(PREFIX + String(range - 10 ** 8).slice(0, 5));
     const found = await newest(kv, SHAPE, 10, 1000);
     expect(found.hidden).toBe(true);
-    expect(found.names.length).toBeGreaterThan(0);
+    // The three of the clock's range were found; the search stopped at the hidden one, and asked for nothing before it.
+    expect(found.names).toHaveLength(3);
+    expect(kv.scopes).not.toContain(PREFIX + String(range - 2 * 10 ** 8).slice(0, 5));
+    await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("Audit events are listed but the newest could not be read");
+    expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: found.names.length, listings: found.listings });
+  });
+
+  it("refuses when a page inside a range read in order comes back empty while saying there is more", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new OrderedKV();
+    const random = generator(5);
+    for (let i = 0; i < 3000; i++) await putEvent(kv, NOW - 3 * DAY, random);
+    kv.hidingPages.add(`${PREFIX}${NOW - 3 * DAY}@1000`);
+    const found = await newest(kv);
+    expect(found.hidden).toBe(true);
+    expect(found.listings).toBeLessThan(11);
     await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("Audit events are listed but the newest could not be read");
     expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: found.names.length, listings: found.listings });
   });
