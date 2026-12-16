@@ -89,6 +89,71 @@ describe("handleReset", () => {
     expect((env.CARD_REPLAY as any).__cardStates.get(UID).state).toBe("terminated");
   });
 
+  /** The audit events `env` writes from now on. */
+  function auditPuts(env: ReturnType<typeof makeEnv>): Array<Record<string, unknown>> {
+    const entries: Array<Record<string, unknown>> = [];
+    const put = env.UID_CONFIG.put.bind(env.UID_CONFIG);
+    env.UID_CONFIG.put = (async (key: string, value: string) => {
+      if (key.startsWith("audit_log:")) entries.push(JSON.parse(value) as Record<string, unknown>);
+      await put(key, value);
+    }) as KVNamespace["put"];
+    return entries;
+  }
+  const shift = { shiftId: "shift-7", iat: 1, exp: 2 };
+
+  it("writes in the audit log that it terminated the card, with the operator's shift", async () => {
+    const env = makeEnv();
+    const audit = auditPuts(env);
+
+    const res = await handleReset(UID, env, "https://test.local", shift);
+
+    expect(res.status).toBe(200);
+    expect(audit).toEqual([
+      {
+        id: expect.any(String),
+        timestamp: expect.any(Number),
+        action: "terminate",
+        uid: UID,
+        operator: "shift-7",
+        details: { via: "wipe_page", previous_state: "active" },
+      },
+    ]);
+  });
+
+  it("names the card's state in the audit record when it stops a card that a tap discovered", async () => {
+    const env = makeEnv();
+    (env.CARD_REPLAY as any).__cardStates.get(UID).state = "discovered";
+    const audit = auditPuts(env);
+
+    const res = await handleReset(UID, env, "https://test.local", shift);
+
+    expect(res.status).toBe(200);
+    expect(audit.map((entry) => entry.details)).toEqual([{ via: "wipe_page", previous_state: "discovered" }]);
+  });
+
+  it("writes no audit record for a card it leaves as it found it", async () => {
+    const env = makeEnv();
+    (env.CARD_REPLAY as any).__cardStates.get(UID).state = "terminated";
+    const audit = auditPuts(env);
+
+    const res = await handleReset(UID, env, "https://test.local", shift);
+
+    expect(res.status).toBe(200);
+    expect(audit).toEqual([]);
+  });
+
+  it("is not stopped from terminating by an audit log that cannot be written", async () => {
+    const env = makeEnv();
+    env.UID_CONFIG.put = (async () => {
+      throw new Error("store down");
+    }) as KVNamespace["put"];
+
+    const res = await handleReset(UID, env, "https://test.local", shift);
+
+    expect(res.status).toBe(200);
+    expect((env.CARD_REPLAY as any).__cardStates.get(UID).state).toBe("terminated");
+  });
+
   it("returns 409 for keys_delivered card", async () => {
     const env = makeEnv();
     (env.CARD_REPLAY as any).__cardStates.get(UID).state = "keys_delivered";

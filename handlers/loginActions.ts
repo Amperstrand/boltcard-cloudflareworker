@@ -7,8 +7,10 @@ import { parsePositiveInt } from "../utils/validation.js";
 import { deriveKeysFromHex } from "../keygenerator.js";
 import { getCardState, getCardConfig, terminateCard, requestWipe, creditCard, resolveActiveVersion, resolveLatestVersion } from "../replayProtection.js";
 import { validateUid, getRequestOrigin } from "../utils/validation.js";
-import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, UID_VALIDATION_MSG } from "../utils/constants.js";
+import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, UID_VALIDATION_MSG, isCardUsable } from "../utils/constants.js";
 import { handleOpFailure } from "../utils/cardHandler.js";
+import { recordAuditEvent } from "../utils/auditLog.js";
+import type { SessionPayload } from "../types/core.js";
 
 function resolvePullPaymentId(env: Env, cardConfig: CardConfig | null): string {
   return cardConfig?.pull_payment_id || env.DEFAULT_PULL_PAYMENT_ID || DEFAULT_PULL_PAYMENT_ID;
@@ -28,7 +30,7 @@ function normalizeSubmittedUid(rawUid: string): string | null {
   return validateUid(typeof rawUid === "string" ? rawUid.replace(/:/g, "") : "");
 }
 
-export async function handleTerminateAction(rawUid: string, env: Env, request: Request): Promise<Response> {
+export async function handleTerminateAction(rawUid: string, env: Env, request: Request, session?: SessionPayload): Promise<Response> {
   const requestOrigin = getRequestOrigin(request);
   const uidHex: string | null = normalizeSubmittedUid(rawUid);
   if (!uidHex) {
@@ -37,11 +39,13 @@ export async function handleTerminateAction(rawUid: string, env: Env, request: R
 
   try {
     const cardState: CardStateRow = await getCardState(env, uidHex);
-    if (cardState.state !== CARD_STATE.ACTIVE && cardState.state !== CARD_STATE.WIPE_REQUESTED) {
-      return errorResponse(`Card is in '${cardState.state}' state, cannot terminate. Only active or wipe_requested cards can be terminated.`, 400);
+    // A card that a tap discovered is served like an active one, so the operator stops it the same way (issue #208).
+    if (!isCardUsable(cardState.state) && cardState.state !== CARD_STATE.WIPE_REQUESTED) {
+      return errorResponse(`Card is in '${cardState.state}' state, cannot terminate. Only active, discovered or wipe_requested cards can be terminated.`, 400);
     }
 
     await terminateCard(env, uidHex);
+    await recordAuditEvent(env, { action: "terminate", uidHex, operatorShiftId: session?.shiftId, details: { via: "login_page", previous_state: cardState.state } });
 
     const newState: CardStateRow = await getCardState(env, uidHex);
     const { programmingEndpoint }: { programmingEndpoint: string } = await getCardProgrammingEndpoint(env, uidHex, requestOrigin);
@@ -61,7 +65,7 @@ export async function handleTerminateAction(rawUid: string, env: Env, request: R
   }
 }
 
-export async function handleRequestWipeAction(rawUid: string, env: Env, request: Request): Promise<Response> {
+export async function handleRequestWipeAction(rawUid: string, env: Env, request: Request, session?: SessionPayload): Promise<Response> {
   const requestOrigin = getRequestOrigin(request);
   const uidHex: string | null = normalizeSubmittedUid(rawUid);
   if (!uidHex) {
@@ -70,8 +74,9 @@ export async function handleRequestWipeAction(rawUid: string, env: Env, request:
 
   try {
     const cardState: CardStateRow = await getCardState(env, uidHex);
-    if (cardState.state !== CARD_STATE.ACTIVE) {
-      return errorResponse(`Card is in '${cardState.state}' state. Only active cards can request wipe keys.`, 400);
+    // A card that a tap discovered is served like an active one, with the keys of the version it is served with (issue #208).
+    if (!isCardUsable(cardState.state)) {
+      return errorResponse(`Card is in '${cardState.state}' state. Only active or discovered cards can request wipe keys.`, 400);
     }
 
     const version: number = resolveActiveVersion(cardState);
@@ -81,6 +86,7 @@ export async function handleRequestWipeAction(rawUid: string, env: Env, request:
     const keys: { k0: string; k1: string; k2: string; k3: string; k4: string; cardKey: string } = deriveKeysFromHex(uidHex, env.ISSUER_KEY, version);
 
     await requestWipe(env, uidHex);
+    await recordAuditEvent(env, { action: "request_wipe", uidHex, operatorShiftId: session?.shiftId, details: { via: "login_page", previous_state: cardState.state, version } });
 
     const endpointUrl: string = `${requestOrigin}/api/keys?uid=${uidHex}&format=boltcard`;
     const { programmingEndpoint }: { programmingEndpoint: string } = await getCardProgrammingEndpoint(env, uidHex, requestOrigin);

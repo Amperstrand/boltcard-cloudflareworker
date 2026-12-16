@@ -1,5 +1,5 @@
 import { getUidConfig } from "../getUidConfig.js";
-import type { CardStateRow, CardConfig, BoltCardKeys, Env } from "../types/core.js";
+import type { CardStateRow, CardConfig, BoltCardKeys, Env, SessionPayload } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { renderLoginPage } from "../templates/loginPage.js";
 import { logger } from "../utils/logger.js";
@@ -31,17 +31,17 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
 
     if (rawUid && !pHex && !cHex) {
       const privilegedActions = ["request-wipe", "terminate", "top-up"];
-      if (privilegedActions.includes(action as string)) {
-        const auth = requireOperator(request, env);
-        if (!auth.authorized) {
-          return errorResponse("Operator authentication required", 401);
-        }
+      // The operator's session reaches the actions, for the audit record's shift.
+      const auth = requireOperator(request, env);
+      const operator: SessionPayload | undefined = auth.authorized ? auth.session : undefined;
+      if (privilegedActions.includes(action as string) && !operator) {
+        return errorResponse("Operator authentication required", 401);
       }
       if (action === "request-wipe") {
-        return await handleRequestWipeAction(rawUid, env, request);
+        return await handleRequestWipeAction(rawUid, env, request, operator);
       }
       if (action === "terminate") {
-        return await handleTerminateAction(rawUid, env, request);
+        return await handleTerminateAction(rawUid, env, request, operator);
       }
       if (action === "top-up") {
         return handleTopUpAction(rawUid, amount!, env);

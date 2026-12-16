@@ -88,6 +88,36 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect((await cardTap(uid, k1, k2, 4)).status).toBe(403);
   });
 
+  it("a card that a tap discovered is stopped by the login page's actions as well, and the audit log says so", async () => {
+    const uid = makeUid();
+    const { k1, k2 } = deriveKeys(uid);
+    expect((await cardTap(uid, k1, k2, 1)).status).toBe(200);
+    expect(((await (await cardInfo(uid, k1, k2, 2)).json()) as CardInfoBody).state).toBe("discovered");
+
+    const wiped = await apiFetch("/login", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ uid, action: "request-wipe" }),
+    });
+    expect(wiped.status).toBe(200);
+    expect(((await wiped.json()) as Record<string, unknown>).cardState).toBe("wipe_requested");
+    expect(((await (await cardInfo(uid, k1, k2, 3)).json()) as CardInfoBody).state).toBe("wipe_requested");
+
+    const terminated = await apiFetch("/login", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ uid, action: "terminate" }),
+    });
+    expect(terminated.status).toBe(200);
+    expect(((await (await cardInfo(uid, k1, k2, 4)).json()) as CardInfoBody).state).toBe("terminated");
+    expect((await cardTap(uid, k1, k2, 5)).status).toBe(403);
+
+    const exported = await apiFetch("/operator/audit/export?format=json");
+    const events = (await exported.json()) as Array<{ uid: string | null; action: string }>;
+    // The export answers the newest first.
+    expect(events.filter((event) => event.uid === uid).map((event) => event.action)).toEqual(["terminate", "request_wipe"]);
+  });
+
   it("answers, for a card that is already terminated, the keys of the key version it carried, as it did the first time", async () => {
     const uid = makeUid();
     // Provisioned, activated and stopped on its first key version, then provisioned again and activated

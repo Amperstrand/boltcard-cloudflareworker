@@ -225,7 +225,7 @@ describe("fetchBoltCardKeys", () => {
     const res = await fetchBoltCardKeys(req, env);
     expect(res.status).toBe(409);
     const body = await res.json() as any;
-    expect(body.reason).toContain("active or terminated");
+    expect(body.reason).toContain("active, discovered or terminated");
   });
 
   it("reset flow rejects invalid CMAC", async () => {
@@ -263,6 +263,28 @@ describe("fetchBoltCardKeys", () => {
     );
     const res = await fetchBoltCardKeys(req, env);
     expect(res.status).toBe(200);
+  });
+
+  it("reset flow hands out the wipe keys for a card that a tap discovered", async () => {
+    const keys = getDeterministicKeys(UID, { ISSUER_KEY } as any, 1);
+    const env = buildEnv("active", {
+      K2: keys.k2,
+      payment_method: "fakewallet",
+    });
+    (env.CARD_REPLAY as any).__cardStates.get(UID).state = "discovered";
+    const { pHex, cHex } = virtualTap(UID, 2, keys.k1, keys.k2);
+    const lnurlw = `lnurlw://boltcardpoc.psbt.me/lnurl?p=${pHex}&c=${cHex}`;
+
+    const req = postRequest(
+      "https://test.local/api/v1/pull-payments/test/boltcards?onExisting=KeepVersion",
+      { LNURLW: lnurlw }
+    );
+    const res = await fetchBoltCardKeys(req, env);
+    expect(res.status).toBe(200);
+    const body = await res.json() as any;
+    expect(body.PROTOCOL_NAME).toBe("NEW_BOLT_CARD_RESPONSE");
+    // The card is left where it was: the flow hands out keys, it does not stop the card.
+    expect((env.CARD_REPLAY as any).__cardStates.get(UID).state).toBe("discovered");
   });
 
   it("reset flow rejects LNURLW missing p param", async () => {

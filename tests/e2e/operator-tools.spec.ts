@@ -183,6 +183,44 @@ test.describe(`wiping one card from its page (${provider.name} provider)`, () =>
     expect((await makeApiHelpers(provider, page).discoverCard()).status).toBe(403);
   });
 
+  test("the login page stops a card that a tap discovered, as the wipe page does, and the audit export says so", async ({ page }) => {
+    await operatorLogin(page);
+    await provider.setup(page);
+    expect((await makeApiHelpers(provider, page).discoverCard()).ok).toBeTruthy();
+    const card = await provider.getCardInfo(page);
+    const stateOf = async (): Promise<string> => {
+      const tap = await provider.tap(page);
+      const info = (await (await page.request.get(`/card/info?p=${encodeURIComponent(tap.p)}&c=${encodeURIComponent(tap.c)}`)).json()) as { state: string };
+      return info.state;
+    };
+    // The suite's Worker is started without an issuer key, so the one action that needs none is the one asked.
+    const loginAction = (action: string): Promise<{ status: number; data: Record<string, unknown> }> =>
+      page.evaluate(
+        async ({ uid, action }: { uid: string; action: string }) => {
+          const csrfMatch = (globalThis as any).document?.cookie?.match(/op_csrf=([^;]+)/);
+          const headers: Record<string, string> = { "Content-Type": "application/json" };
+          if (csrfMatch) headers["X-CSRF-Token"] = csrfMatch[1];
+          const r = await fetch("/login", { method: "POST", headers, body: JSON.stringify({ uid, action }) });
+          return { status: r.status, data: await r.json() };
+        },
+        { uid: card.uid, action },
+      );
+
+    // A card nobody provisioned: its first tap found it, and it is served like an active one.
+    expect(await stateOf()).toBe("discovered");
+
+    const terminated = await loginAction("terminate");
+    expect(terminated.status).toBe(200);
+    expect(terminated.data.cardState).toBe("terminated");
+    expect(await stateOf()).toBe("terminated");
+
+    const exported = (await (await page.request.get("/operator/audit/export?format=json")).json()) as Array<{ uid: string | null; action: string; details: Record<string, unknown> }>;
+    const own = exported.filter((event) => event.uid === card.uid && event.action === "terminate");
+    expect(own.map((event) => [event.action, event.details.via, event.details.previous_state])).toEqual([
+      ["terminate", "login_page", "discovered"],
+    ]);
+  });
+
   test("a UID of the wrong length is refused on the page, before anything is asked of the Worker", async ({ page }) => {
     await operatorLogin(page);
     await page.goto("/experimental/wipe");

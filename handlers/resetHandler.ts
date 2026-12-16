@@ -7,8 +7,10 @@ import { jsonResponse, buildBoltCardResponse, errorResponse } from "../utils/res
 import { validateUid } from "../utils/validation.js";
 import { DEFAULT_FALLBACK_HOST, UID_VALIDATION_MSG, isCardUsable, isCardTerminated, isCardNew } from "../utils/constants.js";
 import { logger } from "../utils/logger.js";
+import { recordAuditEvent } from "../utils/auditLog.js";
+import type { SessionPayload } from "../types/core.js";
 
-export async function handleReset(uid: string, env: Env, baseUrl?: string): Promise<Response> {
+export async function handleReset(uid: string, env: Env, baseUrl?: string, session?: SessionPayload): Promise<Response> {
   const normalizedUid: string | null = validateUid(uid);
   try {
     if (!env?.CARD_REPLAY) {
@@ -34,6 +36,7 @@ export async function handleReset(uid: string, env: Env, baseUrl?: string): Prom
     // A card a tap discovered is served like an active one, so it stops the same way.
     if (isCardUsable(cardState.state)) {
       await terminateCard(env, normalizedUid);
+      await recordAuditEvent(env, { action: "terminate", uidHex: normalizedUid, operatorShiftId: session?.shiftId, details: { via: "wipe_page", previous_state: cardState.state } });
     }
 
     const keys: ReturnType<typeof getDeterministicKeys> = getDeterministicKeys(normalizedUid, env, wipeVersion);
