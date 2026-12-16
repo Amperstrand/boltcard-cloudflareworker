@@ -1,7 +1,12 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi, afterEach } from "vitest";
 import { handleAuditExport, handleShiftReportPage } from "../handlers/reportsHandler.js";
 import type { Env } from "../types/core.js";
 import { TEST_OPERATOR_AUTH } from "./testHelpers.js";
+import { logger } from "../utils/logger.js";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 interface MockKvDouble {
   list?: (opts?: KVNamespaceListOptions) => Promise<{
@@ -144,8 +149,60 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(resp.status).toBe(200);
     expect(resp.headers.get("X-Audit-Export-Truncated")).toBe("false");
     expect(resp.headers.get("X-Audit-Export-Pages")).toBe("2");
+    // The corrupt entry and the expired one are said, in the answer and in one line (issue #204).
+    expect(resp.headers.get("X-Audit-Export-Unread")).toBe("2");
     const events = (await resp.json()) as Array<{ id: string }>;
     expect(events.map((e) => e.id)).toEqual(["2000-b", "1000-a"]);
+  });
+
+  // A listed entry that cannot be read is said once, with the counts, not once
+  // per entry and not silently (issue #204).
+  it("says the entries it could not read in one line, with the counts", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    let page = 0;
+    const store: Record<string, string> = {
+      "audit_log:1000-a": JSON.stringify({ id: "1000-a", timestamp: 1000, action: "topup", operator: "s1" }),
+      "audit_log:2000-b": JSON.stringify({ id: "2000-b", timestamp: 2000, action: "pos_charge", operator: "s1" }),
+      "audit_log:2500-c": JSON.stringify({ id: "2500-c", timestamp: 2500, action: "refund", operator: "s1" }),
+      "audit_log:1500-corrupt": "{not-json",
+      "audit_log:1800-array": "[1,2]",
+    };
+    const kv: MockKvDouble = {
+      list: async () => {
+        page += 1;
+        return {
+          keys: Object.keys(store).map((name) => ({ name })),
+          list_complete: true,
+          cacheStatus: null,
+        };
+      },
+      // Listed, but gone by the time it is read.
+      get: async (key: string) => (key === "audit_log:2500-c" ? null : store[key] ?? null),
+    };
+
+    const resp = await handleAuditExport(new Request("https://example.com/operator/audit/export?format=csv"), makeEnv(kv));
+
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get("X-Audit-Export-Unread")).toBe("3");
+    expect(resp.headers.get("X-Audit-Export-Count")).toBe("2");
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith("Audit export: some listed events could not be read", { pages: 1, listed: 5, missing: 1, malformed: 2 });
+    expect(logger.warn).not.toHaveBeenCalledWith("Skipping malformed audit event JSON during export");
+  });
+
+  it("answers 500 when the audit events are listed but none can be read", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv: MockKvDouble = {
+      list: async () => ({ keys: [{ name: "audit_log:1000-a" }], list_complete: true, cacheStatus: null }),
+      get: async () => null,
+    };
+
+    const resp = await handleAuditExport(new Request("https://example.com/operator/audit/export?format=json"), makeEnv(kv));
+
+    expect(resp.status).toBe(500);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith("Audit export: events are listed but none could be read", { pages: 1, listed: 1, missing: 1, malformed: 0, more: false });
+    expect(await resp.text()).not.toContain("none could be read");
   });
 
   it("stops and flags truncation when the time budget is exceeded (JSON and CSV)", async () => {
@@ -244,6 +301,66 @@ describe("handleShiftReportPage shift filtering", () => {
     expect(html).toContain('id="truncation-warning"');
     expect(html).toContain("Scope: Shift shift-trunc-1");
     expect(html).not.toContain('id="listing-note"');
+  });
+
+  // A listed record that cannot be read is not dropped as if it were absent:
+  // the page says how many, for the totals are short by them (issue #204).
+  it("says how many shift records could not be read, for all shifts and for one named shift", async () => {
+    const ops = [
+      { shiftId: "shift-read-1", action: "topup" as const, amount: 500, ts: 1000 },
+      { shiftId: "shift-read-1", action: "pos_charge" as const, amount: 200, ts: 1100 },
+      { shiftId: "shift-read-2", action: "topup" as const, amount: 900, ts: 2000 },
+    ];
+    const base = makeShiftKv(ops);
+    const gone = "shift_op:shift-read-1:000000000001100-1";
+    const list = base.list!;
+    // The listing does not carry that record's metadata, and its read answers nothing.
+    const kv: MockKvDouble = {
+      list: async (opts?: KVNamespaceListOptions) => {
+        const listed = await list(opts);
+        return { ...listed, keys: listed.keys.map((k) => (k.name === gone ? { name: k.name } : k)) };
+      },
+      get: async (key: string) => (key === gone ? null : base.get!(key)),
+    };
+
+    const all = await handleShiftReportPage(new Request("https://example.com/operator/shift/report"), makeEnv(kv));
+    expect(all.status).toBe(200);
+    expect(all.headers.get("X-Shift-Report-Unread")).toBe("1");
+    const html = await all.text();
+    expect(html).toContain('id="unread-warning"');
+    expect(html).toContain("1 shift record could not be read");
+    // The charge that could not be read is not in the charges; the banner says why.
+    expect(html).toContain('<div class="total-value" style="color:#60a5fa">0</div>');
+
+    const one = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=shift-read-1"),
+      makeEnv(kv),
+    );
+    expect(one.status).toBe(200);
+    expect(one.headers.get("X-Shift-Report-Unread")).toBe("1");
+    expect(await one.text()).toContain('id="unread-warning"');
+
+    const whole = await handleShiftReportPage(new Request("https://example.com/operator/shift/report"), makeEnv(makeShiftKv(ops)));
+    expect(whole.headers.get("X-Shift-Report-Unread")).toBe("0");
+    expect(await whole.text()).not.toContain('id="unread-warning"');
+  });
+
+  it("answers 500, for all shifts and for one named shift, when the records are listed but none can be read", async () => {
+    const kv: MockKvDouble = {
+      list: async () => ({ keys: [{ name: "shift_op:shift-gone-1:000000000001000-0" }], list_complete: true, cacheStatus: null }),
+      get: async () => null,
+    };
+
+    const all = await handleShiftReportPage(new Request("https://example.com/operator/shift/report"), makeEnv(kv));
+    expect(all.status).toBe(500);
+    expect(await all.text()).not.toContain("none could be read");
+
+    // Not "Shift not found" for a shift whose records are listed.
+    const one = await handleShiftReportPage(
+      new Request("https://example.com/operator/shift/report?shift=shift-gone-1"),
+      makeEnv(kv),
+    );
+    expect(one.status).toBe(500);
   });
 
   function makeShiftKv(ops: Array<{ shiftId: string; action: "topup" | "pos_charge" | "refund" | "void"; amount: number; ts: number }>): MockKvDouble {

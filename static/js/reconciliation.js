@@ -23,6 +23,8 @@
   var shiftTbody = document.getElementById('shift-tbody');
   var noShifts = document.getElementById('no-shifts');
   var truncationWarning = document.getElementById('truncation-warning');
+  var unreadWarning = document.getElementById('unread-warning');
+  var unreadText = document.getElementById('unread-text');
   var listingNote = document.getElementById('listing-note');
 
   function showLoading() {
@@ -61,6 +63,17 @@
         truncationWarning.classList.remove('hidden');
       } else {
         truncationWarning.classList.add('hidden');
+      }
+    }
+    // The totals are short by every record that could not be read (issue #204).
+    if (unreadWarning) {
+      var unread = Number(data.unread) || 0;
+      if (unread > 0) {
+        unreadText.textContent = 'Warning: ' + formatNum(unread) + (unread === 1 ? ' shift record' : ' shift records') +
+          ' could not be read. Displayed totals are incomplete.';
+        unreadWarning.classList.remove('hidden');
+      } else {
+        unreadWarning.classList.add('hidden');
       }
     }
     if (listingNote) {

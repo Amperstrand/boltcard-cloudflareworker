@@ -431,6 +431,7 @@ describe("shift summary listing bound", () => {
       summaries: [],
       totalShifts: 0,
       truncated: false,
+      unread: 0,
       totals: { topupCount: 0, topupTotal: 0, chargeCount: 0, chargeTotal: 0, refundCount: 0, refundTotal: 0, voidCount: 0, voidTotal: 0, outstandingBalance: 0, netCashIn: 0 },
     });
   });
@@ -573,5 +574,181 @@ describe("shift summary listing bound", () => {
     const summary = await getShiftSummary(env, "shift-idem");
     expect(summary?.topupCount).toBe(2);
     expect(summary?.topupTotal).toBe(1000);
+  });
+});
+
+// A listed record that cannot be read is not dropped as if it were absent. The
+// totals were those of what was read, and nothing said so (issue #204).
+describe("shift records that are listed but cannot be read", () => {
+  const record = (shiftId: string, amount: number, ts: number) => ({ shiftId, action: "topup" as const, amount, ts });
+
+  /** A store double whose reads answer nothing for the named records, as a store that cannot be read does. */
+  function vanish(kv: KVNamespace, ...names: string[]): KVNamespace {
+    const originalGet = kv.get.bind(kv);
+    kv.get = (async (key: string) => (names.includes(key) ? null : originalGet(key))) as KVNamespace["get"];
+    return kv;
+  }
+
+  /** A store that answers its listing pages in order, one per request, whatever the cursor. */
+  function pagedStore(pages: KVNamespaceListResult<unknown>[], get: (key: string) => Promise<string | null> = async () => null) {
+    const cursors: Array<string | undefined> = [];
+    const kv = {
+      list: async (options?: KVNamespaceListOptions) => {
+        const page = pages[Math.min(cursors.length, pages.length - 1)]!;
+        cursors.push(options?.cursor ?? undefined);
+        return page;
+      },
+      get,
+    } as unknown as KVNamespace;
+    return { kv, env: makeEnv(kv), cursors };
+  }
+
+  const named = (name: string, op: ReturnType<typeof record>) => ({ name, metadata: op });
+
+  it("throws, and says it once, when every listed record cannot be read", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = vanish(
+      createMockKV({
+        "shift_op:shift-a:000000000001000-0": JSON.stringify(record("shift-a", 500, 1000)),
+        "shift_op:shift-b:000000000001000-1": JSON.stringify(record("shift-b", 300, 2000)),
+      }),
+      "shift_op:shift-a:000000000001000-0",
+      "shift_op:shift-b:000000000001000-1",
+    );
+
+    await expect(listShiftSummariesWithStatus(makeEnv(kv))).rejects.toThrow("Shift records are listed but none could be read");
+    await expect(getShiftSummaryWithStatus(makeEnv(kv), "shift-a")).rejects.toThrow("Shift records are listed but none could be read");
+
+    expect(warn).toHaveBeenCalledTimes(2);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed but none could be read", { listed: 2, missing: 2, malformed: 0, more: false });
+    expect(warn).toHaveBeenCalledWith("Shift records are listed but none could be read", { listed: 1, missing: 1, malformed: 0, more: false });
+  });
+
+  it("counts the records it could not read, says them once, and totals the rest", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = vanish(
+      createMockKV({
+        "shift_op:shift-a:000000000001000-0": JSON.stringify(record("shift-a", 500, 1000)),
+        "shift_op:shift-a:000000000001500-1": JSON.stringify(record("shift-a", 250, 1500)),
+        "shift_op:shift-b:000000000002000-2": JSON.stringify(record("shift-b", 300, 2000)),
+        "shift_op:shift-b:000000000002500-3": "{not-json",
+        "shift_op:shift-c:000000000003000-4": JSON.stringify(record("shift-c", 900, 3000)),
+      }),
+      "shift_op:shift-a:000000000001500-1",
+    );
+
+    const listing = await listShiftSummariesWithStatus(makeEnv(kv));
+
+    expect(listing.unread).toBe(2);
+    expect(listing.totals).toMatchObject({ topupCount: 3, topupTotal: 1700 });
+    expect(listing.totalShifts).toBe(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed and some could not be read", { listed: 5, missing: 1, malformed: 1 });
+  });
+
+  it("one shift's report counts its own records that could not be read, and keeps the shift", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = vanish(
+      createMockKV({
+        "shift_op:shift-a:000000000001000-0": JSON.stringify(record("shift-a", 500, 1000)),
+        "shift_op:shift-a:000000000001500-1": JSON.stringify(record("shift-a", 250, 1500)),
+        "shift_op:shift-b:000000000002000-2": JSON.stringify(record("shift-b", 300, 2000)),
+      }),
+      "shift_op:shift-a:000000000001500-1",
+    );
+
+    const single = await getShiftSummaryWithStatus(makeEnv(kv), "shift-a");
+
+    expect(single.summary?.topupTotal).toBe(500);
+    expect(single.unread).toBe(1);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed and some could not be read", { listed: 2, missing: 1, malformed: 0 });
+  });
+
+  it("follows a page that lists nothing while the store says there is more, and totals the records behind it", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const store = pagedStore([
+      { keys: [], list_complete: false, cursor: "c1", cacheStatus: null },
+      { keys: [named("shift_op:shift-a:1", record("shift-a", 500, 1000))], list_complete: false, cursor: "c2", cacheStatus: null },
+      { keys: [named("shift_op:shift-b:2", record("shift-b", 300, 2000))], list_complete: true, cacheStatus: null },
+    ]);
+
+    const listing = await listShiftSummariesWithStatus(store.env);
+
+    expect(store.cursors).toEqual([undefined, "c1", "c2"]);
+    expect(listing.totals).toMatchObject({ topupCount: 2, topupTotal: 800 });
+    expect(listing.unread).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("stops three such pages later, and throws, when still no record was read", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const store = pagedStore([{ keys: [], list_complete: false, cursor: "c", cacheStatus: null }]);
+
+    await expect(listShiftSummariesWithStatus(store.env)).rejects.toThrow("Shift records are listed but none could be read");
+
+    expect(store.cursors).toEqual([undefined, "c", "c", "c"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed but none could be read", { listed: 0, missing: 0, malformed: 0, more: true });
+  });
+
+  it("stops three pages later, and throws, when the pages list records that answer nothing", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const store = pagedStore(
+      [{ keys: [{ name: "shift_op:shift-a:0" }, { name: "shift_op:shift-a:1" }], list_complete: false, cursor: "c", cacheStatus: null }],
+      async () => null,
+    );
+
+    await expect(listShiftSummariesWithStatus(store.env)).rejects.toThrow("Shift records are listed but none could be read");
+
+    expect(store.cursors).toEqual([undefined, "c", "c", "c"]);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed but none could be read", { listed: 2, missing: 2, malformed: 0, more: true });
+  });
+
+  it("an empty page with more behind it does not end a listing that has read a record", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const store = pagedStore([
+      { keys: [named("shift_op:shift-a:1", record("shift-a", 500, 1000))], list_complete: false, cursor: "c1", cacheStatus: null },
+      { keys: [], list_complete: false, cursor: "c2", cacheStatus: null },
+      { keys: [named("shift_op:shift-b:2", record("shift-b", 300, 2000))], list_complete: true, cacheStatus: null },
+    ]);
+
+    const listing = await listShiftSummariesWithStatus(store.env);
+
+    expect(store.cursors).toEqual([undefined, "c1", "c2"]);
+    expect(listing.totals).toMatchObject({ topupCount: 2, topupTotal: 800 });
+    expect(listing.truncated).toBe(false);
+    expect(listing.unread).toBe(0);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("a store that says there is more and gives no way on is a cut listing, and says so", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    // The types say a cursor comes with an incomplete page; a store that gives none is the case.
+    const cut = { keys: [named("shift_op:shift-a:1", record("shift-a", 500, 1000))], list_complete: false, cacheStatus: null } as unknown as KVNamespaceListResult<unknown>;
+    const store = pagedStore([cut]);
+
+    const listing = await listShiftSummariesWithStatus(store.env);
+
+    expect(store.cursors).toEqual([undefined]);
+    expect(listing.totals.topupTotal).toBe(500);
+    expect(listing.truncated).toBe(true);
+    expect(listing.unread).toBe(0);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(
+      "Shift summary listing stopped before the store said it was complete; the totals are incomplete",
+      { pages: 1, records: 1, reason: "no_cursor" },
+    );
+  });
+
+  it("a store that lists nothing and says it is complete is an empty history", async () => {
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const listing = await listShiftSummariesWithStatus(makeEnv(createMockKV()));
+    const single = await getShiftSummaryWithStatus(makeEnv(createMockKV()), "shift-a");
+
+    expect(listing.unread).toBe(0);
+    expect(single).toEqual({ summary: null, truncated: false, unread: 0 });
+    expect(warn).not.toHaveBeenCalled();
   });
 });

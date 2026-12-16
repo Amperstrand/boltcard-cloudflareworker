@@ -22,7 +22,7 @@ export async function handleReconciliationData(request: Request, env: Env): Prom
 
   try {
     // The totals cover every shift; `summaries` holds the most recent rows only.
-    const { summaries, totals, truncated, totalShifts } = await listShiftSummariesWithStatus(env);
+    const { summaries, totals, truncated, totalShifts, unread } = await listShiftSummariesWithStatus(env);
 
     return jsonResponse({
       summaries,
@@ -31,6 +31,8 @@ export async function handleReconciliationData(request: Request, env: Env): Prom
       shiftsOmitted: totalShifts - summaries.length,
       // True when the shift-record listing hit its page bound: the totals are incomplete.
       truncated,
+      // The listed shift records that could not be read: the totals are short by them (issue #204).
+      unread,
     });
   } catch (e: unknown) {
     logger.error("Reconciliation data failed", { error: getErrorMessage(e) });

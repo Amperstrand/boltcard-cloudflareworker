@@ -1,6 +1,6 @@
 import { logger, getErrorMessage } from "./logger.js";
 import type { Env } from "../types/core.js";
-import { SHIFT_SUMMARY_TTL } from "./constants.js";
+import { SHIFT_SUMMARY_TTL, AUDIT_LIST_EMPTY_PAGE_STEPS } from "./constants.js";
 
 const SHIFT_OP_PREFIX = "shift_op:";
 const LEGACY_SHIFT_PREFIX = "shift:";
@@ -180,19 +180,41 @@ function mergeLegacySummary(map: Map<string, ShiftSummary>, legacy: ShiftSummary
 
 interface ShiftOpRead {
   records: ShiftOpRecord[];
-  /** True when the listing stopped at MAX_LIST_PAGES before KV said it was complete. */
+  /** True when the listing stopped before KV said it was complete: at MAX_LIST_PAGES, or when KV said there is more and gave no cursor. */
   truncated: boolean;
+  /** The listed records that could not be read: the store answered nothing, or not a record (issue #204). */
+  unread: number;
 }
 
+/**
+ * Every record under `prefix`. A record whose metadata the listing carries is taken from the
+ * listing; one without it is read by its name.
+ *
+ * A record that cannot be read is counted, not dropped as if it were absent: the totals would be
+ * those of what was read, and nothing would say so. A listing that read no record although it listed
+ * some, or while the store says there is more, throws, and the caller decides: a report answers 500,
+ * a figure is absent, never zero.
+ *
+ * A store page can come back empty with more behind it, for the keys it stepped over are gone. While
+ * no record has been read, such a listing is followed `AUDIT_LIST_EMPTY_PAGE_STEPS` pages at the most,
+ * as the audit reader does (issue #202); a listing that then still read no record is a store that could
+ * not be read, not an empty history.
+ */
 async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRead> {
   const records: ShiftOpRecord[] = [];
   const seenKeys = new Set<string>();
-  const missingMetaKeys: string[] = [];
+  let missing = 0;
+  let malformed = 0;
   let cursor: string | undefined;
   let truncated = false;
+  let cutReason: "page_bound" | "no_cursor" | null = null;
+  let more = false;
+  let pageListings = 0;
 
   for (let page = 0; page < MAX_LIST_PAGES; page++) {
     const pageResult = await kv.list<ShiftOpRecord>({ prefix, cursor });
+    pageListings += 1;
+    const unreadKeys: string[] = [];
     for (const key of pageResult.keys) {
       // One key counts once, whatever the pages return.
       if (seenKeys.has(key.name)) continue;
@@ -200,36 +222,63 @@ async function readShiftOps(kv: KVNamespace, prefix: string): Promise<ShiftOpRea
       if (isShiftOpRecord(key.metadata)) {
         records.push({ ...key.metadata, opId: opIdOf(key.name) });
       } else {
-        missingMetaKeys.push(key.name);
+        unreadKeys.push(key.name);
       }
     }
+    const raws = await Promise.all(unreadKeys.map((name) => kv.get(name)));
+    for (const [i, raw] of raws.entries()) {
+      if (raw === null) {
+        missing += 1;
+        continue;
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (isShiftOpRecord(parsed)) {
+          records.push({ ...parsed, opId: opIdOf(unreadKeys[i]!) });
+        } else {
+          malformed += 1;
+        }
+      } catch {
+        malformed += 1;
+      }
+    }
+
     if (pageResult.list_complete) break;
     cursor = pageResult.cursor;
-    if (!cursor) break;
-    if (page === MAX_LIST_PAGES - 1) truncated = true;
+    if (!cursor) {
+      // The store says there is more and gives no way on: what was listed is not all of it.
+      truncated = true;
+      cutReason = "no_cursor";
+      break;
+    }
+    if (page === MAX_LIST_PAGES - 1) {
+      truncated = true;
+      cutReason = "page_bound";
+    }
+    if (records.length === 0 && page >= AUDIT_LIST_EMPTY_PAGE_STEPS) {
+      more = true;
+      break;
+    }
   }
 
   if (truncated) {
-    logger.warn("Shift summary listing stopped at the page bound; the totals are incomplete", {
-      pages: MAX_LIST_PAGES,
+    logger.warn("Shift summary listing stopped before the store said it was complete; the totals are incomplete", {
+      pages: pageListings,
       records: records.length,
+      reason: cutReason,
     });
   }
 
-  if (missingMetaKeys.length > 0) {
-    const raws = await Promise.all(missingMetaKeys.map((name) => kv.get(name)));
-    for (const [i, raw] of raws.entries()) {
-      if (!raw) continue;
-      try {
-        const parsed: unknown = JSON.parse(raw);
-        if (isShiftOpRecord(parsed)) records.push({ ...parsed, opId: opIdOf(missingMetaKeys[i]!) });
-      } catch {
-        // skip malformed entries
-      }
-    }
+  const listed = seenKeys.size;
+  if (records.length === 0 && (listed > 0 || more)) {
+    logger.warn("Shift records are listed but none could be read", { listed, missing, malformed, more });
+    throw new Error("Shift records are listed but none could be read");
+  }
+  if (missing + malformed > 0) {
+    logger.warn("Shift records are listed and some could not be read", { listed, missing, malformed });
   }
 
-  return { records, truncated };
+  return { records, truncated, unread: missing + malformed };
 }
 
 export interface UpdateShiftSummaryOptions {
@@ -284,6 +333,8 @@ export async function updateShiftSummary(
 export interface SingleShiftSummaryResult {
   summary: ShiftSummary | null;
   truncated: boolean;
+  /** The shift's listed records that could not be read: its totals are short by them. */
+  unread: number;
 }
 
 /**
@@ -291,7 +342,7 @@ export interface SingleShiftSummaryResult {
  * "unknown shift" for a shift that exists.
  */
 export async function getShiftSummaryWithStatus(env: Env | undefined, shiftId: string): Promise<SingleShiftSummaryResult> {
-  if (!env?.UID_CONFIG || !shiftId) return { summary: null, truncated: false };
+  if (!env?.UID_CONFIG || !shiftId) return { summary: null, truncated: false, unread: 0 };
   const kv = env.UID_CONFIG;
   const [opRead, legacyRaw] = await Promise.all([
     readShiftOps(kv, shiftOpPrefix(shiftId)),
@@ -307,7 +358,7 @@ export async function getShiftSummaryWithStatus(env: Env | undefined, shiftId: s
     if (op.shiftId === shiftId) applyOp(map, op);
   }
 
-  return { summary: map.get(shiftId) ?? null, truncated: opRead.truncated };
+  return { summary: map.get(shiftId) ?? null, truncated: opRead.truncated, unread: opRead.unread };
 }
 
 /** `getShiftSummaryWithStatus` for a caller that shows a hint, not a report: empty when the store cannot be read. */
@@ -329,6 +380,8 @@ export interface ShiftSummaryListing {
   totalShifts: number;
   /** True when the record listing hit its page bound: the totals are incomplete, not zero. */
   truncated: boolean;
+  /** The listed records that could not be read: the totals are short by them, not zero. */
+  unread: number;
 }
 
 /** The counters of `summaries` added up, plus the two figures every report derives from them. */
@@ -363,10 +416,14 @@ export function aggregateVenueTotals(summaries: Iterable<ShiftSummary>): VenueTo
 
 /**
  * Every shift's totals and the most recent rows. A failed store read throws: a
- * report must answer 500, not zero totals that look like a quiet day.
+ * report must answer 500, not zero totals that look like a quiet day. A record
+ * that is listed but cannot be read is counted (`unread`), and a listing that
+ * could read none of them throws like a failed read (issue #204).
  */
 export async function listShiftSummariesWithStatus(env: Env | undefined): Promise<ShiftSummaryListing> {
-  if (!env?.UID_CONFIG) return { summaries: [], totals: aggregateVenueTotals([]), totalShifts: 0, truncated: false };
+  if (!env?.UID_CONFIG) {
+    return { summaries: [], totals: aggregateVenueTotals([]), totalShifts: 0, truncated: false, unread: 0 };
+  }
   const kv = env.UID_CONFIG;
   const [opRead, legacyIndexRaw] = await Promise.all([
     readShiftOps(kv, SHIFT_OP_PREFIX),
@@ -425,8 +482,9 @@ export async function listShiftSummariesWithStatus(env: Env | undefined): Promis
     totalShifts: map.size,
     returned: summaries.length,
     truncated: opRead.truncated,
+    unread: opRead.unread,
   });
-  return { summaries, totals, totalShifts: map.size, truncated: opRead.truncated };
+  return { summaries, totals, totalShifts: map.size, truncated: opRead.truncated, unread: opRead.unread };
 }
 
 /** The most recent summaries for a caller that shows a hint, not a report: empty when the store cannot be read. */

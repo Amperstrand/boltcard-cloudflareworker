@@ -77,7 +77,11 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
   // never zero, which would read as a venue where nothing was ever paid in.
   let financialTotals: VenueTotals | null = null;
   try {
-    financialTotals = (await listShiftSummariesWithStatus(env)).totals;
+    const listing = await listShiftSummariesWithStatus(env);
+    // Totals that are known to be incomplete are absent too: a shift record that
+    // could not be read, or a listing cut at its page bound, and the page would
+    // show what was read as the venue's totals (issue #204).
+    financialTotals = listing.unread > 0 || listing.truncated ? null : listing.totals;
   } catch (e: unknown) {
     logger.warn("Failed to aggregate financial totals", { error: getErrorMessage(e) });
   }

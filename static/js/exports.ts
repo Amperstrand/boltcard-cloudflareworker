@@ -7976,6 +7976,8 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
   var shiftTbody = document.getElementById('shift-tbody');
   var noShifts = document.getElementById('no-shifts');
   var truncationWarning = document.getElementById('truncation-warning');
+  var unreadWarning = document.getElementById('unread-warning');
+  var unreadText = document.getElementById('unread-text');
   var listingNote = document.getElementById('listing-note');
 
   function showLoading() {
@@ -8014,6 +8016,17 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
         truncationWarning.classList.remove('hidden');
       } else {
         truncationWarning.classList.add('hidden');
+      }
+    }
+    // The totals are short by every record that could not be read (issue #204).
+    if (unreadWarning) {
+      var unread = Number(data.unread) || 0;
+      if (unread > 0) {
+        unreadText.textContent = 'Warning: ' + formatNum(unread) + (unread === 1 ? ' shift record' : ' shift records') +
+          ' could not be read. Displayed totals are incomplete.';
+        unreadWarning.classList.remove('hidden');
+      } else {
+        unreadWarning.classList.add('hidden');
       }
     }
     if (listingNote) {
@@ -8115,7 +8128,7 @@ export const RECONCILIATION_JS = `// reconciliation.js — classic script (no im
 
   loadData();
 })();`;
-export const RECONCILIATION_JS_HASH = "8bc0c5cfabc8";
+export const RECONCILIATION_JS_HASH = "0073e79d0358";
 
 export const VOID_JS = `// void.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

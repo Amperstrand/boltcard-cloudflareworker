@@ -240,6 +240,79 @@ describe("handleHealthData", () => {
     expect(data.recentEvents).toEqual([]);
   });
 
+  // A listed shift record that cannot be read is not dropped as if it were
+  // absent: the totals were those of what was read, and nothing said so
+  // (issue #204).
+  it("keeps answering, with the financial totals absent, when the shift records are listed but none can be read", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const env = seededEnv();
+    const kv = env.UID_CONFIG;
+    const record = { shiftId: "health-shift-unread", action: "topup", amount: 100, ts: Date.now() };
+    await kv.put("shift_op:health-shift-unread:000000000001000-0", JSON.stringify(record));
+    const originalGet = kv.get.bind(kv) as (key: string) => Promise<string | null>;
+    kv.get = (async (key: string) => (key.startsWith("shift_op:") ? null : originalGet(key))) as KVNamespace["get"];
+
+    const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
+
+    expect(resp.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed but none could be read", { listed: 1, missing: 1, malformed: 0, more: false });
+    expect(warn).toHaveBeenCalledWith("Failed to aggregate financial totals", { error: "Shift records are listed but none could be read" });
+    const data = (await resp.json()) as { financials: VenueTotals | null; recentEvents: unknown[] | null };
+    expect(data.financials).toBeNull();
+    expect(JSON.stringify(data)).not.toContain("none could be read");
+    expect(data.recentEvents).toEqual([]);
+  });
+
+  it("keeps answering, with the financial totals absent, when some shift records cannot be read", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const env = seededEnv();
+    const kv = env.UID_CONFIG;
+    for (const shiftId of ["health-shift-read-a", "health-shift-read-b", "health-shift-unread"]) {
+      const record = { shiftId, action: "topup", amount: 100, ts: Date.now() };
+      await kv.put(`shift_op:${shiftId}:000000000001000-0`, JSON.stringify(record));
+    }
+    const originalGet = kv.get.bind(kv) as (key: string) => Promise<string | null>;
+    kv.get = (async (key: string) => (key.includes("health-shift-unread") ? null : originalGet(key))) as KVNamespace["get"];
+
+    const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
+
+    expect(resp.status).toBe(200);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith("Shift records are listed and some could not be read", { listed: 3, missing: 1, malformed: 0 });
+    const data = (await resp.json()) as { financials: VenueTotals | null };
+    // The two records that were read are not the venue's totals either.
+    expect(data.financials).toBeNull();
+  });
+
+  it("keeps answering, with the financial totals absent, when the shift-record listing stopped at its page bound", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const env = seededEnv();
+    const kv = env.UID_CONFIG;
+    const record = { shiftId: "health-shift-cut", action: "topup", amount: 100, ts: Date.now() };
+    await kv.put("shift_op:health-shift-cut:000000000001000-0", JSON.stringify(record), { metadata: record });
+    const originalList = kv.list.bind(kv);
+    let lists = 0;
+    kv.list = (async (options?: KVNamespaceListOptions) => {
+      if (options?.prefix !== "shift_op:") return originalList(options);
+      lists += 1;
+      const page = await originalList(options);
+      return { ...page, list_complete: false, cursor: `c${lists}` };
+    }) as KVNamespace["list"];
+
+    const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
+
+    expect(resp.status).toBe(200);
+    expect(warn).toHaveBeenCalledWith(
+      "Shift summary listing stopped before the store said it was complete; the totals are incomplete",
+      { pages: 100, records: 1, reason: "page_bound" },
+    );
+    const data = (await resp.json()) as { financials: VenueTotals | null };
+    expect(data.financials).toBeNull();
+  });
+
   // A listing that read nothing is not an empty history (issue #201).
   it("keeps answering, with the recent events absent, when the audit listing goes on through empty pages", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
