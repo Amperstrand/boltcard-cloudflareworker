@@ -17,7 +17,6 @@ const HEX = "0123456789abcdef";
 /** An audit key after its prefix: thirteen digits of milliseconds, a hyphen, eight hex characters. */
 const SHAPE: KeyShape = {
   timestampDigits: 13,
-  alphabetAt: (position) => (position < 13 ? "0123456789" : position === 13 ? "-" : HEX),
   emptyPageSteps: 3,
   pageSize: 1000,
 };
@@ -31,6 +30,8 @@ class OrderedKV {
   readonly hiding = new Set<string>();
   /** Pages a listing answers empty while saying there is more, by range and cursor; `*@cursor` for every range. */
   readonly hidingPages = new Set<string>();
+  /** Pages a listing with a cursor answers empty and complete, as when the keys from it on expired; `*@cursor` for every range. */
+  readonly expiringPages = new Set<string>();
   private readonly unreadable = new Set<string>();
   failReads = false;
 
@@ -57,6 +58,9 @@ class OrderedKV {
     this.scopes.push(options.prefix ?? "");
     if (this.hiding.has(options.prefix ?? "") || this.hidingPages.has(`${options.prefix ?? ""}@${options.cursor ?? ""}`) || this.hidingPages.has(`*@${options.cursor ?? ""}`)) {
       return { keys: [], list_complete: false, cursor: "hide" };
+    }
+    if (options.cursor !== undefined && (this.expiringPages.has(`${options.prefix ?? ""}@${options.cursor}`) || this.expiringPages.has(`*@${options.cursor}`))) {
+      return { keys: [], list_complete: true, cursor: "" };
     }
     const keys = [...this.store.keys()].filter((key) => key.startsWith(options.prefix ?? "")).sort();
     const from = options.cursor ? Number(options.cursor) : 0;
@@ -253,6 +257,38 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
     const found = await newest(many);
     expect(found.names).toEqual(truthOf(many));
     expect(found.listings).toBe(6);
+  });
+
+  it("says it was cut short when the budget ends on the walk back, and answers nothing", async () => {
+    const kv = new OrderedKV();
+    const size = 10 ** 7;
+    const x = rangeStart(NOW - 40 * DAY, size);
+    for (let i = 0; i < 1200; i++) await kv.put(`${PREFIX}${x + ((i * 7919) % size)}-${hex(i)}`, "{}");
+    const found = await newest(kv, SHAPE, 10, 6);
+    expect(found.exhausted).toBe(true);
+    expect(found.names).toEqual([]);
+    expect(found.listings).toBe(6);
+  });
+
+  it("answers the newest of the keys left when a range read in order ends early: the rest expired", async () => {
+    const kv = new OrderedKV();
+    const x = rangeStart(NOW - 2 * DAY, 10);
+    for (let i = 0; i < 3000; i++) await kv.put(`${PREFIX}${x}-${hex(i)}`, "{}");
+    kv.expiringPages.add("*@1000");
+    const found = await newest(kv);
+    expect(found.exhausted).toBe(false);
+    expect(found.hidden).toBe(false);
+    expect(found.listings).toBeLessThan(AUDIT_NEWEST_MAX_LISTINGS);
+    expect(found.names).toEqual(Array.from({ length: 10 }, (_, j) => `${PREFIX}${x}-${hex(990 + j)}`));
+  });
+
+  it("counts a key dated at the clock itself on time", async () => {
+    const kv = new OrderedKV();
+    for (let i = 1; i <= 12; i++) await kv.put(`${PREFIX}${NOW - i * 1000}-${hex(i)}`, "{}");
+    await kv.put(`${PREFIX}${NOW}-eeeeeeee`, "{}");
+    const found = await newest(kv);
+    expect(found.names).toHaveLength(10);
+    expect(found.names[9]).toBe(`${PREFIX}${NOW}-eeeeeeee`);
   });
 
   it("is cut short, and says so, when forty-five thousand events lie within one range", async () => {

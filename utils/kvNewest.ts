@@ -10,18 +10,16 @@
  * - a range too full for a page is read in order to its end, a page at a time, keeping the newest
  *   keys each page shows: a page may end where the newest straddle two pages;
  * - every listing counts against a budget; when it runs out, `exhausted` says the answer is cut short.
- *   What was found by then is still the newest of what was seen.
+ *   What was found by then is the newest of what was read to its end.
  *
  * A key is a timestamp in full (`timestampDigits` characters, a number written without leading zeros
- * lost), then anything. Keys dated beyond the clock are not answered, and ranges above the clock's are
+ * lost), then anything: the search depends on no other position's characters. Keys dated beyond the clock are not answered, and ranges above the clock's are
  * not searched. A page that shows no key while saying there are more hides its range: `hidden` says
  * so, and what was found is then not known to be the newest.
  */
 export interface KeyShape {
   /** How many leading positions of a key after its prefix form its timestamp. */
   timestampDigits: number;
-  /** The characters a position may hold, lowest first. */
-  alphabetAt: (position: number) => string;
   /** How many further pages to follow when a page shows no key and says there are more. */
   emptyPageSteps: number;
   /** How many keys one listing asks for; at least as many as are wanted. */

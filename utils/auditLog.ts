@@ -107,7 +107,6 @@ export async function listAuditEventsWithStatus(env: Env | undefined, { limit = 
 /** An audit key after its prefix: thirteen digits of milliseconds, a hyphen, eight hex characters. */
 const AUDIT_KEY_SHAPE: KeyShape = {
   timestampDigits: 13,
-  alphabetAt: (position) => (position < 13 ? "0123456789" : position === 13 ? "-" : "0123456789abcdef"),
   emptyPageSteps: AUDIT_LIST_EMPTY_PAGE_STEPS,
   pageSize: AUDIT_NEWEST_PAGE_SIZE,
 };
