@@ -104,7 +104,7 @@ Cashu mints can hold BTC (sat), USD, EUR, etc. Configure lnforward routes with t
 - `getUidConfig()` falls back to deterministic key generation only when no DO config row exists (`doStrictGet` returns `null`); a DO `/get-config` read error throws so callers fail closed (503) rather than silently falling back to fakewallet
 - `new`/`legacy` state: no DO row, first tap triggers auto-discovery via CMAC scan
 - `pending`: keys fetched but card never tapped — upgraded to `discovered` on first tap
-- `discovered`: card tapped with known issuer key, not user-provisioned — treated like `active` at taps and by every operator path that stops a card or hands out its wipe keys (login page terminate/request-wipe, batch wipe, keep-version reset flow); batch reprovision still requires terminated (D-045, #208)
+- `discovered`: card tapped with known issuer key, not user-provisioned — treated like `active` at taps, by the login page's wipe section (terminate, request-wipe), by batch wipe and by the keep-version reset flow (which needs the card's own tap and marks it for wiping); batch reprovision still requires terminated (D-045, #208)
 - `keys_delivered`: operator has programmed keys, first tap activates
 - `wipe_requested` is a transient state; card returns to `active` after re-provisioning
 

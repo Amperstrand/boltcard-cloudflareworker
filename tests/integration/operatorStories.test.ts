@@ -113,9 +113,33 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect((await cardTap(uid, k1, k2, 5)).status).toBe(403);
 
     const exported = await apiFetch("/operator/audit/export?format=json");
-    const events = (await exported.json()) as Array<{ uid: string | null; action: string }>;
+    const own = ((await exported.json()) as Array<{ uid: string | null; action: string; operator: string | null; details: Record<string, unknown> }>).filter((event) => event.uid === uid);
     // The export answers the newest first.
-    expect(events.filter((event) => event.uid === uid).map((event) => event.action)).toEqual(["terminate", "request_wipe"]);
+    expect(own.map((event) => [event.action, event.operator, event.details])).toEqual([
+      ["terminate", expect.any(String), { via: "login_page", previous_state: "wipe_requested" }],
+      ["request_wipe", expect.any(String), { via: "login_page", previous_state: "discovered", version: 1 }],
+    ]);
+  });
+
+  it("a card that a tap discovered is terminated by the login page's terminate on its own, and the record names that state", async () => {
+    const uid = makeUid();
+    const { k1, k2 } = deriveKeys(uid);
+    expect((await cardTap(uid, k1, k2, 1)).status).toBe(200);
+    expect(((await (await cardInfo(uid, k1, k2, 2)).json()) as CardInfoBody).state).toBe("discovered");
+
+    const terminated = await apiFetch("/login", {
+      method: "POST",
+      contentType: "application/json",
+      body: JSON.stringify({ uid, action: "terminate" }),
+    });
+    expect(terminated.status).toBe(200);
+    expect((await cardTap(uid, k1, k2, 3)).status).toBe(403);
+
+    const exported = await apiFetch("/operator/audit/export?format=json");
+    const own = ((await exported.json()) as Array<{ uid: string | null; action: string; operator: string | null; details: Record<string, unknown> }>).filter((event) => event.uid === uid);
+    expect(own.map((event) => [event.action, event.operator, event.details])).toEqual([
+      ["terminate", expect.any(String), { via: "login_page", previous_state: "discovered" }],
+    ]);
   });
 
   it("the wipe page's terminate is in the audit export under the operator's shift, with the card's former state", async () => {

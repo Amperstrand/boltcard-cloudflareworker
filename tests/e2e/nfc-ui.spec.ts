@@ -452,6 +452,32 @@ test.describe("NFC Scanning UI", () => {
 
   // ─── /login — NDEF display ────────────────────────────────────
 
+  test("/login — a card that a tap discovered is offered its wipe section, as an active card is (issue #208)", async ({
+    page,
+    simulateNFCTap,
+  }) => {
+    await page.goto("/login", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#scan-status")).toContainText("tap your card", {
+      timeout: 5000,
+    });
+    await simulateNFCTap();
+
+    await expect(page.locator("#private-view")).toBeVisible({ timeout: 10000 });
+    await expect(page.locator("#priv-state")).toHaveText("discovered");
+    await expect(page.locator("#priv-wipe-section")).toBeVisible();
+    const wipeBtn = page.locator("#priv-fetch-wipe-btn");
+    await expect(wipeBtn).toHaveText("GET WIPE KEYS");
+    await expect(wipeBtn).toBeEnabled();
+
+    // The button asks the Worker for the wipe keys of that card.
+    const asked = page.waitForRequest((request) => {
+      if (!request.url().endsWith("/login") || request.method() !== "POST") return false;
+      return (request.postDataJSON() as { action?: string }).action === "request-wipe";
+    });
+    await wipeBtn.click();
+    expect((await asked).postDataJSON()).toMatchObject({ action: "request-wipe" });
+  });
+
   test("/login — scanned card displays UID and card state", async ({
     page,
     simulateNFCTap,

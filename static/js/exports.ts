@@ -4525,7 +4525,8 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
                   showTerminatedCard(result);
                 } else if (result.cardState === 'wipe_requested') {
                   followUp = autoConfirmWipe(result, uidFlow);
-                } else if (result.cardState === 'active') {
+                } else if (result.cardState === 'active' || result.cardState === 'discovered') {
+                  // A card that a tap discovered is served like an active one (issue #208).
                   showWipedCard(result);
                 } else {
                   showPrivateCard(result);
@@ -4925,7 +4926,8 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     document.getElementById('priv-fetch-wipe-btn').classList.add('bg-red-600', 'hover:bg-red-500');
     document.getElementById('priv-wipe-status').classList.add('hidden');
     document.getElementById('priv-wipe-result').classList.add('hidden');
-    if (result.cardState === 'active') {
+    // A card that a tap discovered is served like an active one: its wipe keys are asked for the same way (issue #208).
+    if (result.cardState === 'active' || result.cardState === 'discovered') {
       wipeSection.classList.remove('hidden');
     } else if (result.cardState === 'wipe_requested') {
       wipeSection.classList.remove('hidden');
@@ -5333,7 +5335,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "bf7adb61343c";
+export const LOGIN_JS_HASH = "ea8191099ff0";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

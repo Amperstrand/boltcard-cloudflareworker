@@ -1,14 +1,12 @@
 import { getDeterministicKeys } from "../keygenerator.js";
-import type { CardStateRow } from "../types/core.js";
+import type { CardStateRow, Env, SessionPayload } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
-import type { Env } from "../types/core.js";
 import { getCardState, terminateCard, resolveActiveVersion } from "../replayProtection.js";
 import { jsonResponse, buildBoltCardResponse, errorResponse } from "../utils/responses.js";
 import { validateUid } from "../utils/validation.js";
 import { DEFAULT_FALLBACK_HOST, UID_VALIDATION_MSG, isCardUsable, isCardTerminated, isCardNew } from "../utils/constants.js";
 import { logger } from "../utils/logger.js";
 import { recordAuditEvent } from "../utils/auditLog.js";
-import type { SessionPayload } from "../types/core.js";
 
 export async function handleReset(uid: string, env: Env, baseUrl?: string, session?: SessionPayload): Promise<Response> {
   const normalizedUid: string | null = validateUid(uid);

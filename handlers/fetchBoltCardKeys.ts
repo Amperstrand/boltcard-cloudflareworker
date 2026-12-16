@@ -234,7 +234,8 @@ async function handleResetFlow(lnurlw: string, env: Env, baseUrl: string): Promi
     const { uidHex } = selection.decoding;
     const { cardState, wipeVersion } = selection.value;
 
-    if (cardState.state === CARD_STATE.ACTIVE) {
+    // A card that a tap discovered is served like an active one: it is marked for wiping the same way (issue #208).
+    if (isCardUsable(cardState.state)) {
       await requestWipe(env, uidHex);
     }
 

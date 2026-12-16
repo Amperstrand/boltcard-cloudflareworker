@@ -1,7 +1,6 @@
 import { logger } from "../utils/logger.js";
-import type { CardStateRow, CardConfig, OpResult } from "../types/core.js";
+import type { CardStateRow, CardConfig, OpResult, Env, SessionPayload } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
-import type { Env } from "../types/core.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
 import { parsePositiveInt } from "../utils/validation.js";
 import { deriveKeysFromHex } from "../keygenerator.js";
@@ -10,7 +9,6 @@ import { validateUid, getRequestOrigin } from "../utils/validation.js";
 import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, UID_VALIDATION_MSG, isCardUsable } from "../utils/constants.js";
 import { handleOpFailure } from "../utils/cardHandler.js";
 import { recordAuditEvent } from "../utils/auditLog.js";
-import type { SessionPayload } from "../types/core.js";
 
 function resolvePullPaymentId(env: Env, cardConfig: CardConfig | null): string {
   return cardConfig?.pull_payment_id || env.DEFAULT_PULL_PAYMENT_ID || DEFAULT_PULL_PAYMENT_ID;

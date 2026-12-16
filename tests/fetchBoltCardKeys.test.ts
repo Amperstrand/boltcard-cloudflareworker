@@ -265,7 +265,7 @@ describe("fetchBoltCardKeys", () => {
     expect(res.status).toBe(200);
   });
 
-  it("reset flow hands out the wipe keys for a card that a tap discovered", async () => {
+  it("reset flow hands out the wipe keys for a card that a tap discovered and marks it for wiping, as for an active one", async () => {
     const keys = getDeterministicKeys(UID, { ISSUER_KEY } as any, 1);
     const env = buildEnv("active", {
       K2: keys.k2,
@@ -283,8 +283,7 @@ describe("fetchBoltCardKeys", () => {
     expect(res.status).toBe(200);
     const body = await res.json() as any;
     expect(body.PROTOCOL_NAME).toBe("NEW_BOLT_CARD_RESPONSE");
-    // The card is left where it was: the flow hands out keys, it does not stop the card.
-    expect((env.CARD_REPLAY as any).__cardStates.get(UID).state).toBe("discovered");
+    expect((env.CARD_REPLAY as any).__cardStates.get(UID).state).toBe("wipe_requested");
   });
 
   it("reset flow rejects LNURLW missing p param", async () => {

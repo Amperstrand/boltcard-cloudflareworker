@@ -458,7 +458,7 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(json.wipeJson).toContain('"action": "wipe"');
   });
 
-  test("terminate rejects cards that are not active or wipe_requested", async () => {
+  test("terminate rejects cards that are not active, discovered or wipe_requested", async () => {
     const response = await makeRequest(
       "/login",
       "POST",

@@ -183,7 +183,7 @@ test.describe(`wiping one card from its page (${provider.name} provider)`, () =>
     expect((await makeApiHelpers(provider, page).discoverCard()).status).toBe(403);
   });
 
-  test("the login page stops a card that a tap discovered, as the wipe page does, and the audit export says so", async ({ page }) => {
+  test("the login page's terminate stops a card that a tap discovered, as the wipe page does, and the audit export says so", async ({ page }) => {
     await operatorLogin(page);
     await provider.setup(page);
     expect((await makeApiHelpers(provider, page).discoverCard()).ok).toBeTruthy();
@@ -193,7 +193,6 @@ test.describe(`wiping one card from its page (${provider.name} provider)`, () =>
       const info = (await (await page.request.get(`/card/info?p=${encodeURIComponent(tap.p)}&c=${encodeURIComponent(tap.c)}`)).json()) as { state: string };
       return info.state;
     };
-    // The suite's Worker is started without an issuer key, so the one action that needs none is the one asked.
     const loginAction = (action: string): Promise<{ status: number; data: Record<string, unknown> }> =>
       page.evaluate(
         async ({ uid, action }: { uid: string; action: string }) => {
@@ -209,6 +208,8 @@ test.describe(`wiping one card from its page (${provider.name} provider)`, () =>
     // A card nobody provisioned: its first tap found it, and it is served like an active one.
     expect(await stateOf()).toBe("discovered");
 
+    // The page's own section and button for such a card are checked in nfc-ui.spec.ts; the suite's Worker
+    // is started without an issuer key, so the action that asks for the wipe keys is not made here.
     const terminated = await loginAction("terminate");
     expect(terminated.status).toBe(200);
     expect(terminated.data.cardState).toBe("terminated");
