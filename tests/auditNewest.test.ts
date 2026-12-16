@@ -170,6 +170,16 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
     expect(found.exhausted).toBe(false);
   });
 
+  it("enters a full range at its last key shown, not its first: thirty listings where the first would need thirty-five", async () => {
+    const kv = new OrderedKV();
+    const random = generator(8);
+    const all = [];
+    for (let i = 0; i < 3000; i++) all.push(await putEvent(kv, NOW - 3 * DAY, random));
+    const found = await newest(kv, SHAPE, 10, 400);
+    expect(found.names).toEqual(all.sort().slice(-10));
+    expect(found.listings).toBe(29);
+  });
+
   it("finds them in a burst that lies in the middle of its range, where walking from either end is long", async () => {
     const kv = new OrderedKV();
     const random = generator(8);
