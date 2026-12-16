@@ -6,8 +6,8 @@ import { BUILD_REVISION } from "../utils/buildInfo.js";
 import { requireOperator } from "../middleware/operatorAuth.js";
 import { CARD_INDEX_PREFIX } from "../utils/cardIndex.js";
 import { listShiftSummariesWithStatus, type VenueTotals } from "../utils/shiftSummary.js";
-import { listAuditEventsWithStatus } from "../utils/auditLog.js";
-import { CARD_STATE } from "../utils/constants.js";
+import { listNewestAuditEvents } from "../utils/auditLog.js";
+import { AUDIT_NEWEST_LIMIT, CARD_STATE } from "../utils/constants.js";
 import { renderHealthPage } from "../templates/healthPage.js";
 
 interface SystemStatus {
@@ -84,7 +84,8 @@ export async function handleHealthData(request: Request, env: Env): Promise<Resp
 
   let recentEvents: Record<string, unknown>[] | null = null;
   try {
-    const result = await listAuditEventsWithStatus(env, { limit: 10 });
+    // The newest events, not the first ten keys of the store (issue #203).
+    const result = await listNewestAuditEvents(env, { limit: AUDIT_NEWEST_LIMIT });
     recentEvents = result.events;
   } catch (e: unknown) {
     logger.warn("Failed to list audit events", { error: getErrorMessage(e) });

@@ -16,6 +16,10 @@ export const CARD_AUDIT_MAX_LIMIT = 500;
 export const AUDIT_LIST_DEFAULT_LIMIT = 50;
 /** How many further pages the audit reader lists when a page reads no event and the listing goes on. */
 export const AUDIT_LIST_EMPTY_PAGE_STEPS = 3;
+/** The newest audit events a page shows as its recent activity, and what the search for them may spend: listings, keys per listing. */
+export const AUDIT_NEWEST_LIMIT = 10;
+export const AUDIT_NEWEST_MAX_LISTINGS = 40;
+export const AUDIT_NEWEST_PAGE_SIZE = 1000;
 export const REQUEST_ID_LENGTH = 8;
 export const FETCH_TIMEOUT_MS = 10000;
 export const CLN_REST_PAY_PATH = "/v1/pay";

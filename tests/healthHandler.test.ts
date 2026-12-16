@@ -305,6 +305,39 @@ describe("handleHealthData", () => {
     expect(data.financials).toEqual(aggregateVenueTotals([]));
   });
 
+  // "Recent Activity" is the newest events, not the oldest surviving ones (issue #203).
+  it("shows the ten newest audit events, newest first, whatever their dates", async () => {
+    vi.spyOn(logger, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
+    const kv = new PagedKV();
+    const env = {
+      UID_CONFIG: kv.asNamespace(),
+      CARD_REPLAY: {} as DurableObjectNamespace,
+      __TEST_OPERATOR_SESSION: session,
+      WORKER_ENV: "test",
+    } satisfies Env;
+    const day = 24 * HOUR;
+    // The ten the public deployment showed on 2026-12-15: top-ups of 2026-10-18, with newer events behind them.
+    const october = Date.UTC(2026, 9, 18, 12, 0, 0);
+    for (let i = 0; i < 10; i++) {
+      await kv.put(`audit_log:${october + i * day}-0000000${i}`, JSON.stringify({ id: `october-${i}`, timestamp: october + i * day, action: "topup" }));
+    }
+    const december = Date.UTC(2026, 11, 1, 8, 0, 0);
+    for (let i = 0; i < 12; i++) {
+      await kv.put(`audit_log:${december + i * day}-0000000${i}`, JSON.stringify({ id: `december-${i}`, timestamp: december + i * day, action: "pos_charge" }));
+    }
+    await kv.put("card_idx:04aaaaaaaaaaaa", cardJson("04aaaaaaaaaaaa", "active", 500, Date.now()));
+
+    const resp = await handleHealthData(new Request("https://boltcardpoc.psbt.me/operator/health/data"), env);
+
+    expect(resp.status).toBe(200);
+    const data = (await resp.json()) as { recentEvents: { id: string; timestamp: number }[] | null };
+    expect(data.recentEvents?.map((event) => event.id)).toEqual(
+      Array.from({ length: 10 }, (_, k) => `december-${11 - k}`),
+    );
+    expect(warn).not.toHaveBeenCalledWith("Failed to list audit events", expect.anything());
+  });
+
   it("reports a working Durable Object as healthy when its binding answers", async () => {
     const errorLog = vi.spyOn(logger, "error").mockImplementation(() => {});
     const binding = {
