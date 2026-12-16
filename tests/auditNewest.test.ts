@@ -437,10 +437,13 @@ describe("listNewestAuditEvents: what the health page shows as its recent activi
     const kv = new OrderedKV();
     const random = generator(5);
     for (let i = 0; i < 3000; i++) await putEvent(kv, NOW - 3 * DAY, random);
+    // The store keeps answering the same way when the reader steps past the empty page.
     kv.hidingPages.add("*@1000");
+    kv.hidingPages.add("*@hide");
     const found = await newest(kv);
     expect(found.hidden).toBe(true);
-    expect(found.listings).toBeLessThan(11);
+    // It stopped at the hidden page, not at the budget.
+    expect(found.listings).toBeLessThan(AUDIT_NEWEST_MAX_LISTINGS);
     await expect(listNewestAuditEvents(envWith(kv))).rejects.toThrow("Audit events are listed but the newest could not be read");
     expect(warn).toHaveBeenCalledWith("Audit events are listed but the newest could not be read", { found: found.names.length, listings: found.listings });
   });
