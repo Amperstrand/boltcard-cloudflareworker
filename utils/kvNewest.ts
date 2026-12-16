@@ -16,19 +16,29 @@
  * lost), then anything: the search depends on no other position's characters. Keys dated beyond the clock are not answered, and ranges above the clock's are
  * not searched.
  *
- * A page that shows no key while saying there are more is followed a few pages; one that stays empty
- * hides its range. At the clock's own range, at a range walked back to, or inside a range read in
- * order, that ends the search: `hidden` says so, and what was found is not known to be the newest. A
- * wider range is asked only to find where to start, and its first page holds the oldest keys there
- * are: there such a page is not followed, and the search moves on to the next narrower range. What
- * it hid is older than everything nearer the clock, so the answer stands once the ranges read hold
- * as many keys as are wanted; when they hold fewer, the hidden page may hold keys that belong among
- * them, and the search is hidden all the same.
+ * A page that shows no key while saying there are more is followed `emptyPageSteps` pages; one that
+ * stays empty hides its range. At the clock's own range, at a range walked back to, or inside a range
+ * read in order, that ends the search: `hidden` says so, and what was found is not known to be the
+ * newest. A wider range is asked only to find where to start, and its first page holds the oldest
+ * keys there are: there such a page is not followed, and the search goes on to the next narrower
+ * range. When the ranges read hold fewer keys than are wanted, that page is asked for again and
+ * followed: one that shows keys now, or says its range is at its end, hid nothing that lasts, and
+ * what was found stands; one that stays empty may hold keys that belong among the newest, and the
+ * search is hidden.
+ *
+ * Two premises. A hidden page's keys lie before its cursor, at the start of its range, so they are
+ * older than everything the search reads nearer the clock. And a listing shows every key the store
+ * keeps in its range: a key the store keeps but never lists, in a run shorter than a page where the
+ * search walks back to it, is not detected.
  */
 export interface KeyShape {
   /** How many leading positions of a key after its prefix form its timestamp. */
   timestampDigits: number;
-  /** How many further pages to follow when a page shows no key and says there are more, at the clock's own range, in the walk back and inside a range read in order. */
+  /**
+   * How many further pages to follow when a page shows no key and says there are more: at the
+   * clock's own range, in the walk back, inside a range read in order, and when a wide range's
+   * first page is asked for again.
+   */
   emptyPageSteps: number;
   /** How many keys one listing asks for; at least as many as are wanted. */
   pageSize: number;
@@ -60,16 +70,20 @@ export async function newestKeyNames(
   let listings = 0;
   let exhausted = false;
   let hidden = false;
-  let wideHidden = false;
+  /** The wide ranges whose first page showed no key while saying there is more. */
+  const hiddenScopes: string[] = [];
 
-  /** One range's page from `start` (its first when omitted) that shows a key, or its last empty one. Null when the budget is spent. `follow` false answers the first page, empty or not. */
-  const listRange = async (scope: string, start?: string, follow = true): Promise<Page | null> => {
+  /**
+   * One range's page from `start` (its first when omitted) that shows a key, or its last empty one.
+   * Null when the budget is spent. `firstPageOnly` answers the first page, empty or not.
+   */
+  const listRange = async (scope: string, start?: string, firstPageOnly = false): Promise<Page | null> => {
     let cursor: string | undefined = start;
     for (let step = 0; ; step++) {
       if (listings >= maxListings) return null;
       listings++;
       const page = await kv.list({ prefix: scope, limit: shape.pageSize, cursor });
-      if (!follow || page.keys.length > 0 || page.list_complete || step >= shape.emptyPageSteps) return page;
+      if (firstPageOnly || page.keys.length > 0 || page.list_complete || step >= shape.emptyPageSteps) return page;
       cursor = (page as { cursor?: string }).cursor || undefined;
     }
   };
@@ -77,11 +91,7 @@ export async function newestKeyNames(
   const showsNothing = (page: Page): boolean => page.keys.length === 0;
 
   /** A page that shows no key while saying there are more: the store hides the range. */
-  const hides = (page: Page): boolean => {
-    if (page.keys.length > 0 || page.list_complete) return false;
-    hidden = true;
-    return true;
-  };
+  const hides = (page: Page): boolean => showsNothing(page) && !page.list_complete;
 
   const dated = (name: string) => name.slice(prefix.length, prefix.length + digits);
   const beforeClock = (name: string) => dated(name) <= clock;
@@ -113,7 +123,10 @@ export async function newestKeyNames(
         exhausted = true;
         return;
       }
-      if (hides(next)) return;
+      if (hides(next)) {
+        hidden = true;
+        return;
+      }
       if (showsNothing(next)) return;
       page = next;
       add(newestOf(page));
@@ -133,7 +146,10 @@ export async function newestKeyNames(
         exhausted = true;
         return;
       }
-      if (hides(page)) return;
+      if (hides(page)) {
+        hidden = true;
+        return;
+      }
       if (showsNothing(page)) continue;
       if (page.list_complete) {
         add(newestOf(page));
@@ -151,23 +167,25 @@ export async function newestKeyNames(
   for (let level = digits; level >= 1; level--) {
     range = clock.slice(0, digits - level);
     // A wide range is asked only to find where to start, and its first page holds the oldest keys
-    // there are: a page of it that shows no key is narrowed, not followed. Only at the clock's own
-    // range may the newest lie behind such a page (issue #214).
+    // there are. A page of it that shows no key while saying there is more is not followed: the
+    // range is narrowed to the next, and the page is asked for again below when the ranges read
+    // hold fewer keys than are wanted. Only at the clock's own range may the newest lie behind such
+    // a page (issue #214).
     const wide = level > 1;
-    page = await listRange(prefix + range, undefined, !wide);
+    page = await listRange(prefix + range, undefined, wide);
     if (page === null) {
       exhausted = true;
       stopped = true;
       break;
     }
-    if (showsNothing(page) && !page.list_complete) {
-      if (wide) {
-        wideHidden = true;
-        continue;
+    if (hides(page)) {
+      if (!wide) {
+        hidden = true;
+        stopped = true;
+        break;
       }
-      hidden = true;
-      stopped = true;
-      break;
+      hiddenScopes.push(prefix + range);
+      continue;
     }
     if (page.list_complete) break;
   }
@@ -182,9 +200,23 @@ export async function newestKeyNames(
     }
   }
 
-  // A wide range hid a page and the ranges read hold fewer keys than are wanted: the page may hold
-  // keys that belong among the newest, so what was found is not known to be the newest.
-  if (wideHidden && names.length < want) hidden = true;
+  // Fewer keys than are wanted were found behind a wide range's empty first page. Ask for each
+  // such page once more and follow it: one that shows keys now, or says its range is at its end,
+  // hid nothing that lasts, and what was found stands; one that stays empty may hold keys that
+  // belong among the newest, and the search is hidden.
+  if (!hidden && !exhausted && hiddenScopes.length > 0 && names.length < want) {
+    for (const scope of hiddenScopes) {
+      page = await listRange(scope);
+      if (page === null) {
+        exhausted = true;
+        break;
+      }
+      if (hides(page)) {
+        hidden = true;
+        break;
+      }
+    }
+  }
 
   return { names: names.filter((name) => beforeClock(name)), listings, exhausted, hidden };
 }
