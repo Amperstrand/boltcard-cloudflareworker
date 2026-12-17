@@ -69,8 +69,13 @@ const BUNDLE_OUT = pathJoin(BUNDLE_DIR, "worker.js");
 const PORT = 8893;
 
 const repoRequire = createRequire(pathJoin(REPO_ROOT, "package.json"));
-const { Miniflare, Log, LogLevel } = repoRequire("miniflare") as typeof import("miniflare");
-type MiniflareOptions = ConstructorParameters<typeof Miniflare>[0];
+const { Miniflare, Log, LogLevel, convertV4MiniflareOptions } = repoRequire("miniflare") as typeof import("miniflare");
+/**
+ * The options this harness builds are the v4 ones wrangler's
+ * `unstable_getMiniflareWorkerOptions` answers; miniflare 5 takes only its
+ * native shape, so they go through `convertV4MiniflareOptions` at the door.
+ */
+type MiniflareOptions = Parameters<typeof convertV4MiniflareOptions>[0];
 const { unstable_getMiniflareWorkerOptions } = repoRequire("wrangler") as typeof import("wrangler");
 /** Miniflare returns its own Response class (not the workers-types global). */
 type MiniflareResponse = Awaited<ReturnType<InstanceType<typeof Miniflare>["dispatchFetch"]>>;
@@ -223,11 +228,12 @@ async function boot(persistRoot: string): Promise<void> {
   let lastErr: unknown;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
-      mf = new Miniflare({
-        ...baseOptions,
-        durableObjectsPersist: pathJoin(persistRoot, "do"),
-        kvPersist: pathJoin(persistRoot, "kv"),
-      });
+      mf = new Miniflare(
+        convertV4MiniflareOptions({
+          ...baseOptions,
+          resourcePersistencePath: persistRoot,
+        }),
+      );
       await mf.ready;
       mfAlive = true;
       return;
@@ -307,8 +313,14 @@ async function startFakeClnRest(settleOnReceipt: boolean): Promise<FakeClnRest> 
 beforeAll(async () => {
   await bundleWorker();
   const wranglerOptions = unstable_getMiniflareWorkerOptions(pathResolve(REPO_ROOT, "wrangler.toml"));
+  const workerOptions = { ...wranglerOptions.workerOptions } as unknown as MiniflareOptions & { modulesRules?: unknown };
+  // The module rules wrangler answers by default have nothing to apply to
+  // here: this harness loads one bundled file and the Worker imports no asset
+  // module. miniflare 5's converter refuses to carry them, so they are
+  // dropped here, on purpose.
+  delete workerOptions.modulesRules;
   baseOptions = {
-    ...(wranglerOptions.workerOptions as unknown as MiniflareOptions),
+    ...workerOptions,
     rootPath: BUNDLE_DIR,
     scriptPath: BUNDLE_OUT,
     modules: true,
@@ -321,7 +333,7 @@ beforeAll(async () => {
       ISSUER_KEY: ISSUER_KEY,
     },
     log: new Log(LogLevel.ERROR),
-  };
+  } as unknown as MiniflareOptions;
 }, 120000);
 
 afterAll(async () => {
