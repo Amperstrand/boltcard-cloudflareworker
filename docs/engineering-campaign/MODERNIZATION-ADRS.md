@@ -62,8 +62,16 @@ file is the full reasoning.
    had the first way only and stopped at the preflight, as designed, without running the
    executor: that runner creates the user namespace but refuses the uid map (`unshare: write
    failed /proc/self/uid_map: Operation not permitted`). The second way passed the same
-   executor on the campaign host as root, without a user namespace (same digest, exit 0); its
-   first run on the GitHub runner is the run of record, and is noted in TEST-MATRIX row 6b.
+   executor on the campaign host as root, without a user namespace (same digest, exit 0).
+   The next dispatch on the GitHub runner (run 50146605192) passed the preflight — the
+   runner refused the first way and accepted root's own namespace — and then failed in
+   the executor step for a reason of its own: that image's sudo ignores `--preserve-env`,
+   so the step ran with `HOME=/root` and Playwright found no browser there. The
+   invoking user's home is now passed into the namespace explicitly. That run also
+   shows the guard holding: Miniflare's startup fetch of a `Request.cf` placeholder
+   was refused (`getaddrinfo EAI_AGAIN workers.cloudflare.com`) and fell back to its
+   default. The run of record on the GitHub runner is the dispatch after that change,
+   and is noted in TEST-MATRIX row 6b.
 7. **Handwritten code size.** +1 spec (182 lines) + 1 runner (230) + 1 probe (150) + their
    unit tests (186) + a manual workflow, reusing the existing journey harness
    (`makeStubbedBackends`, `browserHttpPort`, `modelCardFor`) unchanged. Nothing removed yet —
