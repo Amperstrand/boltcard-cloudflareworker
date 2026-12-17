@@ -54,7 +54,7 @@
     "lint:static-script": "node scripts/check-static-script.js",
     "lint:build-info": "node scripts/check-build-info.js",
     "lint:testmatch": "node scripts/check-playwright-testmatch.js",
-    "lint:arch": "dependency-cruise --config .dependency-cruiser.cjs index.ts routes handlers middleware card durableObjects utils templates getUidConfig.ts replayProtection.ts rateLimiter.ts keygenerator.ts cryptoutils.ts boltCardHelper.ts types",
+    "lint:arch": "dependency-cruise --config .dependency-cruiser.cjs index.ts routes handlers middleware card durableObjects utils templates getUidConfig.ts replayProtection.ts rateLimiter.ts keygenerator.ts cryptoutils.ts boltCardHelper.ts types static/js",
     "arch:baseline": "node scripts/architecture-baseline.mjs",
     "lint": "npm run lint:innerhtml && npm run lint:static-script && npm run lint:build-info && npm run lint:testmatch && npm run lint:arch",
     "live:smoke": "node scripts/live-smoke-test.mjs",

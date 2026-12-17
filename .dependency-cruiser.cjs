@@ -10,6 +10,9 @@ module.exports = {
       // Layering: the browser-code directory may not import Worker-internal
       // modules (the served scripts are standalone; a leak would bundle
       // Worker code into a page).
+      // Every file under static/js is cruised as an entry (the page scripts
+      // are loaded by the page directly, so nothing imports them): the
+      // no-orphans rule leaves entries alone, hence its pathNot list.
       name: "browser-not-import-worker",
       comment: "static/js is served to browsers and must not reach Worker internals (handlers, durableObjects, card, middleware)",
       severity: "error",
@@ -52,7 +55,7 @@ module.exports = {
       name: "no-orphans",
       comment: "orphaned modules (nothing imports them; they are not entries)",
       severity: "error",
-      from: { orphan: true, pathNot: ["^(index|tools|tests|scripts)"] },
+      from: { orphan: true, pathNot: ["^(index|tools|tests|scripts|static/js)"] },
       to: {},
     },
   ],
