@@ -554,16 +554,18 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     // refuses the uid map the first one writes), and fails when neither works.
     const preflight = step("Preflight, that this runner can provide a network namespace with no network");
     const unprivileged = preflight.indexOf("unshare --map-root-user --net sh -c 'ip link set lo up'");
-    const rooted = preflight.indexOf("sudo --preserve-env unshare --net sh -c 'ip link set lo up'");
+    const rooted = preflight.indexOf("sudo unshare --net sh -c 'ip link set lo up'");
     expect(unprivileged).toBeGreaterThan(-1);
     expect(preflight.indexOf("elif")).toBeGreaterThan(unprivileged);
     expect(rooted).toBeGreaterThan(preflight.indexOf("elif"));
     expect(preflight).toMatch(/\n\s*else\n\s*echo "::error::[^"\n]*"\n\s*exit 1\n\s*fi\n/);
     expect(preflight).toContain(`echo "namespace=$NAMESPACE" >> "$GITHUB_ENV"`);
-    // The run enters the namespace the preflight chose, and the executor is
-    // invoked nowhere else: not outside a namespace, not in the preflight.
+    // The run enters the namespace the preflight chose, carrying the invoking
+    // user's home in (root's own namespace has HOME=/root, and the browsers
+    // were installed under the invoking user's), and the executor is invoked
+    // nowhere else: not outside a namespace, not in the preflight.
     expect(step("Run the ecosystem journey in the browser tier, with no network")).toBe(
-      "${{ env.namespace }} sh -c 'ip link set lo up && exec node scripts/dev/ecosystem-browser.mjs'\n"
+      '${{ env.namespace }} sh -c "ip link set lo up && export HOME=$HOME && exec node scripts/dev/ecosystem-browser.mjs"\n'
     );
     expect(preflight).not.toContain("ecosystem-browser.mjs");
     expect(raw.match(/node scripts\/dev\/ecosystem-browser\.mjs/g)?.length).toBe(1);

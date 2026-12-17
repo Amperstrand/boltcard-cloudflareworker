@@ -60,11 +60,15 @@ jobs:
         # 2026-12-17) creates the user namespace but refuses the uid map the
         # first way writes. A runner where neither works fails here, and the
         # executor does not run: there is no run without the namespace.
+        # Expected inside the namespace: Miniflare fetches a Request.cf
+        # placeholder when it starts and has no cache for it, so on a fresh
+        # runner that call is refused (`getaddrinfo EAI_AGAIN`) and it falls
+        # back to its default.
         run: |
           if unshare --map-root-user --net sh -c 'ip link set lo up' > /dev/null 2>&1; then
             NAMESPACE='unshare --map-root-user --net'
-          elif sudo --preserve-env unshare --net sh -c 'ip link set lo up' > /dev/null 2>&1; then
-            NAMESPACE='sudo --preserve-env unshare --net'
+          elif sudo unshare --net sh -c 'ip link set lo up' > /dev/null 2>&1; then
+            NAMESPACE='sudo unshare --net'
           else
             echo "::error::this runner can provide no network namespace, so the ecosystem browser executor does not run"
             exit 1
@@ -73,9 +77,12 @@ jobs:
           echo "network namespace: $NAMESPACE"
 
       - name: "Run the ecosystem journey in the browser tier, with no network"
-        # The namespace the preflight chose; the value is one of its two literals.
+        # The namespace the preflight chose; the value is one of its two
+        # literals. The invoking user's home is passed in explicitly: root's
+        # namespace has HOME=/root (that image's sudo ignores --preserve-env),
+        # and the browsers were installed under the invoking user's home.
         run: |
-          ${{ env.namespace }} sh -c 'ip link set lo up && exec node scripts/dev/ecosystem-browser.mjs'
+          ${{ env.namespace }} sh -c "ip link set lo up && export HOME=$HOME && exec node scripts/dev/ecosystem-browser.mjs"
 
       - name: Upload the ecosystem browser report
         if: always()
