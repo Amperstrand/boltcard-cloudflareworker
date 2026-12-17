@@ -35,7 +35,9 @@ state; the full account of a change is in the pull request.
   the runner allows one, and otherwise root's own network namespace through the runner's sudo; a runner where
   neither works fails the preflight instead of running with a network. The first dispatch (2026-12-17, the
   GitHub runner image `ubuntu-26.04`) had only the first way and stopped at that preflight: the runner creates
-  the user namespace but refuses its uid map.
+  the user namespace but refuses its uid map. With the second way in place, and the invoking user's home
+  passed into the namespace (#226, #228), the executor passed on that runner the same day (run 50148449519,
+  `main` at `44daacd`): golden digest, `total=1 passed=1 failed=0 skipped=0 flaky=0`.
 - `card/cardStore.ts`: the card store as an explicit seam. `CardStore` is what an application-facing balance
   read must meet: `null` for a card with no row, a throw for any failure, never a zero balance. `rpcCardStore`
   meets it through a typed Durable Object RPC (`CardReplayStore.getBalanceRpc`, listed in `CardReplayRpc`; the
