@@ -11,6 +11,14 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- The ecosystem journey in the browser tier: `tests/e2e/ecosystem.spec.ts` runs the journey through a real
+  Chromium against a Worker the test process itself runs on wrangler's `createTestHarness()`, with the journey's
+  settlement stubs answering the Worker's outbound calls, and asserts the verdict every other executor prints,
+  digest for digest (ECO-03, ECO-04, ECO-05 of the E2E matrix). `node scripts/dev/ecosystem-browser.mjs` is
+  the runner; the spec skips itself in the standard suites, and that skip is declared in the allowlist. An
+  opt-in workflow, `CI (ecosystem browser executor)`, runs it on `workflow_dispatch` (decision M-001; branch
+  `w7/ext-b-ecosystem-browser-executor`: an external agent's work, reviewed and ported by the campaign's
+  coordinator).
 - Executable architecture rules: `npm run lint:arch` (dependency-cruiser) runs on every pull request as part of
   `npm run lint` and refuses a layering violation: browser code importing Worker internals, the durable object
   or the card domain importing the HTTP layer, utilities importing upward, templates reaching storage, a

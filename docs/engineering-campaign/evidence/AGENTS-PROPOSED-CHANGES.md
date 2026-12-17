@@ -155,3 +155,31 @@ An external agent's modernization campaign of 2026-12-16 wrote this sentence int
 ```markdown
 - Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement + build-info + Playwright `testMatch` audit + dependency-cruiser architecture rules)
 ```
+
+### 10. The rest of the campaign's `AGENTS.md` text: a renamed heading, two run lines, three bullets — 2026-12-17; awaits the owner
+
+Proposal 9 quoted one line of what the external agent's modernization campaign of 2026-12-16 wrote into `AGENTS.md`. This entry carries the rest, so the whole change sits in one place. Since #223 landed (branch `w7/ext-a-toolchain-arch-deadcode`), `AGENTS.md` on `main` names the retired test package in a section heading and in two run lines: the three renames below are corrections of fact, not new policy. The three bullets are new statements; each names the pull request that holds the code it describes. The campaign placed them immediately before the existing E2E-coverage bullet.
+
+The renamed lines, true on `main` since #223:
+
+```markdown
+### @cloudflare/vitest-plugin
+- Run: `npm run test:do` (Vitest, `@cloudflare/vitest-plugin` with real SQLite)
+- Run: `npm run test:integration` (Vitest, `@cloudflare/vitest-plugin`, full Worker pipeline)
+```
+
+The new bullets, in the campaign's order: the first describes the browser executor (branch `w7/ext-b-ecosystem-browser-executor`, the pull request that follows #223); the second the architecture rules (#223, landed); the third the `CardStore` seam (#224, open until its independent review):
+
+```markdown
+- **ECO browser executor**: `node scripts/dev/ecosystem-browser.mjs` runs the ecosystem journey (ECO-03/04/05) in the browser tier on wrangler `createTestHarness()` — the Worker runs in the test process, its outbound fetches route through the process fetch where `makeStubbedBackends()` answers; the verdict must match the node-tier golden digest. The spec skips itself unless `ECOSYSTEM_BROWSER=1`.
+- **Architecture rules**: `npm run lint` ends with `lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): browser code may not import Worker internals, DO/card stay below the HTTP layer, utils is a leaf layer, templates never reach storage, no cycles, no orphans. Baseline: `npm run arch:baseline`.
+- **CardStore interface**: `card/cardStore.ts` is the application-facing seam over the card Durable Object — `httpCardStore` (deployed facade semantics) and `rpcCardStore` (typed DO RPC with facade fallback; absent card answers `null`, infrastructure failure throws, never a zero balance). Writes stay on the HTTP facade (M-007).
+```
+
+The existing E2E-coverage bullet also changed: the campaign appended one clause to it, about this spec's skip. Its full line as the campaign wrote it:
+
+```markdown
+- **E2E coverage is not optional**: every user-visible feature (new page, new UI section, new endpoint driving UI) ships with Playwright coverage in `tests/e2e/` — auth protection + API shape + UI render parity with the API — and the spec file must be added to `testMatch` in `playwright.config.ts` (it is an allowlist; unlisted specs silently never run, enforced by `lint:testmatch`; `ecosystem.spec.ts` is listed but skips itself unless `ECOSYSTEM_BROWSER=1`)
+```
+
+The lint line is proposal 9. The code these sentences describe may have moved on since; read the files each sentence names before applying it.

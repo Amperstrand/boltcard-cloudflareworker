@@ -440,3 +440,4 @@ test.
 ## Modernization additions (2026-12-16)
 
 - **Executable architecture rules**: `npm run lint:arch` (dependency-cruiser) enforces the layering on every PR — browser code may not import Worker internals; DO/card stay below the HTTP layer; utils is a leaf; templates never reach storage; no cycles; no orphans. Baseline evidence: `engineering-campaign/evidence/modernization/ARCHITECTURE-BASELINE.md`.
+- **Ecosystem browser executor**: `scripts/dev/ecosystem-browser.mjs` runs the ECO-03/04/05 journey on wrangler `createTestHarness()` with the journey stubs as the process fetch (DECISIONS.md M-001); opt-in via `ECOSYSTEM_BROWSER=1`, CI through the `ci-ecosystem-browser.yml` workflow_dispatch.
