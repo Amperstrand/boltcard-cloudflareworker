@@ -46,6 +46,7 @@ export default defineConfig({
     "card-audit-method.spec.ts",
     "login-tap-race.spec.ts",
     "journeys.spec.ts",
+    "ecosystem.spec.ts",
     "link-attributes.spec.ts",
     "shift-report.spec.ts",
     "inline-script-pages.spec.ts",

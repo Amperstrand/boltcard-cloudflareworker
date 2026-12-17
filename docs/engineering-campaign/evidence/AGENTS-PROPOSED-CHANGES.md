@@ -155,3 +155,38 @@ An external agent's modernization campaign of 2026-12-16 wrote this sentence int
 ```markdown
 - Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement + build-info + Playwright `testMatch` audit + dependency-cruiser architecture rules)
 ```
+
+### 10. The rest of the campaign's `AGENTS.md` text: a renamed heading, two run lines, three bullets — 2026-12-17; partly applied
+
+**Status (2026-12-17).** Applied in #225, at the owner's instruction to work through all of the campaign's
+work: the ecosystem browser executor bullet (rewritten, since the independent review of #225 changed what it
+describes) and the clause on the E2E-coverage line. Applied in #224: the `CardStore` bullet (rewritten too:
+the review of #224 removed the HTTP fallback that the campaign's text described). Still standing here: the
+renamed heading and the two run lines, and the architecture-rules bullet — corrections and statements about
+#223, to land with that change's follow-ups.
+
+Proposal 9 quoted one line of what the external agent's modernization campaign of 2026-12-16 wrote into `AGENTS.md`. This entry carries the rest, so the whole change sits in one place. Since #223 landed (branch `w7/ext-a-toolchain-arch-deadcode`), `AGENTS.md` on `main` names the retired test package in a section heading and in two run lines: the three renames below are corrections of fact, not new policy. The three bullets are new statements; each names the pull request that holds the code it describes. The campaign placed them immediately before the existing E2E-coverage bullet.
+
+The renamed lines, true on `main` since #223:
+
+```markdown
+### @cloudflare/vitest-plugin
+- Run: `npm run test:do` (Vitest, `@cloudflare/vitest-plugin` with real SQLite)
+- Run: `npm run test:integration` (Vitest, `@cloudflare/vitest-plugin`, full Worker pipeline)
+```
+
+The new bullets, in the campaign's order: the first describes the browser executor (branch `w7/ext-b-ecosystem-browser-executor`, the pull request that follows #223); the second the architecture rules (#223, landed); the third the `CardStore` seam (#224):
+
+```markdown
+- **ECO browser executor**: `npm run test:e2e:ecosystem` (`node scripts/dev/ecosystem-browser.mjs`) runs the ecosystem journey (ECO-03/04/05) in the browser tier on wrangler `createTestHarness()` — the Worker runs in the test process and its outbound fetches route through the process `fetch`, where `makeStubbedBackends()` answers; the verdict must equal the node-tier golden digest, and the stubs' own record must show both stand-ins served the Worker and that no other host was asked. The spec (`tests/e2e/ecosystem.spec.ts`) skips itself unless `ECOSYSTEM_BROWSER=1`. The runner is green only on its JSON report (one passed, none skipped, none flaky; tier `ecosystem-browser` in `scripts/ci/skip-allowlist.json`). `scripts/dev/harness-outbound-probe.mjs`, run by the unit tier, holds the wrangler property the executor rests on. CI reaches it only by hand: `ci-ecosystem-browser.yml`, inside a network namespace with no network (decision M-001).
+- **Architecture rules**: `npm run lint` ends with `lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): browser code may not import Worker internals, DO/card stay below the HTTP layer, utils is a leaf layer, templates never reach storage, no cycles, no orphans. Baseline: `npm run arch:baseline`.
+- **CardStore seam**: `card/cardStore.ts` is the application-facing seam over the card Durable Object. `CardStore` is what a caller may use: `getBalance` answers `null` for a card with no row and throws for any failure — a missing binding, a stub without the method, a rejected call — never a zero balance. `rpcCardStore` meets it through the typed Durable Object RPC (`CardReplayStore.getBalanceRpc`, listed in `CardReplayRpc`); `httpCardStore` is the facade read as deployed (zero for an absent card, an absent binding or an error answer; a call that throws rejects) and is not a `CardStore`; nothing falls back from one to the other. No production caller uses either store yet, and writes stay on the HTTP routes (M-007).
+```
+
+The existing E2E-coverage bullet also changed: the campaign appended one clause to it, about this spec's skip. Its full line as the campaign wrote it:
+
+```markdown
+- **E2E coverage is not optional**: every user-visible feature (new page, new UI section, new endpoint driving UI) ships with Playwright coverage in `tests/e2e/` — auth protection + API shape + UI render parity with the API — and the spec file must be added to `testMatch` in `playwright.config.ts` (it is an allowlist; unlisted specs silently never run, enforced by `lint:testmatch`; `ecosystem.spec.ts` is listed but skips itself unless `ECOSYSTEM_BROWSER=1`)
+```
+
+The lint line is proposal 9. The code these sentences describe may have moved on since; read the files each sentence names before applying it.

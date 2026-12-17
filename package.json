@@ -11,7 +11,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.3",
     "@noble/ciphers": "^2.5.0",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/cli": "^4.3.3",
     "@vitest/coverage-istanbul": "4.1.12",
     "aes-js": "3.1.2",
@@ -22,13 +22,13 @@
     "miniflare": "4.20260730.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "@noble/hashes": "2.5.0",
-    "@noble/secp256k1": "3.2.0",
+    "@noble/secp256k1": "3.3.0",
     "@ntag424/crypto": "github:Amperstrand/ntag424-crypto#v1.4.0",
-    "@scure/base": "^2.4.0",
+    "@scure/base": "^2.5.1",
     "itty-router": "5.0.24",
     "valibot": "^1.6.0"
   },
@@ -48,6 +48,7 @@
     "dev:reset": "node scripts/dev/worker.mjs reset",
     "dev:logs": "node scripts/dev/worker.mjs logs",
     "test:e2e:local": "node scripts/dev/e2e-local.mjs",
+    "test:e2e:ecosystem": "node scripts/dev/ecosystem-browser.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests/e2e",
     "typecheck:src": "tsc --noEmit --project tsconfig.build.json",
     "lint:innerhtml": "node scripts/check-innerhtml.js",
