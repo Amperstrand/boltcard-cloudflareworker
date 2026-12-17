@@ -21,6 +21,12 @@
           "title": "agrees with the independent Python model in tools/vpcsc/sun.py",
           "maxCount": 1,
           "reason": "Needs a Python with pycryptodome (tools/vpcsc/requirements.txt), which the PR runner does not install; runs where one is present (PYTHON names the interpreter)"
+        },
+        {
+          "file": "tests/ci/workflows.test.ts",
+          "title": "keeps the workflow shell text it runs away from the network",
+          "maxCount": 1,
+          "reason": "Needs a network namespace (unshare -rn), which the GitHub runner refuses to an unprivileged user; it is skipped there and runs wherever one is permitted"
         }
       ]
     },
