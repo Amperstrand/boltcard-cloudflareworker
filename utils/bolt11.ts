@@ -388,11 +388,10 @@ export function decodeBolt11(invoice: string): DecodedBolt11 {
   const s = sigBytes.slice(32, 64);
   const rawRecovery = sigBytes[64]!;
 
-  let timestamp: number;
   if (dataWords.length < 7) {
     return { ok: false, error: "Data too short for timestamp" };
   }
-  timestamp = readUint5BE(dataWords.slice(0, 7));
+  const timestamp = readUint5BE(dataWords.slice(0, 7));
 
   const tags: Array<{ code: number; data: number[] }> = [];
   let pos = 7;

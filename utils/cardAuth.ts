@@ -6,7 +6,6 @@ import { hexToBytes } from "../cryptoutils.js";
 import { getUidConfig } from "../getUidConfig.js";
 import { getCardState, resolveActiveVersion } from "../replayProtection.js";
 import { logger } from "./logger.js";
-import { CARD_STATE } from "./constants.js";
 
 interface ResolveCardIdentityOptions {
   activeVersion?: number;

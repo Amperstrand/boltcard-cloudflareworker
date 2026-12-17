@@ -5,12 +5,6 @@ export const cardTapBodySchema = v.object({
   c: v.string(),
 });
 
-export const cardTapWithAmountSchema = v.object({
-  p: v.string(),
-  c: v.string(),
-  amount: v.union([v.string(), v.number()]),
-});
-
 /**
  * Payment intents (FAULT-FINDING-2): the operator page's per-submission
  * idempotency key. Optional — a request without it keeps today's behaviour.

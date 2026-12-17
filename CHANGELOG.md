@@ -11,6 +11,14 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- Executable architecture rules: `npm run lint:arch` (dependency-cruiser) runs on every pull request as part of
+  `npm run lint` and refuses a layering violation: browser code importing Worker internals, the durable object
+  or the card domain importing the HTTP layer, utilities importing upward, templates reaching storage, a
+  circular dependency, an orphaned module. `npm run arch:baseline` writes the measured facts to
+  `docs/engineering-campaign/evidence/modernization/ARCHITECTURE-BASELINE.md`. The decision records of the
+  modernization campaign of 2026-12-16 land with it: `MODERNIZATION-ADRS.md` and decisions M-001 to M-011 in
+  `DECISIONS.md` (branch `w7/ext-a-toolchain-arch-deadcode`: an external agent's work, reviewed, ported and
+  trimmed by the campaign's coordinator).
 
 - Against a loopback Worker the Playwright suite's browser reaches no other host: no name but the
   Worker's own and `localhost` resolves, so a page that names another host fails in the test instead
@@ -293,6 +301,13 @@ Work after the campaign, merged to `main` between 2026-12-12 and 2026-12-13.
 - The data-attribute values of the activation and menu editor pages are escaped as HTML (#155).
 
 ### Changed
+- The workerd test tiers run on `@cloudflare/vitest-plugin`; the deprecated `@cloudflare/vitest-pool-workers` is
+  gone, and with it two transitive packages (`zod`, `blake3-wasm`). `tsconfig` and the e2e project take
+  `module: esnext` for the journey's JSON import attribute (branch `w7/ext-a-toolchain-arch-deadcode`).
+- Retired as verified dead: `doRequiredPost`, `cardTapWithAmountSchema`, `isDeployInfoInitialized`, seven
+  unused imports, one `let` made `const`, and the `tailwindcss` development dependency (the stylesheet is built
+  by `@tailwindcss/cli`, which bundles its own copy; a rebuild without the dependency gives the same 699 class
+  selectors) (branch `w7/ext-a-toolchain-arch-deadcode`).
 
 - CI verifies the deployed production revision after upload (#120, #121), requires the local browser suite to
   pass before a staging deploy runs (#142), and hardens the deploy-gate workflow tests (#147).

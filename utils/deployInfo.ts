@@ -18,7 +18,3 @@ export function initDeployInfo(revision: string, jsHashes: string[]): void {
   _initialized = true;
 }
 
-export function isDeployInfoInitialized(): boolean {
-  return _initialized;
-}
-

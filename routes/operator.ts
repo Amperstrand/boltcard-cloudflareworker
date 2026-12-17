@@ -1,7 +1,6 @@
-import type { AppRouter, AuthedHandler } from "../middleware/withOperatorAuth.js";
+import type { AppRouter } from "../middleware/withOperatorAuth.js";
 import { withOperatorAuth } from "../middleware/withOperatorAuth.js";
 import { redirect } from "../utils/responses.js";
-import { getRequestOrigin } from "../utils/validation.js";
 import { handleOperatorLoginPage, handleOperatorLogin, handleOperatorLogout } from "../handlers/operatorLoginHandler.js";
 import { handlePosPage } from "../handlers/posHandler.js";
 import { handlePosCharge } from "../handlers/posChargeHandler.js";

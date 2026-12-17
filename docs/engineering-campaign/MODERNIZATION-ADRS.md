@@ -1,0 +1,342 @@
+# Modernization ADRs — 2026-12-15/16 campaign
+
+Every adoption, deferral and rejection from the modernization campaign, recorded
+against the twelve evaluation points the campaign brief requires. Status words:
+**adopt** (landed on `campaign/modernization-2026-12`), **defer** (with a named
+trigger), **reject**. Generated code is never counted as handwritten code.
+The decision log with one-line entries is `DECISIONS.md` (M-001..M-011); this
+file is the full reasoning.
+
+---
+
+## ADR-M1 — Wrangler `createTestHarness()` for the browser-tier executor
+
+**Adopt** (M-001). Companion rejections: MSW (ADR-M2).
+
+1. **Existing problem.** ECO-03 (Cashu settles), ECO-04 (Lightning pays once) and
+   ECO-05 (one verdict on every executor) could not run in the browser tier
+   (`E2E-MATRIX.md` point 3): the tier's Worker was a detached `wrangler dev`
+   child process, and nothing on the page's side could answer that process's
+   outbound settlement calls.
+2. **Existing implementation and burden.** ~1,390 lines of custom process
+   management (`scripts/dev/worker.mjs`, `e2e-local.mjs`, `lib.mjs`): state
+   files, health polls, signal forwarding, orphan cleanup. Correct and reviewed,
+   but it cannot intercept the child's outbound traffic by construction.
+3. **Candidate alternatives.** (a) wrangler `createTestHarness()` (first-party,
+   ships with the installed wrangler 4.172.1); (b) `@cloudflare/test-server`
+   `createTestServer()` (the `cf` CLI path — for new projects); (c) MSW; (d) a
+   bespoke HTTP mock proxy.
+4. **Runtime and toolchain compatibility.** Verified against the installed
+   wrangler 4.172.1: `createTestHarness` is exported and its implementation
+   (read from `wrangler-dist/cli.js`) runs the Worker in-process through
+   Miniflare and routes outbound fetches through an `outboundService` hook that
+   lands in the harness process's `globalThis.fetch`. Node 24, pnpm 11: fine.
+5. **Dependency and licensing.** Zero new packages (wrangler was already a
+   devDependency; MIT).
+6. **Security.** Isolation is strict and layered: the harness binds 127.0.0.1
+   with an ephemeral port and throwaway storage; the journey's stub layer is
+   installed as the process fetch and REFUSES every host the two stub hosts do
+   not cover, before a packet leaves the process (proved by the harness probe
+   and the refused-hosts assertion). D-003/D-040 (loopback-only) preserved
+   through the repo's own fail-closed resolver.
+7. **Handwritten code size.** +1 spec (110 lines) + 1 runner (95 lines) + probe
+   (45 lines), reusing the existing journey harness (`makeStubbedBackends`,
+   `browserHttpPort`, `modelCardFor`) unchanged. Nothing removed yet — retiring
+   the custom Worker management is the A2 follow-up, now unblocked.
+8. **Test coverage and quality.** The browser executor prints the
+   digest-identical golden verdict as the node and pipeline tiers
+   (`sha256:6bce3757…`), the strongest cross-executor check the repo has; it
+   also asserts `stubs.refused` is empty (no outbound leak). The spec skips
+   itself without `ECOSYSTEM_BROWSER=1`, so the standard suites are unaffected
+   (verified: full local browser suite green with the spec present).
+9. **Migration complexity.** Low. One import attribute on `ecosystem.json`
+   (native ESM requirement), `tsconfig module` es2022→esnext (TS2823), a
+   testMatch entry.
+10. **Infrastructure actually retired.** None yet (by design); the path to
+    retiring `scripts/dev/worker.mjs`'s e2e role is now open.
+11. **Rollback plan.** Delete the spec, the runner and the testMatch entry;
+    revert the two tsconfig lines. No production code touched.
+12. **Recommendation.** Adopt (landed: commits "test: close the ECO-03/04/05
+    browser-executor gap…").
+
+## ADR-M2 — Mock Service Worker (MSW)
+
+**Reject** (M-002).
+
+1. **Existing problem.** Outbound mocking for the browser tier — solved by
+   ADR-M1 through the platform's own hook.
+2. **Existing implementation.** `tests/journeys/ecosystem.ts
+   makeStubbedBackends()`: the adapter fakes (`tests/adapters/fakes`) answer
+   two hosts, record every `RecordedRequest`, and refuse all other hosts.
+3. **Candidates.** `msw/node` + `@msw/cloudflare` (the documented Cloudflare
+   pattern) vs the existing stub layer over the platform hook.
+4. **Compatibility.** Fine (msw 3.x, MIT) — not a blocker.
+5. **Dependencies/licensing.** +2 packages and a handler DSL.
+6. **Security.** Equivalent isolation possible (`onUnhandledRequest: "error"`).
+7. **Code size.** Would rewrite the stub layer as MSW handlers (net negative
+   LOC, positive concepts) to gain nothing measured.
+8. **Coverage.** The stub layer already provides the shared fixtures across all
+   three tiers and the exact request recording the verdict checks assert on.
+9. **Migration complexity.** Medium, touching every tier's harness.
+10. **Retired infrastructure.** None — it duplicates what exists.
+11. **Rollback.** N/A (not adopted).
+12. **Recommendation.** Reject; revisit only if outbound mocking needs to run
+    where the platform hook does not reach (e.g. Playwright workers outside
+    the harness process).
+
+## ADR-M3 — `@cloudflare/vitest-plugin` (from deprecated pool)
+
+**Adopt** (M-003; campaign unit A3).
+
+1. **Problem.** `@cloudflare/vitest-pool-workers@0.23.0` is deprecated; it
+   carried a transitive `zod@4.4.3` high advisory (GHSA-mrhx-c7xc-m3w5).
+2. **Existing burden.** None beyond the deprecation and the advisory.
+3. **Candidates.** `@cloudflare/vitest-plugin` (successor; peer `vitest ^4.1.0`
+   — the repo pins 4.1.12).
+4. **Compatibility.** Verified: configs already used the `cloudflareTest`
+   plugin shape; tests already import `cloudflare:workers`/`cloudflare:test`.
+   The only real delta was the fault suite's esbuild resolution (the pool
+   bundled it; the plugin hoists differently) — fixed with a plugin path plus
+   pnpm-store fallback.
+5. **Dependencies.** Dev-only swap; MIT.
+6. **Security.** Removes the `zod` advisory from `pnpm audit` (verified). The
+   remaining `ws` advisory is the pre-existing dev-only one (issue #50).
+7. **Code size.** −405/+103 lines net (mostly the lockfile); 3 config imports,
+   1 types reference, the esbuild resolver block.
+8. **Coverage.** All workerd tiers re-verified green on the plugin: DO 310,
+   integration 212+1, fault 63 (both project tiers).
+9. **Migration complexity.** Low (half a day of the window in the first run,
+   minutes on the rebase).
+10. **Retired infrastructure.** The deprecated pool package and its advisory.
+11. **Rollback.** Revert the commit; the old package is still on npm.
+12. **Recommendation.** Adopt (landed).
+
+## ADR-M4 — Executable architecture rules (dependency-cruiser)
+
+**Adopt** (M-004; P2).
+
+1. **Problem.** The layering rules existed only in prose (AGENTS.md,
+    ARCHITECTURE.md); nothing mechanically prevented a PR from breaking them.
+2. **Existing burden.** Manual review attention per PR.
+3. **Candidates.** dependency-cruiser 16 (rules + graph), Knip 6 (dead
+   exports/deps), typescript-eslint 8 (unsafe async), ESLint `no-restricted-imports`.
+4. **Compatibility.** dependency-cruiser needs TS-aware resolution configured
+   (`tsConfig`, `extensions`, workerd condition names) for the repo's
+   `.js`-extension TS imports — configured and verified (159 modules, 699
+   dependencies). typescript-eslint does NOT support TypeScript 7.0.2 (the
+   repo's compiler) — its scan runs through a TS6-API sidecar, advisory only.
+   Knip 6 needs `KNIP_DISABLE_RAW_TRANSFER=1` on some hosts.
+5. **Dependencies.** Dev-only; MIT.
+6. **Security.** None affected.
+7. **Code size.** +1 rules file (74 lines) + baseline script (90 lines) + 2
+   npm scripts.
+8. **Coverage.** Six rules, all passing on trunk, **mutation-tested**: an
+   injected upward import (`utils/envFlags.ts → handlers/statusHandler.ts`)
+   is caught and reported; after restore the cruise is clean again.
+9. **Migration complexity.** Zero for compliant code; the rules encode what
+   the graph already satisfies.
+10. **Retired infrastructure.** None; it PREVENTS retirement of the clean
+    graph.
+11. **Rollback.** Remove `lint:arch` from the lint chain.
+12. **Recommendation.** Adopt (landed, wired into `npm run lint`, so every PR
+    gate and the deploy gate run it).
+
+## ADR-M5 — Dead-code retirement (knip + grep cross-check)
+
+**Adopt** (M-005).
+
+1. **Problem.** Dead exports and imports accumulate noise for future agents
+   (the campaign's stated objective is a smaller, easier-to-understand app).
+2. **Existing burden.** Reader confusion; `no-unused-vars` findings.
+3. **Candidates.** Knip's list, manually verified.
+4. **Compatibility.** Each candidate was grep-verified as having zero
+   non-export usages anywhere including tests, on the CURRENT upstream tip
+   (which had moved since the first run — `refundHandler`'s `logger` gained a
+   real use and was correctly kept).
+5. **Dependencies.** `tailwindcss` devDependency removed — the
+   `@tailwindcss/cli` bundles its own copy (`npm view` verified) and nothing
+   imports it directly.
+6. **Security.** Neutral or slightly positive (less shipped surface).
+7. **Code size.** −3 exports (`doRequiredPost`, `cardTapWithAmountSchema`,
+   `isDeployInfoInitialized`), −7 dead imports, −1 devDependency, 1 prefer-const
+   fix (with the length check kept before the slice read).
+8. **Coverage.** typecheck, bolt11 (71), crypto-fuzz (344), vectors (49),
+   buildProvenance/schemas/staticScriptAddressing/card (56) all green after.
+9. **Migration complexity.** Low; behavior-preserving by construction
+   (zero usages).
+10. **Retired infrastructure.** The dead code itself.
+11. **Rollback.** Revert the commit.
+12. **Recommendation.** Adopt (landed).
+
+## ADR-M6 — Workers Static Assets for the build pipeline
+
+**Defer** (M-006; P3). Revisit trigger: Wrangler ships binding-path immutable
+caching keyed on the query string, or the asset count grows past what the
+codegen comfortably serves.
+
+1. **Problem.** 38 JS assets inlined as TS string constants (9.8K generated
+   lines in `static/js/exports.ts`) + `sync-js-exports.mjs` codegen (136
+   lines) — generated-but-reviewed surface.
+2. **Existing burden.** The sync script must run (`deploy` already chains it);
+   the mirror under `public/` once drifted and caused security finding E2b F3.
+3. **Candidates.** (a) keep as is; (b) `[assets]` + `run_worker_first`;
+   (c) `[assets]` with Worker-mediated `env.ASSETS.fetch` delegation;
+   (d) Vite + native assets (rules out: a second build system for 38 plain
+   ESM scripts with no framework).
+4. **Compatibility.** Measured on the installed wrangler in an isolated
+   worktree (removed after measurement — no dual pipelines).
+5. **Dependencies.** None (platform feature).
+6. **Security.** The native layer's ETag for pos.js is `c601e28bd8bd` —
+   the first-12-hex SHA-256, IDENTICAL to the Worker registry's hash: the two
+   systems agree byte-for-byte. Security headers pass through when the Worker
+   serves.
+7. **Code size.** Would retire the codegen (~136 lines + the generated file)
+   but require re-adding a `public/` tree.
+8. **Coverage.** The spike measured, but the decisive fact is a POLICY gap:
+   `env.ASSETS.fetch` answers `max-age=0, must-revalidate` with a 32-hex ETag —
+   the binding path cannot express D-042's versioned-address immutable policy
+   (`?v=<hash>` → `immutable, max-age=31536000`), which lives in the Worker's
+   `cacheControlFor()`.
+9. **Migration complexity.** Medium; touches every page's asset addressing and
+   the CSP/immutable review surface.
+10. **Retired infrastructure.** The sync script and exports.ts — only if the
+    policy is reproduced first.
+11. **Rollback.** N/A (spike removed; nothing landed).
+12. **Recommendation.** Defer (decision recorded; spike evidence in the
+    campaign report).
+
+## ADR-M7 — Native Durable Object RPC
+
+**Adopt the read-only spike; defer the migration** (M-007; P4).
+
+1. **Problem.** Every card operation pays HTTP serialization: stub → fetch →
+   URL dispatch → JSON parse (~40 lines of transport per route, ~20 routes).
+2. **Existing burden.** The facade (`card/doFacade.ts`) is careful (optional/
+   strict read split) but hand-rolled; the DO's `fetch` is a long if-chain.
+3. **Candidates.** Typed RPC methods on the DO (platform-native, no deps).
+4. **Compatibility.** The DO class already extends `DurableObject<Env>`, so
+   typed RPC methods work today. The in-memory mock (`tests/replayNamespace.ts`)
+   speaks HTTP routes only — the store interface falls back to the facade for
+   it, so every existing test stays green.
+5. **Dependencies.** None.
+6. **Security.** Read semantics are the crux and are pinned by the conformance
+   test: absent card → `null`; infrastructure failure → throws (5xx), NEVER a
+   falsy balance. The HTTP facade cannot express "absent" (its optional read
+   answers the 0-fallback) — the strict store is the improvement.
+7. **Code size.** Spike: +1 interface file (~90 lines incl. comments) + 1 RPC
+   method (16 lines) + 1 conformance test (~120 lines). Per migrated op, ~40
+   lines of transport retire.
+8. **Coverage.** 3 conformance tests over the REAL workerd+SQLite DO, all
+   green: both transports agree on credited and debited balances; absent card
+   RPC-null vs facade-0; missing binding throws.
+9. **Migration complexity.** Per-op, low; wholesale, high (the facade is
+   load-bearing test surface — mockConformanceCases runs identical steps over
+   the same HTTP routes; journeys' `cardObject` port speaks HTTP).
+10. **Retired infrastructure.** Only per migrated op; none retired yet by
+    decision.
+11. **Rollback.** The store interface falls back to the facade automatically;
+    deleting the RPC method reverts to HTTP entirely.
+12. **Recommendation.** Adopt the spike (landed); migrate remaining read-only
+    ops next; writes only after the ledger model runs against the RPC surface.
+
+## ADR-M8 — Explicit workflow state machines (reducer vs XState vs flags)
+
+**Defer both; reducer-first on one page** (M-008; P5).
+
+1. **Problem.** NFC pages use flags+callbacks; stale-response handling is
+   actively managed per-fix (recent commits added regression tests per
+   behavior).
+2. **Existing burden.** Implicit state machines spread across callbacks; each
+   fix must rediscover the transitions.
+3. **Candidates.** Pure typed reducer (no deps, fast-checkable with
+   `fc.commands`); XState v5 (graph-based tests, ~50 KB runtime).
+4. **Compatibility.** Both fine; XState adds a bundle dependency to pages
+   served under a strict CSP with zero-dependency browser code.
+5. **Dependencies.** Reducer: none. XState: +1 runtime package.
+6. **Security.** Neutral; the invariant to encode — client cancellation must
+   never cancel a committed financial operation — is enforced server-side
+   (D-020/D-021 idempotency) regardless.
+7. **Code size.** Reducer on `/operator/pos` only: a few hundred lines with
+   tests. XState: rewrite of the interaction glue across 38 scripts.
+8. **Coverage.** The campaign's P1 deliverable (the browser executor) is the
+   prerequisite evidence base; a bounded reducer spike is next, not a
+   same-window rewrite.
+9. **Migration complexity.** Reducer: low, one page. XState: high.
+10. **Retired infrastructure.** None either way, initially.
+11. **Rollback.** Per-page revert.
+12. **Recommendation.** Defer; start with a reducer on `/operator/pos`; adopt
+    XState only if the reducer demonstrably fails to keep the invariants.
+
+## ADR-M9 — Financial architecture services (outbox / Queues / Workflows / alarms)
+
+**Reject for now** (M-009; P6).
+
+1. **Problem.** None measured: the authoritative ledger is the DO's SQLite,
+   written synchronously (read-check-write with no await between).
+2. **Existing burden.** The audit log and shift summary are KV side-writes
+   after the ledger answers — not atomic with it, but append-only,
+   idempotent (D-039 key scheme), derived-on-read (D-023), and fault-tested
+   (`tests/fault/`, LEDGER_STRICT=1).
+3. **Candidates.** Transactional outbox, Queues, Workflows, DO alarms.
+4. **Compatibility.** All available on the platform; none required by a
+   requirement.
+5. **Dependencies.** Each adds a service to reason about (and, for Queues,
+   at-least-once redelivery semantics a system must then handle).
+6. **Security.** Neutral.
+7. **Code size.** Net positive (new infra) for zero measured defect.
+8. **Coverage.** The fault suite already injects the failures these services
+   would address (duplicate delivery, crash between ledger and KV, ambiguous
+   retry) and the outcomes are owner-documented.
+9. **Migration complexity.** High (financial migration rules).
+10. **Retired infrastructure.** None.
+11. **Rollback.** N/A (not adopted).
+12. **Recommendation.** Reject — revisit only with a requirement a synchronous
+    ledger cannot meet (e.g. scheduled settlement sweeps).
+
+## ADR-M10 — Protocol/security libraries (jose, BOLT11 libs, logging, rate limiting)
+
+**Mixed: defer jose with a trigger; keep the rest** (M-010; P7).
+
+- **jose** — defer. The VC module (~400 lines) is vector-tested and part of the
+  audited surface; replacing it mid-campaign changes the crypto-surface review
+  posture for no measured defect. Trigger: a third proof format or external
+  JWK-set verification, at which point migrate and differential-test old vs
+  new on the published vectors (D-010/D-018 apply).
+- **BOLT11 libraries** — keep as differential oracles, which is already the
+  practice: the decoder is checked against three outside decoders and
+  NXP/published vectors (B1/B2/B2b). No replacement.
+- **Browser/backend invoice handling** — already consolidated on
+  `utils/bolt11.ts`; no action.
+- **Vendored crypto (aes-js)** — stays: owner rule (no `node:crypto`-dependent
+  libs; CSP `script-src 'self'`; vendored same-origin).
+- **Request-scoped logging / AsyncLocalStorage** — measured unnecessary: the
+  Worker is stateless per request and the logger carries explicit context
+  objects.
+- **Native Cloudflare rate limiting** — deferred with the pre-real-funds
+  checklist; the KV limiter is optional and degrades gracefully today.
+
+## ADR-M11 — Secondary frameworks (Hono, Lit, Drizzle, StrykerJS, JSX templates)
+
+**Reject all adoptions; one deferral** (M-010; P8).
+
+| Candidate | Verdict | One-line reason (details in the campaign report) |
+|---|---|---|
+| Hono vs itty-router | reject | routing is not a maintenance burden; auth/CSRF/host-pinning semantics are reviewed as hand-rolled middleware |
+| Hono HTML/JSX vs tagged templates | reject | the auto-escaping templates ARE the audited XSS surface (zero-innerHTML policy); JSX rewrites 45+ files for no security gain |
+| Lit vs DOM scripts | reject | plain ESM scripts are CSP-strict and zero-dependency by design |
+| Drizzle durable-sqlite vs versioned raw SQL | reject | hand-reviewable migrations + documented `jsg.Error` escape family (ops#37/65/71) that a query builder would mask |
+| StrykerJS mutation testing | defer (E6) | Node-tier only; the repo already has defect-injection discipline; bounded first run on `utils/bolt11.ts` + `utils/cardAuth.ts` when the window allows |
+
+---
+
+## Reproduction
+
+```bash
+git checkout campaign/modernization-2026-12
+pnpm install --frozen-lockfile && node scripts/build_keys.js
+pnpm run typecheck && pnpm run lint   # lint includes lint:arch
+pnpm test && pnpm run test:do && pnpm run test:integration
+npx vitest run --config tests/fault/vitest.fault.config.js
+node scripts/dev/ecosystem-browser.mjs   # ECO-03/04/05 browser executor
+npm run arch:baseline                    # regenerate the dependency baseline
+```
