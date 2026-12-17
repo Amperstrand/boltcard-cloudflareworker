@@ -31,6 +31,23 @@ import type { K1IssuePayload, K1VerifyPayload } from "./types.js";
 export type { K1IssuePayload, K1VerifyPayload };
 
 // ---------------------------------------------------------------------------
+// Typed RPC surface — read-only; the writes stay on the HTTP routes
+// ---------------------------------------------------------------------------
+
+/** A balance read as the typed RPC method answers it: null when the Durable Object holds no `card_state` row. */
+export type CardBalanceRow = { balance: number } | null;
+
+/**
+ * The Durable Object's typed RPC methods (DECISIONS.md M-007). `CardReplayStore`
+ * implements it; `card/cardStore.ts` types its stub from the class, so a method
+ * renamed on one side fails the typecheck on the other.
+ */
+export interface CardReplayRpc {
+  /** The card's balance, or null when the card has no row. Never a zero for a failure: a failure rejects. */
+  getBalanceRpc(): Promise<CardBalanceRow>;
+}
+
+// ---------------------------------------------------------------------------
 // Request payload types — one per route where the DO expects a body
 // ---------------------------------------------------------------------------
 

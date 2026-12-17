@@ -272,6 +272,20 @@ export function handleGetBalance(sql: SqlStorage): Response {
   return Response.json({ balance: getCurrentBalance(sql) });
 }
 
+/**
+ * The card's balance row, or null when this Durable Object holds no
+ * `card_state` row. The HTTP route (`GET /balance`, through
+ * `getCurrentBalance`) and the typed RPC method (`getBalanceRpc`) both answer
+ * from this one read, so the two transports cannot drift apart.
+ */
+export function readBalanceRow(sql: SqlStorage): { balance: number } | null {
+  const rows = sql.exec(
+    `SELECT balance FROM card_state WHERE singleton = 1`
+  ).toArray();
+  const row = rows[0];
+  return row === undefined ? null : { balance: (row.balance as number) ?? 0 };
+}
+
 export function handleListTransactions(sql: SqlStorage, url: URL): Response {
   const requestedLimit = parseInt(url.searchParams.get("limit") || "50", 10);
   const limit = Number.isFinite(requestedLimit)
@@ -287,10 +301,7 @@ export function handleListTransactions(sql: SqlStorage, url: URL): Response {
 }
 
 function getCurrentBalance(sql: SqlStorage): number {
-  const rows = sql.exec(
-    `SELECT balance FROM card_state WHERE singleton = 1`
-  ).toArray();
-  return (rows[0]?.balance as number) ?? 0;
+  return readBalanceRow(sql)?.balance ?? 0;
 }
 
 function ensureCardStateRow(sql: SqlStorage, balance: number = 0): void {
