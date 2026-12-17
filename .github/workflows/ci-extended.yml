@@ -176,7 +176,7 @@ jobs:
           [ -x "$PCSCD_BIN" ] || MISSING+=("$PCSCD_BIN")
           [ -f "$VPCD_DRIVER" ] || MISSING+=("$VPCD_DRIVER")
           for module in "${HOST_IMPORTS[@]}"; do
-            python3 -s -c "import $module" >/dev/null 2>&1 || MISSING+=("import:$module")
+            python3 -c "import $module" >/dev/null 2>&1 || MISSING+=("import:$module")
           done
           if [ "${#MISSING[@]}" -gt 0 ]; then
             echo "::warning::Tier 2 vpcsc-roundtrip SKIPPED (capability absent): missing ${MISSING[*]}"
