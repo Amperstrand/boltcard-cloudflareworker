@@ -70,8 +70,11 @@ file is the full reasoning.
    invoking user's home is now passed into the namespace explicitly. That run also
    shows the guard holding: Miniflare's startup fetch of a `Request.cf` placeholder
    was refused (`getaddrinfo EAI_AGAIN workers.cloudflare.com`) and fell back to its
-   default. The run of record on the GitHub runner is the dispatch after that change,
-   and is noted in TEST-MATRIX row 6b.
+   default. The run of record followed (run 50148449519, on `main` at `44daacd`,
+   2026-12-17): the preflight chose root's own namespace, the three journey legs
+   passed, the verdict carried the golden digest, and the executor judged the run
+   `total=1 passed=1 failed=0 skipped=0 flaky=0`. The same refused startup fetch
+   is in that log too.
 7. **Handwritten code size.** +1 spec (182 lines) + 1 runner (230) + 1 probe (150) + their
    unit tests (186) + a manual workflow, reusing the existing journey harness
    (`makeStubbedBackends`, `browserHttpPort`, `modelCardFor`) unchanged. Nothing removed yet —

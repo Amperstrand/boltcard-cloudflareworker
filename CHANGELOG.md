@@ -11,6 +11,15 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- Follow-ups to the architecture rules and `AGENTS.md`, from the independent review of #223. The
+  `utils-not-import-upward` rule now counts the `replayProtection.ts` barrel, which re-exports the card
+  domain; the four modules that imported it before the rule existed are exempt by name, and another one
+  fails `npm run lint:arch` (seen: `utils/validation.ts -> replayProtection.ts`).
+  `tests/dependencyRules.test.ts` pins the rule's shape. In `AGENTS.md`: the lint sentence names the
+  architecture rules, the test tool is named by its package (`@cloudflare/vitest-plugin`, in the heading and
+  two run lines), two references to a helper that no longer exists (`doRequiredPost`) name `doPost`, and an
+  architecture-rules bullet states what the rules enforce. `npm run build:css` was checked and needs no
+  change: `@tailwindcss/cli` brings its own `tailwindcss`.
 - The ecosystem journey in the browser tier: `tests/e2e/ecosystem.spec.ts` runs the journey through a real
   Chromium against a Worker the test process itself runs on wrangler's `createTestHarness()`, with the journey's
   settlement stubs answering the Worker's outbound calls, and asserts the verdict every other executor prints,
@@ -26,7 +35,9 @@ state; the full account of a change is in the pull request.
   the runner allows one, and otherwise root's own network namespace through the runner's sudo; a runner where
   neither works fails the preflight instead of running with a network. The first dispatch (2026-12-17, the
   GitHub runner image `ubuntu-26.04`) had only the first way and stopped at that preflight: the runner creates
-  the user namespace but refuses its uid map.
+  the user namespace but refuses its uid map. With the second way in place, and the invoking user's home
+  passed into the namespace (#226, #228), the executor passed on that runner the same day (run 50148449519,
+  `main` at `44daacd`): golden digest, `total=1 passed=1 failed=0 skipped=0 flaky=0`.
 - `card/cardStore.ts`: the card store as an explicit seam. `CardStore` is what an application-facing balance
   read must meet: `null` for a card with no row, a throw for any failure, never a zero balance. `rpcCardStore`
   meets it through a typed Durable Object RPC (`CardReplayStore.getBalanceRpc`, listed in `CardReplayRpc`; the

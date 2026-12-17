@@ -148,22 +148,25 @@ if the code has changed since.
 `npm run lint` includes `lint:build-info`, which fails when a hash or body in `static/js/exports.ts` no longer matches the file in `static/js/`, or when `utils/buildInfo.ts` hardcodes a commit SHA (it must read the build-time `__BUILD_REVISION__`; the deploy script injects it). If it fails on an asset, run `node scripts/sync-js-exports.mjs` (do **not** add this to the VM update script). `npm run dev` does not run that sync either: after a change to a file in `static/js/`, run `node scripts/sync-js-exports.mjs` and restart the local Worker, or it still serves the previous bytes under the previous hash.
 ```
 
-### 9. The lint sentence in the build-and-lint section — branch `w7/ext-a-toolchain-arch-deadcode`, 2026-12-17; awaits the owner
+### 9. The lint sentence in the build-and-lint section — branch `w7/ext-a-toolchain-arch-deadcode`, 2026-12-17; applied
 
-An external agent's modernization campaign of 2026-12-16 wrote this sentence into `AGENTS.md` in its copy of the tree. The campaign's coordinator carried the change it describes into a pull request (the architecture rules under `npm run lint:arch`) and, `AGENTS.md` being reserved for the owner's approval, kept the file at `main`'s wording; the sentence stands here instead. It replaces the line of the build-and-lint section that describes what `npm run lint` includes. Its statements are held by `package.json` (`lint`, `lint:arch`) and `.dependency-cruiser.cjs`; read those again before applying it if they have changed.
+**Status (2026-12-17).** Applied with #223's follow-ups (branch `chore/ext-a-followups`), at the owner's instruction to work through all of the campaign's work; nothing of this proposal is still standing.
+
+An external agent's modernization campaign of 2026-12-16 wrote this sentence into `AGENTS.md` in its copy of the tree. The campaign's coordinator carried the change it describes into a pull request (the architecture rules under `npm run lint:arch`) and, `AGENTS.md` being reserved for the owner's approval, kept the file at `main`'s wording; the sentence stood here until then. It replaces the line of the build-and-lint section that describes what `npm run lint` includes. Its statements are held by `package.json` (`lint`, `lint:arch`) and `.dependency-cruiser.cjs`; read those again before applying it if they have changed.
 
 ```markdown
 - Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement + build-info + Playwright `testMatch` audit + dependency-cruiser architecture rules)
 ```
 
-### 10. The rest of the campaign's `AGENTS.md` text: a renamed heading, two run lines, three bullets — 2026-12-17; partly applied
+### 10. The rest of the campaign's `AGENTS.md` text: a renamed heading, two run lines, three bullets — 2026-12-17; applied
 
 **Status (2026-12-17).** Applied in #225, at the owner's instruction to work through all of the campaign's
 work: the ecosystem browser executor bullet (rewritten, since the independent review of #225 changed what it
 describes) and the clause on the E2E-coverage line. Applied in #224: the `CardStore` bullet (rewritten too:
-the review of #224 removed the HTTP fallback that the campaign's text described). Still standing here: the
-renamed heading and the two run lines, and the architecture-rules bullet — corrections and statements about
-#223, to land with that change's follow-ups.
+the review of #224 removed the HTTP fallback that the campaign's text described). Applied with #223's follow-ups
+(branch `chore/ext-a-followups`): the renamed heading, the two run lines and the architecture-rules bullet — the
+bullet rewritten to what the rules enforce since that change (the `replayProtection.ts` barrel counts as the card
+domain; four modules are exempt by name). Nothing of this proposal is still standing.
 
 Proposal 9 quoted one line of what the external agent's modernization campaign of 2026-12-16 wrote into `AGENTS.md`. This entry carries the rest, so the whole change sits in one place. Since #223 landed (branch `w7/ext-a-toolchain-arch-deadcode`), `AGENTS.md` on `main` names the retired test package in a section heading and in two run lines: the three renames below are corrections of fact, not new policy. The three bullets are new statements; each names the pull request that holds the code it describes. The campaign placed them immediately before the existing E2E-coverage bullet.
 
