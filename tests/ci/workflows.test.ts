@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -588,5 +588,98 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
       "ci.yml:deploy-production",
       "ci.yml:test",
     ]);
+  });
+
+  it("skips the virtual PC/SC roundtrip, rather than failing it, whenever a capability the rig needs is absent", () => {
+    const doc = parseWorkflowYaml("ci-extended.yml");
+    const gate =
+      doc.jobs["vpcsc-roundtrip"]?.steps?.find((s) => s.name === "Check virtual PC/SC capabilities and run roundtrip")
+        ?.run ?? "";
+    expect(gate).not.toBe("");
+
+    const setupVenv = readFileSync(path.join(REPO_ROOT, "tools", "vpcsc", "setup-venv.sh"), "utf8");
+    const hostImports = (/HOST_IMPORTS=\(([^)]*)\)/.exec(setupVenv)?.[1] ?? "").trim().split(/\s+/);
+    expect(hostImports).toEqual(expect.arrayContaining(["Cryptodome", "virtualsmartcard"]));
+
+    const fixture = mkdtempSync(path.join(tmpdir(), "vpcsc-gate-"));
+    try {
+      const stubs = path.join(fixture, "stubs");
+      const scripts: Record<string, string> = {
+        python3: [
+          "#!/bin/sh",
+          'for arg in "$@"; do',
+          "  for name in $VPCSC_STUB_MISSING_IMPORTS; do",
+          '    [ "$arg" = "import $name" ] && exit 1',
+          "  done",
+          "done",
+          "exit 0",
+        ].join("\n"),
+        "setup-venv.sh": "#!/bin/sh\ntouch setup-venv-reached",
+        npx: "#!/bin/sh\nexit 0",
+        pcscd: "#!/bin/sh\nexit 0",
+      };
+      for (const [name, body] of Object.entries(scripts)) {
+        const file =
+          name === "setup-venv.sh" ? path.join(fixture, "tools", "vpcsc", name) : path.join(stubs, name);
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, `${body}\n`, { mode: 0o755 });
+      }
+      const driver = path.join(stubs, "libifdvpcd.so");
+      writeFileSync(driver, "");
+
+      const runGate = (absent: ReadonlySet<string>) => {
+        rmSync(path.join(fixture, "test-results"), { recursive: true, force: true });
+        rmSync(path.join(fixture, "setup-venv-reached"), { force: true });
+        const result = runIsolatedBash(
+          gate,
+          {
+            PATH: `${stubs}${path.delimiter}${process.env.PATH ?? ""}`,
+            VPCSC_STUB_MISSING_IMPORTS: hostImports.filter((name) => absent.has(name)).join(" "),
+            VPCSC_PCSCD_BIN: absent.has("pcscd") ? path.join(fixture, "no-pcscd") : path.join(stubs, "pcscd"),
+            VPCSC_DRIVER: absent.has("driver") ? path.join(fixture, "no-driver.so") : driver,
+          },
+          fixture
+        );
+        const capability = path.join(fixture, "test-results", "vpcsc", "capability.json");
+        const report: { status?: unknown; missing?: unknown } = existsSync(capability)
+          ? (JSON.parse(readFileSync(capability, "utf8")) as { status?: unknown; missing?: unknown })
+          : {};
+        return {
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          status: report.status,
+          skipped: typeof report.missing === "string" ? report.missing.split(" ") : [],
+          reached: existsSync(path.join(fixture, "setup-venv-reached")),
+        };
+      };
+
+      for (const module of hostImports) {
+        const outcome = runGate(new Set([module]));
+        expect(outcome.exitCode, `${module} absent: exit code`).toBe(0);
+        expect(outcome.reached, `${module} absent: must not reach the venv`).toBe(false);
+        expect(outcome.skipped, `${module} absent: must be named`).toContain(`import:${module}`);
+        expect(outcome.status).toBe("skipped-missing-capability");
+      }
+      const absentPaths: Record<string, string> = {
+        pcscd: path.join(fixture, "no-pcscd"),
+        driver: path.join(fixture, "no-driver.so"),
+      };
+      for (const [capability, where] of Object.entries(absentPaths)) {
+        const outcome = runGate(new Set([capability]));
+        expect([capability, outcome.exitCode], `${capability} absent: exit code`).toEqual([capability, 0]);
+        expect(outcome.reached, `${capability} absent: must not reach the venv`).toBe(false);
+        expect(outcome.skipped, `${capability} absent: must be named`).toContain(where);
+      }
+      const present = runGate(new Set());
+      expect(present).toEqual({
+        exitCode: 0,
+        stderr: "",
+        status: undefined,
+        skipped: [],
+        reached: true,
+      });
+    } finally {
+      rmSync(fixture, { recursive: true, force: true });
+    }
   });
 });
