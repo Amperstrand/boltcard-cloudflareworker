@@ -169,10 +169,15 @@ jobs:
       - name: Check virtual PC/SC capabilities and run roundtrip
         run: |
           mkdir -p test-results/vpcsc
+          PCSCD_BIN="${VPCSC_PCSCD_BIN:-/usr/sbin/pcscd}"
           VPCD_DRIVER="${VPCSC_DRIVER:-/usr/lib/pcsc/drivers/serial/libifdvpcd.so}"
+          HOST_IMPORTS=(Cryptodome virtualsmartcard)
           MISSING=()
-          [ -x /usr/sbin/pcscd ] || MISSING+=("/usr/sbin/pcscd")
+          [ -x "$PCSCD_BIN" ] || MISSING+=("$PCSCD_BIN")
           [ -f "$VPCD_DRIVER" ] || MISSING+=("$VPCD_DRIVER")
+          for module in "${HOST_IMPORTS[@]}"; do
+            python3 -c "import $module" >/dev/null 2>&1 || MISSING+=("import:$module")
+          done
           if [ "${#MISSING[@]}" -gt 0 ]; then
             echo "::warning::Tier 2 vpcsc-roundtrip SKIPPED (capability absent): missing ${MISSING[*]}"
             printf '{"status":"skipped-missing-capability","missing":"%s"}\n' "${MISSING[*]}" > test-results/vpcsc/capability.json
