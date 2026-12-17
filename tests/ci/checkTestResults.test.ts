@@ -525,12 +525,15 @@ describe("scripts/ci/check-test-results.mjs", () => {
     });
   });
 
-  it("enforces per-rule maxCount caps on allow-listed skips and pins all four e2e-local rules", () => {
+  it("enforces per-rule maxCount caps on allow-listed skips and pins all five e2e-local rules", () => {
     const realAllowlist = JSON.parse(readFileSync(REAL_ALLOWLIST_PATH, "utf8")) as {
       tiers: Record<string, { allowedSkips: Array<{ file?: string; maxCount?: number }> }>;
     };
     const e2eRules = realAllowlist.tiers["e2e-local"]?.allowedSkips ?? [];
-    expect(e2eRules.map((r) => r.maxCount)).toEqual([2, 2, 7, 4]);
+    // The fifth rule is the ecosystem spec's own skip: one test, which runs only
+    // under its executor (node scripts/dev/ecosystem-browser.mjs). A sixth rule
+    // means someone tolerated another skip: change this pin knowingly.
+    expect(e2eRules.map((r) => r.maxCount)).toEqual([2, 2, 7, 4, 1]);
 
     expect(() =>
       validateAllowlist({

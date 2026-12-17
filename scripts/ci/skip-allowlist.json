@@ -100,6 +100,13 @@
           "annotation": "Requires physical USB card reader",
           "maxCount": 4,
           "reason": "Requires physical USB NFC reader (TEST_PROVIDER=usb)"
+
+        },
+        {
+          "file": "ecosystem.spec.ts",
+          "annotation": "the ecosystem browser executor runs through node scripts/dev/ecosystem-browser.mjs",
+          "maxCount": 1,
+          "reason": "Runs only under the ecosystem browser executor (ECOSYSTEM_BROWSER=1, node scripts/dev/ecosystem-browser.mjs; the opt-in CI (ecosystem browser executor) workflow); the standard suites never set the flag"
         }
       ]
     }
