@@ -74,7 +74,10 @@ describe("the ecosystem documents cite the tree", () => {
     const legs = new Set(file.legs.map((leg) => leg.id));
     expect(legs.size).toBe(3);
     for (const name of DOCUMENTS) {
-      for (const match of read(name).matchAll(/\b(ecosystem-[a-z-]+)\b/g)) {
+      // A leg is cited by its id, as a word of its own. The same spelling opens file names of the browser
+      // executor (`scripts/dev/ecosystem-browser.mjs`, `ci-ecosystem-browser.yml`) and its allow-list tier;
+      // a token glued to a path or an identifier is not a leg.
+      for (const match of read(name).matchAll(/(?<![A-Za-z0-9_./-])(ecosystem-[a-z-]+)(?![A-Za-z0-9_.-])/g)) {
         expect(legs.has(match[1]!), `${name} cites the leg ${match[1]}, which ecosystem.json does not define`).toBe(true);
       }
     }

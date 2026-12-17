@@ -26,38 +26,62 @@ file is the full reasoning.
    ships with the installed wrangler 4.172.1); (b) `@cloudflare/test-server`
    `createTestServer()` (the `cf` CLI path — for new projects); (c) MSW; (d) a
    bespoke HTTP mock proxy.
-4. **Runtime and toolchain compatibility.** Verified against the installed
-   wrangler 4.172.1: `createTestHarness` is exported and its implementation
-   (read from `wrangler-dist/cli.js`) runs the Worker in-process through
-   Miniflare and routes outbound fetches through an `outboundService` hook that
-   lands in the harness process's `globalThis.fetch`. Node 24, pnpm 11: fine.
+4. **Runtime and toolchain compatibility.** Verified by a probe, not by reading:
+   `scripts/dev/harness-outbound-probe.mjs` starts a three-line Worker on the installed
+   wrangler (4.172.1, and 4.173.1 after the merge of `main`), replaces the Node process's
+   `globalThis.fetch`, and observes the Worker's outbound call answered by it; a `fetch`
+   replaced while the Worker runs is what the next call meets. The unit tier runs the probe on
+   every pull request (`tests/dev/ecosystemBrowser.test.ts`), so a wrangler upgrade that changes
+   the wiring fails there. Node 24, pnpm 11: fine.
 5. **Dependency and licensing.** Zero new packages (wrangler was already a
    devDependency; MIT).
-6. **Security.** Isolation is strict and layered: the harness binds 127.0.0.1
-   with an ephemeral port and throwaway storage; the journey's stub layer is
-   installed as the process fetch and REFUSES every host the two stub hosts do
-   not cover, before a packet leaves the process (proved by the harness probe
-   and the refused-hosts assertion). D-003/D-040 (loopback-only) preserved
-   through the repo's own fail-closed resolver.
-7. **Handwritten code size.** +1 spec (110 lines) + 1 runner (95 lines) + probe
-   (45 lines), reusing the existing journey harness (`makeStubbedBackends`,
-   `browserHttpPort`, `modelCardFor`) unchanged. Nothing removed yet — retiring
-   the custom Worker management is the A2 follow-up, now unblocked.
-8. **Test coverage and quality.** The browser executor prints the
-   digest-identical golden verdict as the node and pipeline tiers
-   (`sha256:6bce3757…`), the strongest cross-executor check the repo has; it
-   also asserts `stubs.refused` is empty (no outbound leak). The spec skips
-   itself without `ECOSYSTEM_BROWSER=1`, so the standard suites are unaffected
-   (verified: full local browser suite green with the spec present).
+6. **Security.** Three layers, each held by something that can fail:
+   - the harness binds 127.0.0.1 with an ephemeral port and throwaway storage, and the
+     target passes the repo's fail-closed resolver (D-040 preserved; D-003's purpose kept —
+     loopback only, no default target, no collision with another session's Worker — though not
+     its letter, since the harness API has no port option and D-003 names the 8890–8898 pool;
+     recorded in M-001 for the owner);
+   - the journey's stub layer is the test process's `fetch` from before the Worker exists
+     until after the harness is closed: it answers the two stub hosts and records and refuses
+     every other host before a packet leaves the process. The spec asserts the positive half
+     (both stand-ins served the Worker) and the negative half (the record of refused hosts is
+     empty, after teardown too), and the page is held to the harness's origin. A refusal is not
+     a network failure as the Worker sees it: inside the harness it arrives as a 500 response
+     carrying the error's text (observed by the probe), which is why the run holds to the stub
+     layer's record and not to the Worker's behaviour;
+   - the runner's own harness (it exists for the suite's operator login, which makes no
+     outbound call) sits under a fetch that refuses and records every call; a recorded call
+     fails the run. The runner owns the signals once the harness listens, so a signal stops
+     Playwright and closes the harness (seen by hand on 2026-12-17: exit 143 and 130, no
+     process left behind).
+   In CI the workflow runs the executor inside a network namespace with no network, and fails a
+   preflight step on a runner that cannot provide one; the same run passed under `unshare -rn`
+   on 2026-12-17.
+7. **Handwritten code size.** +1 spec (182 lines) + 1 runner (230) + 1 probe (150) + their
+   unit tests (186) + a manual workflow, reusing the existing journey harness
+   (`makeStubbedBackends`, `browserHttpPort`, `modelCardFor`) unchanged. Nothing removed yet —
+   retiring the custom Worker management is the A2 follow-up.
+8. **Test coverage and quality.** The browser executor prints the digest-identical golden
+   verdict as the node and pipeline tiers (`sha256:6bce3757…`), the strongest cross-executor
+   check the repo has. A run is green only on its JSON report, checked against the
+   `ecosystem-browser` allow-list tier (one test passed, none skipped, none flaky;
+   `--fail-on-flaky-tests` too): Playwright exits 0 for a skipped test, so its exit code is
+   not the verdict. The spec skips itself without `ECOSYSTEM_BROWSER=1`, a declared skip of the
+   standard browser suite; the probe's `--self-test` shows the probe fails with the guard
+   removed.
 9. **Migration complexity.** Low. One import attribute on `ecosystem.json`
    (native ESM requirement), `tsconfig module` es2022→esnext (TS2823), a
-   testMatch entry.
+   testMatch entry, an npm script (`test:e2e:ecosystem`). Both harnesses are created with
+   `root`, so the Worker's config resolves from the repository whatever the working directory.
 10. **Infrastructure actually retired.** None yet (by design); the path to
     retiring `scripts/dev/worker.mjs`'s e2e role is now open.
-11. **Rollback plan.** Delete the spec, the runner and the testMatch entry;
-    revert the two tsconfig lines. No production code touched.
-12. **Recommendation.** Adopt (landed: commits "test: close the ECO-03/04/05
-    browser-executor gap…").
+11. **Rollback plan.** Delete the spec, the runner, the probe and their tests, the workflow,
+    the npm script, the two allow-list entries (the spec's declared skip and the
+    `ecosystem-browser` tier) and the testMatch entry; revert the two tsconfig lines. No
+    production code touched.
+12. **Recommendation.** Adopt. On branch `w7/ext-b-ecosystem-browser-executor` (pull request
+    225), reviewed independently, then corrected on that review's findings and extended as
+    items 4, 6, 7 and 8 describe.
 
 ## ADR-M2 — Mock Service Worker (MSW)
 

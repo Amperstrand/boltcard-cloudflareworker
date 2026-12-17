@@ -48,6 +48,7 @@
     "dev:reset": "node scripts/dev/worker.mjs reset",
     "dev:logs": "node scripts/dev/worker.mjs logs",
     "test:e2e:local": "node scripts/dev/e2e-local.mjs",
+    "test:e2e:ecosystem": "node scripts/dev/ecosystem-browser.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tests/e2e",
     "typecheck:src": "tsc --noEmit --project tsconfig.build.json",
     "lint:innerhtml": "node scripts/check-innerhtml.js",

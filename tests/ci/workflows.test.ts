@@ -532,6 +532,34 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     }
   });
 
+  it("keeps the ecosystem browser executor manual-only, read-only, judged on its report, and run with no network", () => {
+    const raw = readFileSync(path.join(WORKFLOWS_DIR, "ci-ecosystem-browser.yml"), "utf8");
+    const doc = parseWorkflowYaml("ci-ecosystem-browser.yml");
+    expect(Object.keys(doc.on)).toEqual(["workflow_dispatch"]);
+    expect(doc.permissions).toEqual({ contents: "read" });
+
+    const job = doc.jobs["ecosystem-browser"]!;
+    expect(job.permissions).toEqual({ contents: "read" });
+    const names = (job.steps ?? []).map((s) => s.name);
+    const preflightAt = names.indexOf("Preflight, that this runner can provide a network namespace with no network");
+    const runAt = names.indexOf("Run the ecosystem journey in the browser tier, with no network");
+    const uploadAt = names.indexOf("Upload the ecosystem browser report");
+    expect(preflightAt).toBeGreaterThan(-1);
+    expect(runAt).toBeGreaterThan(preflightAt);
+    expect(uploadAt).toBeGreaterThan(runAt);
+
+    const step = (name: string) => job.steps?.find((s) => s.name === name)?.run ?? "";
+    const namespace = /unshare --map-root-user --net /;
+    expect(step("Preflight, that this runner can provide a network namespace with no network")).toMatch(namespace);
+    expect(step("Run the ecosystem journey in the browser tier, with no network")).toMatch(
+      /unshare --map-root-user --net .*node scripts\/dev\/ecosystem-browser\.mjs/
+    );
+    expect(job.steps?.[uploadAt]?.if).toBe("always()");
+    // The executor judges the run on its JSON report: a reporter of the workflow's own would silence it.
+    expect(raw).not.toMatch(/--reporter=/);
+    expect(raw).not.toMatch(/npx playwright test/);
+  });
+
   it("checks and conditionally installs PyYAML before running the unit tier in every job that runs it", () => {
     const unitTierRunPattern = /(?:^|\n)\s*(?:npm test\b|npx vitest run\s+--maxWorkers=)/;
     const matchedJobs: string[] = [];

@@ -14,11 +14,15 @@ state; the full account of a change is in the pull request.
 - The ecosystem journey in the browser tier: `tests/e2e/ecosystem.spec.ts` runs the journey through a real
   Chromium against a Worker the test process itself runs on wrangler's `createTestHarness()`, with the journey's
   settlement stubs answering the Worker's outbound calls, and asserts the verdict every other executor prints,
-  digest for digest (ECO-03, ECO-04, ECO-05 of the E2E matrix). `node scripts/dev/ecosystem-browser.mjs` is
-  the runner; the spec skips itself in the standard suites, and that skip is declared in the allowlist. An
-  opt-in workflow, `CI (ecosystem browser executor)`, runs it on `workflow_dispatch` (decision M-001; branch
-  `w7/ext-b-ecosystem-browser-executor`: an external agent's work, reviewed and ported by the campaign's
-  coordinator).
+  digest for digest (ECO-03, ECO-04, ECO-05 of the E2E matrix). `node scripts/dev/ecosystem-browser.mjs`
+  (`npm run test:e2e:ecosystem`) is the runner; the spec skips itself in the standard suites, and that skip is
+  declared in the allowlist. The runner judges the run on its JSON report against the `ecosystem-browser`
+  tier, so a skipped or flaky run is red, not green. Both harnesses refuse and record any outbound call of
+  their Worker; `scripts/dev/harness-outbound-probe.mjs` (run by the unit tier) holds the wrangler property
+  the executor rests on, with a self-test that shows the probe can fail. An opt-in workflow,
+  `CI (ecosystem browser executor)`, runs the executor on `workflow_dispatch` inside a network namespace with
+  no network (decision M-001; branch `w7/ext-b-ecosystem-browser-executor`: an external agent's work, reviewed,
+  corrected and extended by the campaign's coordinator).
 - Executable architecture rules: `npm run lint:arch` (dependency-cruiser) runs on every pull request as part of
   `npm run lint` and refuses a layering violation: browser code importing Worker internals, the durable object
   or the card domain importing the HTTP layer, utilities importing upward, templates reaching storage, a

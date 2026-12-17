@@ -156,7 +156,13 @@ An external agent's modernization campaign of 2026-12-16 wrote this sentence int
 - Lint: `npm run lint` (innerHTML zero-tolerance + staticScript enforcement + build-info + Playwright `testMatch` audit + dependency-cruiser architecture rules)
 ```
 
-### 10. The rest of the campaign's `AGENTS.md` text: a renamed heading, two run lines, three bullets — 2026-12-17; awaits the owner
+### 10. The rest of the campaign's `AGENTS.md` text: a renamed heading, two run lines, three bullets — 2026-12-17; partly applied
+
+**Status (2026-12-17).** Applied in #225, at the owner's instruction to work through all of the campaign's
+work: the ecosystem browser executor bullet (rewritten, since the independent review of #225 changed what it
+describes) and the clause on the E2E-coverage line. Still standing here: the renamed heading and the two run
+lines, and the architecture-rules bullet — both corrections and statements about #223, to land with that
+change's follow-ups — and the `CardStore` bullet, which belongs to #224.
 
 Proposal 9 quoted one line of what the external agent's modernization campaign of 2026-12-16 wrote into `AGENTS.md`. This entry carries the rest, so the whole change sits in one place. Since #223 landed (branch `w7/ext-a-toolchain-arch-deadcode`), `AGENTS.md` on `main` names the retired test package in a section heading and in two run lines: the three renames below are corrections of fact, not new policy. The three bullets are new statements; each names the pull request that holds the code it describes. The campaign placed them immediately before the existing E2E-coverage bullet.
 
@@ -171,7 +177,7 @@ The renamed lines, true on `main` since #223:
 The new bullets, in the campaign's order: the first describes the browser executor (branch `w7/ext-b-ecosystem-browser-executor`, the pull request that follows #223); the second the architecture rules (#223, landed); the third the `CardStore` seam (#224, open until its independent review):
 
 ```markdown
-- **ECO browser executor**: `node scripts/dev/ecosystem-browser.mjs` runs the ecosystem journey (ECO-03/04/05) in the browser tier on wrangler `createTestHarness()` — the Worker runs in the test process, its outbound fetches route through the process fetch where `makeStubbedBackends()` answers; the verdict must match the node-tier golden digest. The spec skips itself unless `ECOSYSTEM_BROWSER=1`.
+- **ECO browser executor**: `npm run test:e2e:ecosystem` (`node scripts/dev/ecosystem-browser.mjs`) runs the ecosystem journey (ECO-03/04/05) in the browser tier on wrangler `createTestHarness()` — the Worker runs in the test process and its outbound fetches route through the process `fetch`, where `makeStubbedBackends()` answers; the verdict must equal the node-tier golden digest, and the stubs' own record must show both stand-ins served the Worker and that no other host was asked. The spec (`tests/e2e/ecosystem.spec.ts`) skips itself unless `ECOSYSTEM_BROWSER=1`. The runner is green only on its JSON report (one passed, none skipped, none flaky; tier `ecosystem-browser` in `scripts/ci/skip-allowlist.json`). `scripts/dev/harness-outbound-probe.mjs`, run by the unit tier, holds the wrangler property the executor rests on. CI reaches it only by hand: `ci-ecosystem-browser.yml`, inside a network namespace with no network (decision M-001).
 - **Architecture rules**: `npm run lint` ends with `lint:arch` (dependency-cruiser, `.dependency-cruiser.cjs`): browser code may not import Worker internals, DO/card stay below the HTTP layer, utils is a leaf layer, templates never reach storage, no cycles, no orphans. Baseline: `npm run arch:baseline`.
 - **CardStore interface**: `card/cardStore.ts` is the application-facing seam over the card Durable Object — `httpCardStore` (deployed facade semantics) and `rpcCardStore` (typed DO RPC with facade fallback; absent card answers `null`, infrastructure failure throws, never a zero balance). Writes stay on the HTTP facade (M-007).
 ```
