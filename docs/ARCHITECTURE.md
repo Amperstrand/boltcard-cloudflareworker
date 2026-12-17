@@ -436,3 +436,7 @@ test.
 | The repository is public and holds the card keys | anyone can derive the keys of every card issued from them | `SECURITY-FINDINGS.md` OWNER-14, decision D-035 |
 | Per-version counter marks are not seeded and a state restore does not know `tap_claims` or `counter_marks` | a card restored from an export is protected by its restored rows, not by the marks | `CLAIMS-LIFECYCLE.md`, C3e residuals |
 | A physical counter restart after re-programming was never observed on hardware | the per-version claim design rests on the datasheet and the model, not on a measurement | `SIMULATOR-FIDELITY.md`, `TEST-MATRIX.md` |
+
+## Modernization additions (2026-12-16)
+
+- **Executable architecture rules**: `npm run lint:arch` (dependency-cruiser) enforces the layering on every PR — browser code may not import Worker internals; DO/card stay below the HTTP layer; utils is a leaf; templates never reach storage; no cycles; no orphans. Baseline evidence: `engineering-campaign/evidence/modernization/ARCHITECTURE-BASELINE.md`.
