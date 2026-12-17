@@ -11,6 +11,15 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- Follow-ups to the architecture rules and `AGENTS.md`, from the independent review of #223. The
+  `utils-not-import-upward` rule now counts the `replayProtection.ts` barrel, which re-exports the card
+  domain; the four modules that imported it before the rule existed are exempt by name, and another one
+  fails `npm run lint:arch` (seen: `utils/validation.ts -> replayProtection.ts`).
+  `tests/dependencyRules.test.ts` pins the rule's shape. In `AGENTS.md`: the lint sentence names the
+  architecture rules, the test tool is named by its package (`@cloudflare/vitest-plugin`, in the heading and
+  two run lines), two references to a helper that no longer exists (`doRequiredPost`) name `doPost`, and an
+  architecture-rules bullet states what the rules enforce. `npm run build:css` was checked and needs no
+  change: `@tailwindcss/cli` brings its own `tailwindcss`.
 - The ecosystem journey in the browser tier: `tests/e2e/ecosystem.spec.ts` runs the journey through a real
   Chromium against a Worker the test process itself runs on wrangler's `createTestHarness()`, with the journey's
   settlement stubs answering the Worker's outbound calls, and asserts the verdict every other executor prints,

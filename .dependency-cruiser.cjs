@@ -29,12 +29,15 @@ module.exports = {
       to: { path: "^(routes|handlers|middleware|templates)/" },
     },
     {
-      // The utils layer is the bottom of the graph.
+      // The utils layer is the bottom of the graph. The `replayProtection.ts`
+      // barrel re-exports the card domain, so importing it is importing that
+      // domain: it is counted here. The four modules that do it today predate
+      // the rule and are exempt by name; a fifth is a violation.
       name: "utils-not-import-upward",
-      comment: "utils/ is a leaf layer: no imports of routes, handlers, middleware, templates, card or durableObjects",
+      comment: "utils/ is a leaf layer: no imports of routes, handlers, middleware, templates, card, durableObjects or the replayProtection.ts barrel",
       severity: "error",
-      from: { path: "^utils/" },
-      to: { path: "^(routes|handlers|middleware|templates|card|durableObjects)/" },
+      from: { path: "^utils/", pathNot: "^utils/(cardAuth|cardMatching|history|validateCardTap)\\.ts$" },
+      to: { path: "^(routes|handlers|middleware|templates|card|durableObjects|replayProtection\\.ts)" },
     },
     {
       // Templates render handler-provided data; they never talk to storage.
