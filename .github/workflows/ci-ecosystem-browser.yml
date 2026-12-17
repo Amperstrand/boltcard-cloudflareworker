@@ -1,0 +1,71 @@
+name: CI (ecosystem browser executor)
+
+# The ECO-03/04/05 browser-tier executor (DECISIONS.md M-001): the ecosystem
+# journey through a real Chromium against a Worker the test process itself
+# runs on wrangler's createTestHarness(), with the journey's settlement stubs
+# answering the Worker's outbound calls. The executor refuses and records any
+# outbound call of its Worker in process; the run here is also made inside a
+# network namespace that has no network, so a packet that slipped past that
+# refusal is undeliverable. A runner that cannot provide the namespace fails
+# the preflight step: there is no run without it.
+#
+# Green here means the journey ran and passed: the executor judges the run on
+# its JSON report (one test passed, none skipped, none flaky), not on
+# Playwright's exit code.
+#
+# workflow_dispatch only: the standard suites never set ECOSYSTEM_BROWSER, so
+# this run is opt-in until a memory measurement on the campaign host says it
+# can join a scheduled tier (D-005 concerns concurrent lanes, not CI runners).
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-ecosystem-browser-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ecosystem-browser:
+    name: "ECO-03/04/05 browser tier (createTestHarness)"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build generated key data
+        run: node scripts/build_keys.js
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Preflight, that this runner can provide a network namespace with no network
+        run: |
+          unshare --map-root-user --net sh -c 'ip link set lo up && echo "no-network namespace: available"'
+
+      - name: Run the ecosystem journey in the browser tier, with no network
+        run: |
+          unshare --map-root-user --net sh -c 'ip link set lo up && exec node scripts/dev/ecosystem-browser.mjs'
+
+      - name: Upload the ecosystem browser report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-ecosystem-browser-report
+          path: test-results/ecosystem-browser/
+          retention-days: 5
+          if-no-files-found: warn
