@@ -11,13 +11,16 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
-- `card/cardStore.ts`: the application-facing card store as an explicit interface. `httpCardStore` keeps the
-  deployed facade's semantics byte for byte; `rpcCardStore` reads a balance through a typed Durable Object RPC
-  (`CardReplayStore.getBalanceRpc`), with the facade as the fallback for a stub that does not speak it (the
-  in-memory mock). Reads only: writes stay on the HTTP facade until the ledger model runs against the RPC
-  surface. `tests/integration/cardStoreRpcConformance.test.ts` runs both transports against the real durable
-  object and its storage and asserts they agree (decision M-007; branch `w7/ext-c-cardstore-rpc`: an external
-  agent's work, reviewed and ported by the campaign's coordinator).
+- `card/cardStore.ts`: the card store as an explicit seam. `CardStore` is what an application-facing balance
+  read must meet: `null` for a card with no row, a throw for any failure, never a zero balance. `rpcCardStore`
+  meets it through a typed Durable Object RPC (`CardReplayStore.getBalanceRpc`, listed in `CardReplayRpc`; the
+  stub is typed from the class, and the method shares its read with the HTTP route). `httpCardStore` is the
+  facade read as deployed — zero for an absent card, an absent binding or an error answer; a call that throws
+  rejects — and is not a `CardStore`. No
+  production caller uses either store yet (decision M-007; branch `w7/ext-c-cardstore-rpc`: an external
+  agent's work, reviewed, corrected and extended by the campaign's coordinator). Pinned on the in-memory
+  object (`tests/cardStore.test.ts`), on the real object (`tests/do/balanceRpc.real.test.ts`) and through
+  the whole Worker (`tests/integration/cardStoreRpcConformance.test.ts`).
 - Executable architecture rules: `npm run lint:arch` (dependency-cruiser) runs on every pull request as part of
   `npm run lint` and refuses a layering violation: browser code importing Worker internals, the durable object
   or the card domain importing the HTTP layer, utilities importing upward, templates reaching storage, a

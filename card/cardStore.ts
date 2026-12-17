@@ -1,33 +1,42 @@
-// The application-facing card store, as an explicit interface (P4 spike).
+// The application-facing card store, as an explicit interface (decision M-007).
 //
-// Today every card operation goes through the HTTP facade (card/doFacade.ts:
-// stub → fetch → URL dispatch → JSON parse). Cloudflare's native Durable
-// Object RPC can remove that serialization for a method call — but callers
-// must not know which transport answered. This file is the seam:
+// Every card operation today goes through the HTTP facade (card/doFacade.ts:
+// stub, fetch, URL dispatch, JSON parse). Cloudflare's typed Durable Object
+// RPC answers a read without that serialization. This file is the seam
+// between the two:
 //
 //   - `CardStore` is what the application is allowed to call;
-//   - `httpCardStore` is today's behavior, byte for byte (the facade);
-//   - `rpcCardStore` uses the Durable Object's typed RPC methods when the
-//     runtime and the mock both provide them, and falls back to the facade
-//     otherwise (the in-memory mock in tests/replayNamespace.ts speaks HTTP
-//     routes only — the fallback keeps every existing test green).
+//   - `httpCardStore` is the facade read as deployed, with its deployed
+//     semantics — which is why it is not a `CardStore`;
+//   - `rpcCardStore` is the typed RPC read, and is.
 //
-// Read-semantics contract (deliberate, from the optional/strict split in
-// doFacade.ts): a read may answer `null` for "card absent" (no DO row), but
-// an infrastructure failure must NEVER be reported as a valid card state —
-// it throws, and the caller answers 5xx. A falsy balance for a broken
-// storage layer would be a financial-correctness bug.
+// Nothing in the Worker calls either store yet: the production callers stay on
+// the facade until the ledger model has run against the RPC surface
+// (DECISIONS.md M-007). Scope is one read-only operation, `getBalance`; writes
+// stay on the HTTP routes.
 //
-// Scope: this spike implements ONE read-only operation (getBalance). Writes
-// stay on the HTTP facade until the ledger model runs against the RPC
-// surface (see docs/engineering-campaign/DECISIONS.md M-007).
+// Read semantics (deliberate, from the optional and strict split in
+// doFacade.ts): a read may answer `null` for "card absent" (no `card_state`
+// row), and an infrastructure failure must NEVER be reported as a card state:
+// it throws, and the caller answers 5xx. A zero balance for a broken storage
+// layer would be a financial-correctness bug.
+//
+// The two reads do not answer alike for a card that was never provisioned.
+// The HTTP route cannot say "absent": `GET /balance` answers `200 {balance: 0}`
+// whether the card has no row or a row with a zero balance. And the facade's
+// optional read cannot say "failed": with no binding it answers its fallback,
+// and an error answer carries no balance. So `httpCardStore` answers
+// `{ balance: 0 }` for all three, and the RPC read answers `null` for the first
+// and throws for a failure. There is no fallback from one to the other, because
+// a fallback would answer zero where the contract promises `null` or a throw.
 
-import { doOptionalGet } from "./doFacade.js";
-import type { BalanceResult } from "../types/core.js";
 import type { Env } from "../types/core.js";
+import type { CardReplayStore } from "../durableObjects/CardReplayStore.js";
+import type { CardBalanceRow } from "../durableObjects/cardReplay/routes.js";
+import { getBalance } from "./balance.js";
 
-/** What a card store answers for a balance read: `null` = card absent, never for infrastructure failure. */
-export type CardBalance = { balance: number } | null;
+/** What a card store answers for a balance read: `null` = card absent, never for a failure. */
+export type CardBalance = CardBalanceRow;
 
 /** The application-facing card store. Implementations MUST distinguish absent from failed. */
 export interface CardStore {
@@ -38,65 +47,70 @@ export interface CardStore {
   getBalance(uidHex: string): Promise<CardBalance>;
 }
 
-/** A Durable Object stub that provides the typed RPC surface this store can use. */
-interface RpcCardStub {
-  fetch(input: RequestInfo, init?: RequestInit): Promise<Response>;
-  getBalanceRpc(): Promise<CardBalance>;
-}
-
-/** A CARD_REPLAY namespace whose stubs may or may not carry the RPC surface. */
-type CardNamespace = {
-  idFromName(name: string): unknown;
-  get(id: unknown): Partial<RpcCardStub> & Pick<RpcCardStub, "fetch">;
-};
-
-function cardStubFor(env: Env, uidHex: string): (Partial<RpcCardStub> & Pick<RpcCardStub, "fetch">) | null {
-  const ns = env?.CARD_REPLAY as unknown as CardNamespace | undefined;
-  if (!ns) return null;
-  return ns.get(ns.idFromName(uidHex.toLowerCase()));
+/** The facade's balance read as deployed. */
+export interface FacadeBalanceReader {
+  /**
+   * `{ balance: 0 }` for a card that was never provisioned, when the binding is
+   * absent, and when the Durable Object answers an error (no balance in the
+   * answer). A call that throws — the Durable Object could not be reached at
+   * all — rejects.
+   */
+  getBalance(uidHex: string): Promise<{ balance: number }>;
 }
 
 /**
- * Today's store: the HTTP facade, unchanged. `getBalance` here keeps its
- * deployed semantics — an absent binding or a missing card row answers the
- * fallback `{ balance: 0 }` — because existing callers depend on that shape.
- * The strict variant below is the one new callers should use.
+ * The stub surface the RPC store needs, typed from the Durable Object class:
+ * a method renamed on the class fails here at compile time.
  */
-export function httpCardStore(env: Env): CardStore {
+export type RpcCardStub = Pick<DurableObjectStub<CardReplayStore>, "fetch" | "getBalanceRpc">;
+
+/** A CARD_REPLAY namespace as `Env` types it (untyped), narrowed only as far as this file needs. */
+type CardNamespace = {
+  idFromName(name: string): unknown;
+  get(id: unknown): unknown;
+};
+
+/**
+ * Today's read: the HTTP facade. It is `getBalance` of `card/balance.ts` with
+ * the `?? 0` its callers apply (`safeGetBalance`), so its type is true to what
+ * it answers, and it is not a `CardStore`: a card that was never provisioned,
+ * an absent binding and an error answer all read `{ balance: 0 }`. A call that
+ * throws rejects, as it does for the facade's callers that do not catch.
+ */
+export function httpCardStore(env: Env): FacadeBalanceReader {
   return {
-    async getBalance(uidHex: string): Promise<CardBalance> {
-      // Deliberately the facade's optional read (deployed behavior).
-      const result = await doOptionalGet(env, uidHex, "/balance", { balance: 0 });
+    async getBalance(uidHex: string): Promise<{ balance: number }> {
+      const result = await getBalance(env, uidHex);
       return { balance: result.balance ?? 0 };
     },
   };
 }
 
 /**
- * The RPC store: typed Durable Object RPC when the stub provides it, facade
- * fallback otherwise. Semantics are STRICTER than the deployed HTTP read:
- * absent card answers `null`; a non-ok answer or a missing binding throws —
- * a caller cannot mistake a broken store for a zero-balance card.
+ * The typed RPC read. `null` when the card has no `card_state` row. Throws
+ * when the binding is absent, when the stub exposes no `getBalanceRpc`, and
+ * whenever the call rejects: a storage failure inside the Durable Object, or a
+ * Durable Object from a Worker version that lacks the method while a deploy is
+ * replacing instances (version skew is recorded in M-007). No path answers
+ * zero, and no path falls back to the HTTP route.
  */
 export function rpcCardStore(env: Env): CardStore {
   return {
     async getBalance(uidHex: string): Promise<CardBalance> {
-      const stub = cardStubFor(env, uidHex);
-      if (!stub) {
-        throw new Error("card store unavailable: no CARD_REPLAY binding");
-      }
-      if (typeof stub.getBalanceRpc === "function") {
-        // The Durable Object answers null for a card with no row.
-        return await stub.getBalanceRpc();
-      }
-      // Fallback: the HTTP facade, with strict semantics.
-      const response = await stub.fetch("https://card-replay.internal/balance");
-      if (response.status === 404) return null;
-      if (!response.ok) {
-        throw new Error(`card store read failed: ${response.status}`);
-      }
-      const payload = (await response.json()) as { balance?: number };
-      return { balance: payload.balance ?? 0 };
+      const stub = rpcStubFor(env, uidHex);
+      return await stub.getBalanceRpc();
     },
   };
+}
+
+function rpcStubFor(env: Env, uidHex: string): RpcCardStub {
+  const namespace = env?.CARD_REPLAY as unknown as CardNamespace | undefined;
+  if (!namespace) {
+    throw new Error("card store unavailable: no CARD_REPLAY binding");
+  }
+  const stub = namespace.get(namespace.idFromName(uidHex.toLowerCase())) as Partial<RpcCardStub> | undefined;
+  if (!stub || typeof stub.getBalanceRpc !== "function") {
+    throw new Error("card store unavailable: the card Durable Object exposes no getBalanceRpc");
+  }
+  return stub as RpcCardStub;
 }

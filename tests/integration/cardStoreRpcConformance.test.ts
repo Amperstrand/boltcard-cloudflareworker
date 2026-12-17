@@ -1,17 +1,22 @@
-// P4 spike: Durable Object RPC conformance. The typed RPC read
-// (CardReplayStore.getBalanceRpc) must agree with the HTTP facade route
-// (GET /balance) on every case that matters financially:
+// The card store seam through the whole Worker (DECISIONS.md M-007): the typed
+// RPC read (CardReplayStore.getBalanceRpc) and the HTTP facade route
+// (GET /balance) against the same real Durable Object.
 //
-//   - a card that was never provisioned: RPC null  == facade's 0-fallback
-//     shape (the facade cannot express "absent"; the strict store can — that
-//     is the documented improvement, DECISIONS.md M-007);
-//   - a provisioned card with a credited balance: both agree on the number;
-//   - after a debit: both agree again;
-//   - the strict store (rpcCardStore) must throw — not answer zero — when
-//     the binding is missing.
+//   - a card provisioned and credited through the real pipeline: both reads
+//     answer the credited number, 500;
+//   - after a debit of 200: both answer 300;
+//   - a card that was never provisioned: the RPC read answers null, where the
+//     facade read answers { balance: 0 } (the route cannot say "absent");
+//   - the RPC read throws — never answers zero — when the binding is missing.
 //
 // This runs in the integration tier (real workerd + real SQLite DO), so the
-// RPC surface here is the real one, not a mock.
+// RPC surface here is the real one, not a mock. The numbers are literals on
+// purpose: the same three are pinned on the real object alone
+// (tests/do/balanceRpc.real.test.ts) and on the in-memory one
+// (tests/cardStore.test.ts), so the three cannot drift apart unnoticed.
+// The failure paths that need a stub the runtime cannot produce (a stub
+// without the method, a rejected call) are covered on the mock in
+// tests/cardStore.test.ts.
 
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
@@ -50,11 +55,12 @@ async function provisionAndCredit(): Promise<void> {
   expect(credit.status).toBe(200);
 }
 
-describe("the card store transports agree (P4 RPC spike)", () => {
+describe("the card store reads agree through the real Worker", () => {
   it("answers the same balance through the HTTP facade and the typed RPC read", async () => {
     await provisionAndCredit();
 
-    const httpStore: CardStore = httpCardStore(workerEnv);
+    // The facade read is not a CardStore: it cannot say "absent" or "failed".
+    const httpStore = httpCardStore(workerEnv);
     const rpcStore: CardStore = rpcCardStore(workerEnv);
 
     const [httpBalance, rpcBalance] = await Promise.all([
@@ -62,9 +68,9 @@ describe("the card store transports agree (P4 RPC spike)", () => {
       rpcStore.getBalance(UID),
     ]);
 
-    // Both transports read the same SQLite row.
+    // Both read the same SQLite row.
     expect(rpcBalance).toEqual({ balance: 500 });
-    expect(httpBalance).toEqual({ balance: rpcBalance!.balance });
+    expect(httpBalance).toEqual({ balance: 500 });
 
     // A debit moves both the same way.
     const stub = workerEnv.CARD_REPLAY.get(workerEnv.CARD_REPLAY.idFromName(UID));
@@ -80,10 +86,10 @@ describe("the card store transports agree (P4 RPC spike)", () => {
       rpcStore.getBalance(UID),
     ]);
     expect(rpcAfter).toEqual({ balance: 300 });
-    expect(httpAfter).toEqual({ balance: rpcAfter!.balance });
+    expect(httpAfter).toEqual({ balance: 300 });
   });
 
-  it("answers null for a card that was never provisioned (RPC), and the facade keeps its deployed 0-shape", async () => {
+  it("answers null for a card that was never provisioned, where the facade read answers zero", async () => {
     const absent = "04ab5e57e57a1e".toLowerCase(); // never provisioned
     const rpcStore = rpcCardStore(workerEnv);
     const httpStore = httpCardStore(workerEnv);
@@ -99,6 +105,6 @@ describe("the card store transports agree (P4 RPC spike)", () => {
   it("throws — never answers zero — when the store cannot be reached at all", async () => {
     const brokenEnv = { ...workerEnv, CARD_REPLAY: undefined } as unknown as Env;
     const store = rpcCardStore(brokenEnv);
-    await expect(store.getBalance("04anything".toLowerCase())).rejects.toThrow(/no CARD_REPLAY binding/);
+    await expect(store.getBalance("04ab5e57e57a1f")).rejects.toThrow(/no CARD_REPLAY binding/);
   });
 });

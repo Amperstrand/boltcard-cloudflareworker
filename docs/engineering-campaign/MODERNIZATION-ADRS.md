@@ -207,37 +207,55 @@ codegen comfortably serves.
 
 ## ADR-M7 — Native Durable Object RPC
 
-**Adopt the read-only spike; defer the migration** (M-007; P4).
+**Adopt the read-only seam; defer every migration** (M-007; P4).
 
 1. **Problem.** Every card operation pays HTTP serialization: stub → fetch →
    URL dispatch → JSON parse (~40 lines of transport per route, ~20 routes).
 2. **Existing burden.** The facade (`card/doFacade.ts`) is careful (optional/
    strict read split) but hand-rolled; the DO's `fetch` is a long if-chain.
 3. **Candidates.** Typed RPC methods on the DO (platform-native, no deps).
-4. **Compatibility.** The DO class already extends `DurableObject<Env>`, so
-   typed RPC methods work today. The in-memory mock (`tests/replayNamespace.ts`)
-   speaks HTTP routes only — the store interface falls back to the facade for
-   it, so every existing test stays green.
+4. **Compatibility.** The DO class already extends `DurableObject<Env>`. The
+   method is listed in `CardReplayRpc` (`durableObjects/cardReplay/routes.ts`),
+   which the class implements, and `card/cardStore.ts` types its stub from the
+   class (`Pick<DurableObjectStub<CardReplayStore>, "fetch" | "getBalanceRpc">`),
+   so a method renamed on one side fails the typecheck on the other. The
+   in-memory mock (`tests/replayNamespace.ts`) answers the same method from its
+   own state. There is no fallback from the RPC read to the HTTP route.
 5. **Dependencies.** None.
-6. **Security.** Read semantics are the crux and are pinned by the conformance
-   test: absent card → `null`; infrastructure failure → throws (5xx), NEVER a
-   falsy balance. The HTTP facade cannot express "absent" (its optional read
-   answers the 0-fallback) — the strict store is the improvement.
-7. **Code size.** Spike: +1 interface file (~90 lines incl. comments) + 1 RPC
-   method (16 lines) + 1 conformance test (~120 lines). Per migrated op, ~40
-   lines of transport retire.
-8. **Coverage.** 3 conformance tests over the REAL workerd+SQLite DO, all
-   green: both transports agree on credited and debited balances; absent card
-   RPC-null vs facade-0; missing binding throws.
+6. **Security.** Read semantics are the crux: absent card → `null`;
+   infrastructure failure → throws (5xx), never a balance. The HTTP route can
+   say neither (it answers `200 {balance: 0}` for a card with no row, and the
+   facade's optional read answers `{balance: 0}` when the Durable Object cannot
+   be reached), which is why `httpCardStore` is the facade read as deployed and
+   is not a `CardStore` (it answers `{balance: 0}` for an absent card, an absent
+   binding and an error answer, and rejects only when the call throws), and why
+   nothing falls back to it. A stub without the
+   method makes the read throw: during a deploy a Worker version that lacks the
+   method fails closed (recorded in M-007). No production caller uses either
+   store yet.
+7. **Code size.** +1 seam file (~95 lines incl. comments), 2 types in the route
+   contract, 1 RPC method of 3 lines that shares `readBalanceRow` with the HTTP
+   route, and 3 test files (9 tests on the mock, 2 on the real object, 3 through
+   the whole Worker). Nothing retired: no caller moved.
+8. **Coverage.** On the real object and through the whole Worker: 500 after a
+   credit and 300 after a debit agree between the two reads; an absent card is
+   `null` against `{balance: 0}`; a missing binding throws. On the mock
+   additionally: a stub without the method throws, a rejected call propagates,
+   an absent binding and an error answer both read `{balance: 0}` while a thrown
+   call rejects, and a UID resolves to one object
+   whatever its case. The three numbers are literals on all three objects.
 9. **Migration complexity.** Per-op, low; wholesale, high (the facade is
    load-bearing test surface — mockConformanceCases runs identical steps over
    the same HTTP routes; journeys' `cardObject` port speaks HTTP).
-10. **Retired infrastructure.** Only per migrated op; none retired yet by
-    decision.
-11. **Rollback.** The store interface falls back to the facade automatically;
-    deleting the RPC method reverts to HTTP entirely.
-12. **Recommendation.** Adopt the spike (landed); migrate remaining read-only
-    ops next; writes only after the ledger model runs against the RPC surface.
+10. **Retired infrastructure.** None: no caller moved.
+11. **Rollback.** Nothing runs on it in the deployed Worker. Deleting
+    `card/cardStore.ts`, `getBalanceRpc`, the `CardReplayRpc` type and the three
+    test files removes the seam whole (`readBalanceRow` may stay: the HTTP
+    route's `getCurrentBalance` reads through it). There is no fallback whose
+    removal could change a caller's answer.
+12. **Recommendation.** The read-only seam is adopted as a seam and left unused.
+    Moving a production caller onto it is a separate decision, to be taken after
+    the ledger model has run against the RPC surface; writes only after that.
 
 ## ADR-M8 — Explicit workflow state machines (reducer vs XState vs flags)
 

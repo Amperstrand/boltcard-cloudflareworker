@@ -5,10 +5,11 @@ import { handleActivate, handleDeliverKeys, handleDiscover, handleGetCardState, 
 import { handleGetConfig, handleSetConfig, handleSetK2 } from "./cardReplay/configHandlers.js";
 import { handleAnalytics, handleCheck, handleClaimTap, handleFindSettledInvoice, handleListTaps, handleMarkTransmitted, handleRecordRead, handleRecordTap, handleUpdateTapStatus } from "./cardReplay/tapHandlers.js";
 import { handleK1Issue, handleK1Verify } from "./cardReplay/k1ChallengeHandlers.js";
-import { handleCredit, handleDebit, handleGetBalance, handleListTransactions, handleVoid } from "./cardReplay/balanceHandlers.js";
+import { handleCredit, handleDebit, handleGetBalance, handleListTransactions, handleVoid, readBalanceRow } from "./cardReplay/balanceHandlers.js";
 import { handleExportState, handleImportState } from "./cardReplay/stateExportHandlers.js";
+import type { CardBalanceRow, CardReplayRpc } from "./cardReplay/routes.js";
 
-export class CardReplayStore extends DurableObject<Env> {
+export class CardReplayStore extends DurableObject<Env> implements CardReplayRpc {
   declare state: DurableObjectState;
   declare env: Env;
   sql: SqlStorage;
@@ -151,27 +152,20 @@ export class CardReplayStore extends DurableObject<Env> {
     return new Response("Not found", { status: 404 });
   }
 
-  // ── Native RPC surface (P4 spike; DECISIONS.md M-007) ────────────────────
+  // ── Typed RPC surface (DECISIONS.md M-007) ────────────────────────────────
   //
-  // Typed Durable Object RPC removes the HTTP serialization for these calls.
-  // Scope stays READ-ONLY until the ledger model runs against the RPC
-  // surface; the HTTP routes above remain the deployed path and the mock's
-  // conformance target (tests/replayNamespace.ts).
+  // Typed Durable Object RPC answers a read without the HTTP serialization.
+  // The scope stays read-only until the ledger model has run against the RPC
+  // surface; the HTTP routes above remain the deployed path. The methods are
+  // listed in `CardReplayRpc` (cardReplay/routes.ts), which this class
+  // implements; `card/cardStore.ts` types its stub from this class.
   //
   // Semantics (card/cardStore.ts is the contract): `null` means the card has
-  // no row — an infrastructure failure throws and must surface as 5xx, never
-  // as a zero balance.
+  // no row. A storage failure throws and must surface as 5xx, never as a zero
+  // balance.
 
-  /**
-   * The card's balance, or null when this Durable Object holds no card_state
-   * row (the card was never provisioned). Read-only; no serialization, no
-   * URL dispatch.
-   */
-  async getBalanceRpc(): Promise<{ balance: number } | null> {
-    const rows = this.sql.exec(
-      `SELECT balance FROM card_state WHERE singleton = 1`
-    ).toArray();
-    const row = rows[0] as { balance: number } | undefined;
-    return row === undefined ? null : { balance: row.balance };
+  /** The card's balance, or null when this Durable Object holds no `card_state` row. */
+  async getBalanceRpc(): Promise<CardBalanceRow> {
+    return readBalanceRow(this.sql);
   }
 }

@@ -1608,7 +1608,13 @@ export const makeReplayNamespace = (
         return Response.json({ error: "Internal error" }, { status: 500 });
       }
     },
-  }) as DurableObjectStub<undefined>;
+    // Mirror the typed RPC method (CardReplayStore.getBalanceRpc): null when
+    // this card has no state at all; otherwise the number GET /balance answers.
+    getBalanceRpc: async (): Promise<{ balance: number } | null> => {
+      const state = cardStates.get(idStr);
+      return state === undefined ? null : { balance: state.balance ?? 0 };
+    },
+  }) as unknown as DurableObjectStub<undefined>;
 
   return {
     newUniqueId: () => toId(`unique-${Date.now()}-${Math.random().toString(36).slice(2)}`),
