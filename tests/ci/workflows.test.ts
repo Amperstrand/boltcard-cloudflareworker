@@ -549,11 +549,24 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     expect(uploadAt).toBeGreaterThan(runAt);
 
     const step = (name: string) => job.steps?.find((s) => s.name === name)?.run ?? "";
-    const namespace = /unshare --map-root-user --net /;
-    expect(step("Preflight, that this runner can provide a network namespace with no network")).toMatch(namespace);
-    expect(step("Run the ecosystem journey in the browser tier, with no network")).toMatch(
-      /unshare --map-root-user --net .*node scripts\/dev\/ecosystem-browser\.mjs/
+    // The preflight tries an unprivileged user namespace first, then root's own
+    // network namespace through the runner's sudo (the GitHub runner image
+    // refuses the uid map the first one writes), and fails when neither works.
+    const preflight = step("Preflight, that this runner can provide a network namespace with no network");
+    const unprivileged = preflight.indexOf("unshare --map-root-user --net sh -c 'ip link set lo up'");
+    const rooted = preflight.indexOf("sudo --preserve-env unshare --net sh -c 'ip link set lo up'");
+    expect(unprivileged).toBeGreaterThan(-1);
+    expect(preflight.indexOf("elif")).toBeGreaterThan(unprivileged);
+    expect(rooted).toBeGreaterThan(preflight.indexOf("elif"));
+    expect(preflight).toMatch(/\n\s*else\n\s*echo "::error::[^"\n]*"\n\s*exit 1\n\s*fi\n/);
+    expect(preflight).toContain(`echo "namespace=$NAMESPACE" >> "$GITHUB_ENV"`);
+    // The run enters the namespace the preflight chose, and the executor is
+    // invoked nowhere else: not outside a namespace, not in the preflight.
+    expect(step("Run the ecosystem journey in the browser tier, with no network")).toBe(
+      "${{ env.namespace }} sh -c 'ip link set lo up && exec node scripts/dev/ecosystem-browser.mjs'\n"
     );
+    expect(preflight).not.toContain("ecosystem-browser.mjs");
+    expect(raw.match(/node scripts\/dev\/ecosystem-browser\.mjs/g)?.length).toBe(1);
     expect(job.steps?.[uploadAt]?.if).toBe("always()");
     // The executor judges the run on its JSON report: a reporter of the workflow's own would silence it.
     expect(raw).not.toMatch(/--reporter=/);

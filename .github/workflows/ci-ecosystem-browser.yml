@@ -8,7 +8,6 @@ name: CI (ecosystem browser executor)
 # network namespace that has no network, so a packet that slipped past that
 # refusal is undeliverable. A runner that cannot provide the namespace fails
 # the preflight step: there is no run without it.
-#
 # Green here means the journey ran and passed: the executor judges the run on
 # its JSON report (one test passed, none skipped, none flaky), not on
 # Playwright's exit code.
@@ -53,13 +52,30 @@ jobs:
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
 
-      - name: Preflight, that this runner can provide a network namespace with no network
+      - name: "Preflight, that this runner can provide a network namespace with no network"
+        # Two ways to get such a namespace, tried in turn. The first is what a
+        # development host allows, an unprivileged user namespace with its own
+        # network stack. The second is root's own network namespace, through
+        # the runner's passwordless sudo: the GitHub runner image (ubuntu-26.04,
+        # 2026-12-17) creates the user namespace but refuses the uid map the
+        # first way writes. A runner where neither works fails here, and the
+        # executor does not run: there is no run without the namespace.
         run: |
-          unshare --map-root-user --net sh -c 'ip link set lo up && echo "no-network namespace: available"'
+          if unshare --map-root-user --net sh -c 'ip link set lo up' > /dev/null 2>&1; then
+            NAMESPACE='unshare --map-root-user --net'
+          elif sudo --preserve-env unshare --net sh -c 'ip link set lo up' > /dev/null 2>&1; then
+            NAMESPACE='sudo --preserve-env unshare --net'
+          else
+            echo "::error::this runner can provide no network namespace, so the ecosystem browser executor does not run"
+            exit 1
+          fi
+          echo "namespace=$NAMESPACE" >> "$GITHUB_ENV"
+          echo "network namespace: $NAMESPACE"
 
-      - name: Run the ecosystem journey in the browser tier, with no network
+      - name: "Run the ecosystem journey in the browser tier, with no network"
+        # The namespace the preflight chose; the value is one of its two literals.
         run: |
-          unshare --map-root-user --net sh -c 'ip link set lo up && exec node scripts/dev/ecosystem-browser.mjs'
+          ${{ env.namespace }} sh -c 'ip link set lo up && exec node scripts/dev/ecosystem-browser.mjs'
 
       - name: Upload the ecosystem browser report
         if: always()

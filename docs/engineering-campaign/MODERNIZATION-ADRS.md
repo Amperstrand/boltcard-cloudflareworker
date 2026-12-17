@@ -56,7 +56,14 @@ file is the full reasoning.
      process left behind).
    In CI the workflow runs the executor inside a network namespace with no network, and fails a
    preflight step on a runner that cannot provide one; the same run passed under `unshare -rn`
-   on 2026-12-17.
+   on 2026-12-17. The namespace comes two ways, tried in turn: an unprivileged user namespace
+   (what the campaign host allows), then root's own network namespace through the runner's
+   passwordless sudo. The first dispatch on the GitHub runner (2026-12-17, `ubuntu-26.04`)
+   had the first way only and stopped at the preflight, as designed, without running the
+   executor: that runner creates the user namespace but refuses the uid map (`unshare: write
+   failed /proc/self/uid_map: Operation not permitted`). The second way passed the same
+   executor on the campaign host as root, without a user namespace (same digest, exit 0); its
+   first run on the GitHub runner is the run of record, and is noted in TEST-MATRIX row 6b.
 7. **Handwritten code size.** +1 spec (182 lines) + 1 runner (230) + 1 probe (150) + their
    unit tests (186) + a manual workflow, reusing the existing journey harness
    (`makeStubbedBackends`, `browserHttpPort`, `modelCardFor`) unchanged. Nothing removed yet —
