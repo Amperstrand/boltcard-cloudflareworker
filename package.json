@@ -11,7 +11,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "1.11.3",
     "@noble/ciphers": "^2.5.0",
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@tailwindcss/cli": "^4.3.3",
     "@vitest/coverage-istanbul": "4.1.12",
     "aes-js": "3.1.2",
@@ -22,7 +22,7 @@
     "miniflare": "4.20260730.0",
     "typescript": "^7.0.2",
     "vitest": "^4.1.12",
-    "wrangler": "^4.172.1"
+    "wrangler": "^4.173.1"
   },
   "dependencies": {
     "@noble/hashes": "2.5.0",
