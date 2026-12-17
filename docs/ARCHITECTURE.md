@@ -440,3 +440,4 @@ test.
 ## Modernization additions (2026-12-16)
 
 - **Executable architecture rules**: `npm run lint:arch` (dependency-cruiser) enforces the layering on every PR — browser code may not import Worker internals; DO/card stay below the HTTP layer; utils is a leaf; templates never reach storage; no cycles; no orphans. Baseline evidence: `engineering-campaign/evidence/modernization/ARCHITECTURE-BASELINE.md`.
+- **CardStore interface** (`card/cardStore.ts`): the application-facing seam over the card Durable Object. `httpCardStore` preserves the deployed facade semantics; `rpcCardStore` uses the typed DO RPC (`CardReplayStore.getBalanceRpc`, read-only) with a facade fallback, so the in-memory mock keeps working. Contract: absent card answers `null`; infrastructure failure throws and must surface as 5xx — never a zero balance. Writes remain on the HTTP facade until the ledger model runs against the RPC surface (DECISIONS.md M-007, MODERNIZATION-ADRS.md ADR-M7).
