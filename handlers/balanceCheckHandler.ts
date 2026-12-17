@@ -6,7 +6,6 @@ import { getBalance } from "../replayProtection.js";
 import { validateCardTap, type ValidateCardTapResult } from "../utils/validateCardTap.js";
 import { logger } from "../utils/logger.js";
 import { PAYMENT_METHOD, FETCH_TIMEOUT_MS } from "../utils/constants.js";
-import { getUidConfig } from "../getUidConfig.js";
 
 export async function handleBalanceCheck(request: Request, env: Env): Promise<Response> {
   if (request.method !== "POST") return errorResponse("Method not allowed", 405);

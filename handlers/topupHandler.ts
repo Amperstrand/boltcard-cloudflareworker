@@ -1,7 +1,7 @@
 import { getCurrencyLabel } from "../utils/currency.js";
 import type { SessionPayload } from "../types/core.js";
 import type { Env } from "../types/core.js";
-import { htmlResponse, jsonResponse, errorResponse } from "../utils/responses.js";
+import { htmlResponse, jsonResponse } from "../utils/responses.js";
 import { creditCard } from "../card/balance.js";
 import { renderTopupPage } from "../templates/topupPage.js";
 import { getRequestOrigin } from "../utils/validation.js";
