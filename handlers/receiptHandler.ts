@@ -2,7 +2,7 @@ import { errorResponse } from "../utils/responses.js";
 import { getErrorMessage } from "../utils/logger.js";
 import type { Env, ListTransactionsResult, Transaction } from "../types/core.js";
 import { listTransactions } from "../replayProtection.js";
-import { formatAmount, getCurrencyLabel } from "../utils/currency.js";
+import { formatAmount } from "../utils/currency.js";
 import { logger } from "../utils/logger.js";
 import { RECEIPT_TXN_LOOKUP_LIMIT } from "../utils/constants.js";
 

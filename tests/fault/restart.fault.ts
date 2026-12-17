@@ -37,13 +37,15 @@ const nodeFs = builtin<{
   mkdirSync(p: string, o: { recursive: boolean }): string | undefined;
   realpathSync(p: string): string;
   rmSync(p: string, o: { recursive: boolean; force: boolean }): void;
+  readdirSync(p: string): string[];
+  existsSync(p: string): boolean;
 }>("node:fs");
 const { createServer } = builtin<{ createServer(listener: (req: FakeClnRequest, res: FakeClnResponse) => void): FakeClnServer }>(
   "node:http",
 );
 
 const { join: pathJoin, resolve: pathResolve } = nodePath;
-const { mkdirSync, realpathSync, rmSync } = nodeFs;
+const { mkdirSync, realpathSync, rmSync, readdirSync, existsSync } = nodeFs;
 
 // Restart / crash-recovery lane. Unlike the workerd-project scenarios this
 // file runs in Node and boots the REAL bundled Worker in a separate workerd
@@ -89,15 +91,31 @@ function seededUid(seed: number, salt = 0): string {
 
 /**
  * Bundle the Worker once with the esbuild copy that ships next to the
- * vitest pool (esbuild is not a direct dependency of this repo).
+ * Cloudflare test toolchain (esbuild is not a direct dependency of this repo;
+ * it rode with @cloudflare/vitest-pool-workers and now rides with the
+ * vitest-plugin's own dependency tree, both under node_modules/.pnpm).
  */
 async function bundleWorker(): Promise<void> {
   rmSync(TMP_ROOT, { recursive: true, force: true });
   mkdirSync(BUNDLE_DIR, { recursive: true });
-  const poolDir = realpathSync(pathJoin(REPO_ROOT, "node_modules/@cloudflare/vitest-pool-workers"));
-  const esbuild = repoRequire(repoRequire.resolve("esbuild", { paths: [poolDir] })) as {
-    build: (opts: Record<string, unknown>) => Promise<unknown>;
-  };
+  let esbuild: { build: (opts: Record<string, unknown>) => Promise<unknown> };
+  try {
+    esbuild = repoRequire(repoRequire.resolve("esbuild", { paths: [realpathSync(pathJoin(REPO_ROOT, "node_modules/@cloudflare/vitest-plugin"))] })) as {
+      build: (opts: Record<string, unknown>) => Promise<unknown>;
+    };
+  } catch {
+    // The plugin hoists differently than the pool did: fall back to the
+    // pnpm store copy the toolchain installed (esbuild is allow-listed in
+    // pnpm-workspace.yaml and pinned by the lockfile).
+    const storeDir = realpathSync(pathJoin(REPO_ROOT, "node_modules/.pnpm"));
+    const candidates = readdirSync(storeDir)
+      .filter((entry: string) => entry.startsWith("esbuild@"))
+      .sort()
+      .map((entry: string) => pathJoin(storeDir, entry, "node_modules", "esbuild"));
+    const found = candidates.find((candidate: string) => existsSync(candidate));
+    if (!found) throw new Error("no esbuild copy found under node_modules/.pnpm (expected beside the Cloudflare test toolchain)");
+    esbuild = repoRequire(found) as { build: (opts: Record<string, unknown>) => Promise<unknown> };
+  }
   await esbuild.build({
     absWorkingDir: REPO_ROOT,
     entryPoints: ["index.ts"],

@@ -436,3 +436,9 @@ test.
 | The repository is public and holds the card keys | anyone can derive the keys of every card issued from them | `SECURITY-FINDINGS.md` OWNER-14, decision D-035 |
 | Per-version counter marks are not seeded and a state restore does not know `tap_claims` or `counter_marks` | a card restored from an export is protected by its restored rows, not by the marks | `CLAIMS-LIFECYCLE.md`, C3e residuals |
 | A physical counter restart after re-programming was never observed on hardware | the per-version claim design rests on the datasheet and the model, not on a measurement | `SIMULATOR-FIDELITY.md`, `TEST-MATRIX.md` |
+
+## Modernization additions (2026-12-16)
+
+- **CardStore interface** (`card/cardStore.ts`): the application-facing seam over the card Durable Object. `httpCardStore` preserves the deployed facade semantics; `rpcCardStore` uses the typed DO RPC (`CardReplayStore.getBalanceRpc`, read-only) with a facade fallback, so the in-memory mock keeps working. Contract: absent card answers `null`; infrastructure failure throws and must surface as 5xx — never a zero balance. Writes remain on the HTTP facade until the ledger model runs against the RPC surface (DECISIONS.md M-007, MODERNIZATION-ADRS.md ADR-M7).
+- **Executable architecture rules**: `npm run lint:arch` (dependency-cruiser) enforces the layering on every PR — browser code may not import Worker internals; DO/card stay below the HTTP layer; utils is a leaf; templates never reach storage; no cycles; no orphans. Baseline evidence: `engineering-campaign/evidence/modernization/ARCHITECTURE-BASELINE.md`.
+- **Ecosystem browser executor**: `scripts/dev/ecosystem-browser.mjs` runs the ECO-03/04/05 journey on wrangler `createTestHarness()` with the journey stubs as the process fetch (DECISIONS.md M-001); opt-in via `ECOSYSTEM_BROWSER=1`, CI through the `ci-ecosystem-browser.yml` workflow_dispatch.

@@ -84,18 +84,6 @@ export async function doCounterPost<K extends "/check" | "/record-tap">(
   throw new Error(payload.reason || errorMsg);
 }
 
-export async function doRequiredPost<K extends DoPostRoutes>(
-  env: Env, uidHex: string, path: K, body: DoRequestBody<K>, errorMsg: string
-): Promise<void> {
-  requireDo(env);
-  const stub = getCardStub(env, uidHex);
-  const response = await doPost(stub, path, body);
-  if (!response.ok) {
-    const payload = await response.json().catch((e: unknown) => { logger.warn("Failed to parse DO error response", { path: String(path), error: getErrorMessage(e) }); return {}; }) as Record<string, unknown>;
-    throw new Error(String(payload.reason || errorMsg));
-  }
-}
-
 export async function doSafeGet<K extends DoGetRoutes>(
   env: Env, uidHex: string, path: PathWithOptionalQuery<K>, fallback: DoResponseBody<K>
 ): Promise<DoResponseBody<K>> {

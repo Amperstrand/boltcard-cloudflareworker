@@ -9,7 +9,7 @@
 # unsatisfiable behind miniflare's pins — the updater errors recording
 # "latest installable 7.24.8 < earliest fixed 7.29.0". Ignored here with
 # that reason until Cloudflare ships compatible versions; re-audit when
-# bumping wrangler/@cloudflare/vitest-pool-workers.
+# bumping wrangler/@cloudflare/vitest-plugin.
 
 version: 2
 updates:

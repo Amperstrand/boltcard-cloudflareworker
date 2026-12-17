@@ -150,4 +150,28 @@ export class CardReplayStore extends DurableObject<Env> {
 
     return new Response("Not found", { status: 404 });
   }
+
+  // ── Native RPC surface (P4 spike; DECISIONS.md M-007) ────────────────────
+  //
+  // Typed Durable Object RPC removes the HTTP serialization for these calls.
+  // Scope stays READ-ONLY until the ledger model runs against the RPC
+  // surface; the HTTP routes above remain the deployed path and the mock's
+  // conformance target (tests/replayNamespace.ts).
+  //
+  // Semantics (card/cardStore.ts is the contract): `null` means the card has
+  // no row — an infrastructure failure throws and must surface as 5xx, never
+  // as a zero balance.
+
+  /**
+   * The card's balance, or null when this Durable Object holds no card_state
+   * row (the card was never provisioned). Read-only; no serialization, no
+   * URL dispatch.
+   */
+  async getBalanceRpc(): Promise<{ balance: number } | null> {
+    const rows = this.sql.exec(
+      `SELECT balance FROM card_state WHERE singleton = 1`
+    ).toArray();
+    const row = rows[0] as { balance: number } | undefined;
+    return row === undefined ? null : { balance: row.balance };
+  }
 }

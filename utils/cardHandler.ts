@@ -1,7 +1,7 @@
 import type * as v from "valibot";
 import type { Env, SessionPayload, OpResult } from "../types/core.js";
 import type { ValidateCardTapResult } from "./validateCardTap.js";
-import { errorResponse, jsonResponse } from "./responses.js";
+import { errorResponse } from "./responses.js";
 import { parseValidatedBody } from "./schemas.js";
 import { validateCardTap } from "./validateCardTap.js";
 import { logger, getErrorMessage } from "./logger.js";

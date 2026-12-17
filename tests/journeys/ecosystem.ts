@@ -19,7 +19,7 @@ import type { JourneyCard } from "./cards.js";
 import { corruptHex } from "./cards.js";
 import { runJourney, sha256Hex, uidFor, type Check, type HttpPort, type StepRecord } from "./runner.js";
 import { journeySchema, stepSchema, type Journey, type Json } from "./schema.js";
-import ecosystemJson from "./ecosystem.json";
+import ecosystemJson from "./ecosystem.json" with { type: "json" };
 
 /** Which project stands on the other side of each settlement leg, and under what name the stub answers. */
 export const STUB_HOSTS = { cashu: "cashu.example.com", lightning: "cln.example.com" } as const;
