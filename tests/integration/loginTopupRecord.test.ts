@@ -316,4 +316,20 @@ describe("a top-up made from the login page is in the audit log and the shift to
     expect(await cardBalance(uid, k1, k2, 2)).toBe(350);
     expect((await exportedTransactions(uid)).map((txn) => txn.idempotency_key)).toEqual(["key-a", "key-b"]);
   });
+
+  it("two top-ups with the same amount under two keys are two operations: credited and counted twice (issue #238)", async () => {
+    await operatorLogin();
+    const before = await recon();
+    const uid = makeUid();
+    const { k1, k2 } = await provisionCard(uid);
+    expect(k1).toBeTruthy();
+
+    expect((await loginTopUp(uid, 300, "key-a")).status).toBe(200);
+    expect((await loginTopUp(uid, 300, "key-b")).status).toBe(200);
+
+    expect(await cardBalance(uid, k1, k2, 1)).toBe(600);
+    const after = await recon();
+    expect(after.venueTotals.topupCount - before.venueTotals.topupCount).toBe(2);
+    expect(after.venueTotals.topupTotal - before.venueTotals.topupTotal).toBe(600);
+  });
 });

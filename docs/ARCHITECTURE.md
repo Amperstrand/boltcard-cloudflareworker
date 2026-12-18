@@ -301,7 +301,8 @@ login page's top-up (`static/js/login.js`: one key per card and amount, replaced
 conflict, D-047), and keep it across retries (`utils/schemas.ts`, D-020). The Durable Object answers a retry that carries the same key with the
 original result and `idempotentReplay: true`, before the lifecycle and balance checks; a key that names a
 different operation is refused with 409 and a malformed key with 400; without a key the operation is applied
-again. The handler writes the audit event for an absorbed retry as well (`handlers/topupHandler.ts`), so
+again. The handler writes the audit event for an absorbed retry as well (`handlers/topupHandler.ts`,
+`handlers/loginActions.ts`), so
 the ledger is exact and the audit log is at least once. The shift summary counts the operation once: its
 record is named after the idempotency key, every answer rewrites that record, and the first shift to count
 it leaves a mark that keeps a retry answered in another shift from counting it again (D-039).
@@ -375,7 +376,7 @@ query and every other path by its pathname.
 | The service worker answers a script only under the address it was asked under, and precaches no script | `static/pwa-assets.ts` | `tests/serviceWorkerScriptCache.test.ts` |
 | One Web NFC reader per page (`window.BoltcardNfc`, `static/js/nfc.js`) | `tests/nfcHoldSource.test.ts`, [`nfc-reader-hold.md`](nfc-reader-hold.md) |
 | `/login` runs one card flow at a time; a flow older than 30 s is superseded (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts` (issue #140) |
-| A top-up sent again from `/login` after a failure carries the key of the attempt it repeats; the page replaces the key after a success, a conflict, or another amount or card (`static/js/login.js`) | `tests/e2e/login-topup-idempotency.spec.ts` (issue #238) |
+| A top-up sent again from `/login` after a failure carries the key of the attempt it repeats; the page replaces the key after a success, a conflict, or another amount (`static/js/login.js`) | `tests/e2e/login-topup-idempotency.spec.ts` (issue #238) |
 | A tap that `/login` ignores does not use up the scanner's debounce window (`accept` in `static/js/nfc.js`); the delayed terminated view of a confirmed wipe is retired by a rescan or another card's tap (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts`, `tests/e2e/nfc-hold.spec.ts` (issues #145, #146) |
 
 The virtual card simulator (`static/js/virtual-card-sim.js` on every page, `static/js/virtual-card-widget.js`

@@ -655,6 +655,39 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(await storedAudit(testEnv)).toHaveLength(1);
   });
 
+  test("two top-ups from the login page with the same amount and two keys are two operations, counted twice", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const testEnv = { ...makeEnv(replay), UID_CONFIG: createMockKV() };
+
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-a" }, testEnv)).status).toBe(200);
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-b" }, testEnv)).status).toBe(200);
+
+    expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(200);
+    expect(await storedAudit(testEnv)).toHaveLength(2);
+    expect((await testEnv.UID_CONFIG.list({ prefix: "shift_op:test-shift:" })).keys).toHaveLength(2);
+  });
+
+  test("a retry that reaches the login page in another shift is recorded under that shift and counted once", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const store = createMockKV();
+    const firstEnv = { ...makeEnv(replay), UID_CONFIG: store };
+    const laterEnv = { ...makeEnv(replay), UID_CONFIG: store, __TEST_OPERATOR_SESSION: { shiftId: "later-shift", iat: 1, exp: 2 } };
+
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, firstEnv)).status).toBe(200);
+    const later = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, laterEnv);
+
+    expect(await later.json()).toMatchObject({ success: true, balance: 100, idempotentReplay: true });
+    const replayed = (event: Record<string, unknown>): boolean => (event.details as Record<string, unknown> | undefined)?.idempotentReplay === true;
+    expect((await storedAudit(firstEnv)).map((event) => [event.operator, replayed(event)])).toEqual([
+      ["test-shift", false],
+      ["later-shift", true],
+    ]);
+    expect((await store.list({ prefix: "shift_op:test-shift:" })).keys).toHaveLength(1);
+    expect((await store.list({ prefix: "shift_op:later-shift:" })).keys).toHaveLength(0);
+  });
+
   test("request-wipe returns wipe payload for active cards", async () => {
     const replay = makeReplayNamespace();
     replay.__activate(ACTION_UID, 2);
