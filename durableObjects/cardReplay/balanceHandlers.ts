@@ -277,13 +277,16 @@ export function handleGetBalance(sql: SqlStorage): Response {
  * `card_state` row. The HTTP route (`GET /balance`, through
  * `getCurrentBalance`) and the typed RPC method (`getBalanceRpc`) both answer
  * from this one read, so the two transports cannot drift apart.
+ *
+ * A row's balance is read as it is stored: the column is `NOT NULL DEFAULT 0`
+ * (`schema.ts`), so there is no null to default here, and no branch for one.
  */
 export function readBalanceRow(sql: SqlStorage): { balance: number } | null {
   const rows = sql.exec(
     `SELECT balance FROM card_state WHERE singleton = 1`
   ).toArray();
   const row = rows[0];
-  return row === undefined ? null : { balance: (row.balance as number) ?? 0 };
+  return row === undefined ? null : { balance: row.balance as number };
 }
 
 export function handleListTransactions(sql: SqlStorage, url: URL): Response {
