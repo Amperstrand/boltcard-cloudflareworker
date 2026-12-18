@@ -11,6 +11,13 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- A unit test for a refusal that no tier exercised: the ambiguous answer of the legacy-family scan of
+  `POST /api/identify-card`, where two candidate keys verify one tap. Red with the refusal removed (the
+  scan answers `match` instead of `ambiguous`) (#233).
+- The review remarks on #231 taken into `tests/integration/twoCandidateTap.test.ts`: its header says
+  why the unrelated key is issuer-wide, the refused reading's error text is pinned, the search for a
+  second reading stops at 16000 tries, the operator login runs once per file, and the response is typed
+  (#233).
 - The fault-injection suite runs before a merge: a `Fault-injection suite` step of `ci.yml`'s `test`
   job, judged by the results check on its own report (tier `fault`, floor 60), and the last tier of
   `npm run test:all` (the new `test:fault`). Until now only the nightly ran it, after the deploy. The
@@ -317,6 +324,14 @@ state; the full account of a change is in the pull request.
 - `docs/BOLTY-RS-INTEROP.md` added: software-only `bolty-cli` interoperability guide and measured results
   against `tools/vpcsc/` and a local Worker, with decisions `D-037` and `D-038` in
   `docs/engineering-campaign/DECISIONS.md` (pull request from branch `w3/bolty-interop-docs`).
+- The record of the coverage re-baseline (#230) corrected after an independent review, in
+  `docs/engineering-campaign/evidence/A/POOL-MIGRATION.md`, "How Step 1 ended", and
+  `docs/engineering-campaign/evidence/A/COVERAGE.md`: the failure arm of the refund handler is lost
+  from run to run (the ledger model draws a random seed), not for good; `d7c5de6` reached `main` in
+  #141; `jsString` is still called by a test; only the `crypto` area of the `integration` tier fell;
+  the wobble figures cover six runs, the one on the merged commit included; in six runs on `main` at
+  `08634c5` the area `financial-handlers` sat as much as 0.44 of its 0.5 tolerance under its baseline
+  figure. The verification log lists the logs behind the new baseline (#233).
 
 ### Removed
 
