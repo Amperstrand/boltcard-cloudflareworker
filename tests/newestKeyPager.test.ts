@@ -122,6 +122,27 @@ describe("newestKeyPager: the keys of a prefix newest first, a range at a time",
     expect(pager.listings).toBe(10);
   });
 
+  it("follows such a page of the range whose first page the search already has", async () => {
+    const kv = new OrderedKV();
+    const random = generator(18);
+    for (let i = 0; i < 1200; i++) await putEvent(kv, NOW, random);
+    for (let i = 0; i < 1500; i++) await putEvent(kv, NOW - 3 * DAY, random);
+    const burst = (await truthOf(kv)).filter((key) => key.slice(PREFIX.length, PREFIX.length + 13) === String(NOW));
+    let hid = false;
+    const stepping = {
+      list: async (options: { prefix?: string; limit?: number; cursor?: string }) => {
+        if (!hid && options.prefix === PREFIX + String(NOW).slice(0, 12) && options.cursor === "1000") {
+          hid = true;
+          return { keys: [], list_complete: false, cursor: "1000" };
+        }
+        return kv.list(options);
+      },
+    };
+    const pager = newestKeyPager(stepping as unknown as KVNamespace, PREFIX, CLOCK, SHAPE);
+    expect(await pager.next(() => true)).toEqual({ done: false, names: burst });
+    expect(hid).toBe(true);
+  });
+
   it("passes the ranges that hold the first key and the clock once the first listing has shown the first key", async () => {
     const kv = new OrderedKV();
     await seedStore(kv, 11, 2500);
@@ -200,6 +221,15 @@ describe("newestKeyPager: the keys of a prefix newest first, a range at a time",
     expect(await walk(kv, { until: 0 })).toEqual({ pages: [], listings: 0, stopped: true });
   });
 
+  it("answers stopped again to a reader that asks after a listing was refused", async () => {
+    const kv = new OrderedKV();
+    await seedStore(kv, 3, 400);
+    const pager = newestKeyPager(kv.namespace(), PREFIX, CLOCK, SHAPE);
+    expect(await pager.next(() => false)).toEqual({ done: true, stopped: true });
+    expect(await pager.next(() => true)).toEqual({ done: true, stopped: true });
+    expect(pager.listings).toBe(0);
+  });
+
   it("follows a page that shows no key while saying there is more", async () => {
     const tiny: KeyShape = { timestampDigits: 2, emptyPageSteps: 3, pageSize: 2 };
     const kv = new OrderedKV();
@@ -219,6 +249,50 @@ describe("newestKeyPager: the keys of a prefix newest first, a range at a time",
     expect(found.pages).toEqual([["k:50-newest"], ["k:49-0", "k:49-1", "k:49-2"]]);
     // Asked again from the cursor the empty page gave, and then read in order to its end.
     expect(kv.asks.filter((ask) => ask.startsWith("k:4@"))).toEqual(["k:4@0", "k:4@2"]);
+    expect(found.stopped).toBe(false);
+  });
+
+  it("follows empty pages to its bound: three pages that show no key, then the range's keys", async () => {
+    const tiny: KeyShape = { timestampDigits: 2, emptyPageSteps: 3, pageSize: 2 };
+    const kv = new OrderedKV();
+    await kv.put("k:50-newest", "{}");
+    for (let i = 0; i < 8; i++) await kv.put(`k:49-${i}`, "{}");
+    let hidden = 0;
+    const stepping = {
+      list: async (options: { prefix?: string; limit?: number; cursor?: string }) => {
+        if (options.prefix === "k:4" && hidden < 3) {
+          hidden += 1;
+          return { keys: [], list_complete: false, cursor: "0" };
+        }
+        return kv.list(options);
+      },
+    };
+    const found = await walk(stepping as unknown as KVNamespace, { shape: tiny, clock: "50", prefix: "k:" });
+    expect(found.pages).toEqual([["k:50-newest"], Array.from({ length: 8 }, (_, i) => `k:49-${i}`)]);
+    // The fourth listing of the range is its first real one: from the cursor each empty page gave.
+    expect(kv.asks.filter((ask) => ask.startsWith("k:4@")).slice(0, 3)).toEqual(["k:4@0", "k:4@2", "k:4@4"]);
+    expect(found.stopped).toBe(false);
+  });
+
+  it("follows a page after the first that shows no key while saying there is more", async () => {
+    const tiny: KeyShape = { timestampDigits: 2, emptyPageSteps: 3, pageSize: 2 };
+    const kv = new OrderedKV();
+    await kv.put("k:50-newest", "{}");
+    for (let i = 0; i < 8; i++) await kv.put(`k:49-${i}`, "{}");
+    let hid = false;
+    const stepping = {
+      list: async (options: { prefix?: string; limit?: number; cursor?: string }) => {
+        if (!hid && options.prefix === "k:4" && options.cursor === "2") {
+          hid = true;
+          return { keys: [], list_complete: false, cursor: "2" };
+        }
+        return kv.list(options);
+      },
+    };
+    const found = await walk(stepping as unknown as KVNamespace, { shape: tiny, clock: "50", prefix: "k:" });
+    expect(found.pages).toEqual([["k:50-newest"], Array.from({ length: 8 }, (_, i) => `k:49-${i}`)]);
+    // The third page was asked for again from its own cursor.
+    expect(kv.asks.filter((ask) => ask.startsWith("k:4@")).slice(0, 3)).toEqual(["k:4@", "k:4@2", "k:4@4"]);
     expect(found.stopped).toBe(false);
   });
 

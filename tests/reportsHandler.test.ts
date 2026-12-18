@@ -407,6 +407,16 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(body.reason).toBeTruthy();
   });
 
+  it("keeps the clock before the second listing: a budget spent there is a cut before any range is read", async () => {
+    vi.spyOn(logger, "warn").mockImplementation(() => {});
+    let reads = 0;
+    const now = (): number => (reads++ === 0 ? NOW : NOW + 60);
+    const resp = await exportAs("json", await seeded(1200, 108 * 60 * 1000), { timeBudgetMs: 50, now });
+    expect(resp.status).toBe(500);
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+    expect(logger.warn).toHaveBeenCalledWith("Audit export: stopped at a bound before any event was read", { pages: 1, reason: "time_budget" });
+  });
+
   it("a listing that says there is more and gives no cursor is a failed export, not a whole one (issue #216)", async () => {
     vi.spyOn(logger, "error").mockImplementation(() => {});
     const kv: MockKvDouble = {

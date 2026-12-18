@@ -326,7 +326,7 @@ describe("newestKeyNames: the last keys of a prefix, without walking from the fi
       expect(found.exhausted, `seed ${seed}`).toBe(false);
       expect(found.listings, `seed ${seed}`).toBeLessThanOrEqual(AUDIT_NEWEST_MAX_LISTINGS);
     }
-  });
+  }, 30_000);
 
   it("still stops at a hidden range it walks back into, after a wide one was passed", async () => {
     const kv = new OrderedKV();

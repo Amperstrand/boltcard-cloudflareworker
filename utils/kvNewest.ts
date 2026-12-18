@@ -235,7 +235,10 @@ export type NewestKeyPage =
   | { done: true; stopped: boolean };
 
 export interface NewestKeyPager {
-  /** The keys of the next range back from the clock, after asking `mayList` before each listing it makes. */
+  /**
+   * The keys of the next range back from the clock, after asking `mayList` before each listing it makes.
+   * Once a listing was refused every step answers `stopped`.
+   */
   next(mayList: () => boolean): Promise<NewestKeyPage>;
   /** Listings made so far. */
   readonly listings: number;
@@ -265,12 +268,14 @@ export interface NewestKeyPager {
  * while saying there is more is followed `emptyPageSteps` pages, and one that stays empty throws:
  * the walk would otherwise pass over keys the store did not show. A listing that says there is
  * more and gives no cursor throws too (issue #216). Before every listing `mayList` is asked; when
- * it refuses, the step answers `stopped`, and the reader asks for no other.
+ * it refuses, the step answers `stopped`, and so does every step after it.
  */
 export function newestKeyPager(kv: Pick<KVNamespace, "list">, prefix: string, clock: string, shape: KeyShape): NewestKeyPager {
   const digits = shape.timestampDigits;
   let listings = 0;
   let started = false;
+  /** A listing was refused: the range it was for is past, and nothing is answered after it. */
+  let stopped = false;
   let mayList: () => boolean = () => true;
   /** The next range to walk back to at each width, as its digits: null where the width is at its end. */
   const open: (string | null)[] = [null];
@@ -316,7 +321,10 @@ export function newestKeyPager(kv: Pick<KVNamespace, "list">, prefix: string, cl
     return page;
   };
 
-  /** The range before `range` at the same width: null at the first of its ten, and before the whole prefix. */
+  /**
+   * The range before `range` at the same width: null at the first of its ten, and before the whole prefix.
+   * A range is the leading digits of a timestamp, a number of fixed width without leading zeros.
+   */
   const before = (range: string): string | null => {
     if (range === "") return null;
     const lower = String(Number(range) - 1);
@@ -397,6 +405,7 @@ export function newestKeyPager(kv: Pick<KVNamespace, "list">, prefix: string, cl
 
   const next = async (guard: () => boolean): Promise<NewestKeyPage> => {
     mayList = guard;
+    if (stopped) return { done: true, stopped: true };
     try {
       if (!started) {
         started = true;
@@ -421,7 +430,10 @@ export function newestKeyPager(kv: Pick<KVNamespace, "list">, prefix: string, cl
         await visit(range, left?.range === range ? left.page : undefined);
       }
     } catch (error) {
-      if (error instanceof ListingRefused) return { done: true, stopped: true };
+      if (error instanceof ListingRefused) {
+        stopped = true;
+        return { done: true, stopped: true };
+      }
       throw error;
     }
   };
