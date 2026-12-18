@@ -165,6 +165,14 @@ describe("XSS auto-escape", () => {
     expect(html).toBe("<div><b>bold</b></div>");
   });
 
+  test("safe() of a value it already marked returns that value", () => {
+    // The helper accepts what it returns. No template nests the two today (#152 removed
+    // the last); the contract is pinned here rather than left to a caller.
+    const marked = safe("<b>bold</b>");
+    expect(safe(marked)).toBe(marked);
+    expect(rawHtml`<div>${safe(jsString('a"b'))}</div>`).toBe('<div>"a\\"b"</div>');
+  });
+
   test("escapeHtml escapes all dangerous characters", () => {
     expect(escapeHtml('<>&"\'')).toBe("&lt;&gt;&amp;&quot;&#39;");
   });

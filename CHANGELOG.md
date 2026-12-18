@@ -104,6 +104,16 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The coverage ratchet passes again on `main`. The baseline had not moved since 12 December (`ba179ae`)
+  while 285 commits landed, and the nightly read red five nights in a row. One unreachable branch was
+  removed: `readBalanceRow` defaulted a column that is `NOT NULL`. One contract was pinned by a unit test:
+  `safe()` given a `SafeHtml`. The baseline was then re-measured with the baseline commit run beside the
+  current tree. Seven figures fell and are accounted for in
+  `docs/engineering-campaign/evidence/A/POOL-MIGRATION.md`, "How Step 1 ended": the `integration` area
+  `crypto` by 20.63 points of functions and 6.09 of branches (code added by #187 that the tier cannot
+  reach); the `do` totals by 1.20 to 2.22 points and one of its handler figures by 0.31 (the inventory grew
+  while the tier covered more). Across the union of the three tiers no named function covered then is
+  uncovered now, and the `merged` total went from 89.83 % to 92.92 % of lines (#230).
 - A card that a tap discovered (`discovered`) is served like an active one at every tap, so the
   paths that stop an active card or hand out its wipe keys now treat it like one. The login page
   offers it its wipe section, terminates it and hands out its wipe keys (`POST /login`, actions

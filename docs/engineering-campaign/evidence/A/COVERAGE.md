@@ -442,6 +442,26 @@ skipped).
   `tests/coverage/baseline.json`. It refuses to write a narrower baseline and refuses to
   run under vitest.
 
+## Baseline moved after five red nights (2026-12-18)
+
+`tests/coverage/baseline.json` was last moved at `ba179ae` and the nightly then failed five
+times, the first on 13 December. It was re-measured on the tree of #230 (`main` at
+`0c456e3` plus two code changes), with the tree of the baseline commit measured beside it.
+
+Seven figures fell and are accounted for in `POOL-MIGRATION.md`, "How Step 1 ended
+(2026-12-18)": `integration` area `crypto` by 20.63 points of functions and 6.09 of branches
+(code added by #187 that the tier cannot reach); the `do` totals by 1.20 to 2.22 points and
+its `financial-handlers` functions by 0.31 (the inventory grew while the tier covered more).
+Two drops were fixed in code rather than written into the baseline. Across the union of the
+three tiers no named function covered then is uncovered now. `merged` total: lines
+89.83 % to 92.92 %, statements 88.69 % to 91.91 %.
+
+The `integration` run that produced the baseline sat at most 0.10 points above the lowest
+of five further runs on the same tree (lines 51.14 to 51.22 % against 51.24 %, branches
+43.70 to 43.77 % against 43.75 %, functions equal each time; all five passed the ratchet
+and no area figure fell), against the scope's 0.5.
+
+## Verification log
 ## Verification log
 
 Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/A3/`, each starting with
