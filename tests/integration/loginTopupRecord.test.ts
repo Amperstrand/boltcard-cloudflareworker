@@ -6,6 +6,8 @@
 // Run: npx vitest run --config vitest.integration.config.js tests/integration/loginTopupRecord.test.ts
 
 import { describe, it, expect, beforeEach } from "vitest";
+import { env } from "cloudflare:workers";
+import worker from "../../index.js";
 import type { ShiftSummary } from "../../utils/shiftSummary.js";
 import { apiFetch, operatorLogin, provisionCard, makeUid, deriveKeys, virtualTap, resetAll, resetSession, cardInfo, cardTap } from "./helpers.js";
 
@@ -52,6 +54,41 @@ async function cardBalance(uid: string, k1: string, k2: string, counter: number)
   const resp = await cardInfo(uid, k1, k2, counter);
   expect(resp.status).toBe(200);
   return ((await resp.json()) as CardInfoBody).balance;
+}
+
+/** Sets a card's payment method the way the Durable Object's own route does. */
+async function setCardPaymentMethod(uid: string, config: Record<string, unknown>): Promise<void> {
+  const stub = env.CARD_REPLAY.get(env.CARD_REPLAY.idFromName(uid.toLowerCase()));
+  const set = await stub.fetch(new Request("https://card-replay.internal/set-config", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(config),
+  }));
+  expect(set.status).toBe(200);
+}
+
+/** One request through the real router, with the top-up limit added to the tier's bindings. */
+async function fetchWithLimit(path: string, limit: string, init: { method?: string; headers?: Record<string, string>; body?: string }): Promise<Response> {
+  const request = new Request(`http://localhost${path}`, { ...init, redirect: "manual" });
+  const ctx = { waitUntil() {}, passThroughOnException() {} } as unknown as ExecutionContext;
+  return worker.fetch(request, { ...env, MAX_TOPUP_AMOUNT: limit }, ctx);
+}
+
+/** A top-up from the login page while the top-up limit is bound, under a session issued with that binding. */
+async function loginTopUpUnderLimit(uid: string, amount: number, limit: string): Promise<Response> {
+  const login = await fetchWithLimit("/operator/login", limit, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: "pin=1234",
+  });
+  expect(login.status).toBe(302);
+  const cookie = (login.headers as unknown as { getSetCookie: () => string[] }).getSetCookie().map((value) => value.split(";")[0]).join("; ");
+  expect(cookie).toContain("op_session=");
+  return fetchWithLimit("/login", limit, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Cookie: cookie },
+    body: JSON.stringify({ uid, action: "top-up", amount }),
+  });
 }
 
 async function shiftReportTopups(shiftId: string): Promise<string | undefined> {
@@ -112,9 +149,10 @@ describe("a top-up made from the login page is in the audit log and the shift to
     expect(await fromPage.json()).toMatchObject({ amount: 700, balance: 1000 });
 
     const events = await auditEventsFor(uid);
-    expect(events.filter((ev) => ev.action === "topup").map((ev) => [ev.operator, ev.details])).toEqual([
-      [expect.any(String), { amount: 700, balance: 1000 }],
+    const byBalance = [...events].sort((a, b) => Number(a.details?.balance) - Number(b.details?.balance));
+    expect(byBalance.map((ev) => [ev.operator, ev.details])).toEqual([
       [expect.any(String), { amount: 300, balance: 300, via: "login_page" }],
+      [expect.any(String), { amount: 700, balance: 1000 }],
     ]);
     // One operator, one shift: both records name it.
     expect(new Set(events.map((ev) => ev.operator)).size).toBe(1);
@@ -140,9 +178,9 @@ describe("a top-up made from the login page is in the audit log and the shift to
     expect(after.venueTotals.topupCount - before.venueTotals.topupCount).toBe(2);
     expect(after.venueTotals.topupTotal - before.venueTotals.topupTotal).toBe(200);
     const events = await auditEventsFor(uid);
-    expect(events.map((ev) => ev.details)).toEqual([
-      { amount: 100, balance: 200, via: "login_page" },
+    expect([...events].sort((a, b) => Number(a.details?.balance) - Number(b.details?.balance)).map((ev) => ev.details)).toEqual([
       { amount: 100, balance: 100, via: "login_page" },
+      { amount: 100, balance: 200, via: "login_page" },
     ]);
   });
 
@@ -181,5 +219,46 @@ describe("a top-up made from the login page is in the audit log and the shift to
     const after = await recon();
     expect(after.venueTotals.topupCount).toBe(before.venueTotals.topupCount);
     expect((await auditEventsFor(uid)).filter((ev) => ev.action === "topup")).toEqual([]);
+  });
+
+  it("refuses a Cashu card with the operator page's message, and nothing is credited, recorded or counted", async () => {
+    await operatorLogin();
+    const before = await recon();
+    const uid = makeUid();
+    const { k1, k2 } = await provisionCard(uid);
+    expect(k1).toBeTruthy();
+    expect((await cardTap(uid, k1, k2, 1)).status).toBe(200);
+    await setCardPaymentMethod(uid, { payment_method: "cashu", cashu: { backend_url: "https://cashu.example.com/boltcard" } });
+    const refusal = "This card uses Cashu settlement. Use the card tap withdraw flow instead of operator-initiated charges.";
+
+    const refused = await loginTopUp(uid, 100);
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error?: string }).error).toBe(refusal);
+    // The operator page refuses the same card in the same words.
+    const { pHex, cHex } = virtualTap(uid, 2, k1, k2);
+    const fromPage = await post("/operator/topup/apply", { p: pHex, c: cHex, amount: 100 });
+    expect(fromPage.status).toBe(400);
+    expect(((await fromPage.json()) as { error?: string }).error).toBe(refusal);
+
+    const after = await recon();
+    expect(after.venueTotals.topupCount).toBe(before.venueTotals.topupCount);
+    expect(after.venueTotals.topupTotal).toBe(before.venueTotals.topupTotal);
+    expect((await auditEventsFor(uid)).filter((ev) => ev.action === "topup")).toEqual([]);
+  });
+
+  it("applies the top-up limit, as the operator page does", async () => {
+    const uid = makeUid();
+    await operatorLogin();
+    const { k1, k2 } = await provisionCard(uid);
+    expect(k1).toBeTruthy();
+
+    const refused = await loginTopUpUnderLimit(uid, 1001, "1000");
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { error?: string }).error).toBe("Amount exceeds maximum of 1000");
+    expect(await cardBalance(uid, k1, k2, 1)).toBe(0);
+
+    const accepted = await loginTopUpUnderLimit(uid, 1000, "1000");
+    expect(accepted.status).toBe(200);
+    expect(await cardBalance(uid, k1, k2, 2)).toBe(1000);
   });
 });

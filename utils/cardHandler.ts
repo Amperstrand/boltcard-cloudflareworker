@@ -7,7 +7,7 @@ import { validateCardTap } from "./validateCardTap.js";
 import { logger, getErrorMessage } from "./logger.js";
 import { recordAuditEvent } from "./auditLog.js";
 import { parsePositiveInt } from "./validation.js";
-import { PAYMENT_METHOD } from "./constants.js";
+import { PAYMENT_METHOD, CASHU_OPERATOR_REFUSAL } from "./constants.js";
 
 type ValidatedTap = Extract<ValidateCardTapResult, { ok: true }>;
 
@@ -37,7 +37,7 @@ export async function withCardTap<T>(
   if (!tap.ok) return errorResponse(tap.error, tap.status);
 
   if (tap.config.payment_method === PAYMENT_METHOD.CASHU) {
-    return errorResponse("This card uses Cashu settlement. Use the card tap withdraw flow instead of operator-initiated charges.", 400);
+    return errorResponse(CASHU_OPERATOR_REFUSAL, 400);
   }
 
   const shiftId = session?.shiftId || "unknown";

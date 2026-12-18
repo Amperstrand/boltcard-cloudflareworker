@@ -2,12 +2,12 @@ import { logger } from "../utils/logger.js";
 import type { CardStateRow, CardConfig, OpResult, Env, SessionPayload } from "../types/core.js";
 import { getErrorMessage } from "../utils/logger.js";
 import { jsonResponse, errorResponse } from "../utils/responses.js";
-import { parsePositiveInt } from "../utils/validation.js";
 import { deriveKeysFromHex } from "../keygenerator.js";
+import { getUidConfig } from "../getUidConfig.js";
 import { getCardState, getCardConfig, terminateCard, requestWipe, creditCard, resolveActiveVersion, resolveLatestVersion } from "../replayProtection.js";
 import { validateUid, getRequestOrigin } from "../utils/validation.js";
-import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, UID_VALIDATION_MSG, isCardUsable } from "../utils/constants.js";
-import { handleOpFailure, logSuccess } from "../utils/cardHandler.js";
+import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, PAYMENT_METHOD, UID_VALIDATION_MSG, CASHU_OPERATOR_REFUSAL, isCardUsable } from "../utils/constants.js";
+import { handleOpFailure, logSuccess, validateAmount } from "../utils/cardHandler.js";
 import { recordAuditEvent } from "../utils/auditLog.js";
 
 function resolvePullPaymentId(env: Env, cardConfig: CardConfig | null): string {
@@ -123,9 +123,18 @@ export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env:
   const uidHex: string | null = normalizeSubmittedUid(rawUid);
   if (!uidHex) return errorResponse(UID_VALIDATION_MSG, 400);
 
-  const amount: number | null = parsePositiveInt(rawAmount);
-  if (!amount) {
-    return errorResponse("Amount must be a positive integer", 400);
+  const amount: number | Response = validateAmount(rawAmount, env);
+  if (amount instanceof Response) return amount;
+
+  let config: CardConfig | null;
+  try {
+    config = await getUidConfig(uidHex, env);
+  } catch (err: unknown) {
+    logger.error("Login top-up: card config check failed", { uidHex, error: getErrorMessage(err) });
+    return errorResponse("Card configuration unavailable", 503);
+  }
+  if (config?.payment_method === PAYMENT_METHOD.CASHU) {
+    return errorResponse(CASHU_OPERATOR_REFUSAL, 400);
   }
 
   const shiftId = session?.shiftId || "unknown";
