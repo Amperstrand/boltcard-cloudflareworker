@@ -17,6 +17,8 @@ import { virtualTap } from "../testHelpers.js";
 import { handleRequest } from "../../index.js";
 import { getErrorMessage, logger } from "../../utils/logger.js";
 import { jsonResponse } from "../../utils/responses.js";
+import { rpcCardStore } from "../../card/cardStore.js";
+import type { CardBalance } from "../../card/cardStore.js";
 import type { Env } from "../../types/core.js";
 import type { Audit } from "./referenceLedger.js";
 
@@ -305,6 +307,15 @@ export class LedgerWorker {
   cardInfo(uid: string, version: number, counter: number): Promise<WResponse> {
     const { p, c } = this.tap(this.keysFor(uid, version), counter);
     return this.call(`/card/info?p=${p}&c=${c}`, { auth: "none" });
+  }
+
+  /**
+   * The balance through the typed RPC (`rpcCardStore`), read the way a
+   * production caller reads it: no HTTP route takes part. A card without a
+   * `card_state` row answers null.
+   */
+  rpcBalance(uid: string): Promise<CardBalance> {
+    return rpcCardStore(env).getBalance(uid);
   }
 
   /** GET /operator/reconciliation/data → venueTotals. */

@@ -470,6 +470,12 @@ export class LedgerWorld {
     }
     const infoJson = (await info.json()) as { balance?: unknown; state?: unknown };
     this.check(step, infoJson.balance === m.balance, `INVARIANT balance-endpoint: /card/info balance ${String(infoJson.balance)} != model balance ${m.balance}`);
+    // The typed RPC reads the same row as `GET /balance` (`readBalanceRow`). A
+    // production caller would read the card through it, so it is held to the
+    // model here like the route is.
+    const rpcBalance = await this.w.rpcBalance(this.uid);
+    const rpcShown = rpcBalance === null ? "null (no card row)" : String(rpcBalance.balance);
+    this.check(step, rpcBalance?.balance === m.balance, `INVARIANT balance-endpoint: typed RPC balance ${rpcShown} != model balance ${m.balance}`);
     this.check(step, infoJson.state === m.lifecycle, `INVARIANT lifecycle: /card/info state ${String(infoJson.state)} != model ${m.lifecycle}`);
     if (this.divergence) return;
 
