@@ -751,6 +751,38 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     }
   });
 
+  it("gives the virtual PC/SC roundtrip the image's own Python and the two packages it takes from the host", () => {
+    const doc = parseWorkflowYaml("ci-extended.yml");
+    const steps = doc.jobs["vpcsc-roundtrip"]?.steps ?? [];
+    for (const step of steps) {
+      expect(
+        step.uses ?? "",
+        "ci-extended.yml:vpcsc-roundtrip must not put another interpreter ahead of the image's own: the apt packages are built for that one"
+      ).not.toMatch(/^actions\/setup-python@/);
+    }
+
+    const names = steps.map((s) => s.name ?? "");
+    const install = steps[names.indexOf("Install PC/SC packages (best-effort for vpcd driver)")]?.run ?? "";
+    const packages = install.split("\n").filter((line) => line.includes("pcscd libpcsclite-dev"));
+    expect(packages).toHaveLength(1);
+    expect(packages[0]?.trim().split(/\s+/)).toEqual([
+      "sudo",
+      "apt-get",
+      "install",
+      "-y",
+      "--no-install-recommends",
+      "pcscd",
+      "libpcsclite-dev",
+      "swig",
+      "python3-venv",
+      "python3-pycryptodome",
+      "python3-virtualsmartcard",
+    ]);
+    expect(names.indexOf("Check virtual PC/SC capabilities and run roundtrip")).toBeGreaterThan(
+      names.indexOf("Install PC/SC packages (best-effort for vpcd driver)")
+    );
+  });
+
   it.skipIf(!HAS_UNSHARE_NET)("keeps the workflow shell text it runs away from the network", async () => {
     const listener = await listenOnTcpLoopback("reachable");
     const dir = mkdtempSync(path.join(tmpdir(), "bcw-net-guard-"));
