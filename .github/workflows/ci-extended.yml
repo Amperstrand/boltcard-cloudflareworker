@@ -157,12 +157,10 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Install PC/SC packages (best-effort for vpcd driver)
+      - name: Install PC/SC packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pcscd libpcsclite-dev swig python3-venv python3-pycryptodome python3-virtualsmartcard
-          # vsmartcard-vpcd is not in stock Ubuntu repositories on all runners; install if available.
-          sudo apt-get install -y --no-install-recommends vsmartcard-vpcd || true
+          sudo apt-get install -y --no-install-recommends pcscd libpcsclite-dev swig python3-venv python3-pycryptodome python3-virtualsmartcard vsmartcard-vpcd
       - name: Check virtual PC/SC capabilities and run roundtrip
         run: |
           mkdir -p test-results/vpcsc

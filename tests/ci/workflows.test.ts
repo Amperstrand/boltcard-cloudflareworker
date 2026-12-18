@@ -751,7 +751,7 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     }
   });
 
-  it("gives the virtual PC/SC roundtrip the image's own Python and the two packages it takes from the host", () => {
+  it("gives the virtual PC/SC roundtrip the image's own Python and the packages it takes from the host", () => {
     const doc = parseWorkflowYaml("ci-extended.yml");
     const steps = doc.jobs["vpcsc-roundtrip"]?.steps ?? [];
     for (const step of steps) {
@@ -762,7 +762,10 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     }
 
     const names = steps.map((s) => s.name ?? "");
-    const install = steps[names.indexOf("Install PC/SC packages (best-effort for vpcd driver)")]?.run ?? "";
+    const installStep = names.indexOf("Install PC/SC packages");
+    expect(installStep, "ci-extended.yml:vpcsc-roundtrip: the install step by its name").toBeGreaterThan(-1);
+    const install = steps[installStep]?.run ?? "";
+    expect(install).not.toContain("|| true");
     const packages = install.split("\n").filter((line) => line.includes("pcscd libpcsclite-dev"));
     expect(packages).toHaveLength(1);
     expect(packages[0]?.trim().split(/\s+/)).toEqual([
@@ -777,10 +780,9 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
       "python3-venv",
       "python3-pycryptodome",
       "python3-virtualsmartcard",
+      "vsmartcard-vpcd",
     ]);
-    expect(names.indexOf("Check virtual PC/SC capabilities and run roundtrip")).toBeGreaterThan(
-      names.indexOf("Install PC/SC packages (best-effort for vpcd driver)")
-    );
+    expect(names.indexOf("Check virtual PC/SC capabilities and run roundtrip")).toBeGreaterThan(installStep);
   });
 
   it.skipIf(!HAS_UNSHARE_NET)("keeps the workflow shell text it runs away from the network", async () => {
