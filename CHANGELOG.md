@@ -122,6 +122,17 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- A top-up made from the login page (`POST /login`, `action: "top-up"`) is in the audit log, the shift
+  totals and the reconciliation figures, as a top-up from the operator page is. It reached the card's
+  balance and nothing else, so those reports left it out. The record is written under the operator's
+  shift and says where it came from (`via: "login_page"`; D-046). A top-up the ledger refuses is not
+  recorded.
+- The same request keeps the two guards of the operator top-up page, which it lacked. It refuses a Cashu
+  card with that page's message (400), for a Cashu card has no balance here to top up. It applies
+  `MAX_TOPUP_AMOUNT` when it is set (400 above the limit; 500 when the limit is set but unreadable).
+  When the card's configuration cannot be read it fails closed (503) and credits nothing. Unit cases in
+  `tests/loginHandler.test.ts` and an integration file, `tests/integration/loginTopupRecord.test.ts`,
+  cover both changes; red with the record or a guard removed (#237, issue #218).
 - The stylesheet served by the Worker is built again. The stylesheet carried by `public/static/css/tailwind.css`
   and `static/tailwind-css.ts` had last been built on 26 August; five utilities that the pages use since
   11 December were missing from the served stylesheet: `grid-cols-8` (the header and every row of the card table on

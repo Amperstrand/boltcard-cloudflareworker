@@ -64,6 +64,7 @@ export function canWithdraw(state: string): boolean {
 }
 
 export const UID_VALIDATION_MSG = "Invalid UID: must be exactly 14 hex characters";
+export const CASHU_OPERATOR_REFUSAL = "This card uses Cashu settlement. Use the card tap withdraw flow instead of operator-initiated charges.";
 export const MISSING_PARAMS_MSG = "Missing required parameters: p and c are required";
 
 export const KEY_PROVENANCE = {

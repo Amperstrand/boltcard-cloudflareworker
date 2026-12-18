@@ -274,6 +274,7 @@ index and the reports derived from it.
 | Operation | Route | Checks before the write | Durable Object write | Record |
 |---|---|---|---|---|
 | Top-up | `POST /operator/topup/apply` | session, CSRF, card tap (`withCardTap`, `utils/cardHandler.ts`), amount a positive integer and at most `MAX_TOPUP_AMOUNT` when set | `/credit`, note `topup:<shift>`, optional idempotency key | audit event `topup`, shift summary |
+| Top-up from the login page | `POST /login` (`action: "top-up"`) | session (its cookie is `SameSite=Strict`; no CSRF token, the route is not under `withOperatorAuth`), no card tap: the card's configuration is read and a Cashu card refused, amount a positive integer and at most `MAX_TOPUP_AMOUNT` when set | `/credit`, note `Manual top-up via login page`, no idempotency key | audit event `topup` with `via: "login_page"`, shift summary |
 | POS charge | `POST /operator/pos/charge` | session, CSRF, card tap | `/debit`, note `pos:<shift>:<terminal>[:<name>:<qty>@<price>]`, optional idempotency key | audit event `pos_charge`, shift summary |
 | Refund | `POST /operator/refund/apply` | session, CSRF, card tap; a partial refund needs a positive amount, a full refund uses the balance | `/credit`, note `refund:<shift>` | audit event `refund`, shift summary |
 | Void | `POST /operator/void/apply` | session, CSRF, card tap; the target must be a POS charge that is not voided | `/void`: marks `voided_at`, credits the amount, journal row `void:<id>` | audit event `void`, shift summary |
@@ -314,7 +315,9 @@ reconciliation (same document).
 
 Reports are derived from KV records that are written after the ledger has answered, so they are eventually
 consistent and not a snapshot. The audit log (`utils/auditLog.ts`) appends one record per operator answer,
-an absorbed retry included, and is therefore at least once. Shift summaries (`utils/shiftSummary.ts`) are
+an absorbed retry included, and is therefore at least once. A top-up made from the login page is recorded
+like one made from the operator page, under the operator's shift and with `via: "login_page"`
+(`handlers/loginActions.ts`, D-046). Shift summaries (`utils/shiftSummary.ts`) are
 totals derived on read from append-only records; an operation that carries an idempotency key is counted
 once (D-039). The venue totals cover every shift found; the per-shift table lists the `MAX_SHIFT_SUMMARIES`
 (200) most recent rows and `/operator/reconciliation/data` says how many it omitted (`totalShifts`,
@@ -429,6 +432,7 @@ test.
 |---|---|---|
 | A card with a non-empty SDM MAC window passes step 1 and is refused by the callback | the wallet fetches an invoice for a withdrawal that cannot be paid; refusal at step 1 exists behind `REFUSE_WINDOWED_MAC`, off by default | issue #132, `SECURITY-FINDINGS.md` OWNER-15, decision D-036 |
 | `extractUIDAndCounter` keeps the first K1 candidate whose plaintext starts with `C7` | with an unrelated candidate ahead of the card's key, about 1 tap in 256 is refused with 403; it fails closed | issue #149, `SECURITY-FINDINGS.md` OWNER-16 |
+| A top-up from the login page carries no idempotency key | a retry after a lost answer credits the card twice, and the audit log and the shift totals show two top-ups | `handlers/loginActions.ts`, issue #238 |
 | The POS amount is the client's number | a modified page could charge a different amount from the sum of its lines; the lines are recorded, not checked | C3FR-8, `handlers/posChargeHandler.ts` |
 | `/void` has no lifecycle check of its own | the handler's card-tap check gates the route; a card terminated between that check and the write can still be voided | C3HR-3, `durableObjects/cardReplay/balanceHandlers.ts` |
 | `wrangler.toml` binds no `RATE_LIMITS` and sets no `WORKER_ENV` | request and login limits do not count, and the development issuer key, the development session secret and the test session stay accepted unless the variable is supplied outside the repository | `SECURITY-FINDINGS.md` OWNER-1, OWNER-2 |
