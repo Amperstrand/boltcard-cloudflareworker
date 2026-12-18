@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -506,8 +506,18 @@ async function sha256Prefix12(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
 }
 
+function lockedTailwindCliPackagePath(): string {
+  return createRequire(import.meta.url).resolve("@tailwindcss/cli/package.json");
+}
+
+function tailwindCliEnvironment(cliPackagePath: string): NodeJS.ProcessEnv {
+  const ownNodeModules = path.dirname(path.dirname(path.dirname(cliPackagePath)));
+  const nodePath = [ownNodeModules, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+  return { ...process.env, NODE_PATH: nodePath };
+}
+
 function buildTailwindCssFromSources(): string {
-  const cliPackagePath = createRequire(import.meta.url).resolve("@tailwindcss/cli/package.json");
+  const cliPackagePath = lockedTailwindCliPackagePath();
   const cliPackage = JSON.parse(readFileSync(cliPackagePath, "utf8")) as { bin?: Record<string, string> };
   const cliBin = cliPackage.bin?.tailwindcss;
   if (!cliBin) {
@@ -525,7 +535,7 @@ function buildTailwindCssFromSources(): string {
         path.join(outDir, "tailwind.css"),
         "--minify",
       ],
-      { cwd: REPO_ROOT, encoding: "utf8" }
+      { cwd: REPO_ROOT, encoding: "utf8", env: tailwindCliEnvironment(cliPackagePath) }
     );
     if (result.status !== 0) {
       throw new Error(`the Tailwind CLI of the lockfile exited with ${result.status}: ${result.stderr}`);
@@ -590,6 +600,13 @@ describe("shell asset content hashes and static-script audit", () => {
     const moduleSource = buildTailwindCssModule(sampleCss);
     expect(moduleSource).toContain(`export const TAILWIND_CSS = \`${sampleCss}\`;`);
     expect(moduleSource).toContain(`export const TAILWIND_CSS_HASH = "${sampleHash}";`);
+  });
+
+  it("runs the Tailwind CLI as its bin shim does, with the node_modules directory of its own package on NODE_PATH", () => {
+    const cliPackagePath = lockedTailwindCliPackagePath();
+    const ownNodeModules = path.dirname(path.dirname(path.dirname(cliPackagePath)));
+    expect(tailwindCliEnvironment(cliPackagePath).NODE_PATH?.split(path.delimiter)).toContain(ownNodeModules);
+    expect(existsSync(path.join(ownNodeModules, "tailwindcss", "package.json"))).toBe(true);
   });
 
   it("the committed stylesheet is what the locked Tailwind builds from the current sources", () => {
