@@ -251,11 +251,14 @@ describe("a top-up made from the login page is in the audit log and the shift to
     await operatorLogin();
     const { k1, k2 } = await provisionCard(uid);
     expect(k1).toBeTruthy();
+    const before = await recon();
 
     const refused = await loginTopUpUnderLimit(uid, 1001, "1000");
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as { error?: string }).error).toBe("Amount exceeds maximum of 1000");
     expect(await cardBalance(uid, k1, k2, 1)).toBe(0);
+    expect((await recon()).venueTotals).toEqual(before.venueTotals);
+    expect((await auditEventsFor(uid)).filter((ev) => ev.action === "topup")).toEqual([]);
 
     const accepted = await loginTopUpUnderLimit(uid, 1000, "1000");
     expect(accepted.status).toBe(200);

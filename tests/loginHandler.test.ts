@@ -538,12 +538,13 @@ describe("POST /login (handleLoginVerify)", () => {
   test("the login page's top-up applies the top-up limit, as the operator page does", async () => {
     const replay = makeReplayNamespace();
     replay.__activate(ACTION_UID, 1);
-    const testEnv = { ...makeEnv(replay), MAX_TOPUP_AMOUNT: "1000" };
+    const testEnv = { ...makeEnv(replay), MAX_TOPUP_AMOUNT: "1000", UID_CONFIG: createMockKV() };
 
     const refused = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 1001 }, testEnv);
     expect(refused.status).toBe(400);
     expect(((await refused.json()) as Record<string, any>).error).toBe("Amount exceeds maximum of 1000");
     expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(0);
+    expect(await storedAudit(testEnv)).toEqual([]);
 
     const accepted = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 1000 }, testEnv);
     expect(accepted.status).toBe(200);
@@ -553,13 +554,14 @@ describe("POST /login (handleLoginVerify)", () => {
   test("a top-up limit that is set but unreadable refuses the login page's top-up", async () => {
     const replay = makeReplayNamespace();
     replay.__activate(ACTION_UID, 1);
-    const testEnv = { ...makeEnv(replay), MAX_TOPUP_AMOUNT: "lots" };
+    const testEnv = { ...makeEnv(replay), MAX_TOPUP_AMOUNT: "lots", UID_CONFIG: createMockKV() };
 
     const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100 }, testEnv);
 
     expect(response.status).toBe(500);
     expect(((await response.json()) as Record<string, any>).error).toBe("Server is misconfigured: the top-up limit is unreadable");
     expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(0);
+    expect(await storedAudit(testEnv)).toEqual([]);
   });
 
   test("when the card's configuration cannot be read, the login page's top-up fails closed", async () => {
