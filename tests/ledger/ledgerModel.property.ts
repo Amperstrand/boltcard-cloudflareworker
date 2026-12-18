@@ -62,6 +62,13 @@ describe(`${SUITE}: model vs the real Durable Object`, () => {
     expect(MAX_BALANCE).toBe(MAX_BALANCE_DOCS);
   });
 
+  it("the typed RPC balance reading: null for a card with no row, then the card's balance", async () => {
+    const uid = ledgerUid();
+    expect(await w.rpcBalance(uid)).toBeNull();
+    await w.provision(uid);
+    expect(await w.rpcBalance(uid)).toEqual({ balance: 0 });
+  });
+
   it(
     `random command sequences keep every invariant (characterization: ${CARD_RULE_FINDINGS.join(" ")} acknowledged)`,
     LONG,
