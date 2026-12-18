@@ -106,6 +106,14 @@ for _ in $(seq 1 50); do
   sleep 0.1
 done
 
+if ! ss -ltn "sport = :$VPCD_PORT" 2>/dev/null | grep -q ":$VPCD_PORT"; then
+  echo "DIAG: vpcd listener not bound on $VPCD_PORT after 5s" >&2
+  ls -l "$CSOCK" >&2 || true
+  ss -ltn >&2 || true
+  "${SUDO[@]}" journalctl --no-pager -n 40 -u "${UNIT_NAME}.service" >&2 || true
+  cat "$CONF_DIR"/* >&2 || true
+fi
+
 nohup "$VENV_PY" "$REPO_ROOT/tools/vpcsc/virtual_ntag424.py" \
   --url-base "$URL_BASE" \
   --port "$VPCD_PORT" \
