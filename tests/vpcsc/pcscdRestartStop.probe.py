@@ -1,6 +1,7 @@
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,15 @@ def stop_command_for(module, euid, sudo_exit):
         return None
     os.environ["STUB_SUDO_EXIT"] = str(sudo_exit)
     with mock.patch.object(module.os, "geteuid", return_value=euid):
+        return chooser(UNIT)
+
+
+def stop_command_without_sudo_binary(module):
+    chooser = getattr(module, "pcscd_stop_command", None)
+    if chooser is None:
+        return None
+    os.environ["STUB_SUDO_EXIT"] = "0"
+    with mock.patch.object(module.os, "geteuid", return_value=1001), mock.patch.object(shutil, "which", return_value=None):
         return chooser(UNIT)
 
 
@@ -118,6 +128,7 @@ def main():
                 "root": stop_command_for(module, 0, 0),
                 "user_with_sudo": stop_command_for(module, 1001, 0),
                 "user_without_sudo": stop_command_for(module, 1001, 1),
+                "no_sudo_binary": stop_command_without_sudo_binary(module),
             },
             "probe": {
                 "stop_refused": run_probe_source(module, 1, False),

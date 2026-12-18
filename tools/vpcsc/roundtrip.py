@@ -29,6 +29,7 @@ import inspect
 import json
 import os
 import signal
+import shutil
 import subprocess
 import sys
 import time
@@ -231,8 +232,9 @@ except Exception as e:
 
 def pcscd_stop_command(unit: str) -> list[str]:
     command = ["systemctl", "stop", f"{unit}.service"]
-    if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
-        command = ["sudo", "-n", *command]
+    if os.geteuid() != 0 and shutil.which("sudo") is not None:
+        if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
+            command = ["sudo", "-n", *command]
     return command
 
 

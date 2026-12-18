@@ -75,6 +75,7 @@ interface RestartProbe {
     root: string[] | null;
     user_with_sudo: string[] | null;
     user_without_sudo: string[] | null;
+    no_sudo_binary: string[] | null;
   };
   probe: Record<"stop_refused" | "stop_ok_read_fails" | "stop_ok_read_succeeds", { rc: number; stdout: string; stderr: string }>;
   phase: Record<"root_stop_refused" | "root_stop_ok" | "user_with_sudo_stop_ok", { ok: boolean; detail: string }>;
@@ -175,6 +176,7 @@ describe("tools/vpcsc/roundtrip.py: the pcscd_restart model stops the daemon the
       root: ["systemctl", "stop", RESTART_SERVICE],
       user_with_sudo: ["sudo", "-n", "systemctl", "stop", RESTART_SERVICE],
       user_without_sudo: ["systemctl", "stop", RESTART_SERVICE],
+      no_sudo_binary: ["systemctl", "stop", RESTART_SERVICE],
     });
   });
 

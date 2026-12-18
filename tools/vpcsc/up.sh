@@ -32,6 +32,11 @@ if [ ! -e "$VPCD_DRIVER" ]; then
   exit 1
 fi
 
+if ! ss -V >/dev/null 2>&1; then
+  echo "ERROR: ss (iproute2) is needed to wait for the vpcd listener on port $VPCD_PORT" >&2
+  exit 1
+fi
+
 mkdir -p "$CONF_DIR"
 rm -f "$CONF_DIR"/*
 

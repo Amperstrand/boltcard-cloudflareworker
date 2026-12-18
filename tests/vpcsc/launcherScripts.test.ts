@@ -54,17 +54,22 @@ const STUBS: Record<string, string> = {
     "exit 0",
   ].join("\n"),
   ss: [
+    'if [ "$1" = "-V" ]; then exit "${STUB_VPCSC_SS_EXIT:-0}"; fi',
     'if [ "${STUB_VPCSC_LISTENER:-1}" = "1" ]; then',
     '  echo "LISTEN 0 128 127.0.0.1:${STUB_VPCSC_PORT:?} 0.0.0.0:*"',
     "fi",
   ].join("\n"),
-  chmod: ['state="${STUB_VPCSC_STATE_DIR:?}"', '[ "${STUB_VIA_SUDO:-0}" = 1 ] || ' + RECORD("chmod")].join("\n"),
+  chmod: [
+    'state="${STUB_VPCSC_STATE_DIR:?}"',
+    '[ "${STUB_VIA_SUDO:-0}" = 1 ] || ' + RECORD("chmod"),
+    'echo chmod >> "$state/order.log"',
+  ].join("\n"),
   sleep: "exit 0",
   pgrep: "exit 1",
-  journalctl: "exit 0",
+  journalctl: ['state="${STUB_VPCSC_STATE_DIR:?}"', RECORD("journalctl")].join("\n"),
   "rig-python3": [
     'state="${STUB_VPCSC_STATE_DIR:?}"',
-    'if [ "$#" -eq 2 ] && [ "$1" = "-c" ]; then exit 0; fi',
+    'if [ "$#" -eq 2 ] && [ "$1" = "-c" ]; then echo trigger >> "$state/order.log"; exit 0; fi',
     RECORD("vcard"),
     "trap 'exit 0' TERM INT",
     "n=0",
@@ -161,6 +166,11 @@ function calls(rig: Rig, log: string): string[][] {
     .map((line) => JSON.parse(line) as string[]);
 }
 
+function orderOf(rig: Rig): string[] {
+  const file = path.join(rig.logs, "order.log");
+  return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter((line) => line !== "") : [];
+}
+
 function forgetCalls(rig: Rig): void {
   rmSync(rig.logs, { recursive: true, force: true });
   mkdirSync(rig.logs);
@@ -237,6 +247,9 @@ describe("tools/vpcsc/up.sh: the lane-private pcscd, started as the user that ru
       expect(calls(rig, "systemctl")).toEqual([]);
       expect(calls(rig, "chmod")).toEqual([]);
       expect(sudoCallsOf(rig)).toEqual(expectedSudoCalls(rig, false));
+      const order = orderOf(rig);
+      expect(order[0], "the socket must be opened before the first client call").toBe("chmod");
+      expect(order.indexOf("trigger"), "the first client call").toBeGreaterThan(order.indexOf("chmod"));
       await expect.poll(() => calls(rig, "vcard")).toHaveLength(1);
     } finally {
       await tearDown(rig);
@@ -282,6 +295,23 @@ describe("tools/vpcsc/up.sh: the lane-private pcscd, started as the user that ru
       expect(res.stderr).toContain("ERROR");
       expect(calls(rig, "vcard")).toEqual([]);
       expect(calls(rig, "systemctl")).toContainEqual(["status", SERVICE, "--no-pager"]);
+      expect(calls(rig, "journalctl")).toEqual([["--no-pager", "-n", "20", "-u", SERVICE]]);
+    } finally {
+      await tearDown(rig);
+    }
+  }, TIMEOUT);
+
+  it("stops, and says so, when ss is missing", async () => {
+    const rig = makeRig();
+    try {
+      const res = await runLauncher("up.sh", rig, ROOT, { STUB_VPCSC_SS_EXIT: "127" });
+      expect(res.exitCode, `up.sh must fail; it printed: ${res.stdout}`).toBe(1);
+      expect(res.stdout).not.toContain("vpcsc up:");
+      expect(res.stderr).toContain("ss (iproute2)");
+      expect(res.stderr).toContain(`port ${PORT}`);
+      expect(calls(rig, "systemctl")).toEqual([]);
+      expect(calls(rig, "systemd-run")).toEqual([]);
+      expect(calls(rig, "vcard")).toEqual([]);
     } finally {
       await tearDown(rig);
     }
@@ -293,6 +323,7 @@ describe("tools/vpcsc/up.sh: the lane-private pcscd, started as the user that ru
       const res = await runLauncher("up.sh", rig, USER_WITH_SUDO);
       expect(res.exitCode, `up.sh must fail; it printed: ${res.stdout}`).toBe(1);
       expect(calls(rig, "sudo")).toContainEqual(["-n", "systemctl", "status", SERVICE, "--no-pager"]);
+      expect(calls(rig, "sudo")).toContainEqual(["-n", "journalctl", "--no-pager", "-n", "20", "-u", SERVICE]);
       expect(calls(rig, "systemctl")).toEqual([]);
     } finally {
       await tearDown(rig);
