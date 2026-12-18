@@ -211,9 +211,9 @@ campaign gate, passed on 2026-12-18T01:59:08Z on the merge tree `4627894`, the t
 `result=failed` journey, `first-tap-activates` at 403: it is the transcript that
 `tests/e2e/journeys.spec.ts:154` asserts for a card written with a key the Worker never
 delivered, and that test passed. `ba179ae` was checked out into a scratch tree and its
-three tiers were run
-with coverage, so every drop could be read as a count beside the current tree. The logs
-of the coverage runs behind this section are listed in `COVERAGE.md`, "Verification log".
+three tiers were run with coverage, so every drop could be read as a count beside the
+current tree. The logs of the coverage runs behind this section are listed in
+`COVERAGE.md`, "Verification log".
 
 - **Item 4, answered.** No integration test sends a malformed body to a Durable Object
   route, and `recordTapRead` (`card/taps.ts`) always sends well-formed JSON, so the 16
@@ -267,25 +267,28 @@ of the coverage runs behind this section are listed in `COVERAGE.md`, "Verificat
   against a baseline of 51.24 %; statements 49.28 to 49.35 % against 49.36 %; functions
   55.07 % each time; branches 43.67 to 43.77 % against 43.75 %. In the fifth and the sixth
   run no area figure was under its baseline figure (both reports are kept). The worst
-  deficit was 0.12 points, against a tolerance of 0.5. The helpers' clocks (`tests/integration/helpers.ts`) and the
-  ledger model's seed (`tests/ledger/ledgerModel.property.ts`) are still not fixed: this
-  measures the wobble, it does not remove it.
+  deficit was 0.12 points, against a tolerance of 0.5. The helpers' clocks
+  (`tests/integration/helpers.ts`) and the ledger model's seed
+  (`tests/ledger/ledgerModel.property.ts`) are still not fixed: this measures the wobble,
+  it does not remove it.
 - **Area figures move too.** Six `integration` runs on `main` at `08634c5` (after #231 and
   #232 merged), one from `npm run coverage:check` and five of that tier alone, all passed:
-  lines 51.16 to 51.24 %, statements 49.31 to 49.40 %, functions 55.07 % each time, branches
-  43.70 to 43.79 %. The area `financial-handlers` was under its baseline figure in five
-  of the six runs and not in the sixth (`main-int-4`): statements 60.80 % to 60.63 % (one
-  statement of 597) in five runs; branches 56.37 % to 55.93 % (two arms of 463) in the
-  `coverage:check` run and in `main-int-1`, and to 56.15 % (one arm) in `main-int-2`,
-  `main-int-3` and `main-int-5`. The report of the `coverage:check` run was overwritten by
-  the next; its figures are those the reviewer read from it before that. Three items of
-  that area are not hit in every run: the failure arm of `refundHandler.ts:48` (one
-  statement and one arm; hit in the baseline run and in two runs of the tree of #230, in
-  none of the five runs on `main` whose reports are kept, 0 of 111 refunds), the arm of
-  `posChargeHandler.ts:20` for a menu line without a price (one arm), and the
-  version-mismatch refusals of `lnurlwHandler.ts:115` and `:341` (two statements and two
-  arms, which only add). The worst combination seen is 0.44 points of the 0.5 tolerance;
-  one more arm in such a run turns the nightly red.
+  lines 51.16 to 51.24 %, statements 49.31 to 49.40 %, functions 55.07 % each time,
+  branches 43.70 to 43.79 %. The area `financial-handlers` was under its baseline figure
+  in five of the six runs and not in the sixth (`main-int-4`: statements 60.97 %, branches
+  56.37 %). In `main-int-1`, `main-int-2`, `main-int-3` and `main-int-5` its statements
+  were 60.63 % against 60.80 % (one statement of 597), and its branches 55.93 % (two arms
+  of 463: the failure arm of `refundHandler.ts:48`, and the arm of `posChargeHandler.ts:20`
+  for a menu line without a price) in `main-int-1` and 56.15 % (the refund arm alone) in
+  the other three. The `coverage:check` run, whose report the next run overwrote, was read
+  by the reviewer as 60.63 % and 55.93 %; its log shows the refund failure arm not hit and
+  every arm of `posChargeHandler.ts` hit, so its two missing arms are not those of
+  `main-int-1`. A third item that is not hit in every run is the version-mismatch refusal
+  of `lnurlwHandler.ts:115` and `:341` (two statements and two arms, which only add). The
+  worst combination seen is 0.44 points of the 0.5 tolerance; one more arm in such a run
+  turns the nightly red. The refund failure arm is hit at `ba179ae` (1 of 24 refunds), in
+  two runs of the tree of #230 (1 of 33, 1 of 26) and in none of the five runs on `main`
+  whose reports are kept (0 of 111).
 - **Added after the merge: the test #231 did not carry.** The ambiguous refusal in the
   legacy-family scan of `POST /api/identify-card` (`handlers/identifyCardHandler.ts:195-201`
   and `:216`, from #187) was exercised in no tier when #230 and #231 merged, and #231

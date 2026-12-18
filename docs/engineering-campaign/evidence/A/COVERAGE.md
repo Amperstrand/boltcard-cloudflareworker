@@ -501,7 +501,7 @@ and time, which most of those files do not carry themselves.
 | `coverage-rebaseline-2026-12-18/wobble-1`…`wobble-5.log` | `a3ed28a` | 01:22Z to 01:30Z: five `integration` runs alone, all PASS; lines 51.14 to 51.22 %, statements 49.28 to 49.35 %, branches 43.70 to 43.77 % |
 | `coverage-rebaseline-2026-12-18/check-final-230.log` | `ac62790` | 01:37Z: `COVERAGE_EXIT=0`, PASS on four scopes; `integration` lines 51.12 %, statements 49.28 %, functions 55.07 %, branches 43.67 % |
 | `coverage-rebaseline-2026-12-18/check-main-08634c5.log`, `main-int-1`…`main-int-5.log` (with `-final.json`) | `08634c5` | the independent reviewer's runs on `main` after #231 and #232 merged, 02:41Z to 02:57Z: `coverage:check` exit 0 and five `integration` runs, all PASS; area `financial-handlers` under its baseline figure in five of the six |
-| `coverage-rebaseline-2026-12-18/reports/`, `main-int-1`…`main-int-5-final.json` | `ba179ae`, `a3ed28a`, `ac62790`, `08634c5` | the `coverage-final.json` reports the counts in `POOL-MIGRATION.md` were read from: the three tiers of the baseline commit; the fifth wobble run and the final run (no area figure under in either); the five `integration` runs on `main` |
+| `coverage-rebaseline-2026-12-18/reports/`, `main-int-1`…`main-int-5-final.json` | `ba179ae`, `a3ed28a`, `ac62790`, `08634c5` | the `coverage-final.json` reports the counts in `POOL-MIGRATION.md` were read from: the three tiers of the baseline commit; the author's `coverage:check` of 00:59Z, the fifth wobble run and the final run at `a3ed28a` and `ac62790` (no area figure under in the last two); the five `integration` runs on `main` |
 
 ## Notes and limits
 
