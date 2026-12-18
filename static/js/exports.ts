@@ -4589,6 +4589,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
   var currentTerminatedUid = null;
   var topUpInFlight = false;
   var topUpSeq = 0;
+  var topUpIntent = { uid: null, amount: 0, key: '' };
   // The card view on screen (issue #146). A rescan, or another card's tap, begins a new one; an
   // answer that a previous view asked for (a terminate, a top-up) then changes nothing. The
   // terminated view that follows a confirmed wipe a second and a half later belongs to the view
@@ -5099,6 +5100,35 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     }
   }
 
+  function generateUuid() {
+    var c = typeof crypto !== 'undefined' ? crypto : null;
+    if (c && typeof c.getRandomValues === 'function') {
+      var bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      bytes[6] = (bytes[6] & 0x0f) | 0x40;
+      bytes[8] = (bytes[8] & 0x3f) | 0x80;
+      var hex = '';
+      for (var i = 0; i < 16; i++) {
+        hex += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+      }
+      return hex.slice(0, 8) + '-' + hex.slice(8, 12) + '-' + hex.slice(12, 16) + '-' + hex.slice(16, 20) + '-' + hex.slice(20);
+    }
+    if (c && typeof c.randomUUID === 'function') {
+      return c.randomUUID();
+    }
+    return '';
+  }
+
+  function topUpKeyFor(uid, amount) {
+    if (topUpIntent.uid === uid && topUpIntent.amount === amount && topUpIntent.key) return topUpIntent.key;
+    topUpIntent = { uid: uid, amount: amount, key: generateUuid() };
+    return topUpIntent.key;
+  }
+
+  function forgetTopUpKey() {
+    topUpIntent = { uid: null, amount: 0, key: '' };
+  }
+
   // Nothing of the previous card's top-up stays on the next card's view.
   function resetTopUpForm() {
     var statusEl = document.getElementById('topup-status');
@@ -5129,20 +5159,25 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     statusEl.textContent = 'Processing...';
     statusEl.className = 'text-xs mt-2 text-gray-400';
     statusEl.classList.remove('hidden');
+    var payload = { uid: currentUid, action: 'top-up', amount: amount };
+    var idempotencyKey = topUpKeyFor(currentUid, amount);
+    if (idempotencyKey) payload.idempotencyKey = idempotencyKey;
 
     fetch(API_HOST + '/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ uid: currentUid, action: 'top-up', amount: amount }),
+      body: JSON.stringify(payload),
     }).then(parseJsonResponse)
     .then(function(res) {
       if (seq !== topUpSeq) return;
       if (res.ok && res.data.success) {
+        forgetTopUpKey();
         document.getElementById('priv-balance').textContent = res.data.balance;
         amountInput.value = '';
         statusEl.textContent = res.data.message;
         statusEl.className = 'text-xs mt-2 text-emerald-400';
       } else {
+        if (res.status === 409) forgetTopUpKey();
         statusEl.textContent = res.data.error || 'Top-up failed';
         statusEl.className = 'text-xs mt-2 text-red-400';
       }
@@ -5339,7 +5374,7 @@ export const LOGIN_JS = `// login.js — classic script (no import/export)
     scanner.scan();
   }
 })();`;
-export const LOGIN_JS_HASH = "610af35fefbd";
+export const LOGIN_JS_HASH = "4dd73395db6d";
 
 export const ACTIVATE_JS = `// activate.js — classic script (no import/export)
 // Depends on: nfc.js (browserSupportsNfc, createNfcScanner)

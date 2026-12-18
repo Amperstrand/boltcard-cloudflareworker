@@ -26,7 +26,7 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
   try {
     const bodyResult = await parseValidatedBody<LoginBody>(request, loginBodySchema);
     if (!bodyResult.ok) return errorResponse(bodyResult.error, 400);
-    const { p: pHex, c: cHex, uid: rawUid, action, amount } = bodyResult.data;
+    const { p: pHex, c: cHex, uid: rawUid, action, amount, idempotencyKey } = bodyResult.data;
     const requestOrigin = getRequestOrigin(request);
 
     if (rawUid && !pHex && !cHex) {
@@ -44,7 +44,7 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
         return await handleTerminateAction(rawUid, env, request, operator);
       }
       if (action === "top-up") {
-        return handleTopUpAction(rawUid, amount!, env, operator);
+        return handleTopUpAction(rawUid, amount!, env, operator, idempotencyKey);
       }
       // Audit #20's gate: the UID-only login derives and returns the card's keys
       // (k0 to k4) from the UID alone, with no CMAC. KEY_ENDPOINTS_AUTH=operator,

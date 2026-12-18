@@ -39,6 +39,7 @@ export default defineConfig({
     "nostr-pairing.spec.ts",
     "health-dashboard.spec.ts",
     "idempotency.spec.ts",
+    "login-topup-idempotency.spec.ts",
     "pos-keyboard-wedge.spec.ts",
     "pos-menu-items.spec.ts",
     "nfc-hold.spec.ts",

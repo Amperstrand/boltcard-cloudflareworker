@@ -32,8 +32,14 @@ function post(path: string, body: Record<string, unknown>): Promise<Response> {
   return apiFetch(path, { method: "POST", contentType: "application/json", body: JSON.stringify(body) });
 }
 
-function loginTopUp(uid: string, amount: number): Promise<Response> {
-  return post("/login", { uid, action: "top-up", amount });
+function loginTopUp(uid: string, amount: number, idempotencyKey?: string): Promise<Response> {
+  return post("/login", { uid, action: "top-up", amount, ...(idempotencyKey ? { idempotencyKey } : {}) });
+}
+
+async function exportedTransactions(uid: string): Promise<Array<{ amount: number; balance_after: number; idempotency_key: string | null }>> {
+  const resp = await apiFetch(`/operator/cards/${encodeURIComponent(uid)}/export`);
+  expect(resp.status).toBe(200);
+  return ((await resp.json()) as { transactions: Array<{ amount: number; balance_after: number; idempotency_key: string | null }> }).transactions;
 }
 
 async function recon(): Promise<ReconResponse> {
@@ -263,5 +269,51 @@ describe("a top-up made from the login page is in the audit log and the shift to
     const accepted = await loginTopUpUnderLimit(uid, 1000, "1000");
     expect(accepted.status).toBe(200);
     expect(await cardBalance(uid, k1, k2, 2)).toBe(1000);
+  });
+
+  it("sent again with the same idempotency key: credited once, answered with the original result, recorded and counted once (issue #238)", async () => {
+    await operatorLogin();
+    const before = await recon();
+    const uid = makeUid();
+    const { k1, k2 } = await provisionCard(uid);
+    expect(k1).toBeTruthy();
+    const key = `retry-${crypto.randomUUID()}`;
+
+    const first = await loginTopUp(uid, 300, key);
+    const again = await loginTopUp(uid, 300, key);
+
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ success: true, balance: 300, message: "Credited 300 units" });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({
+      success: true,
+      balance: 300,
+      message: "This top-up was already applied; showing its result",
+      idempotentReplay: true,
+    });
+    expect(await cardBalance(uid, k1, k2, 1)).toBe(300);
+    expect((await exportedTransactions(uid)).map((txn) => [txn.amount, txn.balance_after, txn.idempotency_key])).toEqual([[300, 300, key]]);
+
+    const topups = (await auditEventsFor(uid)).filter((ev) => ev.action === "topup");
+    expect(topups.map((ev) => ev.details?.idempotentReplay === true).sort()).toEqual([false, true]);
+    const after = await recon();
+    expect(after.venueTotals.topupCount - before.venueTotals.topupCount).toBe(1);
+    expect(after.venueTotals.topupTotal - before.venueTotals.topupTotal).toBe(300);
+  });
+
+  it("the same key for another amount is refused with 409; a different key is another top-up (issue #238)", async () => {
+    await operatorLogin();
+    const uid = makeUid();
+    const { k1, k2 } = await provisionCard(uid);
+    expect(k1).toBeTruthy();
+
+    expect((await loginTopUp(uid, 300, "key-a")).status).toBe(200);
+    const conflict = await loginTopUp(uid, 400, "key-a");
+    expect(conflict.status).toBe(409);
+    expect(await cardBalance(uid, k1, k2, 1)).toBe(300);
+
+    expect((await loginTopUp(uid, 50, "key-b")).status).toBe(200);
+    expect(await cardBalance(uid, k1, k2, 2)).toBe(350);
+    expect((await exportedTransactions(uid)).map((txn) => txn.idempotency_key)).toEqual(["key-a", "key-b"]);
   });
 });
