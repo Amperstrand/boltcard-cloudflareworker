@@ -115,6 +115,13 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The nightly virtual PC/SC roundtrip runs on the hosted runner instead of the job being green without
+  it. The `vpcsc-roundtrip` job of `ci-extended.yml` keeps the image's own `python3` (it no longer uses
+  `actions/setup-python`, which put a Python ahead of the one the packages are built for) and installs
+  `python3-pycryptodome` and `python3-virtualsmartcard`. The rig works as a user with passwordless sudo
+  as it does as root (`tools/vpcsc/up.sh`, `down.sh`), `up.sh` stops before it starts the card process
+  when nothing listens on the vpcd port, and the `pcscd_restart` model no longer passes when the stop of
+  pcscd was refused. First run of the 15 phases on the runner: 50220172017 (pull request #234).
 - The coverage ratchet passes again on `main`. The baseline had not moved since 12 December (`ba179ae`)
   while 285 commits landed, and the nightly read red five nights in a row. One unreachable branch was
   removed: `readBalanceRow` defaulted a column that is `NOT NULL`. One contract was pinned by a unit test:

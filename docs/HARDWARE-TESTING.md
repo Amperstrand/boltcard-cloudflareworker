@@ -264,6 +264,8 @@ PCSCLITE_CSOCK_NAME=/run/pcscd-lane-bcw.comm .wrangler/vpcsc-venv/bin/python3 sc
 bash tools/vpcsc/down.sh
 ```
 
+`up.sh` and `down.sh` run as root, or as a user with passwordless sudo, which is how the nightly runs them on the hosted runner (`ci-extended.yml`, job `vpcsc-roundtrip`): the transient unit, its socket and the unit's state are then reached through `sudo -n`. `up.sh` stops there, before it starts the card process, when nothing listens on the vpcd port.
+
 ### Automated Round-Trip & Error Models
 
 ```bash
