@@ -88,7 +88,9 @@ def main():
                 "at_limit": module.check_socket_path("/" + "x" * (limit - 1)),
             },
         },
-        "restart_probe": restart_probe_shape(module.build_pcscd_restart_probe("pcscd-lane-test")),
+        "restart_probe": restart_probe_shape(
+            module.build_pcscd_restart_probe("pcscd-lane-test", ["systemctl", "stop", "pcscd-lane-test.service"])
+        ),
     }
     print(json.dumps(document))
 

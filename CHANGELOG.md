@@ -129,6 +129,14 @@ state; the full account of a change is in the pull request.
   `/operator/refund`), `bg-amber-900/60` and `text-amber-100` (`/operator/reconciliation`). The build now follows
   the lockfile's Tailwind (4.3.5; the artifact was built with 4.3.3), and a unit test in
   `tests/buildProvenance.test.ts` fails while the committed stylesheet differs from a fresh build (#235).
+- The `vpcsc-roundtrip` job of the nightly runs its 15 phases on the hosted runner instead of being
+  green without them. It keeps the image's own `python3` (it no longer uses `actions/setup-python`,
+  which put a Python ahead of the one the packages are built for) and installs `python3-pycryptodome`,
+  `python3-virtualsmartcard` and `vsmartcard-vpcd` as requirements. The rig works as a user with
+  passwordless sudo as it does as root (`tools/vpcsc/up.sh`, `down.sh`), `up.sh` stops before it starts
+  the card process when nothing listens on the vpcd port, and the `pcscd_restart` model no longer passes
+  when the stop of pcscd was refused. Run on a hosted runner in dispatches on 2026-12-18, the first from
+  a throwaway branch; no scheduled run had run them when this was written (pull request #234).
 - The coverage ratchet passes again on `main`. The baseline had not moved since 12 December (`ba179ae`)
   while 285 commits landed, and the nightly read red five nights in a row. One unreachable branch was
   removed: `readBalanceRow` defaulted a column that is `NOT NULL`. One contract was pinned by a unit test:

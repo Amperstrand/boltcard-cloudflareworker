@@ -12,13 +12,75 @@
 // The probes are files beside this test; each prints one JSON document.
 
 import { describe, expect, it } from "vitest";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { REPO_ROOT, runGuardedPython } from "./guardedShell.mjs";
 
 const ROUNDTRIP_PY = process.env.VPCSC_ROUNDTRIP_PY || path.join(REPO_ROOT, "tools", "vpcsc", "roundtrip.py");
 const STATE_DIR = path.join(REPO_ROOT, ".wrangler", "vpcsc");
+
+const RESTART_UNIT = "pcscd-lane-stub";
+const RESTART_SERVICE = `${RESTART_UNIT}.service`;
+const READ_FAILURE = "RuntimeError: Failed to transmit with protocol T1. Service not available. (0x8010001D)";
+
+const STOP_STUBS: Record<string, string> = {
+  sudo: [
+    'state="${STUB_VPCSC_STATE_DIR:?}"',
+    `python3 -c 'import json, sys; print(json.dumps(sys.argv[1:]))' "$@" >> "$state/sudo.log"`,
+    '[ "$1" = "-n" ] || exit 97',
+    "shift",
+    'if [ "$1" = "true" ] && [ "$#" -eq 1 ]; then exit "${STUB_SUDO_EXIT:?}"; fi',
+    "STUB_VIA_SUDO=1",
+    "export STUB_VIA_SUDO",
+    'exec "$@"',
+  ].join("\n"),
+  systemctl: [
+    'case "$1" in',
+    '  stop) exit "${STUB_STOP_EXIT:?}" ;;',
+    "esac",
+    "exit 97",
+  ].join("\n"),
+};
+
+let restartProbe: Promise<unknown> | undefined;
+
+function runRestartProbe(): Promise<unknown> {
+  restartProbe ??= (async () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "bcw-vpcsc-restart-"));
+    const stubs = path.join(cwd, "stubs");
+    const logs = path.join(cwd, "logs");
+    try {
+      mkdirSync(stubs);
+      mkdirSync(logs);
+      for (const [name, body] of Object.entries(STOP_STUBS)) {
+        writeFileSync(path.join(stubs, name), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+      }
+      const res = await runGuardedPython([path.join(import.meta.dirname, "pcscdRestartStop.probe.py"), ROUNDTRIP_PY], {
+        cwd,
+        pathDirs: [stubs],
+        env: { STUB_VPCSC_STATE_DIR: logs },
+      });
+      expect(res.exitCode, `pcscdRestartStop.probe.py exited ${res.exitCode}\n${res.stderr}`).toBe(0);
+      return JSON.parse(res.stdout);
+    } finally {
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  })();
+  return restartProbe;
+}
+
+interface RestartProbe {
+  stop_command: {
+    root: string[] | null;
+    user_with_sudo: string[] | null;
+    user_without_sudo: string[] | null;
+    no_sudo_binary: string[] | null;
+  };
+  probe: Record<"stop_refused" | "stop_ok_read_fails" | "stop_ok_read_succeeds", { rc: number; stdout: string; stderr: string }>;
+  phase: Record<"root_stop_refused" | "root_stop_ok" | "user_with_sudo_stop_ok", { ok: boolean; detail: string }>;
+  sudo_calls: string[][];
+}
 
 async function runProbe(name: string): Promise<unknown> {
   const cwd = mkdtempSync(path.join(tmpdir(), "bcw-vpcsc-roundtrip-"));
@@ -102,7 +164,44 @@ describe("tools/vpcsc/roundtrip.py: the pcscd_restart probe releases its connect
       guard_sees_connect: true,
       guard_sees_stop: true,
       guard_sees_the_read: true,
-      guard_sees_exit: 2,
+      guard_sees_exit: 3,
     });
+  });
+});
+
+describe("tools/vpcsc/roundtrip.py: the pcscd_restart model stops the daemon the rig started", () => {
+  it("stops the lane-private pcscd as the user the rig runs as", async () => {
+    const doc = (await runRestartProbe()) as RestartProbe;
+    expect(doc.stop_command).toEqual({
+      root: ["systemctl", "stop", RESTART_SERVICE],
+      user_with_sudo: ["sudo", "-n", "systemctl", "stop", RESTART_SERVICE],
+      user_without_sudo: ["systemctl", "stop", RESTART_SERVICE],
+      no_sudo_binary: ["systemctl", "stop", RESTART_SERVICE],
+    });
+  });
+
+  it("does not pass the phase when the stop was refused", async () => {
+    const doc = (await runRestartProbe()) as RestartProbe;
+    expect(doc.probe.stop_refused.rc).toBe(4);
+    expect(doc.probe.stop_refused.stdout).toBe("");
+    expect(doc.probe.stop_refused.stderr).toContain("pcscd was not stopped");
+    expect(doc.probe.stop_refused.stderr).not.toContain("Traceback");
+    expect(doc.phase.root_stop_refused).toEqual({
+      ok: false,
+      detail: expect.stringContaining("rc=4 err=pcscd was not stopped"),
+    });
+  });
+
+  it("passes the phase when the daemon is gone and the read fails, and not when the read succeeds", async () => {
+    const doc = (await runRestartProbe()) as RestartProbe;
+    expect(doc.probe.stop_ok_read_fails).toEqual({ rc: 2, stdout: "", stderr: expect.stringContaining(READ_FAILURE) });
+    expect(doc.probe.stop_ok_read_succeeds).toEqual({ rc: 0, stdout: "UNEXPECTED_SUCCESS\n", stderr: "" });
+    expect(doc.phase.root_stop_ok).toEqual({ ok: true, detail: `rc=2 err=${READ_FAILURE}` });
+  });
+
+  it("stops it through sudo where the rig runs as a user with passwordless sudo", async () => {
+    const doc = (await runRestartProbe()) as RestartProbe;
+    expect(doc.phase.user_with_sudo_stop_ok).toEqual({ ok: true, detail: `rc=2 err=${READ_FAILURE}` });
+    expect(doc.sudo_calls).toContainEqual(["-n", "systemctl", "stop", RESTART_SERVICE]);
   });
 });

@@ -156,19 +156,15 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
       - run: pnpm install --frozen-lockfile
-      - name: Install PC/SC packages (best-effort for vpcd driver)
+      - name: Install PC/SC packages
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pcscd libpcsclite-dev swig python3-venv
-          # vsmartcard-vpcd is not in stock Ubuntu repositories on all runners; install if available.
-          sudo apt-get install -y --no-install-recommends vsmartcard-vpcd || true
+          sudo apt-get install -y --no-install-recommends pcscd libpcsclite-dev swig python3-venv python3-pycryptodome python3-virtualsmartcard vsmartcard-vpcd
       - name: Check virtual PC/SC capabilities and run roundtrip
         run: |
           mkdir -p test-results/vpcsc
+          echo "python3=$(command -v python3) ($(python3 --version 2>&1))"
           PCSCD_BIN="${VPCSC_PCSCD_BIN:-/usr/sbin/pcscd}"
           VPCD_DRIVER="${VPCSC_DRIVER:-/usr/lib/pcsc/drivers/serial/libifdvpcd.so}"
           HOST_IMPORTS=(Cryptodome virtualsmartcard)
