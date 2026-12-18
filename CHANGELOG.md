@@ -122,9 +122,9 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
-- The stylesheet served by the Worker is built again. The bytes of `public/static/css/tailwind.css` and
-  `static/tailwind-css.ts` had last been built on 26 August; five utilities that the pages use since 11 December
-  were missing from the served stylesheet: `grid-cols-8` (the header and every row of the card table on
+- The stylesheet served by the Worker is built again. The stylesheet carried by `public/static/css/tailwind.css`
+  and `static/tailwind-css.ts` had last been built on 26 August; five utilities that the pages use since
+  11 December were missing from the served stylesheet: `grid-cols-8` (the header and every row of the card table on
   `/operator/cards`), `bg-gray-900/90` (the NFC hold bar of every page), `text-amber-400/90` (the notice of
   `/operator/refund`), `bg-amber-900/60` and `text-amber-100` (`/operator/reconciliation`). The build now follows
   the lockfile's Tailwind (4.3.5; the artifact was built with 4.3.3), and a unit test in
