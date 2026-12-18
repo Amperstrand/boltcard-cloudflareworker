@@ -324,6 +324,83 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(csv.split("\n").at(-1)).toBe("# truncated: page_limit after 1 page; the newest events are not in this file");
   });
 
+  it("the budget ending inside a page is a cut too: the line counts the page, and the file holds what was read (issue #216)", async () => {
+    const clockThatJumpsAfterTheStart = (): (() => number) => {
+      let calls = 0;
+      return () => {
+        calls += 1;
+        return calls === 1 ? 0 : 60;
+      };
+    };
+    const onePageOf250: MockKvDouble = {
+      list: async () => ({
+        keys: Array.from({ length: 250 }, (_, i) => ({ name: `audit_log:${1000 + i}-k` })),
+        list_complete: true,
+        cacheStatus: null,
+      }),
+      get: async (key: string) => eventOf(key),
+    };
+
+    const csvResp = await handleAuditExport(new Request("https://example.com/operator/audit/export?format=csv"), makeEnv(onePageOf250), {
+      timeBudgetMs: 50,
+      now: clockThatJumpsAfterTheStart(),
+    });
+    const lines = (await csvResp.text()).split("\n");
+    expect(lines).toHaveLength(102);
+    expect(lines.at(-1)).toBe("# truncated: time_budget after 1 page; the newest events are not in this file");
+    expect(csvResp.headers.get("X-Audit-Export-Count")).toBe("100");
+    expect(csvResp.headers.get("X-Audit-Export-Pages")).toBe("1");
+
+    const body = (await (
+      await handleAuditExport(new Request("https://example.com/operator/audit/export?format=json"), makeEnv(onePageOf250), {
+        timeBudgetMs: 50,
+        now: clockThatJumpsAfterTheStart(),
+      })
+    ).json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: true, reason: "time_budget", pages: 1 });
+    expect(body.events).toHaveLength(100);
+  });
+
+  it("a cut CSV with a limit keeps its line, and the line counts pages, not rows (issue #216)", async () => {
+    const lines = (await (await exportAs("csv", storeWithMorePages(), { maxPages: 2, query: "&limit=1" })).text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]!.startsWith("1002,")).toBe(true);
+    expect(lines[2]).toBe("# truncated: page_limit after 2 pages; the newest events are not in this file");
+  });
+
+  it("a store that ends exactly at the page bound is whole: no cut is declared (issue #216)", async () => {
+    const twoPagesThenComplete = (): MockKvDouble => {
+      let page = 0;
+      return {
+        list: async () => {
+          page += 1;
+          return { keys: [{ name: `audit_log:${1000 + page}-k` }], list_complete: page === 2, cursor: `c-${page}`, cacheStatus: null };
+        },
+        get: async (key: string) => eventOf(key),
+      };
+    };
+
+    const body = (await (await exportAs("json", twoPagesThenComplete(), { maxPages: 2 })).json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: false, reason: null, pages: 2 });
+    const lines = (await (await exportAs("csv", twoPagesThenComplete(), { maxPages: 2 })).text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines.some((line) => line.startsWith("#"))).toBe(false);
+  });
+
+  it("a cut whose pages hold entries the store did not answer keeps its line, and the unread are counted as before (issue #216)", async () => {
+    const morePages = storeWithMorePages();
+    const kv: MockKvDouble = {
+      list: morePages.list,
+      get: async (key: string) => (key.endsWith("1-k") ? null : eventOf(key)),
+    };
+
+    const csvResp = await exportAs("csv", kv, { maxPages: 2 });
+    const lines = (await csvResp.text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines.at(-1)).toBe("# truncated: page_limit after 2 pages; the newest events are not in this file");
+    expect(csvResp.headers.get("X-Audit-Export-Unread")).toBe("1");
+  });
+
   it("the limit narrows the events and leaves what the download says about itself alone (issue #216)", async () => {
     const resp = await exportAs("json", storeWithMorePages(), { maxPages: 2, query: "&limit=1" });
     const body = (await resp.json()) as AuditExportJson;

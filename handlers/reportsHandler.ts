@@ -38,21 +38,30 @@ export interface AuditExportJson {
 }
 
 /** Which end of the log a cut leaves out of the download. */
-export type AuditExportMissingEnd = "newest" | "oldest";
+type AuditExportMissingEnd = "newest" | "oldest";
 
-interface CollectedAuditEvents {
-  events: Record<string, unknown>[];
-  pagesRead: number;
-  truncated: boolean;
-  truncatedReason: AuditExportTruncatedReason | null;
-  /** The listed entries that could not be read: the store answered nothing, or not an event (issue #204). */
-  unread: number;
-  /** The export reads from the oldest key, so a cut leaves out the newest events. */
-  missingEnd: AuditExportMissingEnd | null;
+/** A cut always names its reason and the end it leaves out: the two cannot be missing from a cut. */
+interface AuditExportCut {
+  truncated: true;
+  truncatedReason: AuditExportTruncatedReason;
+  missingEnd: AuditExportMissingEnd;
 }
 
+interface WholeAuditExport {
+  truncated: false;
+  truncatedReason: null;
+  missingEnd: null;
+}
+
+type CollectedAuditEvents = {
+  events: Record<string, unknown>[];
+  pagesRead: number;
+  /** The listed entries that could not be read: the store answered nothing, or not an event (issue #204). */
+  unread: number;
+} & (AuditExportCut | WholeAuditExport);
+
 /** What a cut download says of itself: the reason, the pages read, and the end that is missing (issue #216). */
-export function auditExportCutNotice(reason: AuditExportTruncatedReason, pages: number, missingEnd: AuditExportMissingEnd): string {
+function auditExportCutNotice(reason: AuditExportTruncatedReason, pages: number, missingEnd: AuditExportMissingEnd): string {
   return `truncated: ${reason} after ${pages} ${pages === 1 ? "page" : "pages"}; the ${missingEnd} events are not in this file`;
 }
 
@@ -85,8 +94,8 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
   const events: Record<string, unknown>[] = [];
   let cursor: string | undefined;
   let pagesRead = 0;
-  let truncated = false;
-  let truncatedReason: AuditExportTruncatedReason | null = null;
+  // The export reads from the oldest key, so a cut leaves out the newest events.
+  let cut: AuditExportCut | null = null;
   // What could not be read is counted and said once: it used to be dropped without a trace (issue #204).
   let missing = 0;
   let malformed = 0;
@@ -94,8 +103,7 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
 
   for (let page = 0; page < maxPages; page++) {
     if (page > 0 && now() - startedAt >= timeBudgetMs) {
-      truncated = true;
-      truncatedReason = "time_budget";
+      cut = { truncated: true, truncatedReason: "time_budget", missingEnd: "newest" };
       break;
     }
 
@@ -117,8 +125,7 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
 
     for (let i = 0; i < pageKeys.length; i += KV_GET_BATCH_SIZE) {
       if (i > 0 && now() - startedAt >= timeBudgetMs) {
-        truncated = true;
-        truncatedReason = "time_budget";
+        cut = { truncated: true, truncatedReason: "time_budget", missingEnd: "newest" };
         break;
       }
       const batch = pageKeys.slice(i, i + KV_GET_BATCH_SIZE);
@@ -141,13 +148,12 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
       }
     }
 
-    if (truncated) break;
+    if (cut) break;
     if (listResult.list_complete) break;
     cursor = listResult.cursor;
     if (!cursor) break;
     if (page === maxPages - 1) {
-      truncated = true;
-      truncatedReason = "page_limit";
+      cut = { truncated: true, truncatedReason: "page_limit", missingEnd: "newest" };
     }
   }
 
@@ -175,15 +181,17 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
     return String(b.id ?? "").localeCompare(String(a.id ?? ""));
   });
 
-  if (truncated) {
+  if (cut) {
     logger.warn("Audit export stopped at work bound", {
       pagesRead,
       events: events.length,
-      reason: truncatedReason,
+      reason: cut.truncatedReason,
     });
   }
 
-  return { events, pagesRead, truncated, truncatedReason, unread: missing + malformed, missingEnd: truncated ? "newest" : null };
+  return cut
+    ? { events, pagesRead, unread: missing + malformed, ...cut }
+    : { events, pagesRead, unread: missing + malformed, truncated: false, truncatedReason: null, missingEnd: null };
 }
 
 export async function handleAuditExport(
@@ -214,7 +222,7 @@ export async function handleAuditExport(
       "X-Audit-Export-Count": String(events.length),
       "X-Audit-Export-Unread": String(collected.unread),
     };
-    if (collected.truncated && collected.truncatedReason) {
+    if (collected.truncated) {
       commonHeaders["X-Audit-Export-Truncated-Reason"] = collected.truncatedReason;
     }
 
@@ -253,7 +261,7 @@ export async function handleAuditExport(
       ].join(","));
     }
 
-    if (collected.truncated && collected.truncatedReason && collected.missingEnd) {
+    if (collected.truncated) {
       rows.push(`# ${auditExportCutNotice(collected.truncatedReason, collected.pagesRead, collected.missingEnd)}`);
     }
 
