@@ -156,9 +156,6 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.12"
       - run: pnpm install --frozen-lockfile
       - name: Install PC/SC packages (best-effort for vpcd driver)
         run: |
@@ -166,6 +163,23 @@ jobs:
           sudo apt-get install -y --no-install-recommends pcscd libpcsclite-dev swig python3-venv
           # vsmartcard-vpcd is not in stock Ubuntu repositories on all runners; install if available.
           sudo apt-get install -y --no-install-recommends vsmartcard-vpcd || true
+          sudo apt-get install -y --no-install-recommends python3-pycryptodome python3-virtualsmartcard || true
+      - name: PROBE (throwaway branch, never merged)
+        run: |
+          {
+            echo "probe: user=$(id) euid=$(id -u) ubuntu=$(. /etc/os-release && echo $VERSION_ID)"
+            echo "probe: python3=$(command -v python3) $(python3 --version)"
+            python3 -c "import Cryptodome, virtualsmartcard; print('probe: host imports OK')" || echo "probe: host imports FAILED"
+            ls /usr/lib/pcsc/drivers/serial/ 2>/dev/null | sed 's/^/probe: driver dir: /' || echo "probe: no serial driver dir"
+            command -v vpcd || echo "probe: no vpcd binary"
+            dpkg -l pcscd vsmartcard-vpcd python3-virtualsmartcard python3-pycryptodome 2>/dev/null | awk '/^[a-z][a-z] /{print "probe: apt " $2, $3}'
+            sudo -n true 2>/dev/null && echo "probe: passwordless sudo OK" || echo "probe: NO passwordless sudo"
+            systemd-run --unit=vpcsc-probe-user --quiet true && echo "probe: systemd-run as user OK" || echo "probe: systemd-run as user FAILED"
+            sudo -n systemd-run --unit=vpcsc-probe-root --quiet true && echo "probe: sudo systemd-run OK" || echo "probe: sudo systemd-run FAILED"
+            command -v systemd-socket-activate || echo "probe: no systemd-socket-activate"
+            XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-system-running 2>/dev/null && echo "probe: user manager running" || echo "probe: user manager not running"
+            sudo -n systemctl stop vpcsc-probe-root.service 2>/dev/null; true
+          }
       - name: Check virtual PC/SC capabilities and run roundtrip
         run: |
           mkdir -p test-results/vpcsc
