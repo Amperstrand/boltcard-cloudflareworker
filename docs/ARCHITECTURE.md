@@ -314,7 +314,9 @@ reconciliation (same document).
 
 Reports are derived from KV records that are written after the ledger has answered, so they are eventually
 consistent and not a snapshot. The audit log (`utils/auditLog.ts`) appends one record per operator answer,
-an absorbed retry included, and is therefore at least once. Shift summaries (`utils/shiftSummary.ts`) are
+an absorbed retry included, and is therefore at least once. A top-up made from the login page is recorded
+like one made from the operator page, under the operator's shift and with `via: "login_page"`
+(`handlers/loginActions.ts`, D-046). Shift summaries (`utils/shiftSummary.ts`) are
 totals derived on read from append-only records; an operation that carries an idempotency key is counted
 once (D-039). The venue totals cover every shift found; the per-shift table lists the `MAX_SHIFT_SUMMARIES`
 (200) most recent rows and `/operator/reconciliation/data` says how many it omitted (`totalShifts`,

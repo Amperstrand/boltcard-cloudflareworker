@@ -122,6 +122,12 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- A top-up made from the login page (`POST /login`, `action: "top-up"`) is in the audit log, the shift
+  totals and the reconciliation figures, as a top-up from the operator page is. It reached the card's
+  balance and nothing else, so those reports left it out. The record is written under the operator's
+  shift and says where it came from (`via: "login_page"`; D-046). A top-up the ledger refuses is not
+  recorded. Unit cases in `tests/loginHandler.test.ts` and an integration file,
+  `tests/integration/loginTopupRecord.test.ts`; red with the record removed (#237, issue #218).
 - The stylesheet served by the Worker is built again. The stylesheet carried by `public/static/css/tailwind.css`
   and `static/tailwind-css.ts` had last been built on 26 August; five utilities that the pages use since
   11 December were missing from the served stylesheet: `grid-cols-8` (the header and every row of the card table on
