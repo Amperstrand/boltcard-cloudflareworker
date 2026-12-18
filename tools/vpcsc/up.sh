@@ -79,6 +79,9 @@ if [ ! -S "$CSOCK" ]; then
   exit 1
 fi
 
+if [ "$(id -u)" -ne 0 ]; then "${SUDO[@]}" chmod a+rw "$CSOCK" 2>/dev/null || true; fi
+ls -l "$CSOCK" >&2 || true
+
 echo "$UNIT_NAME" > "$STATE_DIR/unit.name"
 echo "$CSOCK" > "$STATE_DIR/csock.path"
 
