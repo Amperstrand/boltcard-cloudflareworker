@@ -420,10 +420,10 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 - Its tests (`tests/ci/liveSmoke.test.ts`) run it under `tests/ci/liveSmokePreload.mjs`, which answers its requests from a list and guards the network modules; never run the script by hand
 
 ### Commands
-- Run all: `npm run test:all` (unit → DO → integration)
+- Run all: `npm run test:all` (unit → DO → integration → fault)
 - Local Worker: `npm run dev` (loopback, free port, isolated storage), `npm run dev:status`, `npm run dev:logs`, `npm run dev:stop`, `npm run dev:reset`
 - Browser suite against an isolated local Worker: `npm run test:e2e:local`
-- Fault suite: `npx vitest run --config tests/fault/vitest.fault.config.js` (`FAULT_STRICT=1` asserts the documented outcome instead of the observed one)
+- Fault suite: `npm run test:fault` (`npx vitest run --config tests/fault/vitest.fault.config.js`; `FAULT_STRICT=1` asserts the documented outcome instead of the observed one). It runs before every merge as the `Fault-injection suite` step of `ci.yml`, judged by the results check, and is the last tier of `npm run test:all`
 - Ledger model: `bash tests/ledger/run-ledger-model.sh` (`LEDGER_STRICT=1 ... -t FINDING` runs the finding reproductions; `LEDGER_SEED`, `LEDGER_NUM_RUNS`, `LEDGER_STRESS=1`)
 - Adapter contracts: `npx vitest run tests/adapters` (in-process fakes). Real node, opt-in, local only: `tests/regtest/run-clnrest-contract.sh` (Docker, regtest)
 - Virtual reader: `tools/vpcsc/up.sh`, `tools/vpcsc/roundtrip.py`, `tools/vpcsc/down.sh`. Hardware discovery: `bash tools/hw/discover.sh`

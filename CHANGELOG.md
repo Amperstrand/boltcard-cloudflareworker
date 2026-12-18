@@ -11,6 +11,11 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- The fault-injection suite runs before a merge: a `Fault-injection suite` step of `ci.yml`'s `test`
+  job, judged by the results check on its own report (tier `fault`, floor 60), and the last tier of
+  `npm run test:all` (the new `test:fault`). Until now only the nightly ran it, after the deploy. The
+  deploy jobs are unchanged. `tests/ci/workflows.test.ts` holds the step, the check, the two scripts
+  and the tier; six mutations fail it (#232).
 - An integration test for issue #149 through the real router: a tap whose block also decodes under an
   unrelated candidate key listed first is still the card's tap, and the other reading asked for on its own is
   refused. Red with the first-match decoder restored (#231).
