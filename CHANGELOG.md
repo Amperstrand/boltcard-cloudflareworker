@@ -122,6 +122,13 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The stylesheet served by the Worker is built again. The stylesheet carried by `public/static/css/tailwind.css`
+  and `static/tailwind-css.ts` had last been built on 26 August; five utilities that the pages use since
+  11 December were missing from the served stylesheet: `grid-cols-8` (the header and every row of the card table on
+  `/operator/cards`), `bg-gray-900/90` (the NFC hold bar of every page), `text-amber-400/90` (the notice of
+  `/operator/refund`), `bg-amber-900/60` and `text-amber-100` (`/operator/reconciliation`). The build now follows
+  the lockfile's Tailwind (4.3.5; the artifact was built with 4.3.3), and a unit test in
+  `tests/buildProvenance.test.ts` fails while the committed stylesheet differs from a fresh build (#235).
 - The `vpcsc-roundtrip` job of the nightly runs its 15 phases on the hosted runner instead of being
   green without them. It keeps the image's own `python3` (it no longer uses `actions/setup-python`,
   which put a Python ahead of the one the packages are built for) and installs `python3-pycryptodome`,

@@ -1,8 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   getCiWorkflowStepRun,
   type IsolatedBashRunOptions,
+  REPO_ROOT,
   runWorkflowStep,
 } from "./ci/buildProvenanceHarness.js";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
@@ -501,6 +506,84 @@ async function sha256Prefix12(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
 }
 
+function lockedTailwindCliPackagePath(): string {
+  return createRequire(import.meta.url).resolve("@tailwindcss/cli/package.json");
+}
+
+function tailwindCliEnvironment(cliPackagePath: string): NodeJS.ProcessEnv {
+  const ownNodeModules = path.dirname(path.dirname(path.dirname(cliPackagePath)));
+  const nodePath = [ownNodeModules, process.env.NODE_PATH].filter(Boolean).join(path.delimiter);
+  return { ...process.env, NODE_PATH: nodePath };
+}
+
+function buildTailwindCssFromSources(): string {
+  const cliPackagePath = lockedTailwindCliPackagePath();
+  const cliPackage = JSON.parse(readFileSync(cliPackagePath, "utf8")) as { bin?: Record<string, string> };
+  const cliBin = cliPackage.bin?.tailwindcss;
+  if (!cliBin) {
+    throw new Error("@tailwindcss/cli declares no tailwindcss bin");
+  }
+  const outDir = mkdtempSync(path.join(tmpdir(), "boltcard-tailwind-"));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(path.dirname(cliPackagePath), cliBin),
+        "-i",
+        "src/input.css",
+        "-o",
+        path.join(outDir, "tailwind.css"),
+        "--minify",
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8", env: tailwindCliEnvironment(cliPackagePath) }
+    );
+    if (result.status !== 0) {
+      throw new Error(`the Tailwind CLI of the lockfile exited with ${result.status}: ${result.stderr}`);
+    }
+    return readFileSync(path.join(outDir, "tailwind.css"), "utf8");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
+const CLASS_SELECTOR =
+  /(?<![\w/])\.(-?(?:[_a-zA-Z]|\\[0-9a-f]{1,6} ?|\\.)(?:[-_a-zA-Z0-9]|\\[0-9a-f]{1,6} ?|\\.)*)(?=[\s,{):>~+*\[\]]|$)/g;
+
+function classSelectors(css: string): Set<string> {
+  return new Set(
+    Array.from(css.matchAll(CLASS_SELECTOR), ([, name]) =>
+      (name ?? "")
+        .replace(/\\([0-9a-f]{1,6}) ?/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+        .replace(/\\(.)/gs, "$1")
+    )
+  );
+}
+
+function excerptAt(text: string, position: number): string {
+  return JSON.stringify(text.slice(position, position + 24));
+}
+
+function describeStylesheetDrift(committed: string, fresh: string): string {
+  const committedClasses = classSelectors(committed);
+  const freshClasses = classSelectors(fresh);
+  const onlyFresh = Array.from(freshClasses).filter((name) => !committedClasses.has(name));
+  const onlyCommitted = Array.from(committedClasses).filter((name) => !freshClasses.has(name));
+  let firstDifference = 0;
+  while (firstDifference < committed.length && committed[firstDifference] === fresh[firstDifference]) {
+    firstDifference += 1;
+  }
+  const sizes = `committed: ${committed.length} characters, fresh: ${fresh.length} characters`;
+  return [
+    "the committed stylesheet is not what the locked Tailwind builds from the current sources",
+    `  ${sizes}, first difference at character ${firstDifference} (0-based)`,
+    `  committed there: ${excerptAt(committed, firstDifference)}`,
+    `  fresh there: ${excerptAt(fresh, firstDifference)}`,
+    `  class selectors only in the fresh build: ${onlyFresh.join(" ") || "none"}`,
+    `  class selectors only in the committed build: ${onlyCommitted.join(" ") || "none"}`,
+    "  fix: run npm run build:css and commit public/static/css/tailwind.css and static/tailwind-css.ts",
+  ].join("\n");
+}
+
 describe("shell asset content hashes and static-script audit", () => {
   it("computes TAILWIND_CSS_HASH matching the served CSS bytes and sync-tailwind-css output", async () => {
     const expected = await sha256Prefix12(TAILWIND_CSS);
@@ -517,6 +600,44 @@ describe("shell asset content hashes and static-script audit", () => {
     const moduleSource = buildTailwindCssModule(sampleCss);
     expect(moduleSource).toContain(`export const TAILWIND_CSS = \`${sampleCss}\`;`);
     expect(moduleSource).toContain(`export const TAILWIND_CSS_HASH = "${sampleHash}";`);
+  });
+
+  it("runs the Tailwind CLI as its bin shim does, with the node_modules directory of its own package on NODE_PATH", () => {
+    const cliPackagePath = lockedTailwindCliPackagePath();
+    const ownNodeModules = path.dirname(path.dirname(path.dirname(cliPackagePath)));
+    expect(tailwindCliEnvironment(cliPackagePath).NODE_PATH?.split(path.delimiter)).toContain(ownNodeModules);
+    expect(existsSync(path.join(ownNodeModules, "tailwindcss", "package.json"))).toBe(true);
+  });
+
+  it("the committed stylesheet is what the locked Tailwind builds from the current sources", () => {
+    const diskCss = readFileSync(new URL("../public/static/css/tailwind.css", import.meta.url), "utf8");
+    const freshCss = buildTailwindCssFromSources();
+    if (diskCss !== freshCss) {
+      throw new Error(describeStylesheetDrift(diskCss, freshCss));
+    }
+  }, 60_000);
+
+  it("the drift message names a state variant, an escaped leading digit and an arbitrary property (samples the build cannot pick up from this file)", () => {
+    const firstRule = ".alpha{color:red}";
+    const secondRule = ".beta{color:blue}";
+    const fresh = [
+      firstRule,
+      ".hover\\:zq-17:hover{margin-top:4.25rem}",
+      ".\\32 xl\\:zq-17{margin-top:4.25rem}",
+      ".\\[DISPLAY\\:CONTENTS\\]{display:contents}",
+      ".zq-1\\/3{width:33.333333%}",
+      secondRule,
+    ].join("");
+    const committed = firstRule + secondRule;
+    const at = firstRule.length + 1;
+    const message = describeStylesheetDrift(committed, fresh);
+    expect(message).toContain(
+      "class selectors only in the fresh build: hover:zq-17 2xl:zq-17 [DISPLAY:CONTENTS] zq-1/3"
+    );
+    expect(message).toContain("class selectors only in the committed build: none");
+    expect(message).toContain(`first difference at character ${at} (0-based)`);
+    expect(message).toContain(`committed there: ${JSON.stringify(committed.slice(at, at + 24))}`);
+    expect(message).toContain(`fresh there: ${JSON.stringify(fresh.slice(at, at + 24))}`);
   });
 
   it("passes static-script audit on the repository checkout with no pageShell exemption", () => {
