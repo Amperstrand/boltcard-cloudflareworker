@@ -11,6 +11,12 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- An integration test for issue #149 through the real router: a tap whose block also decodes under an
+  unrelated candidate key listed first is still the card's tap, and the other reading asked for on its own is
+  refused. Red with the first-match decoder restored (#231).
+- The ledger model checks the balance read through the typed RPC (`rpcCardStore`, `getBalanceRpc`) against
+  the reference ledger after every command, as it already did for `/card/info` and the Durable Object's
+  exported rows, and pins that a card with no row answers `null`. Red with only the RPC method mutated (#231).
 - Follow-ups to the architecture rules and `AGENTS.md`, from the independent review of #223. The
   `utils-not-import-upward` rule now counts the `replayProtection.ts` barrel, which re-exports the card
   domain; the four modules that imported it before the rule existed are exempt by name, and another one
