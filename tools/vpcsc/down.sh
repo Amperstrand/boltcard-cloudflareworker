@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SUDO=()
+if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then SUDO=(sudo -n); fi
 
 # Stop ONLY the virtual card process and transient pcscd unit started by up.sh.
 # Never touches the system pcscd or any other lane's pcscd instance.
@@ -34,12 +36,13 @@ if [ -f "$STATE_DIR/vcard.pid" ]; then
   rm -f "$STATE_DIR/vcard.pid"
 fi
 
-if systemctl is-active --quiet "${UNIT_NAME}.service" 2>/dev/null; then
-  systemctl stop "${UNIT_NAME}.service" || true
+if "${SUDO[@]}" systemctl is-active --quiet "${UNIT_NAME}.service" 2>/dev/null; then
+  "${SUDO[@]}" systemctl stop "${UNIT_NAME}.service" || true
 fi
-systemctl reset-failed "${UNIT_NAME}.service" 2>/dev/null || true
+"${SUDO[@]}" systemctl reset-failed "${UNIT_NAME}.service" 2>/dev/null || true
 
-rm -f "$CSOCK" "$STATE_DIR/unit.name" "$STATE_DIR/csock.path"
+"${SUDO[@]}" rm -f "$CSOCK"
+rm -f "$STATE_DIR/unit.name" "$STATE_DIR/csock.path"
 
 # Verify nothing we started remains (anchored patterns: never match unrelated processes)
 if pgrep -af '^[^ ]*python[0-9.]* [^ ]*virtual_ntag424\.py' >/dev/null 2>&1; then

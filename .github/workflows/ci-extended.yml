@@ -178,8 +178,9 @@ jobs:
             sudo -n systemd-run --unit=vpcsc-probe-root --quiet true && echo "probe: sudo systemd-run OK" || echo "probe: sudo systemd-run FAILED"
             command -v systemd-socket-activate || echo "probe: no systemd-socket-activate"
             XDG_RUNTIME_DIR=/run/user/$(id -u) systemctl --user is-system-running 2>/dev/null && echo "probe: user manager running" || echo "probe: user manager not running"
-            sudo -n systemctl stop vpcsc-probe-root.service 2>/dev/null; true
+            sudo -n systemctl stop vpcsc-probe-root.service 2>/dev/null || true
           }
+          exit 0
       - name: Check virtual PC/SC capabilities and run roundtrip
         run: |
           mkdir -p test-results/vpcsc

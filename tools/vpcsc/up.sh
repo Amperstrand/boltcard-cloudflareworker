@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+SUDO=()
+if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then SUDO=(sudo -n); fi
 
 # Start a lane-private pcscd (transient systemd unit, nothing under /etc)
 # and the virtual NTAG 424 card process on port 35990 (0x8CB6).
@@ -55,7 +57,7 @@ rm -f "$CSOCK"
 # Start transient systemd unit for lane-private pcscd (never touches USB readers
 # or /etc; systemd-socket-activate passes LISTEN_FDS=1 on $CSOCK so pcscd does
 # not collide with /run/pcscd/pcscd.comm).
-systemd-run \
+"${SUDO[@]}" systemd-run \
   --unit="$UNIT_NAME" \
   --description="Lane-private pcscd for boltcard-cloudflareworker ($UNIT_NAME)" \
   --property="Environment=PCSCLITE_CSOCK_NAME=$CSOCK" \
@@ -73,7 +75,7 @@ done
 
 if [ ! -S "$CSOCK" ]; then
   echo "ERROR: pcscd socket $CSOCK did not appear" >&2
-  systemctl status "${UNIT_NAME}.service" --no-pager >&2 || true
+  "${SUDO[@]}" systemctl status "${UNIT_NAME}.service" --no-pager >&2 || true
   exit 1
 fi
 
