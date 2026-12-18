@@ -63,7 +63,7 @@ rm -f "$CSOCK"
   --property="Environment=PCSCLITE_CSOCK_NAME=$CSOCK" \
   --property="Environment=PCSCLITE_FILTER_IGNORE_READER_NAMES=Cherry:ACS:OMNIKEY:Gemalto" \
   /bin/systemd-socket-activate -l "$CSOCK" -- \
-  /usr/sbin/pcscd --foreground -c "$CONF_DIR" >/dev/null
+  /usr/sbin/pcscd --foreground -c "$CONF_DIR" --disable-polkit >/dev/null
 
 # Wait for pcscd socket
 for _ in $(seq 1 50); do
