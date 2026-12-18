@@ -295,7 +295,10 @@ describe("handleAuditExport error propagation and paging bounds", () => {
   };
 
   it("a download that is whole is an object that says so, and its CSV has no notice line (issue #216)", async () => {
-    const body = (await (await exportAs("json", wholeStore())).json()) as AuditExportJson;
+    const whole = await exportAs("json", wholeStore());
+    expect(whole.headers.get("X-Audit-Export-Truncated")).toBe("false");
+    expect(whole.headers.get("X-Audit-Export-Truncated-Reason")).toBeNull();
+    const body = (await whole.json()) as AuditExportJson;
     expect(body).toEqual({
       events: [expect.objectContaining({ id: "1001-b", timestamp: 1001 }), expect.objectContaining({ id: "1000-a", timestamp: 1000 })],
       truncated: false,

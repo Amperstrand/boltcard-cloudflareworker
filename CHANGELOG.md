@@ -136,8 +136,9 @@ state; the full account of a change is in the pull request.
   looked like the whole history; on the deployed store the time budget ends a download after about 11 pages,
   the oldest ones, and the newest events are missing. The CSV download ends with the line
   `# truncated: <reason> after <N> pages; the newest events are not in this file`; the JSON download carries
-  `truncated`, `reason` and `pages`, where `pages` counts a page that was cut inside its reads. A strict CSV
-  reader refuses a cut file. `truncated: false` means that no bound ended the download; it says nothing about a
+  `truncated`, `reason` and `pages`, where `pages` counts a page that was cut inside its reads. A CSV reader
+  that requires the same number of fields in every row refuses a cut file; a spreadsheet shows the line as a
+  last row with one cell. `truncated: false` means that no bound ended the download; it says nothing about a
   `limit`. A whole download is unchanged, apart from the JSON shape. The download is
   still incomplete when it is cut: it still reads from the oldest page (pull request #243, issue #216).
 - A top-up made from the login page (`POST /login`, `action: "top-up"`) is in the audit log, the shift
