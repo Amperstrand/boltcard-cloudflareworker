@@ -14,6 +14,7 @@ import {
 } from "./helpers.js";
 import { handleAuditExport, type AuditExportJson } from "../../handlers/reportsHandler.js";
 import { TEST_OPERATOR_AUTH } from "../testHelpers.js";
+import { NOW } from "../orderedKv.js";
 import type { Env } from "../../types/core.js";
 
 interface AuditExportEvent {
@@ -154,51 +155,49 @@ describe("Audit trail export and shift report", () => {
         expect(seqs[seqs.length - 1]).toBe(0);
         expect(new Set(seqs).size).toBe(probeCount);
 
+        // A limit hands over the first events of the whole download, and one above the page size is honoured.
+        const ids = events.map((ev) => ev.id);
         const top5Resp = await apiFetch("/operator/audit/export?format=json&limit=5");
         expect(top5Resp.status).toBe(200);
         const top5 = ((await top5Resp.json()) as AuditDownload).events;
         expect(top5).toHaveLength(5);
-        expect(top5.map((ev) => ev.details?.seq)).toEqual([
-          probeCount - 1,
-          probeCount - 2,
-          probeCount - 3,
-          probeCount - 4,
-          probeCount - 5,
-        ]);
+        expect(top5.map((ev) => ev.id)).toEqual(ids.slice(0, 5));
 
         const abovePageMaxResp = await apiFetch(`/operator/audit/export?format=json&limit=${KV_PAGE_MAX + 1}`);
         expect(abovePageMaxResp.status).toBe(200);
         const abovePageMax = ((await abovePageMaxResp.json()) as AuditDownload).events;
         expect(abovePageMax).toHaveLength(KV_PAGE_MAX + 1);
-        expect(abovePageMax[0]!.details?.seq).toBe(probeCount - 1);
+        expect(abovePageMax.map((ev) => ev.id)).toEqual(ids.slice(0, KV_PAGE_MAX + 1));
       } finally {
         await deleteKeys(seeded);
       }
     }, 60_000);
 
     it("a download that is cut says so in the file, on the store the route reads (issue #216)", async () => {
-      await exercisedCard();
-      const handlerEnv = { ...env, __TEST_OPERATOR_SESSION: TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION } as Env;
+      const { keys: seeded, tag } = await seedRecentProbeEvents(150);
+      try {
+        const handlerEnv = { ...env, __TEST_OPERATOR_SESSION: TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION } as Env;
+        // A fixed clock, so that the ranges the read walks are known: an event recorded after it is not in the download.
+        const bounds = { pageSize: 40, maxPages: 6, now: () => NOW };
 
-      const jsonResp = await handleAuditExport(
-        new Request("https://example.com/operator/audit/export?format=json"),
-        handlerEnv,
-        { pageSize: 1, maxPages: 1 },
-      );
-      expect(jsonResp.status).toBe(200);
-      const body = (await jsonResp.json()) as AuditExportJson;
-      expect(body).toMatchObject({ truncated: true, reason: "page_limit", pages: 1 });
-      expect(body.events).toHaveLength(1);
+        const jsonResp = await handleAuditExport(new Request("https://example.com/operator/audit/export?format=json"), handlerEnv, bounds);
+        expect(jsonResp.status).toBe(200);
+        const body = (await jsonResp.json()) as AuditDownload;
+        expect(body).toMatchObject({ truncated: true, reason: "page_limit", pages: 6 });
+        // Three listings find the clock's range of ten seconds, which holds nothing; three read the three ranges
+        // of sixteen and two thirds minutes before it. The hundred probes older than those are not in the download.
+        const seqs = body.events.filter((event) => event.details?.probe === tag).map((event) => event.details!.seq as number);
+        expect(seqs).toEqual(Array.from({ length: 50 }, (_, i) => 149 - i));
+        expect(body.events).toHaveLength(50);
 
-      const csvResp = await handleAuditExport(
-        new Request("https://example.com/operator/audit/export?format=csv"),
-        handlerEnv,
-        { pageSize: 1, maxPages: 1 },
-      );
-      expect(csvResp.status).toBe(200);
-      const lines = (await csvResp.text()).split("\n");
-      expect(lines).toHaveLength(3);
-      expect(lines.at(-1)).toBe("# truncated: page_limit after 1 page; the newest events are not in this file");
+        const csvResp = await handleAuditExport(new Request("https://example.com/operator/audit/export?format=csv"), handlerEnv, bounds);
+        expect(csvResp.status).toBe(200);
+        const lines = (await csvResp.text()).split("\n");
+        expect(lines).toHaveLength(body.events.length + 2);
+        expect(lines.at(-1)).toBe("# truncated: page_limit after 6 pages; the oldest events are not in this file");
+      } finally {
+        await deleteKeys(seeded);
+      }
     });
 
     it("rejects invalid limit parameters on audit export with 400", async () => {
@@ -410,49 +409,59 @@ describe("Audit trail export and shift report", () => {
   });
 });
 
-const PROBE_TS_BASE = 3_000_000_000_000;
+/** Write probe entries in an order that is not their keys' order, a hundred at a time; answers their keys. */
+async function putProbeEvents(items: Array<{ key: string; entry: AuditExportEvent }>): Promise<string[]> {
+  const insertionOrder = [...items.filter((_, idx) => idx % 2 === 1).reverse(), ...items.filter((_, idx) => idx % 2 === 0)];
+  const keys: string[] = [];
+  for (let i = 0; i < insertionOrder.length; i += 100) {
+    const batch = insertionOrder.slice(i, i + 100);
+    await Promise.all(batch.map(({ key, entry }) => env.UID_CONFIG.put(key, JSON.stringify(entry), { expirationTtl: 120 })));
+    for (const { key } of batch) keys.push(key);
+  }
+  return keys;
+}
 
+/**
+ * `count` probe events three days ago, within a second of one another, each in a key of its own whose place in the
+ * store's order is neither its event's nor the insertion's. An event recorded after the export's own clock is not
+ * in the download, so the keys are dated before now.
+ */
 async function seedMultiPageOutOfOrderProbeEvents(count: number): Promise<{ keys: string[]; tag: string }> {
   const tag = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
-  const items: Array<{ key: string; entry: AuditExportEvent }> = [];
-  for (let seq = 0; seq < count; seq++) {
-    const ts = PROBE_TS_BASE + seq;
-    let bucket: string;
-    if (seq === count - 1) {
-      bucket = "9999999999999";
-    } else if (seq % 2 === 0) {
-      bucket = String(count - 1 - seq).padStart(13, "0");
-    } else {
-      bucket = String(PROBE_TS_BASE + (count - 1 - seq));
-    }
-    const key = `audit_log:${bucket}-${tag}-${seq.toString(16).padStart(4, "0")}`;
+  const base = Date.now() - 3 * 24 * 60 * 60 * 1000;
+  // 7919 shares no factor with a count near a thousand, so the keys are spread over their second in an order of their own.
+  const items = Array.from({ length: count }, (_, seq) => {
+    const timestamp = base + seq;
     const entry: AuditExportEvent = {
-      id: `${ts}-${tag}-${seq}`,
-      timestamp: ts,
+      id: `${timestamp}-${tag}-${seq}`,
+      timestamp,
       action: "e2_probe",
       uid: null,
       operator: null,
       details: { probe: tag, seq },
     };
-    items.push({ key, entry });
-  }
+    return { key: `audit_log:${base + ((seq * 7919) % count)}-${tag}-${seq.toString(16).padStart(4, "0")}`, entry };
+  });
+  return { keys: await putProbeEvents(items), tag };
+}
 
-  const insertionOrder = [
-    ...items.filter((_, idx) => idx % 2 === 1).reverse(),
-    ...items.filter((_, idx) => idx % 2 === 0),
-  ];
-
-  const keys: string[] = [];
-  for (let i = 0; i < insertionOrder.length; i += 100) {
-    const batch = insertionOrder.slice(i, i + 100);
-    await Promise.all(
-      batch.map(({ key, entry }) =>
-        env.UID_CONFIG.put(key, JSON.stringify(entry), { expirationTtl: 120 }),
-      ),
-    );
-    for (const { key } of batch) keys.push(key);
-  }
-  return { keys, tag };
+/** `count` probe events, one a minute over the `count` minutes before the export clock; the newest has the highest `seq`. */
+async function seedRecentProbeEvents(count: number): Promise<{ keys: string[]; tag: string }> {
+  const tag = crypto.randomUUID().replace(/-/g, "").slice(0, 8);
+  const base = NOW - count * 60_000;
+  const items = Array.from({ length: count }, (_, seq) => {
+    const timestamp = base + seq * 60_000;
+    const entry: AuditExportEvent = {
+      id: `${timestamp}-${tag}-${seq}`,
+      timestamp,
+      action: "e2_probe",
+      uid: null,
+      operator: null,
+      details: { probe: tag, seq },
+    };
+    return { key: `audit_log:${timestamp}-${tag}-${seq.toString(16).padStart(4, "0")}`, entry };
+  });
+  return { keys: await putProbeEvents(items), tag };
 }
 
 async function deleteKeys(keys: string[]): Promise<void> {
