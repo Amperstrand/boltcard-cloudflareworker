@@ -1,8 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import {
   getCiWorkflowStepRun,
   type IsolatedBashRunOptions,
+  REPO_ROOT,
   runWorkflowStep,
 } from "./ci/buildProvenanceHarness.js";
 import { BUILD_REVISION, JS_FINGERPRINT, resolveBuildRevision } from "../utils/buildInfo.js";
@@ -501,6 +506,61 @@ async function sha256Prefix12(text: string): Promise<string> {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 12);
 }
 
+function buildTailwindCssFromSources(): string {
+  const cliPackagePath = createRequire(import.meta.url).resolve("@tailwindcss/cli/package.json");
+  const cliPackage = JSON.parse(readFileSync(cliPackagePath, "utf8")) as { bin?: Record<string, string> };
+  const cliBin = cliPackage.bin?.tailwindcss;
+  if (!cliBin) {
+    throw new Error("@tailwindcss/cli declares no tailwindcss bin");
+  }
+  const outDir = mkdtempSync(path.join(tmpdir(), "boltcard-tailwind-"));
+  try {
+    const result = spawnSync(
+      process.execPath,
+      [
+        path.join(path.dirname(cliPackagePath), cliBin),
+        "-i",
+        "src/input.css",
+        "-o",
+        path.join(outDir, "tailwind.css"),
+        "--minify",
+      ],
+      { cwd: REPO_ROOT, encoding: "utf8" }
+    );
+    if (result.status !== 0) {
+      throw new Error(`the Tailwind CLI of the lockfile exited with ${result.status}: ${result.stderr}`);
+    }
+    return readFileSync(path.join(outDir, "tailwind.css"), "utf8");
+  } finally {
+    rmSync(outDir, { recursive: true, force: true });
+  }
+}
+
+const CLASS_SELECTOR = /\.((?:[A-Za-z-]|\\(?!\[))(?:\\.|[\w/-])*)(?=[\s,{])/g;
+
+function classSelectors(css: string): Set<string> {
+  return new Set(Array.from(css.matchAll(CLASS_SELECTOR), (match) => match[1] ?? ""));
+}
+
+function describeStylesheetDrift(committed: string, fresh: string): string {
+  const committedClasses = classSelectors(committed);
+  const freshClasses = classSelectors(fresh);
+  const onlyFresh = Array.from(freshClasses).filter((name) => !committedClasses.has(name));
+  const onlyCommitted = Array.from(committedClasses).filter((name) => !freshClasses.has(name));
+  let firstDifference = 0;
+  while (firstDifference < committed.length && committed[firstDifference] === fresh[firstDifference]) {
+    firstDifference += 1;
+  }
+  const sizes = `committed: ${committed.length} bytes, fresh: ${fresh.length} bytes`;
+  return [
+    "the committed stylesheet is not what the locked Tailwind builds from the current sources",
+    `  ${sizes}, first difference at byte ${firstDifference}`,
+    `  class selectors only in the fresh build: ${onlyFresh.join(" ") || "none"}`,
+    `  class selectors only in the committed build: ${onlyCommitted.join(" ") || "none"}`,
+    "  fix: run npm run build:css and commit public/static/css/tailwind.css and static/tailwind-css.ts",
+  ].join("\n");
+}
+
 describe("shell asset content hashes and static-script audit", () => {
   it("computes TAILWIND_CSS_HASH matching the served CSS bytes and sync-tailwind-css output", async () => {
     const expected = await sha256Prefix12(TAILWIND_CSS);
@@ -518,6 +578,14 @@ describe("shell asset content hashes and static-script audit", () => {
     expect(moduleSource).toContain(`export const TAILWIND_CSS = \`${sampleCss}\`;`);
     expect(moduleSource).toContain(`export const TAILWIND_CSS_HASH = "${sampleHash}";`);
   });
+
+  it("the committed stylesheet is what the locked Tailwind builds from the current sources", () => {
+    const diskCss = readFileSync(new URL("../public/static/css/tailwind.css", import.meta.url), "utf8");
+    const freshCss = buildTailwindCssFromSources();
+    if (diskCss !== freshCss) {
+      throw new Error(describeStylesheetDrift(diskCss, freshCss));
+    }
+  }, 60_000);
 
   it("passes static-script audit on the repository checkout with no pageShell exemption", () => {
     const result = auditStaticScripts();

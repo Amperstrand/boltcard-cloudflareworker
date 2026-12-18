@@ -122,6 +122,13 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The stylesheet served by the Worker is built again. `public/static/css/tailwind.css` and
+  `static/tailwind-css.ts` had last been built on 26 August; five utilities that templates use since
+  11 December were missing from the served stylesheet: `grid-cols-8` (the header of
+  `/operator/cards`), `bg-gray-900/90` (the NFC hold bar of every page), `text-amber-400/90` (the notice
+  of `/operator/refund`), `bg-amber-900/60` and `text-amber-100` (`/operator/reconciliation`). The build
+  now follows the lockfile's Tailwind (4.3.5; the artifact was built with 4.3.3), and a unit test in
+  `tests/buildProvenance.test.ts` fails while the committed stylesheet differs from a fresh build.
 - The coverage ratchet passes again on `main`. The baseline had not moved since 12 December (`ba179ae`)
   while 285 commits landed, and the nightly read red five nights in a row. One unreachable branch was
   removed: `readBalanceRow` defaulted a column that is `NOT NULL`. One contract was pinned by a unit test:
