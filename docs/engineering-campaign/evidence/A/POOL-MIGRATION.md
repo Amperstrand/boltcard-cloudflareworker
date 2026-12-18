@@ -281,14 +281,13 @@ current tree. The logs of the coverage runs behind this section are listed in
   of 463: the failure arm of `refundHandler.ts:48`, and the arm of `posChargeHandler.ts:20`
   for a menu line without a price) in `main-int-1` and 56.15 % (the refund arm alone) in
   the other three. The `coverage:check` run, whose report the next run overwrote, was read
-  by the reviewer as 60.63 % and 55.93 %; its log shows the refund failure arm not hit and
-  every arm of `posChargeHandler.ts` hit, so its two missing arms are not those of
-  `main-int-1`. A third item that is not hit in every run is the version-mismatch refusal
-  of `lnurlwHandler.ts:115` and `:341` (two statements and two arms, which only add). The
-  worst combination seen is 0.44 points of the 0.5 tolerance; one more arm in such a run
-  turns the nightly red. The refund failure arm is hit at `ba179ae` (1 of 24 refunds), in
-  two runs of the tree of #230 (1 of 33, 1 of 26) and in none of the five runs on `main`
-  whose reports are kept (0 of 111).
+  by the reviewer as 60.63 % and 55.93 %; the per-file rows of its eight files in the kept
+  log are those of `main-int-1`, which agrees with that reading. A third item that is not
+  hit in every run is the version-mismatch refusal of `lnurlwHandler.ts:115` and `:341`
+  (two statements and two arms, which only add). The worst combination seen is 0.44 points
+  of the 0.5 tolerance; one more arm in such a run turns the nightly red. The refund
+  failure arm is hit at `ba179ae` (1 of 24 refunds), in two runs of the tree of #230 (1 of
+  33, 1 of 26) and in none of the five runs on `main` whose reports are kept (0 of 111).
 - **Added after the merge: the test #231 did not carry.** The ambiguous refusal in the
   legacy-family scan of `POST /api/identify-card` (`handlers/identifyCardHandler.ts:195-201`
   and `:216`, from #187) was exercised in no tier when #230 and #231 merged, and #231
