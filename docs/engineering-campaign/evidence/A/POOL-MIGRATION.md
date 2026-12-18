@@ -194,6 +194,82 @@ optional follow-up so baseline diffs stay attributable to one cause.
    assertions), remove `@vitest/coverage-istanbul` if unused, and regenerate
    `tests/coverage/baseline.json` (never mix Istanbul and V8 numbers in one baseline).
 
+### How Step 1 ended (2026-12-18)
+
+**Why the nightly was red: not the upgrades.** `tests/coverage/baseline.json` was last
+moved at `ba179ae` (12 December). The nightly has run five times since and failed every
+time, the first on 13 December at `60aa38f`, 22 merges later. #223 and #221 merged on
+17 December, after the fifth. In those 285 commits the inventory grew by 701 statements,
+87 functions and 515 branches and nobody moved the bar. The upgrades account for one item
+below (the 16 body-parse hits), and that is an inference.
+
+Items 4 to 6 were then done on the tree of #230 (`main` at `0c456e3` plus the two code
+changes below), in the order written: measure first, move the bar last. `ba179ae` was
+checked out into a scratch tree and its three tiers were run with coverage, so every
+drop could be read as a count beside the current tree.
+
+- **Item 4, answered.** No integration test sends a malformed body to a Durable Object
+  route, and `recordTapRead` (`card/taps.ts`) always sends well-formed JSON, so the 16
+  old hits of `tapHandlers.ts:371` were body reads that failed in flight. That fits the
+  old runner being torn down with calls still out; the mechanism was not traced. No test
+  is missing, and `tests/do` covers `bodyParse.ts` in full (34 hits).
+- **Two drops were fixed in code instead of written into the baseline.**
+  - `readBalanceRow` (`durableObjects/cardReplay/balanceHandlers.ts`, from #224) ended in
+    `?? 0` on a column that is `NOT NULL DEFAULT 0` in every schema version, with every
+    write binding a number: a branch nothing can reach, and the whole of the `merged`
+    failure for `durableObjects/cardReplay` (95.17 % to 95.04 % of branches, as the
+    ratchet printed it on `main`). Removed.
+  - `safe()` given a `SafeHtml` (`utils/escapeHtml.ts`) had lost every caller: two
+    templates wrapped `jsString()` in `safe()` until #152 removed the nesting. The branch
+    is reachable by the function's signature, so it is pinned by a unit test in
+    `tests/templateHelpers.test.ts` rather than left to a caller.
+- **What was re-baselined.** Seven figures fell, on two causes:
+
+  | Scope, baseline to now | Cause |
+  |---|---|
+  | `do`: lines 19.08 → 17.42 %, statements 18.19 → 16.53 %, functions 12.79 → 11.59 %, branches 18.33 → 16.11 %; area `financial-handlers` functions 2.12 → 1.81 % | The tier covers more (statements 940 → 970, functions 86 → 88, branches 670 → 672) over an inventory that grew from 5165 to 5866 statements, with code that tier does not run (`utils/kvNewest.ts`, the shift and health reports, card identification). |
+  | `integration`, area `crypto` (a critical area): functions 77.77 → 57.14 % (−20.63 points), branches 62.50 → 56.41 % (−6.09 points) | `boltCardHelper.ts` grew from 67 to 112 statements with #187 (issue #149), and its covered counts rose too (statements 37 → 64, functions 6 → 7, branches 33 → 42). Of its six functions uncovered in that tier, four are the ambiguous-tap refusal, which needs one CMAC to verify two different readings and is not producible in practice (`tests/issue149.selection.test.ts` pins it with a stubbed probe); two are `extractUIDAndCounter` and `decodeAndValidate`, which no route calls since #187. |
+
+  No other figure fell: 65 rose (15 in `unit`, 10 in `do`, 24 in `integration`, 16 in
+  `merged`) and 56 did not move. The `merged` total went from 89.83 % to 92.92 % of lines
+  and from 88.69 % to 91.91 % of statements. Four files that had never been ratcheted in
+  were added: `card/cardStore.ts`, `static/cachePolicy.ts`, `static/stylesheet.ts`,
+  `utils/kvNewest.ts`.
+- **What the union shows, and what it does not.** Across the union of the three tiers no
+  named function covered at `ba179ae` is uncovered now, and the covered counts rose:
+  statements 4581 to 5392, functions 594 to 718, branches 3148 to 3656. The `unit` and
+  `do` tiers lost nothing on their own. The `integration` tier alone lost five items, each
+  still covered in another tier:
+
+  | Item, `integration` tier | Hits at `ba179ae` | Cause |
+  |---|---|---|
+  | `boltCardHelper.ts` `extractUIDAndCounter` | 2024 | #187 rerouted the taps; no route calls it |
+  | `bodyParse.ts` `invalidJsonBodyResponse`, `tapHandlers.ts:371` | 16 | item 4 |
+  | `identityHandler.ts` `buildDemoBackstageProfile` | 1 | `d7c5de6` (#135): `IDENTITY_DEMO_FALLBACK` is off by default; the unit tier sets it |
+  | `refundHandler.ts:48`, the failure arm | 1 | no integration test makes a refund fail any more; the unit tier does |
+  | `escapeHtml.ts` `jsString` | 2 | #152 removed every caller |
+
+  None of the five moves a figure: the `integration` totals and all of its areas rose.
+- **Where the run sat in the wobble.** `COVERAGE.md` warns that the `integration` tier
+  moves from run to run and must not be re-baselined on a high-end run. Five further
+  `integration` runs on this tree, each judged against the committed baseline, all passed.
+  Totals: lines 51.14 to 51.22 % against a baseline of 51.24 %; statements 49.28 to 49.35 %
+  against 49.36 %; functions 55.07 % each time; branches 43.70 to 43.77 % against 43.75 %.
+  In the last run no area figure was more than 0.01 points under its baseline figure. The
+  worst deficit was 0.10 points, against a tolerance of 0.5. The helpers' clocks
+  (`tests/integration/helpers.ts`) are still not seeded: this measures the wobble, it does
+  not remove it.
+- **Left for the owner.**
+  - A tier's total is taken over the whole inventory, so a tier that runs one part of the
+    Worker loses percentage whenever another part grows; the per-area figures are the ones
+    that say something about a tier. Whether the totals should be scoped is a decision
+    about the ratchet.
+  - `extractUIDAndCounter` and `decodeAndValidate` are exported, documented and tested,
+    and no route calls either. `jsString` likewise since #152.
+  - `AGENTS.md` still recommends `jsString()` for JS contexts; since #152 nothing calls it.
+  - `--update-baseline` writes lower percentages without objection: the bar rests on
+    someone reading the printed diff.
+
 ## Proposed `DECISIONS.md` row
 
 For the campaign orchestrator (outside A3's file ownership):
