@@ -334,13 +334,15 @@ absent (`financials` or `recentEvents` is `null`; D-041), and `listShiftSummarie
 (`routes/operator.ts`).
 
 The audit download (`handlers/reportsHandler.ts`) is bounded at 20 listings or 25 seconds and reads newest
-first, so when the budget ends it the oldest events are missing: about 11 pages on the deployed store, where a
-page costs about 2.3 s. The store lists a prefix from its oldest key and has no way back from the end, so the
+first, so when the budget ends it the oldest events are missing: a page costs about 2.3 s on the deployed store,
+where the time budget ended the earlier reader, which read from the oldest key, after about 11 pages. The store lists a prefix from its oldest key and has no way back from the end, so the
 read (`newestKeyPager()`, `utils/kvNewest.ts`) finds the widest aligned range of the export's clock that one
 page holds whole, answers that range, and walks back through the ranges before it: a range one page holds whole
 is answered as it is, one too full for it is read in order to its end within ten listings, one fuller still by
-its ten children, the newest first. Each step answers one whole range and the read stops between steps, so a
-cut download holds whole ranges, the newest ones, and lacks the oldest. The clock is the export's start: an
+its ten children, the newest first. Each step answers one whole range, and the walk makes no listing once a
+bound is reached. A range's keys are then read newest first in batches of 100, and the read can stop between
+batches when the clock ends it, so a cut download holds the newest events and lacks the oldest, and its last
+range may be part. The clock is the export's start: an
 event recorded after it is not in the download. The download says a cut in the file itself (D-048): the JSON
 download is an object `{ events, truncated, reason, pages }`, and a cut CSV download ends with the line
 `# truncated: <reason> after <N> pages; the oldest events are not in this file`; a whole CSV download has no
