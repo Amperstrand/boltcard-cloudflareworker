@@ -606,6 +606,44 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
     ]);
   });
 
+  it("runs the fault-injection suite before a merge, and has the results check judge it", () => {
+    const ci = parseWorkflowYaml("ci.yml");
+    const steps = ci.jobs["test"]?.steps ?? [];
+    const names = steps.map((s) => s.name ?? "");
+    const faultAt = names.indexOf("Fault-injection suite");
+    const integrationAt = names.indexOf("Integration tests");
+    const checkAt = names.findIndex((n) => n.startsWith("Check test results"));
+    expect(faultAt, "ci.yml: the test job must run the fault-injection suite").toBeGreaterThan(integrationAt);
+    expect(checkAt).toBeGreaterThan(faultAt);
+    expect(steps[faultAt]?.run).toBe(
+      "npm run test:fault -- --maxWorkers=2 --reporter=default --reporter=json --outputFile=test-results/ci/fault.json"
+    );
+    const check = steps[checkAt]?.run ?? "";
+    for (const report of ["vectors", "unit", "do", "integration", "fault"]) {
+      expect(check).toContain(`--report ${report}=test-results/ci/${report}.json`);
+    }
+
+    const pkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8")) as {
+      scripts: Record<string, string>;
+    };
+    expect(pkg.scripts["test:fault"]).toBe("vitest run --config tests/fault/vitest.fault.config.js");
+    expect((pkg.scripts["test:all"] ?? "").split("&&").map((s) => s.trim())).toEqual([
+      "npm test",
+      "npm run test:do",
+      "npm run test:integration",
+      "npm run test:fault",
+    ]);
+
+    const allowlist = JSON.parse(readFileSync(path.join(REPO_ROOT, "scripts/ci/skip-allowlist.json"), "utf8")) as {
+      tiers: Record<string, { format: string; minPassed: number; allowedSkips: unknown[] }>;
+    };
+    const faultTier = allowlist.tiers.fault;
+    expect(faultTier, "skip-allowlist.json: the fault tier must exist").toBeDefined();
+    expect(faultTier?.format).toBe("vitest");
+    expect(faultTier?.minPassed ?? 0).toBeGreaterThanOrEqual(60);
+    expect(faultTier?.allowedSkips).toEqual([]);
+  });
+
   it("skips the virtual PC/SC roundtrip, rather than failing it, whenever a capability the rig needs is absent", () => {
     const doc = parseWorkflowYaml("ci-extended.yml");
     const gate =
