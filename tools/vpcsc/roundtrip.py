@@ -229,12 +229,20 @@ except Exception as e:
         return 124, "", f"TimeoutExpired: bridge read exceeded {timeout}s"
 
 
-def build_pcscd_restart_probe(unit: str) -> str:
+def pcscd_stop_command(unit: str) -> list[str]:
+    command = ["systemctl", "stop", f"{unit}.service"]
+    if os.geteuid() != 0 and subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode == 0:
+        command = ["sudo", "-n", *command]
+    return command
+
+
+def build_pcscd_restart_probe(unit: str, stop_command: list[str]) -> str:
     """Python source of the pcscd_restart model's probe.
 
     It opens a session, stops the lane-private pcscd under it and reads once
     more. The read must fail, and the connection must be released before the
-    process exits: see release_quietly.
+    process exits: see release_quietly. A stop that is refused ends the probe
+    with exit code 4, which is not the characterized failure.
     """
     return f"""
 import importlib.util, subprocess, sys
@@ -248,7 +256,11 @@ try:
     conn.connect()
     mod._select_ndef_app(conn)
     # Stop lane-private pcscd mid-session
-    subprocess.run(["systemctl", "stop", "{unit}.service"], check=True)
+    try:
+        subprocess.run({stop_command!r}, check=True, capture_output=True, text=True)
+    except subprocess.CalledProcessError as e:
+        print("pcscd was not stopped: " + " ".join(part.strip() for part in (e.stderr, str(e)) if part), file=sys.stderr)
+        sys.exit(4)
     try:
         mod._read_cc_get_ndef_file_id(conn)
         print("UNEXPECTED_SUCCESS")
@@ -304,11 +316,11 @@ except Exception as e:
         if model == "pcscd_restart":
             vpcsc_up(env)
             unit = env.get("VPCSC_UNIT", "pcscd-lane-bcw")
-            probe = build_pcscd_restart_probe(unit)
+            probe = build_pcscd_restart_probe(unit, pcscd_stop_command(unit))
             sub_env = os.environ.copy()
             sub_env["PCSCLITE_CSOCK_NAME"] = csock
             proc = subprocess.run([venv_py, "-c", probe], env=sub_env, capture_output=True, text=True, timeout=15)
-            ok = proc.returncode != 0 and "UNEXPECTED_SUCCESS" not in proc.stdout
+            ok = proc.returncode == 2 and "UNEXPECTED_SUCCESS" not in proc.stdout
             return ok, f"rc={proc.returncode} err={proc.stderr.strip()}"
 
         vpcsc_up(env)

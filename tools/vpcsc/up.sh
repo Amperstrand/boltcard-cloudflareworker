@@ -16,6 +16,13 @@ URL_BASE="${VPCSC_URL_BASE:-http://127.0.0.1:8896}"
 ERROR_MODEL="${VPCSC_ERROR_MODEL:-none}"
 VENV_PY="${VPCSC_VENV:-$REPO_ROOT/.wrangler/vpcsc-venv}/bin/python3"
 
+SUDO=()
+STARTED_VIA_SUDO=0
+if [ "$(id -u)" -ne 0 ] && sudo -n true 2>/dev/null; then
+  SUDO=(sudo -n)
+  STARTED_VIA_SUDO=1
+fi
+
 if [ ! -x "$VENV_PY" ]; then
   bash "$REPO_ROOT/tools/vpcsc/setup-venv.sh"
 fi
@@ -46,22 +53,27 @@ if [ "$ERROR_MODEL" = "multiple_readers" ]; then
 fi
 
 # Stop any prior instance of our own unit cleanly
-if systemctl is-active --quiet "${UNIT_NAME}.service" 2>/dev/null; then
-  systemctl stop "${UNIT_NAME}.service" || true
+if "${SUDO[@]}" systemctl is-active --quiet "${UNIT_NAME}.service" 2>/dev/null; then
+  "${SUDO[@]}" systemctl stop "${UNIT_NAME}.service" || true
 fi
-systemctl reset-failed "${UNIT_NAME}.service" 2>/dev/null || true
-rm -f "$CSOCK"
+"${SUDO[@]}" systemctl reset-failed "${UNIT_NAME}.service" 2>/dev/null || true
+"${SUDO[@]}" rm -f "$CSOCK"
 
 # Start transient systemd unit for lane-private pcscd (never touches USB readers
 # or /etc; systemd-socket-activate passes LISTEN_FDS=1 on $CSOCK so pcscd does
 # not collide with /run/pcscd/pcscd.comm).
-systemd-run \
+PCSCD_CMD=(/usr/sbin/pcscd --foreground -c "$CONF_DIR")
+if [ "$STARTED_VIA_SUDO" = 1 ]; then
+  PCSCD_CMD+=(--disable-polkit)
+fi
+
+"${SUDO[@]}" systemd-run \
   --unit="$UNIT_NAME" \
   --description="Lane-private pcscd for boltcard-cloudflareworker ($UNIT_NAME)" \
   --property="Environment=PCSCLITE_CSOCK_NAME=$CSOCK" \
   --property="Environment=PCSCLITE_FILTER_IGNORE_READER_NAMES=Cherry:ACS:OMNIKEY:Gemalto" \
   /bin/systemd-socket-activate -l "$CSOCK" -- \
-  /usr/sbin/pcscd --foreground -c "$CONF_DIR" >/dev/null
+  "${PCSCD_CMD[@]}" >/dev/null
 
 # Wait for pcscd socket
 for _ in $(seq 1 50); do
@@ -73,8 +85,12 @@ done
 
 if [ ! -S "$CSOCK" ]; then
   echo "ERROR: pcscd socket $CSOCK did not appear" >&2
-  systemctl status "${UNIT_NAME}.service" --no-pager >&2 || true
+  "${SUDO[@]}" systemctl status "${UNIT_NAME}.service" --no-pager >&2 || true
   exit 1
+fi
+
+if [ "$STARTED_VIA_SUDO" = 1 ]; then
+  "${SUDO[@]}" chmod a+rw "$CSOCK"
 fi
 
 echo "$UNIT_NAME" > "$STATE_DIR/unit.name"
@@ -103,6 +119,13 @@ for _ in $(seq 1 50); do
   fi
   sleep 0.1
 done
+
+if ! ss -ltn "sport = :$VPCD_PORT" 2>/dev/null | grep -q ":$VPCD_PORT"; then
+  echo "ERROR: nothing listens on 127.0.0.1:$VPCD_PORT: the lane-private pcscd did not start $VPCD_DRIVER, so the virtual card can never attach" >&2
+  "${SUDO[@]}" systemctl status "${UNIT_NAME}.service" --no-pager >&2 || true
+  "${SUDO[@]}" journalctl --no-pager -n 20 -u "${UNIT_NAME}.service" >&2 || true
+  exit 1
+fi
 
 nohup "$VENV_PY" "$REPO_ROOT/tools/vpcsc/virtual_ntag424.py" \
   --url-base "$URL_BASE" \
