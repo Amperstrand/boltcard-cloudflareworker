@@ -133,6 +133,13 @@ state; the full account of a change is in the pull request.
   When the card's configuration cannot be read it fails closed (503) and credits nothing. Unit cases in
   `tests/loginHandler.test.ts` and an integration file, `tests/integration/loginTopupRecord.test.ts`,
   cover both changes; red with the record or a guard removed (#237, issue #218).
+- A top-up made from the login page carries an idempotency key, so a request sent again after a lost answer
+  credits the card once. The page keeps one key per card and amount while the operator retries that top-up,
+  and replaces it after a success or a conflict, as the operator top-up page does. The ledger answers the
+  retry with the original result and `idempotentReplay: true`; the shift summary counts the top-up once.
+  Before, the retry was a second top-up. A request without a key keeps its behaviour. Unit and integration
+  cases beside those of #237, and a browser case that drops the first answer after the Worker applied it
+  (#239, issue #238).
 - The stylesheet served by the Worker is built again. The stylesheet carried by `public/static/css/tailwind.css`
   and `static/tailwind-css.ts` had last been built on 26 August; five utilities that the pages use since
   11 December were missing from the served stylesheet: `grid-cols-8` (the header and every row of the card table on
