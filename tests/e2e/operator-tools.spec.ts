@@ -2,6 +2,13 @@ import { test, expect, type Page } from "@playwright/test";
 import { createProvider, type CardProvider } from "./providers/index.js";
 import { operatorLogin, makeApiHelpers } from "./helpers.js";
 
+interface AuditDownload {
+  events: Array<{ uid: string | null; action: string; details: Record<string, unknown> }>;
+  truncated: boolean;
+  reason: string | null;
+  pages: number;
+}
+
 // Three operator tools that had no test in a browser (docs/USER-STORIES.md, "Stories without a test"):
 // the till menu editor, the per-card analytics page and the wipe page. Each is checked against the
 // endpoint that serves it, in the same browser session, so the page and its data are compared, not assumed.
@@ -215,7 +222,11 @@ test.describe(`wiping one card from its page (${provider.name} provider)`, () =>
     expect(terminated.data.cardState).toBe("terminated");
     expect(await stateOf()).toBe("terminated");
 
-    const exported = (await (await page.request.get("/operator/audit/export?format=json")).json()) as Array<{ uid: string | null; action: string; details: Record<string, unknown> }>;
+    // The download is an object that says of itself whether it is whole (issue #216).
+    const download = (await (await page.request.get("/operator/audit/export?format=json")).json()) as AuditDownload;
+    expect(download.truncated).toBe(false);
+    expect(download.reason).toBeNull();
+    const exported = download.events;
     const own = exported.filter((event) => event.uid === card.uid && event.action === "terminate");
     expect(own.map((event) => [event.action, event.details.via, event.details.previous_state])).toEqual([
       ["terminate", "login_page", "discovered"],

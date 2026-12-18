@@ -12,6 +12,9 @@ import {
   resetAll,
   resetSession,
 } from "./helpers.js";
+import { handleAuditExport, type AuditExportJson } from "../../handlers/reportsHandler.js";
+import { TEST_OPERATOR_AUTH } from "../testHelpers.js";
+import type { Env } from "../../types/core.js";
 
 interface AuditExportEvent {
   id: string;
@@ -21,6 +24,9 @@ interface AuditExportEvent {
   operator: string | null;
   details?: Record<string, unknown>;
 }
+
+/** The JSON download: its events, and what it says of itself (issue #216). */
+type AuditDownload = Omit<AuditExportJson, "events"> & { events: AuditExportEvent[] };
 
 // The largest page the KV list call accepts (measured: 1000 is served, 1001 is refused).
 const KV_PAGE_MAX = 1000;
@@ -74,8 +80,12 @@ describe("Audit trail export and shift report", () => {
       // Every listed event was read (issue #204).
       expect(exportResp.headers.get("X-Audit-Export-Unread")).toBe("0");
 
-      const events = (await exportResp.json()) as AuditExportEvent[];
-      const forCard = events.filter((ev) => ev.uid === uid);
+      const body = (await exportResp.json()) as AuditDownload;
+      // The download says of itself that it is whole (issue #216).
+      expect(body.truncated).toBe(false);
+      expect(body.reason).toBeNull();
+      expect(body.pages).toBe(Number(exportResp.headers.get("X-Audit-Export-Pages")));
+      const forCard = body.events.filter((ev) => ev.uid === uid);
       const actions = forCard.map((ev) => ev.action);
       expect(actions).toContain("topup");
       expect(actions).toContain("pos_charge");
@@ -103,6 +113,8 @@ describe("Audit trail export and shift report", () => {
       const csv = await exportResp.text();
       const lines = csv.split("\n");
       expect(lines[0]).toBe("timestamp,iso_time,action,uid,operator_shift,amount,details");
+      // A whole download carries no notice line (issue #216).
+      expect(lines.some((line) => line.startsWith("#"))).toBe(false);
 
       const cardRows = lines.slice(1).filter((line) => line.includes(`,${uid},`));
       expect(cardRows.length).toBeGreaterThanOrEqual(3);
@@ -127,7 +139,9 @@ describe("Audit trail export and shift report", () => {
         expect(resp.headers.get("X-Audit-Export-Truncated")).toBe("false");
         expect(Number(resp.headers.get("X-Audit-Export-Pages"))).toBeGreaterThanOrEqual(2);
 
-        const events = (await resp.json()) as AuditExportEvent[];
+        const body = (await resp.json()) as AuditDownload;
+        expect(body.pages).toBe(Number(resp.headers.get("X-Audit-Export-Pages")));
+        const events = body.events;
         expect(events.length).toBeGreaterThanOrEqual(probeCount);
         for (let i = 1; i < events.length; i++) {
           expect(events[i - 1]!.timestamp).toBeGreaterThanOrEqual(events[i]!.timestamp);
@@ -142,7 +156,7 @@ describe("Audit trail export and shift report", () => {
 
         const top5Resp = await apiFetch("/operator/audit/export?format=json&limit=5");
         expect(top5Resp.status).toBe(200);
-        const top5 = (await top5Resp.json()) as AuditExportEvent[];
+        const top5 = ((await top5Resp.json()) as AuditDownload).events;
         expect(top5).toHaveLength(5);
         expect(top5.map((ev) => ev.details?.seq)).toEqual([
           probeCount - 1,
@@ -154,13 +168,38 @@ describe("Audit trail export and shift report", () => {
 
         const abovePageMaxResp = await apiFetch(`/operator/audit/export?format=json&limit=${KV_PAGE_MAX + 1}`);
         expect(abovePageMaxResp.status).toBe(200);
-        const abovePageMax = (await abovePageMaxResp.json()) as AuditExportEvent[];
+        const abovePageMax = ((await abovePageMaxResp.json()) as AuditDownload).events;
         expect(abovePageMax).toHaveLength(KV_PAGE_MAX + 1);
         expect(abovePageMax[0]!.details?.seq).toBe(probeCount - 1);
       } finally {
         await deleteKeys(seeded);
       }
     }, 60_000);
+
+    it("a download that is cut says so in the file, on the store the route reads (issue #216)", async () => {
+      await exercisedCard();
+      const handlerEnv = { ...env, __TEST_OPERATOR_SESSION: TEST_OPERATOR_AUTH.__TEST_OPERATOR_SESSION } as Env;
+
+      const jsonResp = await handleAuditExport(
+        new Request("https://example.com/operator/audit/export?format=json"),
+        handlerEnv,
+        { pageSize: 1, maxPages: 1 },
+      );
+      expect(jsonResp.status).toBe(200);
+      const body = (await jsonResp.json()) as AuditExportJson;
+      expect(body).toMatchObject({ truncated: true, reason: "page_limit", pages: 1 });
+      expect(body.events).toHaveLength(1);
+
+      const csvResp = await handleAuditExport(
+        new Request("https://example.com/operator/audit/export?format=csv"),
+        handlerEnv,
+        { pageSize: 1, maxPages: 1 },
+      );
+      expect(csvResp.status).toBe(200);
+      const lines = (await csvResp.text()).split("\n");
+      expect(lines).toHaveLength(3);
+      expect(lines.at(-1)).toBe("# truncated: page_limit after 1 page; the newest events are not in this file");
+    });
 
     it("rejects invalid limit parameters on audit export with 400", async () => {
       for (const bad of ["0", "-5", "abc", "1.5"]) {

@@ -120,8 +120,27 @@ state; the full account of a change is in the pull request.
   card's statistics page against its data endpoint and wipes a card from the wipe page. Each integration
   story was checked against a defect injection, each caught (pull request #207).
 
+### Changed
+
+- The JSON audit download (`GET /operator/audit/export?format=json`) is an object,
+  `{ "events": [...], "truncated": false, "reason": null, "pages": 1 }`, where it was a bare array of events.
+  The events are under `events`, newest first as before; `truncated`, `reason` (`time_budget` or `page_limit`)
+  and `pages` say whether the download is whole and how many pages of the store it read. The response headers
+  are unchanged. In the repository only tests parse the download; each of them reads `events` now
+  (pull request #243, issue #216).
+
 ### Fixed
 
+- An audit download that was cut at its bounds (20 pages or 25 seconds) says so in the file. Before, the cut was
+  declared only in a response header, which a browser saving the attachment does not show, so the saved file
+  looked like the whole history; on the deployed store the time budget ends a download after about 11 pages,
+  the oldest ones, and the newest events are missing. The CSV download ends with the line
+  `# truncated: <reason> after <N> pages; the newest events are not in this file`; the JSON download carries
+  `truncated`, `reason` and `pages`, where `pages` counts a page that was cut inside its reads. A CSV reader
+  that requires the same number of fields in every row refuses a cut file; a spreadsheet shows the line as a
+  last row with one cell. `truncated: false` means that no bound ended the download; it says nothing about a
+  `limit`. A whole download is unchanged, apart from the JSON shape. The download is
+  still incomplete when it is cut: it still reads from the oldest page (pull request #243, issue #216).
 - A top-up made from the login page (`POST /login`, `action: "top-up"`) is in the audit log, the shift
   totals and the reconciliation figures, as a top-up from the operator page is. It reached the card's
   balance and nothing else, so those reports left it out. The record is written under the operator's

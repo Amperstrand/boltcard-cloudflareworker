@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { handleAuditExport, handleShiftReportPage } from "../handlers/reportsHandler.js";
+import { handleAuditExport, handleShiftReportPage, type AuditExportJson } from "../handlers/reportsHandler.js";
 import type { Env } from "../types/core.js";
 import { TEST_OPERATOR_AUTH } from "./testHelpers.js";
 import { logger } from "../utils/logger.js";
@@ -110,7 +110,9 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(resp.headers.get("X-Audit-Export-Truncated-Reason")).toBe("page_limit");
     expect(Number(resp.headers.get("X-Audit-Export-Pages"))).toBe(listCalls);
 
-    const events = (await resp.json()) as Array<{ timestamp: number }>;
+    const body = (await resp.json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: true, reason: "page_limit", pages: listCalls });
+    const events = body.events;
     expect(events).toHaveLength(listCalls);
     expect(events[0]!.timestamp).toBe(1000 + listCalls);
     expect(events[events.length - 1]!.timestamp).toBe(1001);
@@ -151,7 +153,7 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(resp.headers.get("X-Audit-Export-Pages")).toBe("2");
     // The corrupt entry and the expired one are said, in the answer and in one line (issue #204).
     expect(resp.headers.get("X-Audit-Export-Unread")).toBe("2");
-    const events = (await resp.json()) as Array<{ id: string }>;
+    const events = ((await resp.json()) as AuditExportJson).events;
     expect(events.map((e) => e.id)).toEqual(["2000-b", "1000-a"]);
   });
 
@@ -246,6 +248,168 @@ describe("handleAuditExport error propagation and paging bounds", () => {
     expect(csvResp.headers.get("X-Audit-Export-Truncated-Reason")).toBe("time_budget");
     expect(csvResp.headers.get("X-Audit-Export-Pages")).toBe("1");
     expect(csvResp.headers.get("X-Audit-Export-Count")).toBe("1");
+    expect((await csvResp.text()).split("\n")).toEqual([
+      "timestamp,iso_time,action,uid,operator_shift,amount,details",
+      expect.stringContaining(",04b50000000001,"),
+      "# truncated: time_budget after 1 page; the newest events are not in this file",
+    ]);
+
+    const body = (await (
+      await handleAuditExport(new Request("https://example.com/operator/audit/export?format=json"), makeEnv(kv), {
+        timeBudgetMs: 50,
+        now,
+      })
+    ).json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: true, reason: "time_budget", pages: 1 });
+    expect(body.events).toHaveLength(1);
+  });
+
+  const eventOf = (key: string): string => {
+    const id = key.slice("audit_log:".length);
+    return JSON.stringify({
+      id,
+      timestamp: Number(id.split("-")[0]),
+      action: "topup",
+      uid: "04b50000000001",
+      operator: "shift-1",
+      details: { amount: 100 },
+    });
+  };
+  const wholeStore = (): MockKvDouble => ({
+    list: async () => ({ keys: [{ name: "audit_log:1000-a" }, { name: "audit_log:1001-b" }], list_complete: true, cacheStatus: null }),
+    get: async (key: string) => eventOf(key),
+  });
+  const storeWithMorePages = (): MockKvDouble => {
+    let page = 0;
+    return {
+      list: async () => {
+        page += 1;
+        return { keys: [{ name: `audit_log:${1000 + page}-k` }], list_complete: false, cursor: `c-${page}`, cacheStatus: null };
+      },
+      get: async (key: string) => eventOf(key),
+    };
+  };
+  const exportAs = async (format: "json" | "csv", kv: MockKvDouble, options: { maxPages?: number } & { query?: string } = {}) => {
+    const { query = "", ...bounds } = options;
+    return handleAuditExport(new Request(`https://example.com/operator/audit/export?format=${format}${query}`), makeEnv(kv), bounds);
+  };
+
+  it("a download that is whole is an object that says so, and its CSV has no notice line (issue #216)", async () => {
+    const whole = await exportAs("json", wholeStore());
+    expect(whole.headers.get("X-Audit-Export-Truncated")).toBe("false");
+    expect(whole.headers.get("X-Audit-Export-Truncated-Reason")).toBeNull();
+    const body = (await whole.json()) as AuditExportJson;
+    expect(body).toEqual({
+      events: [expect.objectContaining({ id: "1001-b", timestamp: 1001 }), expect.objectContaining({ id: "1000-a", timestamp: 1000 })],
+      truncated: false,
+      reason: null,
+      pages: 1,
+    });
+
+    const lines = (await (await exportAs("csv", wholeStore())).text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines.some((line) => line.startsWith("#"))).toBe(false);
+  });
+
+  it("a download cut by the page limit says it in both files: the reason, the pages, and the end that is missing (issue #216)", async () => {
+    const body = (await (await exportAs("json", storeWithMorePages(), { maxPages: 2 })).json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: true, reason: "page_limit", pages: 2 });
+    expect(body.events.map((event) => event.id)).toEqual(["1002-k", "1001-k"]);
+
+    const lines = (await (await exportAs("csv", storeWithMorePages(), { maxPages: 2 })).text()).split("\n");
+    expect(lines).toHaveLength(4);
+    expect(lines.at(-1)).toBe("# truncated: page_limit after 2 pages; the newest events are not in this file");
+    expect(lines.slice(1, 3).every((line) => line.split(",").length === 7)).toBe(true);
+  });
+
+  it("the notice says page, not pages, after one page (issue #216)", async () => {
+    const csv = await (await exportAs("csv", storeWithMorePages(), { maxPages: 1 })).text();
+    expect(csv.split("\n").at(-1)).toBe("# truncated: page_limit after 1 page; the newest events are not in this file");
+  });
+
+  it("the budget ending inside a page is a cut too: the line counts the page, and the file holds what was read (issue #216)", async () => {
+    const clockThatJumpsAfterTheStart = (): (() => number) => {
+      let calls = 0;
+      return () => {
+        calls += 1;
+        return calls === 1 ? 0 : 60;
+      };
+    };
+    const onePageOf250: MockKvDouble = {
+      list: async () => ({
+        keys: Array.from({ length: 250 }, (_, i) => ({ name: `audit_log:${1000 + i}-k` })),
+        list_complete: true,
+        cacheStatus: null,
+      }),
+      get: async (key: string) => eventOf(key),
+    };
+
+    const csvResp = await handleAuditExport(new Request("https://example.com/operator/audit/export?format=csv"), makeEnv(onePageOf250), {
+      timeBudgetMs: 50,
+      now: clockThatJumpsAfterTheStart(),
+    });
+    const lines = (await csvResp.text()).split("\n");
+    expect(lines).toHaveLength(102);
+    expect(lines.at(-1)).toBe("# truncated: time_budget after 1 page; the newest events are not in this file");
+    expect(csvResp.headers.get("X-Audit-Export-Count")).toBe("100");
+    expect(csvResp.headers.get("X-Audit-Export-Pages")).toBe("1");
+
+    const body = (await (
+      await handleAuditExport(new Request("https://example.com/operator/audit/export?format=json"), makeEnv(onePageOf250), {
+        timeBudgetMs: 50,
+        now: clockThatJumpsAfterTheStart(),
+      })
+    ).json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: true, reason: "time_budget", pages: 1 });
+    expect(body.events).toHaveLength(100);
+  });
+
+  it("a cut CSV with a limit keeps its line, and the line counts pages, not rows (issue #216)", async () => {
+    const lines = (await (await exportAs("csv", storeWithMorePages(), { maxPages: 2, query: "&limit=1" })).text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines[1]!.startsWith("1002,")).toBe(true);
+    expect(lines[2]).toBe("# truncated: page_limit after 2 pages; the newest events are not in this file");
+  });
+
+  it("a store that ends exactly at the page bound is whole: no cut is declared (issue #216)", async () => {
+    const twoPagesThenComplete = (): MockKvDouble => {
+      let page = 0;
+      return {
+        list: async () => {
+          page += 1;
+          return { keys: [{ name: `audit_log:${1000 + page}-k` }], list_complete: page === 2, cursor: `c-${page}`, cacheStatus: null };
+        },
+        get: async (key: string) => eventOf(key),
+      };
+    };
+
+    const body = (await (await exportAs("json", twoPagesThenComplete(), { maxPages: 2 })).json()) as AuditExportJson;
+    expect(body).toMatchObject({ truncated: false, reason: null, pages: 2 });
+    const lines = (await (await exportAs("csv", twoPagesThenComplete(), { maxPages: 2 })).text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines.some((line) => line.startsWith("#"))).toBe(false);
+  });
+
+  it("a cut whose pages hold entries the store did not answer keeps its line, and the unread are counted as before (issue #216)", async () => {
+    const morePages = storeWithMorePages();
+    const kv: MockKvDouble = {
+      list: morePages.list,
+      get: async (key: string) => (key.endsWith("1-k") ? null : eventOf(key)),
+    };
+
+    const csvResp = await exportAs("csv", kv, { maxPages: 2 });
+    const lines = (await csvResp.text()).split("\n");
+    expect(lines).toHaveLength(3);
+    expect(lines.at(-1)).toBe("# truncated: page_limit after 2 pages; the newest events are not in this file");
+    expect(csvResp.headers.get("X-Audit-Export-Unread")).toBe("1");
+  });
+
+  it("the limit narrows the events and leaves what the download says about itself alone (issue #216)", async () => {
+    const resp = await exportAs("json", storeWithMorePages(), { maxPages: 2, query: "&limit=1" });
+    const body = (await resp.json()) as AuditExportJson;
+    expect(body.events).toHaveLength(1);
+    expect(body).toMatchObject({ truncated: true, reason: "page_limit", pages: 2 });
+    expect(resp.headers.get("X-Audit-Export-Count")).toBe("1");
   });
 });
 

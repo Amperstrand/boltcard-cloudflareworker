@@ -333,6 +333,19 @@ absent (`financials` or `recentEvents` is `null`; D-041), and `listShiftSummarie
 `/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
 (`routes/operator.ts`).
 
+The audit download (`handlers/reportsHandler.ts`) is bounded at 20 pages or 25 seconds and reads from the
+oldest key, so when the budget ends it the newest events are missing: about 11 pages on the deployed store,
+where a page costs about 2.3 s. The download says a cut in the file itself (D-048): the JSON download is an
+object `{ events, truncated, reason, pages }`, and a cut CSV download ends with the line
+`# truncated: <reason> after <N> pages; the newest events are not in this file`; a whole CSV download has no
+such line. `pages` counts a page that was cut inside its reads, and the entries of it that were not read are
+in neither the file nor `X-Audit-Export-Unread`. `truncated: false` says that no bound ended the download, not
+that `limit` was not applied. The line is the last one of a file whose rows run newest first. A CSV reader
+that requires the same number of fields in every row refuses a cut file; a spreadsheet shows the line as a
+last row with one cell. The tiers' store is in memory, where a page costs microseconds, so a cut is reached
+there only through the handler's bounds, which the integration tier exercises by calling the handler with a
+one-page bound on its own store.
+
 The health page reads the store in bounded requests (D-041). `/operator/health/data` carries the probes,
 the financial totals and the recent events, and no card. `/operator/health/cards` counts the cards of one
 page of the card index (at most 999 cards, one store read each, 1,000 store operations with the listing:
