@@ -131,6 +131,18 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- An audit download that is cut at its bounds (20 listings or 25 seconds) now holds the newest events and lacks
+  the oldest. Before, the export read from the oldest key, so the 25 s budget ended it on the deployed store after
+  about 11 pages, with the oldest events in the file and the newest missing. The read is newest first
+  (`newestKeyPager()` in `utils/kvNewest.ts`): the store lists a prefix from its oldest key, so the export finds
+  the widest range of its clock that one page holds whole, answers it, and walks back through the ranges before
+  it, answering one whole range at a time; the walk makes no listing after its bound, and a range's keys are read
+  newest first in batches of 100, so a cut by the clock can stop inside a range and keep its newest keys. The last
+  line of a cut CSV download now reads
+  `# truncated: <reason> after <N> pages; the oldest events are not in this file`. The JSON download and the
+  `X-Audit-Export-*` headers are unchanged. The clock is the export's start: an event recorded after it is not in
+  the download. A bound that ends the read before one range is answered is 500, not an empty file that says it is
+  cut; so is a listing that says there is more and gives no cursor (pull request #244, issue #216).
 - An audit download that was cut at its bounds (20 pages or 25 seconds) says so in the file. Before, the cut was
   declared only in a response header, which a browser saving the attachment does not show, so the saved file
   looked like the whole history; on the deployed store the time budget ends a download after about 11 pages,

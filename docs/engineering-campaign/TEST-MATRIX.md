@@ -45,7 +45,7 @@ login is behind the key-endpoint gate since `dddb510`; an unverified p/c tap is 
 | Provision, activate, tap, withdraw, top-up, POS charge, refund, void, terminate, re-provision | yes (lifecycle, ledger model, user stories) | yes (operator and cardholder specs) | read a tap (NDEF) | a withdrawal | not run |
 | A retried submission after a dropped response | yes (idempotency on the real Durable Object, `fault-2`) | yes (`idempotency.spec.ts`, both operator pages; `login-topup-idempotency.spec.ts`, the login page's top-up) | no | no | not run |
 | A replayed or racing callback | yes (`claimOrder`, `claimVersions`, the fault suite) | no | no | a repeated `pay` of a settled invoice | not run |
-| An audit download cut at its bounds | yes (`tests/reportsHandler.test.ts` with the handler's bounds; `audit-and-shift-reports.test.ts` with a one-page bound on the tier's own store) | no (a whole download's shape only, `operator-tools.spec.ts`) | no | no | not run |
+| An audit download cut at its bounds, newest first | yes (`tests/reportsHandler.test.ts` with the handler's bounds; `audit-and-shift-reports.test.ts` with a six-listing bound on the tier's own store; `tests/newestKeyPager.test.ts` for the walk on an ordered store, 300 random stores) | no (a whole download's shape only, `operator-tools.spec.ts`) | no | no | not run |
 | External service failure (bad status, lost response, timeout, restart) | yes (adapter contracts with fakes; the fault suite) | no | no | a paused node and the Worker's timeout | not run |
 | Reader loss, truncated NDEF, daemon restart | no | no | yes | no | not run |
 

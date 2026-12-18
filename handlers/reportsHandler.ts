@@ -11,6 +11,8 @@ import {
 } from "../utils/shiftSummary.js";
 import { getCurrencyLabel } from "../utils/currency.js";
 import { parsePositiveInt } from "../utils/validation.js";
+import { newestKeyPager } from "../utils/kvNewest.js";
+import { AUDIT_KEY_SHAPE } from "../utils/auditLog.js";
 import { staticScript } from "../utils/rawTemplate.js";
 import { BUILD_REVISION } from "../utils/buildInfo.js";
 
@@ -24,6 +26,7 @@ export interface AuditExportOptions {
   pageSize?: number;
   maxPages?: number;
   timeBudgetMs?: number;
+  /** The export's clock, in milliseconds: the time the walk back starts from, and the time the budget is measured by. */
   now?: () => number;
 }
 
@@ -37,20 +40,15 @@ export interface AuditExportJson {
   pages: number;
 }
 
-/** Which end of the log a cut leaves out of the download. */
-type AuditExportMissingEnd = "newest" | "oldest";
-
-/** A cut always names its reason and the end it leaves out: the two cannot be missing from a cut. */
+/** A cut always names its reason: it cannot be missing from a cut. The end a cut leaves out is fixed: the oldest. */
 interface AuditExportCut {
   truncated: true;
   truncatedReason: AuditExportTruncatedReason;
-  missingEnd: AuditExportMissingEnd;
 }
 
 interface WholeAuditExport {
   truncated: false;
   truncatedReason: null;
-  missingEnd: null;
 }
 
 type CollectedAuditEvents = {
@@ -61,8 +59,8 @@ type CollectedAuditEvents = {
 } & (AuditExportCut | WholeAuditExport);
 
 /** What a cut download says of itself: the reason, the pages read, and the end that is missing (issue #216). */
-function auditExportCutNotice(reason: AuditExportTruncatedReason, pages: number, missingEnd: AuditExportMissingEnd): string {
-  return `truncated: ${reason} after ${pages} ${pages === 1 ? "page" : "pages"}; the ${missingEnd} events are not in this file`;
+function auditExportCutNotice(reason: AuditExportTruncatedReason, pages: number): string {
+  return `truncated: ${reason} after ${pages} pages; the oldest events are not in this file`;
 }
 
 function csvEscape(value: unknown): string {
@@ -78,58 +76,72 @@ function formatEpochMs(ms: unknown): string {
   return new Date(ms).toISOString();
 }
 
+/**
+ * Every audit event, newest first, so that a bound ends the read at its oldest end (issue #216).
+ *
+ * The store lists a prefix from its oldest key and has no way back from the end, so the read walks
+ * the key space back from the clock (`newestKeyPager`): the widest range of the clock that one page
+ * holds whole first, then the ranges before it. Each step answers one whole range, and the read
+ * stops between steps, at a listing it is not allowed or with its time spent: what it holds then
+ * is the newest events, and what it lacks the oldest. A bound that ends the read before one range
+ * is answered is a failed export, not an empty download that says it is cut.
+ *
+ * What is listed but cannot be read is counted and said once (issue #204). Events listed but none
+ * read, and a range the store does not show, are a store that could not be read: the read throws.
+ */
 async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): Promise<CollectedAuditEvents> {
   if (!env?.UID_CONFIG) {
     throw new Error("Audit storage is not configured");
   }
 
   const kv = env.UID_CONFIG;
-  const pageSize = Math.min(Math.max(1, options.pageSize ?? KV_LIST_PAGE_MAX), KV_LIST_PAGE_MAX);
+  const pageSize = Math.min(Math.max(1, options.pageSize ?? AUDIT_KEY_SHAPE.pageSize), KV_LIST_PAGE_MAX);
   const maxPages = Math.max(1, options.maxPages ?? AUDIT_EXPORT_MAX_PAGES);
   const timeBudgetMs = Math.max(1, options.timeBudgetMs ?? AUDIT_EXPORT_TIME_BUDGET_MS);
   const now = options.now ?? Date.now;
   const startedAt = now();
+  const outOfTime = (): boolean => now() - startedAt >= timeBudgetMs;
 
   const seenKeys = new Set<string>();
   const events: Record<string, unknown>[] = [];
-  let cursor: string | undefined;
-  let pagesRead = 0;
-  // The export reads from the oldest key, so a cut leaves out the newest events.
   let cut: AuditExportCut | null = null;
+  let batches = 0;
   // What could not be read is counted and said once: it used to be dropped without a trace (issue #204).
   let missing = 0;
   let malformed = 0;
-  let listComplete = true;
 
-  for (let page = 0; page < maxPages; page++) {
-    if (page > 0 && now() - startedAt >= timeBudgetMs) {
-      cut = { truncated: true, truncatedReason: "time_budget", missingEnd: "newest" };
-      break;
-    }
-
-    const listResult = await kv.list({
-      prefix: AUDIT_PREFIX,
-      limit: pageSize,
-      cursor,
+  const pager = newestKeyPager(kv, AUDIT_PREFIX, String(startedAt), { ...AUDIT_KEY_SHAPE, pageSize });
+  while (cut === null) {
+    const step = await pager.next(() => {
+      // The first listing is made whatever the clock says: an export that reads nothing answers nothing.
+      if (pager.listings > 0 && outOfTime()) {
+        cut = { truncated: true, truncatedReason: "time_budget" };
+        return false;
+      }
+      if (pager.listings >= maxPages) {
+        cut = { truncated: true, truncatedReason: "page_limit" };
+        return false;
+      }
+      return true;
     });
-    pagesRead += 1;
-    listComplete = listResult.list_complete;
+    if (step.done) break;
 
-    const pageKeys: string[] = [];
-    for (const key of listResult.keys) {
-      if (!seenKeys.has(key.name)) {
-        seenKeys.add(key.name);
-        pageKeys.push(key.name);
+    // A key the store repeats across the range's pages is read once.
+    const names: string[] = [];
+    for (const name of step.names) {
+      if (!seenKeys.has(name)) {
+        seenKeys.add(name);
+        names.push(name);
       }
     }
-
-    for (let i = 0; i < pageKeys.length; i += KV_GET_BATCH_SIZE) {
-      if (i > 0 && now() - startedAt >= timeBudgetMs) {
-        cut = { truncated: true, truncatedReason: "time_budget", missingEnd: "newest" };
+    // The range's newest keys first, a hundred at a time: a budget that ends inside the range leaves out its oldest.
+    for (let end = names.length; end > 0; end -= KV_GET_BATCH_SIZE) {
+      if (batches > 0 && outOfTime()) {
+        cut = { truncated: true, truncatedReason: "time_budget" };
         break;
       }
-      const batch = pageKeys.slice(i, i + KV_GET_BATCH_SIZE);
-      const raws = await Promise.all(batch.map((name) => kv.get(name)));
+      batches += 1;
+      const raws = await Promise.all(names.slice(Math.max(0, end - KV_GET_BATCH_SIZE), end).map((name) => kv.get(name)));
       for (const raw of raws) {
         if (raw === null) {
           missing += 1;
@@ -147,28 +159,27 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
         }
       }
     }
-
-    if (cut) break;
-    if (listResult.list_complete) break;
-    cursor = listResult.cursor;
-    if (!cursor) break;
-    if (page === maxPages - 1) {
-      cut = { truncated: true, truncatedReason: "page_limit", missingEnd: "newest" };
-    }
   }
 
-  // Events listed but none read, or pages that stay empty while the store says
-  // there is more: a store that could not be read, not an empty audit log.
+  const pagesRead = pager.listings;
+  // Events listed but none read, or a bound that ended the read before one range was answered: a store
+  // that could not be read, not an empty audit log and not a download that says it is cut.
   const listed = seenKeys.size;
-  if (events.length === 0 && (listed > 0 || !listComplete)) {
+  if (events.length === 0 && listed > 0) {
     logger.warn("Audit export: events are listed but none could be read", {
       pages: pagesRead,
       listed,
       missing,
       malformed,
-      more: !listComplete,
     });
     throw new Error("Audit events are listed but none could be read");
+  }
+  if (events.length === 0 && cut !== null) {
+    logger.warn("Audit export: stopped at a bound before any event was read", {
+      pages: pagesRead,
+      reason: cut.truncatedReason,
+    });
+    throw new Error("Audit export stopped at a bound before any event was read");
   }
   if (missing + malformed > 0) {
     logger.warn("Audit export: some listed events could not be read", { pages: pagesRead, listed, missing, malformed });
@@ -191,7 +202,7 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
 
   return cut
     ? { events, pagesRead, unread: missing + malformed, ...cut }
-    : { events, pagesRead, unread: missing + malformed, truncated: false, truncatedReason: null, missingEnd: null };
+    : { events, pagesRead, unread: missing + malformed, truncated: false, truncatedReason: null };
 }
 
 export async function handleAuditExport(
@@ -262,7 +273,7 @@ export async function handleAuditExport(
     }
 
     if (collected.truncated) {
-      rows.push(`# ${auditExportCutNotice(collected.truncatedReason, collected.pagesRead, collected.missingEnd)}`);
+      rows.push(`# ${auditExportCutNotice(collected.truncatedReason, collected.pagesRead)}`);
     }
 
     const csv = rows.join("\n");
