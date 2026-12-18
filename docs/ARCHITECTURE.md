@@ -333,18 +333,26 @@ absent (`financials` or `recentEvents` is `null`; D-041), and `listShiftSummarie
 `/operator/reconciliation`, `/operator/audit/export`, `/operator/shift/report` and `/operator/health`
 (`routes/operator.ts`).
 
-The audit download (`handlers/reportsHandler.ts`) is bounded at 20 pages or 25 seconds and reads from the
-oldest key, so when the budget ends it the newest events are missing: about 11 pages on the deployed store,
-where a page costs about 2.3 s. The download says a cut in the file itself (D-048): the JSON download is an
-object `{ events, truncated, reason, pages }`, and a cut CSV download ends with the line
-`# truncated: <reason> after <N> pages; the newest events are not in this file`; a whole CSV download has no
-such line. `pages` counts a page that was cut inside its reads, and the entries of it that were not read are
-in neither the file nor `X-Audit-Export-Unread`. `truncated: false` says that no bound ended the download, not
-that `limit` was not applied. The line is the last one of a file whose rows run newest first. A CSV reader
-that requires the same number of fields in every row refuses a cut file; a spreadsheet shows the line as a
-last row with one cell. The tiers' store is in memory, where a page costs microseconds, so a cut is reached
-there only through the handler's bounds, which the integration tier exercises by calling the handler with a
-one-page bound on its own store.
+The audit download (`handlers/reportsHandler.ts`) is bounded at 20 listings or 25 seconds and reads newest
+first, so when the budget ends it the oldest events are missing: about 11 pages on the deployed store, where a
+page costs about 2.3 s. The store lists a prefix from its oldest key and has no way back from the end, so the
+read (`newestKeyPager()`, `utils/kvNewest.ts`) finds the widest aligned range of the export's clock that one
+page holds whole, answers that range, and walks back through the ranges before it: a range one page holds whole
+is answered as it is, one too full for it is read in order to its end within ten listings, one fuller still by
+its ten children, the newest first. Each step answers one whole range and the read stops between steps, so a
+cut download holds whole ranges, the newest ones, and lacks the oldest. The clock is the export's start: an
+event recorded after it is not in the download. The download says a cut in the file itself (D-048): the JSON
+download is an object `{ events, truncated, reason, pages }`, and a cut CSV download ends with the line
+`# truncated: <reason> after <N> pages; the oldest events are not in this file`; a whole CSV download has no
+such line. `pages` counts listings. A range that was being read when the budget ended counts as it was listed,
+and the entries of it that were not read are in neither the file nor `X-Audit-Export-Unread`. `truncated: false`
+says that no bound ended the download, not that `limit` was not applied. The line is the last one of a file
+whose rows run newest first. A CSV reader that requires the same number of fields in every row refuses a cut
+file; a spreadsheet shows the line as a last row with one cell. A bound that ends the read before one range is
+answered is a failed export (500), not an empty file that says it is cut; so are a range whose pages stay empty
+while the store says there is more and a listing that says there is more and gives no cursor. The tiers' store
+is in memory, where a listing costs microseconds, so a cut is reached there only through the handler's bounds,
+which the integration tier exercises by calling the handler with a six-listing bound on its own store.
 
 The health page reads the store in bounded requests (D-041). `/operator/health/data` carries the probes,
 the financial totals and the recent events, and no card. `/operator/health/cards` counts the cards of one
