@@ -379,6 +379,24 @@ describe("POST /login (handleLoginVerify)", () => {
     return values.map((raw) => JSON.parse(raw as string) as Record<string, unknown>);
   }
 
+  /** The bodies the page's action hands to the Durable Object's /credit. */
+  function creditBodies(replay: ReturnType<typeof makeReplayNamespace>): Array<Record<string, unknown>> {
+    const bodies: Array<Record<string, unknown>> = [];
+    const origGet = replay.get.bind(replay);
+    replay.get = (id) => {
+      const obj = origGet(id);
+      return {
+        fetch: async (request: Request) => {
+          if (request.method === "POST" && new URL(request.url).pathname === "/credit") {
+            bodies.push(JSON.parse(await request.clone().text()) as Record<string, unknown>);
+          }
+          return obj.fetch(request);
+        },
+      } as unknown as DurableObjectStub<undefined>;
+    };
+    return bodies;
+  }
+
   test("request-wipe hands out the wipe keys of a card that a tap discovered, as of an active one, and writes the audit log", async () => {
     const replay = makeReplayNamespace();
     discoverActionCard(replay);
@@ -585,6 +603,89 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(((await response.json()) as Record<string, any>).error).toBe("Card configuration unavailable");
     expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(0);
     expect(await storedAudit(testEnv)).toEqual([]);
+  });
+
+  test("a top-up from the login page carries its idempotency key to the ledger", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const credits = creditBodies(replay);
+    const testEnv = { ...makeEnv(replay), UID_CONFIG: createMockKV() };
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, testEnv);
+
+    expect(response.status).toBe(200);
+    expect(credits.map((body) => [body.amount, body.idempotencyKey])).toEqual([[100, "key-1"]]);
+  });
+
+  test("a top-up from the login page sent again with the same key credits once, says so, and is counted once", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const testEnv = { ...makeEnv(replay), UID_CONFIG: createMockKV() };
+
+    const first = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, testEnv);
+    const again = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, testEnv);
+
+    expect(first.status).toBe(200);
+    expect(await first.json()).toEqual({ success: true, balance: 100, message: "Credited 100 units" });
+    expect(again.status).toBe(200);
+    expect(await again.json()).toEqual({
+      success: true,
+      balance: 100,
+      message: "This top-up was already applied; showing its result",
+      idempotentReplay: true,
+    });
+    expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(100);
+    expect((await storedAudit(testEnv)).map((event) => event.details)).toEqual([
+      { amount: 100, balance: 100, via: "login_page" },
+      { amount: 100, balance: 100, via: "login_page", idempotentReplay: true },
+    ]);
+    expect((await testEnv.UID_CONFIG.list({ prefix: "shift_op:test-shift:" })).keys).toHaveLength(1);
+  });
+
+  test("the same key for another amount is refused with 409 and changes nothing", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const testEnv = { ...makeEnv(replay), UID_CONFIG: createMockKV() };
+
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, testEnv)).status).toBe(200);
+    const conflict = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 200, idempotencyKey: "key-1" }, testEnv);
+
+    expect(conflict.status).toBe(409);
+    expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(100);
+    expect(await storedAudit(testEnv)).toHaveLength(1);
+  });
+
+  test("two top-ups from the login page with the same amount and two keys are two operations, counted twice", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const testEnv = { ...makeEnv(replay), UID_CONFIG: createMockKV() };
+
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-a" }, testEnv)).status).toBe(200);
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-b" }, testEnv)).status).toBe(200);
+
+    expect(replay.__cardStates.get(ACTION_UID)!.balance).toBe(200);
+    expect(await storedAudit(testEnv)).toHaveLength(2);
+    expect((await testEnv.UID_CONFIG.list({ prefix: "shift_op:test-shift:" })).keys).toHaveLength(2);
+  });
+
+  test("a retry that reaches the login page in another shift is recorded under that shift and counted once", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const store = createMockKV();
+    const firstEnv = { ...makeEnv(replay), UID_CONFIG: store };
+    const laterEnv = { ...makeEnv(replay), UID_CONFIG: store, __TEST_OPERATOR_SESSION: { shiftId: "later-shift", iat: 1, exp: 2 } };
+
+    expect((await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, firstEnv)).status).toBe(200);
+    const later = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100, idempotencyKey: "key-1" }, laterEnv);
+
+    expect(await later.json()).toMatchObject({ success: true, balance: 100, idempotentReplay: true });
+    const replayed = (event: Record<string, unknown>): boolean => (event.details as Record<string, unknown> | undefined)?.idempotentReplay === true;
+    expect((await storedAudit(firstEnv)).map((event) => [event.operator, replayed(event)])).toEqual([
+      ["test-shift", false],
+      ["later-shift", true],
+    ]);
+    expect((await store.list({ prefix: "shift_op:test-shift:" })).keys).toHaveLength(1);
+    expect((await store.list({ prefix: "shift_op:later-shift:" })).keys).toHaveLength(0);
   });
 
   test("request-wipe returns wipe payload for active cards", async () => {

@@ -28,7 +28,8 @@ operation again. A request without a key behaves exactly as today.
 ### Contract
 
 Request: an optional `idempotencyKey` (string, 1–128 characters) in the JSON body of
-`POST /operator/topup/apply` and `POST /operator/pos/charge`.
+`POST /operator/topup/apply` and `POST /operator/pos/charge`; since #239 also in that of `POST /login`
+with `action: "top-up"`, a top-up made from the login page.
 
 Durable Object (`/credit`, `/debit`): additive column `transactions.idempotency_key`
 plus a partial unique index over the non-null keys.
@@ -239,6 +240,9 @@ Listed in the unit report; summarised here.
   terminated, wipe-requested, or unavailable card is now refused with `403` and
   the Durable Object's lifecycle refusal reason (it reached `/credit` without a
   card tap; C3c L4).
+- `POST /login` with `action: "top-up"` (a top-up from the login page): since #239
+  the same optional `idempotencyKey`, the same `idempotentReplay` and the same 409;
+  the page keeps one key per card and amount across retries (issue #238, D-047).
 
 ---
 

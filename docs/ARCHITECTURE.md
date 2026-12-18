@@ -274,7 +274,7 @@ index and the reports derived from it.
 | Operation | Route | Checks before the write | Durable Object write | Record |
 |---|---|---|---|---|
 | Top-up | `POST /operator/topup/apply` | session, CSRF, card tap (`withCardTap`, `utils/cardHandler.ts`), amount a positive integer and at most `MAX_TOPUP_AMOUNT` when set | `/credit`, note `topup:<shift>`, optional idempotency key | audit event `topup`, shift summary |
-| Top-up from the login page | `POST /login` (`action: "top-up"`) | session (its cookie is `SameSite=Strict`; no CSRF token, the route is not under `withOperatorAuth`), no card tap: the card's configuration is read and a Cashu card refused, amount a positive integer and at most `MAX_TOPUP_AMOUNT` when set | `/credit`, note `Manual top-up via login page`, no idempotency key | audit event `topup` with `via: "login_page"`, shift summary |
+| Top-up from the login page | `POST /login` (`action: "top-up"`) | session (its cookie is `SameSite=Strict`; no CSRF token, the route is not under `withOperatorAuth`), no card tap: the card's configuration is read and a Cashu card refused, amount a positive integer and at most `MAX_TOPUP_AMOUNT` when set | `/credit`, note `Manual top-up via login page`, optional idempotency key (the page sends one) | audit event `topup` with `via: "login_page"`, shift summary, once per key |
 | POS charge | `POST /operator/pos/charge` | session, CSRF, card tap | `/debit`, note `pos:<shift>:<terminal>[:<name>:<qty>@<price>]`, optional idempotency key | audit event `pos_charge`, shift summary |
 | Refund | `POST /operator/refund/apply` | session, CSRF, card tap; a partial refund needs a positive amount, a full refund uses the balance | `/credit`, note `refund:<shift>` | audit event `refund`, shift summary |
 | Void | `POST /operator/void/apply` | session, CSRF, card tap; the target must be a POS charge that is not voided | `/void`: marks `voided_at`, credits the amount, journal row `void:<id>` | audit event `void`, shift summary |
@@ -296,11 +296,13 @@ earlier write or none of it. The withdrawal callback claims the tap before it lo
 (`handlers/lnurlHandler.ts`): a replay of a claimed counter is refused with 409 even when the first attempt
 failed for lack of balance, so a failed attempt consumes the tap and nothing is paid twice.
 
-**A lost answer.** Operator pages send an idempotency key with a top-up or a POS charge and keep it across
-retries (`utils/schemas.ts`, D-020). The Durable Object answers a retry that carries the same key with the
+**A lost answer.** The operator pages send an idempotency key with a top-up or a POS charge, and so does the
+login page's top-up (`static/js/login.js`: one key per card and amount, replaced after a success or a
+conflict, D-047), and keep it across retries (`utils/schemas.ts`, D-020). The Durable Object answers a retry that carries the same key with the
 original result and `idempotentReplay: true`, before the lifecycle and balance checks; a key that names a
 different operation is refused with 409 and a malformed key with 400; without a key the operation is applied
-again. The handler writes the audit event for an absorbed retry as well (`handlers/topupHandler.ts`), so
+again. The handler writes the audit event for an absorbed retry as well (`handlers/topupHandler.ts`,
+`handlers/loginActions.ts`), so
 the ledger is exact and the audit log is at least once. The shift summary counts the operation once: its
 record is named after the idempotency key, every answer rewrites that record, and the first shift to count
 it leaves a mark that keeps a retry answered in another shift from counting it again (D-039).
@@ -374,6 +376,7 @@ query and every other path by its pathname.
 | The service worker answers a script only under the address it was asked under, and precaches no script | `static/pwa-assets.ts` | `tests/serviceWorkerScriptCache.test.ts` |
 | One Web NFC reader per page (`window.BoltcardNfc`, `static/js/nfc.js`) | `tests/nfcHoldSource.test.ts`, [`nfc-reader-hold.md`](nfc-reader-hold.md) |
 | `/login` runs one card flow at a time; a flow older than 30 s is superseded (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts` (issue #140) |
+| A top-up sent again from `/login` after a failure carries the key of the attempt it repeats; the page replaces the key after a success, a conflict, or another amount (`static/js/login.js`) | `tests/e2e/login-topup-idempotency.spec.ts` (issue #238) |
 | A tap that `/login` ignores does not use up the scanner's debounce window (`accept` in `static/js/nfc.js`); the delayed terminated view of a confirmed wipe is retired by a rescan or another card's tap (`static/js/login.js`) | `tests/e2e/login-tap-race.spec.ts`, `tests/e2e/nfc-hold.spec.ts` (issues #145, #146) |
 
 The virtual card simulator (`static/js/virtual-card-sim.js` on every page, `static/js/virtual-card-widget.js`
@@ -432,7 +435,6 @@ test.
 |---|---|---|
 | A card with a non-empty SDM MAC window passes step 1 and is refused by the callback | the wallet fetches an invoice for a withdrawal that cannot be paid; refusal at step 1 exists behind `REFUSE_WINDOWED_MAC`, off by default | issue #132, `SECURITY-FINDINGS.md` OWNER-15, decision D-036 |
 | `extractUIDAndCounter` keeps the first K1 candidate whose plaintext starts with `C7` | with an unrelated candidate ahead of the card's key, about 1 tap in 256 is refused with 403; it fails closed | issue #149, `SECURITY-FINDINGS.md` OWNER-16 |
-| A top-up from the login page carries no idempotency key | a retry after a lost answer credits the card twice, and the audit log and the shift totals show two top-ups | `handlers/loginActions.ts`, issue #238 |
 | The POS amount is the client's number | a modified page could charge a different amount from the sum of its lines; the lines are recorded, not checked | C3FR-8, `handlers/posChargeHandler.ts` |
 | `/void` has no lifecycle check of its own | the handler's card-tap check gates the route; a card terminated between that check and the write can still be voided | C3HR-3, `durableObjects/cardReplay/balanceHandlers.ts` |
 | `wrangler.toml` binds no `RATE_LIMITS` and sets no `WORKER_ENV` | request and login limits do not count, and the development issuer key, the development session secret and the test session stay accepted unless the variable is supplied outside the repository | `SECURITY-FINDINGS.md` OWNER-1, OWNER-2 |

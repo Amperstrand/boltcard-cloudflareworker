@@ -119,7 +119,7 @@ export async function handleRequestWipeAction(rawUid: string, env: Env, request:
   }
 }
 
-export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env: Env, session?: SessionPayload): Promise<Response> {
+export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env: Env, session?: SessionPayload, idempotencyKey?: string): Promise<Response> {
   const uidHex: string | null = normalizeSubmittedUid(rawUid);
   if (!uidHex) return errorResponse(UID_VALIDATION_MSG, 400);
 
@@ -139,13 +139,25 @@ export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env:
 
   const shiftId = session?.shiftId || "unknown";
   try {
-    const result: OpResult = await creditCard(env, uidHex, amount, "Manual top-up via login page");
+    const result = await creditCard(env, uidHex, amount, "Manual top-up via login page", idempotencyKey);
     const failure = handleOpFailure(result, "topup", uidHex, amount, "Login top-up", "Top-up failed");
     if (failure) return failure;
 
     const newBalance = result.balance ?? 0;
-    await logSuccess(env, "topup", uidHex, shiftId, { amount, balance: newBalance, via: "login_page" });
-    return jsonResponse({ success: true, balance: newBalance, message: `Credited ${amount} units` });
+    const replayed = result.idempotentReplay === true;
+    if (replayed) {
+      logger.warn("Login top-up retry absorbed: the operation was already applied", { action: "topup", uidHex, amount, shiftId });
+    }
+    const replayDetail = replayed ? { idempotentReplay: true } : {};
+    const shiftDedupeKey = idempotencyKey ? `${uidHex}:topup:${idempotencyKey}` : undefined;
+    await logSuccess(env, "topup", uidHex, shiftId, { amount, balance: newBalance, via: "login_page", ...replayDetail }, shiftDedupeKey);
+
+    return jsonResponse({
+      success: true,
+      balance: newBalance,
+      message: replayed ? "This top-up was already applied; showing its result" : `Credited ${amount} units`,
+      ...replayDetail,
+    });
   } catch (e: unknown) {
     logger.error("Top-up failed", { uidHex, amountMsat: amount, error: getErrorMessage(e) });
     return errorResponse("Top-up failed", 500);

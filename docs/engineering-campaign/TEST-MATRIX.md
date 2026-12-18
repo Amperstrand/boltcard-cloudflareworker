@@ -43,7 +43,7 @@ login is behind the key-endpoint gate since `dddb510`; an unverified p/c tap is 
 | Journey | Direct API (integration, Durable Object) | Browser with virtual card | Virtual PC/SC reader | Real node (regtest) | Physical reader |
 |---|---|---|---|---|---|
 | Provision, activate, tap, withdraw, top-up, POS charge, refund, void, terminate, re-provision | yes (lifecycle, ledger model, user stories) | yes (operator and cardholder specs) | read a tap (NDEF) | a withdrawal | not run |
-| A retried submission after a dropped response | yes (idempotency on the real Durable Object, `fault-2`) | yes (`idempotency.spec.ts`, both operator pages) | no | no | not run |
+| A retried submission after a dropped response | yes (idempotency on the real Durable Object, `fault-2`) | yes (`idempotency.spec.ts`, both operator pages; `login-topup-idempotency.spec.ts`, the login page's top-up) | no | no | not run |
 | A replayed or racing callback | yes (`claimOrder`, `claimVersions`, the fault suite) | no | no | a repeated `pay` of a settled invoice | not run |
 | External service failure (bad status, lost response, timeout, restart) | yes (adapter contracts with fakes; the fault suite) | no | no | a paused node and the Worker's timeout | not run |
 | Reader loss, truncated NDEF, daemon restart | no | no | yes | no | not run |

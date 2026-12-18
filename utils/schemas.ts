@@ -96,6 +96,7 @@ export const loginBodySchema = v.object({
   uid: v.optional(v.string()),
   action: v.optional(v.string()),
   amount: v.optional(v.union([v.string(), v.number()])),
+  idempotencyKey: idempotencyKeySchema,
 });
 
 export const verifyCredentialBodySchema = v.object({
