@@ -29,6 +29,17 @@ export interface AuditExportOptions {
 
 export type AuditExportTruncatedReason = "page_limit" | "time_budget";
 
+/** What the JSON download is: an object, so that it can say of itself whether it is whole (issue #216). */
+export interface AuditExportJson {
+  events: Record<string, unknown>[];
+  truncated: boolean;
+  reason: AuditExportTruncatedReason | null;
+  pages: number;
+}
+
+/** Which end of the log a cut leaves out of the download. */
+export type AuditExportMissingEnd = "newest" | "oldest";
+
 interface CollectedAuditEvents {
   events: Record<string, unknown>[];
   pagesRead: number;
@@ -36,6 +47,13 @@ interface CollectedAuditEvents {
   truncatedReason: AuditExportTruncatedReason | null;
   /** The listed entries that could not be read: the store answered nothing, or not an event (issue #204). */
   unread: number;
+  /** The export reads from the oldest key, so a cut leaves out the newest events. */
+  missingEnd: AuditExportMissingEnd | null;
+}
+
+/** What a cut download says of itself: the reason, the pages read, and the end that is missing (issue #216). */
+export function auditExportCutNotice(reason: AuditExportTruncatedReason, pages: number, missingEnd: AuditExportMissingEnd): string {
+  return `truncated: ${reason} after ${pages} ${pages === 1 ? "page" : "pages"}; the ${missingEnd} events are not in this file`;
 }
 
 function csvEscape(value: unknown): string {
@@ -165,7 +183,7 @@ async function collectAuditEvents(env: Env, options: AuditExportOptions = {}): P
     });
   }
 
-  return { events, pagesRead, truncated, truncatedReason, unread: missing + malformed };
+  return { events, pagesRead, truncated, truncatedReason, unread: missing + malformed, missingEnd: truncated ? "newest" : null };
 }
 
 export async function handleAuditExport(
@@ -201,7 +219,13 @@ export async function handleAuditExport(
     }
 
     if (format === "json") {
-      return new Response(JSON.stringify(events, null, 2), {
+      const body: AuditExportJson = {
+        events,
+        truncated: collected.truncated,
+        reason: collected.truncated ? collected.truncatedReason : null,
+        pages: collected.pagesRead,
+      };
+      return new Response(JSON.stringify(body, null, 2), {
         headers: {
           "Content-Type": "application/json",
           "Content-Disposition": `attachment; filename="audit-export-${Date.now()}.json"`,
@@ -227,6 +251,10 @@ export async function handleAuditExport(
         csvEscape(amount),
         csvEscape(detailStr),
       ].join(","));
+    }
+
+    if (collected.truncated && collected.truncatedReason && collected.missingEnd) {
+      rows.push(`# ${auditExportCutNotice(collected.truncatedReason, collected.pagesRead, collected.missingEnd)}`);
     }
 
     const csv = rows.join("\n");

@@ -61,7 +61,8 @@ async function shiftReport(shiftId: string): Promise<{ header: string | null; ca
 async function auditEventsFor(uid: string): Promise<AuditExportEvent[]> {
   const resp = await apiFetch("/operator/audit/export?format=json&limit=1000");
   expect(resp.status).toBe(200);
-  const events = (await resp.json()) as AuditExportEvent[];
+  // The download is an object whose events are under `events` (issue #216).
+  const events = ((await resp.json()) as { events: AuditExportEvent[] }).events;
   return events.filter((ev) => ev.uid === uid.toLowerCase());
 }
 

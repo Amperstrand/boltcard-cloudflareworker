@@ -20,6 +20,7 @@ import {
 } from "./helpers.js";
 import worker from "../../index.js";
 import type { Env } from "../../types/core.js";
+import type { AuditExportJson } from "../../handlers/reportsHandler.js";
 
 /** The bindings a test adds to the tier's own for one request. */
 type ExtraBindings = Partial<Pick<Env, "RATE_LIMITS" | "ALLOWED_HOSTS">>;
@@ -113,7 +114,7 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect((await cardTap(uid, k1, k2, 5)).status).toBe(403);
 
     const exported = await apiFetch("/operator/audit/export?format=json");
-    const own = ((await exported.json()) as Array<{ uid: string | null; action: string; operator: string | null; details: Record<string, unknown> }>).filter((event) => event.uid === uid);
+    const own = ((await exported.json()) as AuditExportJson).events.filter((event) => event.uid === uid);
     // The export answers the newest first.
     expect(own.map((event) => [event.action, event.operator, event.details])).toEqual([
       ["terminate", expect.any(String), { via: "login_page", previous_state: "wipe_requested" }],
@@ -136,7 +137,7 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect((await cardTap(uid, k1, k2, 3)).status).toBe(403);
 
     const exported = await apiFetch("/operator/audit/export?format=json");
-    const own = ((await exported.json()) as Array<{ uid: string | null; action: string; operator: string | null; details: Record<string, unknown> }>).filter((event) => event.uid === uid);
+    const own = ((await exported.json()) as AuditExportJson).events.filter((event) => event.uid === uid);
     expect(own.map((event) => [event.action, event.operator, event.details])).toEqual([
       ["terminate", expect.any(String), { via: "login_page", previous_state: "discovered" }],
     ]);
@@ -149,7 +150,7 @@ describe("wiping one card (docs/USER-STORIES.md, a story that had no test)", () 
     expect((await apiFetch(`/wipe?uid=${uid}`)).status).toBe(200);
 
     const exported = await apiFetch("/operator/audit/export?format=json");
-    const own = ((await exported.json()) as Array<{ uid: string | null; action: string; operator: string | null; details: Record<string, unknown> }>).filter((event) => event.uid === uid);
+    const own = ((await exported.json()) as AuditExportJson).events.filter((event) => event.uid === uid);
     expect(own).toEqual([
       { id: expect.any(String), timestamp: expect.any(Number), action: "terminate", uid, operator: expect.any(String), details: { via: "wipe_page", previous_state: "discovered" } },
     ]);
