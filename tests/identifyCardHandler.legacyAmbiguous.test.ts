@@ -60,24 +60,28 @@ describe("POST /api/identify-card: two legacy candidates verify one tap (issue #
 
     const warn = vi.spyOn(logger, "warn").mockImplementation(() => {});
 
-    const scan = await identifyLegacyCard(pHex, cHex, env);
-    expect(scan.kind).toBe("ambiguous");
-    if (scan.kind !== "ambiguous") return;
-    expect(scan.verified).toBeGreaterThan(1);
+    try {
+      const scan = await identifyLegacyCard(pHex, cHex, env);
+      expect(scan.kind).toBe("ambiguous");
+      if (scan.kind !== "ambiguous") return;
+      expect(scan.verified).toBeGreaterThan(1);
 
-    const response = await handleRequest(
-      new Request("https://test.local/api/identify-card", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", Cookie: "op_session=test" },
-        body: JSON.stringify({ p: pHex, c: cHex }),
-      }),
-      env,
-    );
+      const response = await handleRequest(
+        new Request("https://test.local/api/identify-card", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Cookie: "op_session=test" },
+          body: JSON.stringify({ p: pHex, c: cHex }),
+        }),
+        env,
+      );
 
-    expect(response.status).toBe(403);
-    const body = (await response.json()) as { error?: string; ambiguous?: boolean };
-    expect(body).toMatchObject({ error: AMBIGUOUS_TAP_MSG, ambiguous: true });
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining("two candidate keys both verified"), expect.anything());
-    warn.mockRestore();
+      expect(response.status).toBe(403);
+      const body = (await response.json()) as { error?: string; ambiguous?: boolean };
+      expect(body).toMatchObject({ error: AMBIGUOUS_TAP_MSG, ambiguous: true });
+      // The scan's own line: the main path refuses with other words.
+      expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^Legacy scan refused: two candidate keys/), expect.anything());
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
