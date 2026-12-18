@@ -377,10 +377,14 @@ of pre-rebase `054bd2d` after a real install (`a3-14`, Run 3), and the rebased t
       probe's `one-below-lowest` state (207 of 422 branches) fails with −0.71.
     - It comes from eight runs on one host. Revisit it once the nightly has run for
       several nights.
-    - The committed `integration` baseline sits at the low end of the wobble. A baseline
-      taken on a high-end run would put the low end 1.66 pts lower on branches and 0.90
-      pts lower on statements, and fail 0.5. Do not re-baseline `integration` on such a
-      run before `tests/integration/helpers.ts:23,28` is seeded deterministically.
+    - The `integration` baseline of 12 December sat at the low end of the wobble measured
+      then. A baseline taken on a high-end run would have put the low end 1.66 pts lower on
+      branches and 0.90 pts lower on statements, and failed 0.5. The baseline of 18 December
+      is at the top of the twelve runs taken since on lines and in the middle on statements
+      and branches, within 0.12 points of the lowest (see "Baseline moved after five red
+      nights"). Do not re-baseline `integration` on a high-end run before
+      `tests/integration/helpers.ts:23,28` is seeded deterministically and the ledger
+      model's seed (`tests/ledger/ledgerModel.property.ts`) is fixed.
 
 ## Clean checkout
 
@@ -456,17 +460,21 @@ Two drops were fixed in code rather than written into the baseline. Across the u
 three tiers no named function covered then is uncovered now. `merged` total: lines
 89.83 % to 92.92 %, statements 88.69 % to 91.91 %.
 
-The `integration` run that produced the baseline sat at most 0.10 points above the lowest
-of five further runs on the same tree (lines 51.14 to 51.22 % against 51.24 %, branches
-43.70 to 43.77 % against 43.75 %, functions equal each time; all five passed the ratchet
-and no area figure fell), against the scope's 0.5.
+The `integration` run that produced the baseline sat at most 0.12 points above the lowest
+of six further runs on the same tree (lines 51.12 to 51.22 % against 51.24 %, statements
+49.28 to 49.35 % against 49.36 %, branches 43.67 to 43.77 % against 43.75 %, functions
+equal each time; all six passed the ratchet, and in the last two no area figure fell),
+against the scope's 0.5. Area figures do move: in six runs on `main` at `08634c5` the area
+`financial-handlers` was under its baseline figure in five, at worst 0.44 points of the
+0.5 (`POOL-MIGRATION.md`, "How Step 1 ended (2026-12-18)").
 
-## Verification log
 ## Verification log
 
 Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/A3/`, each starting with
 `HEAD=` and the exact command. Logs `a3-15a`…`a3-27` (the pool-migration evaluation) are
-catalogued in `POOL-MIGRATION.md`.
+catalogued in `POOL-MIGRATION.md`. The rows of 18 December are under
+`evidence/coverage-rebaseline-2026-12-18/`; its `INDEX.md` gives each log's tree, command
+and time, which most of those files do not carry themselves.
 
 | Log | Commit (logged SHA) | Shows |
 |---|---|---|
@@ -484,7 +492,14 @@ catalogued in `POOL-MIGRATION.md`.
 | `a3-28-coverage-check-rebased-tip.log` | `7415e5e` (rebased onto `3467813`) | `npm run coverage:check` on rebased tip: PASS on all 4 scopes, 2:32.42 wall, 794,096 KB peak RSS |
 | `A3d/a3d-f1..f8-*.log` (`evidence/A3d/`) | `025c4b0`…`ba179ae` | Review-remediation red/green proofs for findings 1–8, including 3 consecutive green `npm run coverage:check` runs and seeded red drop at `ba179ae`, denominator shrink probe at `b694686`, and `git check-ignore` before/after at `025c4b0` |
 | `A3d/a3d-tip-coverage-check.log`, `a3d-docs-integration-file-diff.log`, `a3d-docs-reachable-range-probe.log` | `b51654f` | `npm run coverage:check` at the tip, PASS on all 4 scopes; per-file diff of the integration tables across the 7 logged runs (six moving files); static probe of the `financial-handlers` states on the tip report: the review run's state fails under `--tolerance 0.1` with the review's three numbers, the lowest reachable state passes under 0.5, one branch lower fails with −0.71 |
-| `A3d/a3d-docs-run-flags.log` | `b51654f` (tree dirty in `COVERAGE.md` only) | an unknown control flag exits 1 before vitest starts; `npm run test:coverage -- -- --maxWorkers=4` reaches vitest (unit 3138 passed, ratchet PASS on `unit`) |
+| `A3d/a3d-docs-run-flags.log` | `b51654f` (tree dirty in `COVERAGE.md` only) | an unknown control flag exits 1 before vitest starts;   `npm run test:coverage -- -- --maxWorkers=4` reaches vitest (unit 3138 passed, ratchet PASS on `unit`) |
+| `coverage-rebaseline-2026-12-18/check.log` | `0c456e3` | `main` before #230, 00:02Z: `COVERAGE_EXIT=1`, eight figures under the old baseline (the four `do` totals, `do` area `financial-handlers` functions, `integration` area `crypto` functions and branches, `merged` area `durableObjects/cardReplay` branches) |
+| `coverage-rebaseline-2026-12-18/check2.log` | `0c456e3` + the two code changes of #230 | 00:24Z: the run the new baseline was written from (`integration` lines 51.24 %, statements 49.36 %, branches 43.75 %); `COVERAGE_EXIT=1` against the old baseline on seven figures |
+| `coverage-rebaseline-2026-12-18/update.log` | same tree | 00:25Z: `--update-baseline`, a second invocation, `(no changes)` on the four scopes; the invocation whose printed diff was read before the commit was not logged |
+| `coverage-rebaseline-2026-12-18/check3.log` | the code and baseline later committed as `a3ed28a` | 00:31Z: `COVERAGE_EXIT=0`, PASS on four scopes |
+| `coverage-rebaseline-2026-12-18/wobble-1`…`wobble-5.log` | `a3ed28a` | 01:22Z to 01:30Z: five `integration` runs alone, all PASS; lines 51.14 to 51.22 %, statements 49.28 to 49.35 %, branches 43.70 to 43.77 % |
+| `coverage-rebaseline-2026-12-18/check-final-230.log` | `ac62790` | 01:37Z: `COVERAGE_EXIT=0`, PASS on four scopes; `integration` lines 51.12 %, statements 49.28 %, functions 55.07 %, branches 43.67 % |
+| `coverage-rebaseline-2026-12-18/check-main-08634c5.log`, `main-int-1`…`main-int-5.log` (with `-final.json`) | `08634c5` | the independent reviewer's runs on `main` after #231 and #232 merged, 02:41Z to 02:57Z: `coverage:check` exit 0 and five `integration` runs, all PASS; area `financial-handlers` under its baseline figure in five of the six |
 
 ## Notes and limits
 

@@ -204,9 +204,12 @@ time, the first on 13 December at `60aa38f`, 22 merges later. #223 and #221 merg
 below (the 16 body-parse hits), and that is an inference.
 
 Items 4 to 6 were then done on the tree of #230 (`main` at `0c456e3` plus the two code
-changes below), in the order written: measure first, move the bar last. `ba179ae` was
-checked out into a scratch tree and its three tiers were run with coverage, so every
-drop could be read as a count beside the current tree.
+changes below), in the order written: measure first, move the bar last. Item 6, the full
+campaign gate, passed on 2026-12-18T01:59:08Z on the merge tree `4627894`, the tree of
+`ac62790` and of the merge commit `edf60b9` (`n230-gate-4627894.log`, kept by lane
+`w16:p5F`). `ba179ae` was checked out into a scratch tree and its three tiers were run
+with coverage, so every drop could be read as a count beside the current tree. The logs
+of the coverage runs behind this section are listed in `COVERAGE.md`, "Verification log".
 
 - **Item 4, answered.** No integration test sends a malformed body to a Durable Object
   route, and `recordTapRead` (`card/taps.ts`) always sends well-formed JSON, so the 16
@@ -238,27 +241,54 @@ drop could be read as a count beside the current tree.
 - **What the union shows, and what it does not.** Across the union of the three tiers no
   named function covered at `ba179ae` is uncovered now, and the covered counts rose:
   statements 4581 to 5392, functions 594 to 718, branches 3148 to 3656. The `unit` and
-  `do` tiers lost nothing on their own. The `integration` tier alone lost five items, each
-  still covered in another tier:
+  `do` tiers lost nothing on their own. The `integration` tier alone lost five items in the
+  two runs compared, four for good and one from run to run; each is still covered in
+  another tier:
 
   | Item, `integration` tier | Hits at `ba179ae` | Cause |
   |---|---|---|
   | `boltCardHelper.ts` `extractUIDAndCounter` | 2024 | #187 rerouted the taps; no route calls it |
   | `bodyParse.ts` `invalidJsonBodyResponse`, `tapHandlers.ts:371` | 16 | item 4 |
-  | `identityHandler.ts` `buildDemoBackstageProfile` | 1 | `d7c5de6` (#135): `IDENTITY_DEMO_FALLBACK` is off by default; the unit tier sets it |
-  | `refundHandler.ts:48`, the failure arm | 1 | no integration test makes a refund fail any more; the unit tier does |
-  | `escapeHtml.ts` `jsString` | 2 | #152 removed every caller |
+  | `identityHandler.ts` `buildDemoBackstageProfile` | 1 | `d7c5de6` (issue #135, merged in #141): `IDENTITY_DEMO_FALLBACK` is off by default; the unit tier sets it |
+  | `refundHandler.ts:48`, the failure arm | 1 | run to run. A fixed test would hit it in every run; it is hit once in some runs and in none in others, which leaves the ledger model's random sequences (`tests/integration/ledger/ledgerModel.test.ts`; the seed is random unless `LEDGER_SEED` is set). Hit in 1 of 24 refunds at `ba179ae`, in 1 of 33 and 1 of 26 in two runs of this tree; not hit in two other runs of it (0 of 30, 0 of 26) nor in five runs of `main` at `08634c5` (0 of 111). The unit tier covers it (3 hits) |
+  | `escapeHtml.ts` `jsString` | 2 | #152 removed every production caller |
 
-  None of the five moves a figure: the `integration` totals and all of its areas rose.
+  The `integration` totals rose (lines 48.73 % to 51.24 %); of its areas only `crypto`
+  fell, on functions and branches, and `extractUIDAndCounter`, one of the five, is among
+  the six functions that tier no longer covers there. Six area figures did not move.
 - **Where the run sat in the wobble.** `COVERAGE.md` warns that the `integration` tier
-  moves from run to run and must not be re-baselined on a high-end run. Five further
-  `integration` runs on this tree, each judged against the committed baseline, all passed.
-  Totals: lines 51.14 to 51.22 % against a baseline of 51.24 %; statements 49.28 to 49.35 %
-  against 49.36 %; functions 55.07 % each time; branches 43.70 to 43.77 % against 43.75 %.
-  In the last run no area figure was more than 0.01 points under its baseline figure. The
-  worst deficit was 0.10 points, against a tolerance of 0.5. The helpers' clocks
-  (`tests/integration/helpers.ts`) are still not seeded: this measures the wobble, it does
-  not remove it.
+  moves from run to run and must not be re-baselined on a high-end run. Six further
+  `integration` runs on this tree, five before the final commit and one on it (`ac62790`),
+  each judged against the committed baseline, all passed. Totals: lines 51.12 to 51.22 %
+  against a baseline of 51.24 %; statements 49.28 to 49.35 % against 49.36 %; functions
+  55.07 % each time; branches 43.67 to 43.77 % against 43.75 %. In the fifth and the sixth
+  run no area figure was under its baseline figure. The worst deficit was 0.12 points,
+  against a tolerance of 0.5. The helpers' clocks (`tests/integration/helpers.ts`) and the
+  ledger model's seed (`tests/ledger/ledgerModel.property.ts`) are still not fixed: this
+  measures the wobble, it does not remove it.
+- **Area figures move too.** Six `integration` runs on `main` at `08634c5` (after #231 and
+  #232 merged), one from `npm run coverage:check` and five of that tier alone, all passed:
+  lines 51.16 to 51.24 %, statements 49.31 to 49.40 %, functions 55.07 % each time, branches
+  43.70 to 43.79 %. The area `financial-handlers` was under its baseline figure in five of
+  the six: statements 60.80 % to 60.63 % (one statement of 597) in five runs; branches
+  56.37 % to 55.93 % (two arms of 463) in two and to 56.15 % (one arm) in three. In the
+  sixth run no figure of it was under (statements 60.97 %, branches 56.37 %). Three items
+  of that area come and go with the run: the failure arm of `refundHandler.ts:48` (one
+  statement and one arm; hit in none of 111 refunds in the five runs), the arm of
+  `posChargeHandler.ts:20` for a menu line without a price (one arm), and the
+  version-mismatch refusals of `lnurlwHandler.ts:115` and `:341` (two statements and two
+  arms, which only add). The worst combination seen is 0.44 points of the 0.5 tolerance; one
+  more arm in such a run turns the nightly red.
+- **Added after the merge: the test #231 did not carry.** The ambiguous refusal in the
+  legacy-family scan of `POST /api/identify-card` (`handlers/identifyCardHandler.ts:195-201`
+  and `:216`, from #187) was exercised in no tier when #230 and #231 merged, and #231
+  merged without a test for it. The main path's refusal was covered
+  (`tests/issue149.test.ts`). `tests/identifyCardHandler.legacyAmbiguous.test.ts` (#233)
+  exercises the scan's refusal in the `unit` tier: two candidate keys verify the same tap
+  and the route answers 403 with `AMBIGUOUS_TAP_MSG`. The same pull request takes the
+  review remarks on #231 into `tests/integration/twoCandidateTap.test.ts`: its header
+  names the issuer-wide key, the refusal's error text is pinned, the search for a second
+  reading is bounded at 16000 tries, and the operator login runs once in `beforeAll`.
 - **Left for the owner.**
   - A tier's total is taken over the whole inventory, so a tier that runs one part of the
     Worker loses percentage whenever another part grows; the per-area figures are the ones
@@ -266,7 +296,8 @@ drop could be read as a count beside the current tree.
     about the ratchet.
   - `extractUIDAndCounter` and `decodeAndValidate` are exported, documented and tested,
     and no route calls either. `jsString` likewise since #152.
-  - `AGENTS.md` still recommends `jsString()` for JS contexts; since #152 nothing calls it.
+  - `AGENTS.md` still recommends `jsString()` for JS contexts; since #152 no route or
+    handler calls it (it has three call sites in `tests/templateHelpers.test.ts`).
   - `--update-baseline` writes lower percentages without objection: the bar rests on
     someone reading the printed diff.
 
