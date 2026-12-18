@@ -536,10 +536,21 @@ function buildTailwindCssFromSources(): string {
   }
 }
 
-const CLASS_SELECTOR = /\.((?:[A-Za-z-]|\\(?!\[))(?:\\.|[\w/-])*)(?=[\s,{])/g;
+const CLASS_SELECTOR =
+  /(?<![\w/])\.(-?(?:[_a-zA-Z]|\\[0-9a-f]{1,6} ?|\\.)(?:[-_a-zA-Z0-9]|\\[0-9a-f]{1,6} ?|\\.)*)(?=[\s,{):>~+*\[\]]|$)/g;
 
 function classSelectors(css: string): Set<string> {
-  return new Set(Array.from(css.matchAll(CLASS_SELECTOR), (match) => match[1] ?? ""));
+  return new Set(
+    Array.from(css.matchAll(CLASS_SELECTOR), ([, name]) =>
+      (name ?? "")
+        .replace(/\\([0-9a-f]{1,6}) ?/gi, (_, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16)))
+        .replace(/\\(.)/gs, "$1")
+    )
+  );
+}
+
+function excerptAt(text: string, position: number): string {
+  return JSON.stringify(text.slice(position, position + 24));
 }
 
 function describeStylesheetDrift(committed: string, fresh: string): string {
@@ -551,10 +562,12 @@ function describeStylesheetDrift(committed: string, fresh: string): string {
   while (firstDifference < committed.length && committed[firstDifference] === fresh[firstDifference]) {
     firstDifference += 1;
   }
-  const sizes = `committed: ${committed.length} bytes, fresh: ${fresh.length} bytes`;
+  const sizes = `committed: ${committed.length} characters, fresh: ${fresh.length} characters`;
   return [
     "the committed stylesheet is not what the locked Tailwind builds from the current sources",
-    `  ${sizes}, first difference at byte ${firstDifference}`,
+    `  ${sizes}, first difference at character ${firstDifference} (0-based)`,
+    `  committed there: ${excerptAt(committed, firstDifference)}`,
+    `  fresh there: ${excerptAt(fresh, firstDifference)}`,
     `  class selectors only in the fresh build: ${onlyFresh.join(" ") || "none"}`,
     `  class selectors only in the committed build: ${onlyCommitted.join(" ") || "none"}`,
     "  fix: run npm run build:css and commit public/static/css/tailwind.css and static/tailwind-css.ts",
@@ -586,6 +599,29 @@ describe("shell asset content hashes and static-script audit", () => {
       throw new Error(describeStylesheetDrift(diskCss, freshCss));
     }
   }, 60_000);
+
+  it("the drift message names a state variant, an escaped leading digit and an arbitrary property (samples the build cannot pick up from this file)", () => {
+    const firstRule = ".alpha{color:red}";
+    const secondRule = ".beta{color:blue}";
+    const fresh = [
+      firstRule,
+      ".hover\\:zq-17:hover{margin-top:4.25rem}",
+      ".\\32 xl\\:zq-17{margin-top:4.25rem}",
+      ".\\[DISPLAY\\:CONTENTS\\]{display:contents}",
+      ".zq-1\\/3{width:33.333333%}",
+      secondRule,
+    ].join("");
+    const committed = firstRule + secondRule;
+    const at = firstRule.length + 1;
+    const message = describeStylesheetDrift(committed, fresh);
+    expect(message).toContain(
+      "class selectors only in the fresh build: hover:zq-17 2xl:zq-17 [DISPLAY:CONTENTS] zq-1/3"
+    );
+    expect(message).toContain("class selectors only in the committed build: none");
+    expect(message).toContain(`first difference at character ${at} (0-based)`);
+    expect(message).toContain(`committed there: ${JSON.stringify(committed.slice(at, at + 24))}`);
+    expect(message).toContain(`fresh there: ${JSON.stringify(fresh.slice(at, at + 24))}`);
+  });
 
   it("passes static-script audit on the repository checkout with no pageShell exemption", () => {
     const result = auditStaticScripts();
