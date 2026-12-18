@@ -7,7 +7,7 @@ import { deriveKeysFromHex } from "../keygenerator.js";
 import { getCardState, getCardConfig, terminateCard, requestWipe, creditCard, resolveActiveVersion, resolveLatestVersion } from "../replayProtection.js";
 import { validateUid, getRequestOrigin } from "../utils/validation.js";
 import { DEFAULT_PULL_PAYMENT_ID, CARD_STATE, UID_VALIDATION_MSG, isCardUsable } from "../utils/constants.js";
-import { handleOpFailure } from "../utils/cardHandler.js";
+import { handleOpFailure, logSuccess } from "../utils/cardHandler.js";
 import { recordAuditEvent } from "../utils/auditLog.js";
 
 function resolvePullPaymentId(env: Env, cardConfig: CardConfig | null): string {
@@ -119,7 +119,7 @@ export async function handleRequestWipeAction(rawUid: string, env: Env, request:
   }
 }
 
-export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env: Env): Promise<Response> {
+export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env: Env, session?: SessionPayload): Promise<Response> {
   const uidHex: string | null = normalizeSubmittedUid(rawUid);
   if (!uidHex) return errorResponse(UID_VALIDATION_MSG, 400);
 
@@ -128,12 +128,15 @@ export async function handleTopUpAction(rawUid: string, rawAmount: unknown, env:
     return errorResponse("Amount must be a positive integer", 400);
   }
 
+  const shiftId = session?.shiftId || "unknown";
   try {
     const result: OpResult = await creditCard(env, uidHex, amount, "Manual top-up via login page");
-    if (result.ok) {
-      return jsonResponse({ success: true, balance: result.balance, message: `Credited ${amount} units` });
-    }
-    return handleOpFailure(result, "topup", uidHex, amount, "Login top-up", "Top-up failed")!;
+    const failure = handleOpFailure(result, "topup", uidHex, amount, "Login top-up", "Top-up failed");
+    if (failure) return failure;
+
+    const newBalance = result.balance ?? 0;
+    await logSuccess(env, "topup", uidHex, shiftId, { amount, balance: newBalance, via: "login_page" });
+    return jsonResponse({ success: true, balance: newBalance, message: `Credited ${amount} units` });
   } catch (e: unknown) {
     logger.error("Top-up failed", { uidHex, amountMsat: amount, error: getErrorMessage(e) });
     return errorResponse("Top-up failed", 500);

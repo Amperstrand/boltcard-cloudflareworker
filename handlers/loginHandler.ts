@@ -44,7 +44,7 @@ export async function handleLoginVerify(request: Request, env: Env): Promise<Res
         return await handleTerminateAction(rawUid, env, request, operator);
       }
       if (action === "top-up") {
-        return handleTopUpAction(rawUid, amount!, env);
+        return handleTopUpAction(rawUid, amount!, env, operator);
       }
       // Audit #20's gate: the UID-only login derives and returns the card's keys
       // (k0 to k4) from the UID alone, with no CMAC. KEY_ENDPOINTS_AUTH=operator,

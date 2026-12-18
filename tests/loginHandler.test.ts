@@ -434,6 +434,70 @@ describe("POST /login (handleLoginVerify)", () => {
     expect(replay.__cardStates.get(ACTION_UID)!.state).toBe("terminated");
   });
 
+  test("a top-up from the login page is in the audit log, under the operator's shift, with the balance it produced and the page it came from", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const testEnv = makeEnv(replay);
+    const audit = auditPuts(testEnv);
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 250 }, testEnv);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, balance: 250 });
+    expect(audit).toEqual([
+      {
+        id: expect.any(String),
+        timestamp: expect.any(Number),
+        action: "topup",
+        uid: ACTION_UID,
+        operator: "test-shift",
+        details: { amount: 250, balance: 250, via: "login_page" },
+      },
+    ]);
+  });
+
+  test("a top-up from the login page on a card that a tap discovered is recorded the same way", async () => {
+    const replay = makeReplayNamespace();
+    discoverActionCard(replay);
+    const testEnv = makeEnv(replay);
+    const audit = auditPuts(testEnv);
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 40 }, testEnv);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, balance: 40 });
+    expect(audit.map((event) => [event.action, event.operator, event.details])).toEqual([
+      ["topup", "test-shift", { amount: 40, balance: 40, via: "login_page" }],
+    ]);
+  });
+
+  test("a top-up that the ledger refuses writes no audit record", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    replay.__cardStates.get(ACTION_UID)!.state = "terminated";
+    const testEnv = makeEnv(replay);
+    const audit = auditPuts(testEnv);
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 100 }, testEnv);
+
+    expect(response.status).toBe(403);
+    expect(audit).toEqual([]);
+  });
+
+  test("a top-up is not undone by an audit log that cannot be written", async () => {
+    const replay = makeReplayNamespace();
+    replay.__activate(ACTION_UID, 1);
+    const testEnv = makeEnv(replay);
+    testEnv.UID_CONFIG.put = (async () => {
+      throw new Error("store down");
+    }) as KVNamespace["put"];
+
+    const response = await makeRequest("/login", "POST", { uid: ACTION_UID, action: "top-up", amount: 120 }, testEnv);
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ success: true, balance: 120 });
+  });
+
   test("request-wipe returns wipe payload for active cards", async () => {
     const replay = makeReplayNamespace();
     replay.__activate(ACTION_UID, 2);
@@ -1312,8 +1376,7 @@ describe("loginActions branch coverage", () => {
         },
       };
     };
-    const req = new Request("https://test.local/login");
-     const res = await (handleTopUpAction as any)(ACTION_UID, "500", testEnv, req);
+    const res = await handleTopUpAction(ACTION_UID, "500", testEnv);
     expect(res.status).toBe(500);
     const json = (await res.json()) as Record<string, any>;
     expect(json.reason).toContain("Top-up failed");
