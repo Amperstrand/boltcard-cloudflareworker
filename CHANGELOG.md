@@ -133,13 +133,13 @@ state; the full account of a change is in the pull request.
 
 - The coverage ratchet passes again on `main`. The nightly of 19 December failed on the four `do` totals a
   day after they were re-measured: six merges had added 126 lines, 154 statements, 20 functions and 105
-  branches outside the reach of the Durable Object tests, while that tier went from 933 to 935 covered
-  lines and from 970 to 972 statements and kept its 88 functions and 672 branches. The baseline is
-  re-measured beside the commit of the last green nightly: the `do` totals lowered to what the tree
-  measures, the `unit` and `merged` totals raised to it, the counts of every scope moved to the new
-  inventory. The `integration` percentages stay where they were, because that scope moves between hosts
-  (#245). Why the `do` totals fall with any growth outside the Durable Objects, and a rule that would
-  account for it, are recorded in #246.
+  branches in four files, 124 of those lines being ones the Durable Object tests do not cover, while that
+  tier went from 933 to 935 covered lines and from 970 to 972 statements and kept its 88 functions and
+  672 branches. The baseline is re-measured beside the commit of the last green nightly: the `do` totals
+  lowered to what the tree measures, the `unit` and `merged` totals raised to it, the counts of every
+  scope moved to the new inventory. The `integration` percentages stay where they were, because that scope
+  moves from run to run (#245). Why the `do` totals fall with growth those tests do not cover, and a rule
+  that would account for it, are recorded in #246.
 - An audit download that is cut at its bounds (20 listings or 25 seconds) now holds the newest events and lacks
   the oldest. Before, the export read from the oldest key, so the 25 s budget ended it on the deployed store after
   about 11 pages, with the oldest events in the file and the newest missing. The read is newest first

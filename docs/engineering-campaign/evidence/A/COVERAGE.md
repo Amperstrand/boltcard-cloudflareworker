@@ -474,38 +474,45 @@ against the scope's 0.5. Area figures do move: in six runs on `main` at `08634c5
 The nightly of 19 December (run 50443113903, `main` at `4fee339`) failed on the four `do`
 totals: lines 17.42 % to 17.05 %, statements 16.53 % to 16.14 %, functions 11.59 % to
 11.29 %, branches 16.11 % to 15.72 %, against 0.1. The other three scopes passed. The
-baseline had been re-measured the morning before (`ac62790`); six merges later the
-inventory was larger. It is moved for that tree in #245.
+baseline had last been re-measured at `ac62790` (18 December, nine merges earlier); the six
+merges after `de5f4bf` grew the inventory. It is moved for that tree in #245.
 
 Measured beside `de5f4bf`, the commit of the last green nightly, with the three tiers of
 both trees run with coverage on one host: no covered count fell in any scope. The Durable
 Object tier covers 935 lines where it covered 933, 972 statements where 970, and the same
 88 functions and 672 branches. Its totals fell because the inventory grew by 126 lines,
-154 statements, 20 functions and 105 branches in four files it does not reach:
-`utils/kvNewest.ts` (94 to 204 lines; #244), `handlers/reportsHandler.ts` (145 to 147
-lines, 9 to 12 functions; #243 and #244), `handlers/loginActions.ts` (54 to 67 lines;
-#237 and #239) and `utils/constants.ts` (45 to 46 lines; #239). Of the functions covered
-then, none whose text is unchanged is uncovered now; eight were rewritten by those pull
-requests and their new text is covered.
+154 statements, 20 functions and 105 branches in four files, 124 of those 126 lines being
+ones that tier does not cover: `utils/kvNewest.ts` (94 to 204 lines; #244),
+`handlers/reportsHandler.ts` (145 to 147 lines, 9 to 12 functions; #243 and #244),
+`handlers/loginActions.ts` (54 to 67 lines; #237 and #239) and `utils/constants.ts`
+(45 to 46 lines; #237). Of the 712 functions covered then in the union of the three tiers
+whose text is unchanged, all are covered now; five were rewritten by those pull requests
+(`handleTopUpAction`, `handleLoginVerify`, `withCardTap`, `collectAuditEvents` and
+`handleAuditExport`) and their new text is covered.
 
 The baseline now holds the `do`, `unit` and `merged` totals as that tree measures them
 (`do`: 17.05 % of lines, 16.14 % of statements, 11.29 % of functions, 15.72 % of branches;
 `unit`: 84.54 %, 84.11 %, 88.83 %, 74.70 %; `merged`: 93.24 %, 92.32 %, 94.86 %, 88.18 %),
 and in every scope the counts of the new inventory (5481 lines, 6020 statements, 779
-functions, 4274 branches). Those three scopes measure the same on the nightly and on the
-development host: the covered counts of run 50443113903 and of the local run are equal.
+functions, 4274 branches). Those three scopes measured the same in three runs on two
+hosts: the nightly's, one on the development host and the independent reviewer's. Pinned
+where they are, they have the tolerance for room: one covered function fewer in `unit`,
+`do` or `merged` fails the next night, where `unit` and `merged` had two functions of room
+before.
 
 The `integration` percentages and every area figure are left as they were, and only that
 scope's counts were moved, by hand. That scope passed on the nightly at `4fee339` against
-them, and it moves between hosts as it does between runs: on the nightly it covered 2884
-lines, 3057 statements and 1942 branches, on the development host 2885, 3061 and 1946, and
-the area `financial-handlers` 56.16 % of branches there against 56.80 % here. Written from
-the local run, that area would have failed the next nightly by 0.64 points.
+them, and it moves from run to run: the nightly's run and the two on the development host
+covered 2884, 2885 and 2885 lines, 3057, 3061 and 3059 statements, 1942, 1946 and 1943
+branches, and the area `financial-handlers` 260, 263 and 260 of its 463 branches. Written
+from the run that covered 263, that area would have failed the next nightly by 0.65
+points (56.80 % against 56.15 %, the tolerance being 0.5).
 
-A scope total is a share of the whole inventory, so for the `do` scope, which cannot reach
-code outside the Durable Objects, seven added functions or 35 added lines exhaust the
-tolerance. That the rule account for a grown inventory is proposed in #246; until then the
-bar moves by hand, as here.
+A scope total is a share of the whole inventory, and the `do` scope's tests cover 314 of
+its 935 lines outside `durableObjects/`. So eight added functions, or 36 added lines,
+where those tests do not reach turn the nightly red; seven and 35 still pass. That the rule
+account for a grown inventory is proposed in #246; until then the bar moves by hand, as
+here. The logs are in the rows of 19 December of the verification log.
 
 ## Verification log
 
@@ -513,7 +520,8 @@ Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/A3/`, each starti
 `HEAD=` and the exact command. Logs `a3-15a`…`a3-27` (the pool-migration evaluation) are
 catalogued in `POOL-MIGRATION.md`. The rows of 18 December are under
 `evidence/coverage-rebaseline-2026-12-18/`; its `INDEX.md` gives each log's tree, command
-and time, which most of those files do not carry themselves.
+and time, which most of those files do not carry themselves. The rows of 19 December are under
+`w3-interop/evidence/cov1/` in the same handoff directory, with an `INDEX.md` of the same kind.
 
 | Log | Commit (logged SHA) | Shows |
 |---|---|---|
@@ -540,6 +548,13 @@ and time, which most of those files do not carry themselves.
 | `coverage-rebaseline-2026-12-18/check-final-230.log` | `ac62790` | 01:37Z: `COVERAGE_EXIT=0`, PASS on four scopes; `integration` lines 51.12 %, statements 49.28 %, functions 55.07 %, branches 43.67 % |
 | `coverage-rebaseline-2026-12-18/check-main-08634c5.log`, `main-int-1`…`main-int-5.log` (with `-final.json`) | `08634c5` | the independent reviewer's runs on `main` after #231 and #232 merged, 02:41Z to 02:57Z: `coverage:check` exit 0 and five `integration` runs, all PASS; area `financial-handlers` under its baseline figure in five of the six |
 | `coverage-rebaseline-2026-12-18/reports/`, `main-int-1`…`main-int-5-final.json` | `ba179ae`, `a3ed28a`, `ac62790`, `08634c5` | the `coverage-final.json` reports the counts in `POOL-MIGRATION.md` were read from: the three tiers of the baseline commit; the author's `coverage:check` of 00:59Z, the fifth wobble run and the final run at `a3ed28a` and `ac62790` (no area figure under in the last two); the five `integration` runs on `main` |
+| `cov1/nightly-50443113903-job.log` | `4fee339` | 04:24Z: the nightly itself, fetched with the jobs API: `COVERAGE_EXIT=1`, the four `do` totals under the baseline |
+| `cov1/coverage-check-before.log` | `4fee339`, baseline of `ac62790` | 07:45Z to 07:48Z: `npm run coverage:check` on the development host, the same four FAIL lines; `unit`, `do` and `merged` equal to the nightly's figures |
+| `cov1/update-baseline.log`, `cov1/ratchet-after.log` | `4fee339` + the moved baseline | 07:51Z and 07:52Z: `--update-baseline` (its `integration` figures then restored by hand, the four counts kept), then the ratchet: PASS on four scopes |
+| `cov1/coverage-check-de5f4bf.log`, `cov1/coverage-integration-de5f4bf.log` | `de5f4bf` | 07:55Z to 08:04Z: the three tiers of the last green nightly's commit beside the new tree (the first file holds unit and `do`; its run was cut at the third tier); `integration` lines 51.22 % |
+| `cov1/compare-de5f4bf-4fee339.log` | both trees | the counts of the section above: scope totals, the four grown files, the functions of the union of the tiers (`cov-compare.py`) |
+| `cov1/ci-vs-local-integration-areas.log`, `cov1/review/whatif-integration.log` | `4fee339` | the nightly's own artifact against a local run: `integration` area `financial-handlers` 260 and 263 of 463 branches; the figures a local `--update-baseline` writes fail the nightly and the review's run on that area by 0.65 |
+| `cov1/gate-e1fd253.log`, `cov1/review/coverage-check-e1fd253.log`, `cov1/review/REPORT.md` | `e1fd253` | 08:13Z to 08:20Z: the full gate, ALL_PASS; the independent reviewer's `npm run coverage:check`: PASS on four scopes; the review: APPROVE |
 
 ## Notes and limits
 
