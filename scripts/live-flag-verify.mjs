@@ -31,7 +31,8 @@ import { deriveKeysFromHex } from "@ntag424/crypto";
 
 /**
  * The command line: one base URL, and at most one `--expect`, written `--expect <value>`
- * or `--expect=<value>`. Anything else is a usage error, named.
+ * or `--expect=<value>`. Anything else, any other argument that starts with a dash included,
+ * is a usage error, named.
  * @param {string[]} argv
  * @returns {{ base: string | null, expect: string | null, error: string | null }}
  */
@@ -43,7 +44,7 @@ function parseArgs(argv) {
       if (parsed.expect !== null) return { ...parsed, error: "--expect given twice" };
       parsed.expect = arg === "--expect" ? (argv[i + 1] ?? "") : arg.slice("--expect=".length);
       if (arg === "--expect") i++;
-    } else if (arg.startsWith("--")) {
+    } else if (arg.startsWith("-")) {
       return { ...parsed, error: `unknown argument ${arg}` };
     } else if (parsed.base === null) {
       parsed.base = arg;
@@ -62,7 +63,7 @@ const STRICT = EXPECT === "default-off";
 /** Why the command line cannot run, or null when it can. */
 function usageError() {
   if (ARGUMENT_ERROR) return ARGUMENT_ERROR;
-  if (BASE === null) return "no base URL";
+  if (!BASE) return "no base URL";
   if (EXPECT === null || STRICT) return null;
   return EXPECT === "" ? "--expect without a value" : `--expect names a posture this script cannot assert: ${EXPECT}`;
 }

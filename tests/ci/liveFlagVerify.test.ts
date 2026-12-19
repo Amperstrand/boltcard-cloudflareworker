@@ -275,6 +275,7 @@ describe("the posture check with --expect default-off, which the daily watch run
       [["--expect", "default-off", "--expect=default-off"], "--expect given twice"],
       [["--verbose"], "unknown argument --verbose"],
       [["--verbose", BASE], "unknown argument --verbose"],
+      [["-v"], "unknown argument -v"],
       [[BASE], `more than one base URL: ${BASE}`],
     ];
     for (const [extra, reason] of refused) {
@@ -306,11 +307,16 @@ describe("what it asks", () => {
     expect(first?.groups?.c).not.toBe(third?.groups?.c);
   });
 
-  it("refuses to run without a base URL, before asking anything", () => {
-    const run = runFlag([], DEFAULT_OFF);
-    expect(run.exitCode).toBe(2);
-    expect(run.stderr).toMatch(/usage: node scripts\/live-flag-verify\.mjs <base-url> \[--expect default-off\]/);
-    expect(run.calls).toEqual([]);
+  it("refuses to run without a base URL, or with an empty one, before asking anything", () => {
+    for (const args of [[], [""], ["", "--expect", "default-off"]]) {
+      const run = runFlag(args, DEFAULT_OFF);
+      expect(run.exitCode, JSON.stringify(args)).toBe(2);
+      expect(run.stderr, JSON.stringify(args)).toContain(
+        "usage: node scripts/live-flag-verify.mjs <base-url> [--expect default-off]"
+      );
+      expect(run.stderr.split("\n").at(-2), JSON.stringify(args)).toBe("error: no base URL");
+      expect(run.calls, JSON.stringify(args)).toEqual([]);
+    }
   });
 });
 
@@ -328,6 +334,9 @@ describe("the harness", () => {
       "new (require('node:dns').Resolver)().resolveSoa('example.com')",
       "require('node:dns').promises.lookup('localhost').then(() => {}, (e) => { console.error(e.message); process.exit(1); })",
       "process.binding('tcp_wrap')",
+      "require('node:child_process').fork('node:os')",
+      "require('node:net').createServer().listen(0)",
+      "require('node:http').createServer().listen(0)",
     ];
     for (const code of snippets) {
       const guarded = runSnippet(code);
@@ -364,8 +373,12 @@ describe("the harness", () => {
   });
 
   it("answers every request from the last answer it was given, when it was given fewer than it asks", () => {
-    const run = runFlag([BASE], [{ status: 500 }]);
-    expect(run.calls).toHaveLength(5);
-    expect(run.rows.map((row) => row.observed)).toEqual([500, 500, "len=0 eqC=false", 500, 500, 500]);
+    const one = runFlag([BASE], [{ status: 500 }]);
+    expect(one.calls).toHaveLength(5);
+    expect(one.rows.map((row) => row.observed)).toEqual([500, 500, "len=0 eqC=false", 500, 500, 500]);
+    // Two answers for five requests: the second answers the last four. A stub that went round its answers would
+    // answer the fourth request 200.
+    const two = runFlag([BASE], [{ status: 200 }, { status: 409 }]);
+    expect(two.rows.map((row) => row.observed)).toEqual([200, 409, "len=0 eqC=false", 409, 409, 409]);
   });
 });

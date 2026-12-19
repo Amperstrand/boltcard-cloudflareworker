@@ -5,9 +5,9 @@
 //
 //   guardNetwork(label)   installs the guard. A refused call throws `<label>: a real network call was attempted (<entry point>)`.
 //
-// Limit: a preload intercepts only Node.js APIs, and `process.binding` with them, so no socket can be made below
-// the modules above. It cannot stop a non-Node binary or a native addon that makes a socket call of its own; the
-// scripts it guards start neither.
+// Limit: a preload intercepts only Node.js APIs, and `process.binding` with them, so no connection and no listener
+// can be made below the modules above. It cannot stop a non-Node binary or a native addon that makes a socket call
+// of its own, nor the listener the inspector opens natively; the scripts it guards start none of them.
 
 import net from "node:net";
 import tls from "node:tls";
@@ -30,6 +30,7 @@ export function guardNetwork(label) {
   };
   // Sockets, in every module that opens one.
   net.Socket.prototype.connect = refuse("net.Socket.connect");
+  net.Server.prototype.listen = refuse("net.Server.listen");
   for (const name of ["createConnection", "connect"]) net[name] = refuse(`net.${name}`);
   tls.connect = refuse("tls.connect");
   for (const name of ["request", "get"]) {
