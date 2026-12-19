@@ -42,10 +42,11 @@ repository (last table).
   `[coverage-ratchet:unit] PASS — lines 79.77%, stmts 79.12%, funcs 81.39%, branches 70.49% (141 files, tolerance 0.1)`.
 - Under each scope's verdict the ratchet prints one line per critical area, with the area's four figures
   as this run measures them and as the baseline holds them (`this run / baseline`), in the order of
-  `CRITICAL_AREAS` and in cells of one width, so that two nights' logs read line against line. A failing
-  scope prints its verdict and its reasons first. The block opens
-  `Critical areas, % covered: this run / baseline (tolerance <the baseline's>)`, then the columns
-  (`area`, `files`, `lines`, `statements`, `functions`, `branches`), a `total` row and one row per area
+  `CRITICAL_AREAS` and in cells of one width, right-aligned with their labels, so that two nights' logs
+  read line against line. A failing scope prints its verdict and its reasons first. The block opens
+  `Critical areas, % covered: this run / baseline`, then the columns (`area`, `files`, `lines`,
+  `statements`, `functions`, `branches`), an `all files` row (every file the scope holds, which is what
+  the verdict line's figures are made of) and one row per area; an area with no file prints `-`
   (issue #241, pull request #247).
 - Run the ratchet in the checkout that produced the reports. Istanbul keys every file by
   the absolute path it was loaded from, so a report from another checkout is refused with
@@ -529,7 +530,7 @@ catalogued in `POOL-MIGRATION.md`. The rows of 18 December are under
 `evidence/coverage-rebaseline-2026-12-18/`; its `INDEX.md` gives each log's tree, command
 and time, which most of those files do not carry themselves. The rows of 19 December are under
 `w3-interop/evidence/cov1/` in the same handoff directory, with an `INDEX.md` of the same kind,
-and those of the area block (pull request #247) under `w3-interop/evidence/c241/`.
+and those of the area block and of the posture record (pull request #247) under `w3-interop/evidence/c241/`.
 
 | Log | Commit (logged SHA) | Shows |
 |---|---|---|
@@ -568,6 +569,10 @@ and those of the area block (pull request #247) under `w3-interop/evidence/c241/
 | `c241/mutations-areas.log` | the tree later committed as `30cb1cf` | 09:26Z: 11 single changes to `scripts/coverage/ratchet.mjs` in a scratch copy, each caught by a named test |
 | `c241/ratchet-at-f3a7293.log` | `f3a7293` | 12:16Z: `node scripts/coverage/ratchet.mjs --tier all` on the reports of `4fee339`: PASS on four scopes, the area block under each verdict |
 | `c241/gate-f3a7293.log` | `f3a7293` | 12:06Z to 12:13Z: the full gate, ALL_PASS |
+| `c241/gate-dc1b634.log` | `dc1b634` | 12:17Z to 12:24Z: the full gate, ALL_PASS |
+| `c241/review-red-on-pre-fix-code.log`, `c241/review-green.log`, `c241/review-green-full.log` | `dc1b634` + the tests of the review's findings, then their fixes | 13:11Z, 13:28Z and 13:34Z: the ratchet's, the posture script's and the smoke script's tests, 8 failed and 67 passed before the fixes and 75 passed after them; `tests/ci` and `tests/coverage`, 8 files, 171 passed, `tsc --noEmit` and `npm run lint` clean |
+| `c241/review-mutations-areas.log`, `c241/review-mutations-flag.log`, `c241/review-mutations-guard.log` | the trees later committed as `7bb4070` and `6c7c8bb` | 13:29Z to 13:32Z: 18 single changes to the ratchet, 27 to the posture script and 6 to the guard in a scratch copy, each caught by a named test but one (`tls.connect`: a TLS socket connects through a socket the guard refuses already) |
+| `c241/live-flag-record-after-fixes.log` | `dc1b634` + the fixes later committed as `6c7c8bb` | 13:34Z: the record by hand against the deployment at `512558d`, `RECORD_EXIT=0`, "3/3 hard assertions met; 3 posture observations above." |
 
 ## Notes and limits
 
