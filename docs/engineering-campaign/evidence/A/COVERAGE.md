@@ -528,7 +528,8 @@ Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/A3/`, each starti
 catalogued in `POOL-MIGRATION.md`. The rows of 18 December are under
 `evidence/coverage-rebaseline-2026-12-18/`; its `INDEX.md` gives each log's tree, command
 and time, which most of those files do not carry themselves. The rows of 19 December are under
-`w3-interop/evidence/cov1/` in the same handoff directory, with an `INDEX.md` of the same kind.
+`w3-interop/evidence/cov1/` in the same handoff directory, with an `INDEX.md` of the same kind,
+and those of the area block (pull request #247) under `w3-interop/evidence/c241/`.
 
 | Log | Commit (logged SHA) | Shows |
 |---|---|---|
@@ -562,6 +563,11 @@ and time, which most of those files do not carry themselves. The rows of 19 Dece
 | `cov1/compare-de5f4bf-4fee339.log` | both trees | the counts of the section above: scope totals, the four grown files, the functions of the union of the tiers (`cov-compare.py`) |
 | `cov1/ci-vs-local-integration-areas.log`, `cov1/review/whatif-integration.log` | `4fee339` | the nightly's own artifact against a local run: `integration` area `financial-handlers` 260 and 263 of 463 branches; the figures a local `--update-baseline` writes fail the nightly and the review's run on that area by 0.65 |
 | `cov1/gate-e1fd253.log`, `cov1/review/coverage-check-e1fd253.log`, `cov1/review/REPORT.md` | `e1fd253` | 08:13Z to 08:20Z: the full gate, ALL_PASS; the independent reviewer's `npm run coverage:check`: PASS on four scopes; the review: APPROVE |
+| `c241/red-areas-on-old-code.log` | `512558d` + the two tests of the area block | 09:23Z: `npx vitest run tests/coverage/ratchet.test.ts -t area`: 2 failed, no `formatAreaFigures` and no block under the verdict |
+| `c241/green-areas-first-try.log`, `c241/green-areas-coverage-suite.log` | the tree later committed as `30cb1cf` | 09:23Z and 09:24Z: the two tests pass (5 passed, 29 skipped by the filter); `tests/coverage`, 2 files, 49 passed, the ratchet PASS on four scopes |
+| `c241/mutations-areas.log` | the tree later committed as `30cb1cf` | 09:26Z: 11 single changes to `scripts/coverage/ratchet.mjs` in a scratch copy, each caught by a named test |
+| `c241/ratchet-at-f3a7293.log` | `f3a7293` | 12:16Z: `node scripts/coverage/ratchet.mjs --tier all` on the reports of `4fee339`: PASS on four scopes, the area block under each verdict |
+| `c241/gate-f3a7293.log` | `f3a7293` | 12:06Z to 12:13Z: the full gate, ALL_PASS |
 
 ## Notes and limits
 
