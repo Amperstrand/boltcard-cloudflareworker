@@ -1,8 +1,9 @@
 // Preload for the tests of scripts/live-smoke-test.mjs (issue #198). Loaded with
 //   node --import ./tests/ci/liveSmokePreload.mjs scripts/live-smoke-test.mjs <BASE_URL>
 // It answers the script's fetch calls from a list, records every call, and refuses the entry points to
-// the network: a script under test cannot reach any host, production included, whether it asks through
-// `require`, a default import or a named import, and it can start neither a thread nor a process.
+// the network (tests/ci/harnessNetworkGuard.mjs, the guard the other harness here uses too): a script
+// under test cannot reach any host, production included, whether it asks through `require`, a default
+// import or a named import, and it can start neither a thread nor a process.
 //
 //   SMOKE_HARNESS_RESPONSES  JSON array of answers, consumed in order, the last one repeating when the
 //                            script asks for more. An answer is one of
@@ -15,16 +16,7 @@
 //                            is what stands between the script and a real host
 
 import { appendFileSync, writeFileSync } from "node:fs";
-import net from "node:net";
-import tls from "node:tls";
-import dns from "node:dns";
-import dnsPromises from "node:dns/promises";
-import http from "node:http";
-import https from "node:https";
-import childProcess from "node:child_process";
-import workerThreads from "node:worker_threads";
-import dgram from "node:dgram";
-import { syncBuiltinESMExports } from "node:module";
+import { guardNetwork } from "./harnessNetworkGuard.mjs";
 
 export const GUARD_MESSAGE = "live-smoke harness: a real network call was attempted";
 const HARNESS_ERROR = "live-smoke harness: ";
@@ -85,31 +77,5 @@ globalThis.fetch = async (input, init = {}) => {
 if (process.env.SMOKE_HARNESS_NO_GUARD === "1") {
   console.log("live-smoke harness: the network guard is disabled by SMOKE_HARNESS_NO_GUARD");
 } else {
-  // A plain function, so that it refuses under `new` as well.
-  const refuse = (what) => function refused() {
-    throw new Error(`${GUARD_MESSAGE} (${what})`);
-  };
-  // Sockets, in every module that opens one.
-  net.Socket.prototype.connect = refuse("net.Socket.connect");
-  for (const name of ["createConnection", "connect"]) net[name] = refuse(`net.${name}`);
-  tls.connect = refuse("tls.connect");
-  for (const name of ["request", "get"]) {
-    http[name] = refuse(`http.${name}`);
-    https[name] = refuse(`https.${name}`);
-  }
-  // Datagrams.
-  dgram.createSocket = refuse("dgram.createSocket");
-  // Names: every function both modules hold, the Resolver classes included.
-  for (const [label, names] of [["dns", dns], ["dns.promises", dnsPromises]]) {
-    for (const name of Object.keys(names)) {
-      if (typeof names[name] === "function") names[name] = refuse(`${label}.${name}`);
-    }
-  }
-  // Another thread or process would have the real modules.
-  workerThreads.Worker = refuse("worker_threads.Worker");
-  for (const name of ["spawn", "exec", "execFile", "fork", "spawnSync", "execSync", "execFileSync"]) {
-    childProcess[name] = refuse(`child_process.${name}`);
-  }
-  // What a named import resolves to follows the modules above.
-  syncBuiltinESMExports();
+  guardNetwork("live-smoke harness");
 }
