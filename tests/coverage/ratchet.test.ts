@@ -7,6 +7,7 @@ import path from "node:path";
 import {
   COVERAGE_METRICS,
   COVERAGE_NO_EXECUTABLE_STATEMENTS,
+  CRITICAL_AREAS,
   DEFAULT_TOLERANCE,
 } from "../../scripts/coverage/config.mjs";
 import { checkMapCompatibility, mergeCoverageTiers } from "../../scripts/coverage/merge.mjs";
@@ -15,6 +16,7 @@ import {
   diffTierBaseline,
   evaluateSourceFileInventory,
   evaluateTier,
+  formatAreaFigures,
   formatZeroTestFiles,
   istanbulPercent,
   normalizeCoverageData,
@@ -154,6 +156,39 @@ function runRatchetCli(args: string[]): Promise<GuardedRun> {
   return runGuardedNodeAsync([RATCHET_CLI, ...args], { cwd: REPO_ROOT });
 }
 
+const AREA_TITLE = "  Critical areas, % covered: this run / baseline";
+
+/** The block `formatAreaFigures` prints, read back into its cells. A column's cell ends where its label ends. */
+function readAreaBlock(lines: string[]): { rows: { name: string; files: string; pairs: string[] }[] } {
+  const at = lines.indexOf(AREA_TITLE);
+  if (at === -1) throw new Error(`no area title in:\n${lines.join("\n")}`);
+  const header = lines[at + 1] ?? "";
+  const starts = METRICS.map((metric) => {
+    const labelAt = header.indexOf(metric);
+    return labelAt === -1 ? -1 : labelAt + metric.length - 15;
+  });
+  if (starts.some((start) => start < 0)) {
+    throw new Error(`no area header under the title in:\n${lines.join("\n")}`);
+  }
+  const nameStart = header.indexOf("area");
+  const filesStart = header.indexOf("files");
+  const isRow = (row: string): boolean =>
+    starts.every((start) => /^(-|\d+\.\d\d) \/ (-|\d+\.\d\d)$/.test(row.slice(start, start + 15).trim()));
+  const rows: { name: string; files: string; pairs: string[] }[] = [];
+  for (const row of lines.slice(at + 2)) {
+    if (!isRow(row)) break;
+    rows.push({
+      name: row.slice(nameStart, filesStart - 2).trim(),
+      files: row.slice(filesStart, starts[0]).trim(),
+      pairs: starts.map((start) => row.slice(start, start + 15).trim()),
+    });
+  }
+  return { rows };
+}
+
+const areaPair = (now: number | undefined, held: number | undefined): string =>
+  `${now === undefined ? "-" : now.toFixed(2)} / ${held === undefined ? "-" : held.toFixed(2)}`;
+
 describe("coverage ratchet core logic", () => {
   it("computes Istanbul-compatible truncated percentages", () => {
     expect(COVERAGE_METRICS).toEqual([...METRICS]);
@@ -259,6 +294,91 @@ describe("coverage ratchet core logic", () => {
     const res = evaluateTier({ tier: "unit", report: regressed, baselineTier, tolerance: DEFAULT_TOLERANCE });
     expect(res.ok).toBe(false);
     expect(res.failures.some((f) => f.includes('area "financial-handlers"'))).toBe(true);
+  });
+
+  it("lists each critical area's four figures with the baseline's beside them, in one order and at fixed columns", () => {
+    const baseline = buildTierBaseline(normalizeCoverageData(makeRepoReport(), REPO_ROOT), { tolerance: 0.5 });
+    const regressed = normalizeCoverageData(
+      makeRepoReport({ "middleware/operatorAuth.ts": makeFileEntry(90) }),
+      REPO_ROOT
+    );
+    const nothing = { total: 0, covered: 0 };
+    // An area the baseline holds and the definitions no longer name, under a name longer than any defined one;
+    // and one it holds with no file.
+    const retired = "retired-area-with-a-name-longer-than-any-area-defined";
+    baseline.areas[retired] = {
+      fileCount: 1,
+      lines: 50,
+      statements: 50,
+      functions: 50,
+      branches: 50,
+      counts: { lines: 10, statements: 10, functions: 1, branches: 4 },
+    };
+    baseline.areas["held-but-empty"] = {
+      fileCount: 0,
+      lines: 100,
+      statements: 100,
+      functions: 100,
+      branches: 100,
+      counts: { lines: 0, statements: 0, functions: 0, branches: 0 },
+    };
+    regressed.areas.crypto = {
+      fileCount: 0,
+      files: [],
+      metrics: { lines: 100, statements: 100, functions: 100, branches: 100 },
+      counts: { lines: nothing, statements: nothing, functions: nothing, branches: nothing },
+    };
+
+    const lines = formatAreaFigures(regressed, baseline);
+    expect(lines[0]).toBe(AREA_TITLE);
+    const { rows } = readAreaBlock(lines);
+
+    // The first row is every file the scope holds: the figures of the verdict line, with the baseline's beside them.
+    expect(rows[0]).toEqual({
+      name: "all files",
+      files: String(regressed.fileList.length),
+      pairs: METRICS.map((metric) => areaPair(regressed.total[metric], baseline.total[metric])),
+    });
+
+    const names = [...CRITICAL_AREAS.map((area) => area.name), retired, "held-but-empty"];
+    expect(rows.slice(1).map((row) => row.name)).toEqual(names);
+    for (const [i, name] of names.entries()) {
+      const measured = regressed.areas[name];
+      const held = baseline.areas[name]!;
+      // An area with no file has no figure, on either side.
+      const emptyNow = measured === undefined || measured.fileCount === 0;
+      const emptyHeld = held.fileCount === 0;
+      expect(rows[i + 1]!.files, name).toBe(measured ? String(measured.fileCount) : "-");
+      expect(rows[i + 1]!.pairs, name).toEqual(
+        METRICS.map((metric) => areaPair(emptyNow ? undefined : measured!.metrics[metric], emptyHeld ? undefined : held[metric]))
+      );
+    }
+
+    // The drop shows on its row: the middleware area measures lower than the baseline holds it.
+    const middleware = rows[1 + names.indexOf("middleware")]!;
+    expect(middleware.pairs).toEqual(
+      METRICS.map((metric) => areaPair(regressed.areas.middleware!.metrics[metric], baseline.areas.middleware![metric]))
+    );
+    expect(regressed.areas.middleware!.metrics.lines).toBeLessThan(baseline.areas.middleware!.lines);
+    expect(rows[1 + names.indexOf("crypto")]!.pairs).toEqual(METRICS.map((metric) => areaPair(undefined, baseline.areas.crypto![metric])));
+    expect(rows[1 + names.indexOf("held-but-empty")]!.pairs).toEqual(METRICS.map(() => "- / -"));
+
+    // Every cell is one width and right-aligned, its label included, whatever name a row carries.
+    const header = lines[1]!;
+    const starts = METRICS.map((metric) => header.indexOf(metric) + metric.length - 15);
+    for (const [i, metric] of METRICS.entries()) {
+      expect(header.slice(starts[i], starts[i]! + 15), `${metric}: the label ends where the cell ends`).toBe(metric.padStart(15));
+      for (const row of lines.slice(2)) {
+        expect(row.slice(starts[i]! - 2, starts[i]), `${metric}: two spaces before the cell`).toBe("  ");
+        const cell = i < METRICS.length - 1 ? row.slice(starts[i], starts[i]! + 15) : row.slice(starts[i]).trimEnd();
+        expect(cell.trimStart(), `${metric}: the cell is right-aligned`).toBe(cell.trim());
+      }
+    }
+
+    // Without a baseline every held figure is a dash.
+    const bare = readAreaBlock(formatAreaFigures(regressed));
+    expect(bare.rows).toHaveLength(1 + CRITICAL_AREAS.length);
+    expect(bare.rows.every((row) => row.pairs.every((pair) => pair.endsWith(" / -")))).toBe(true);
   });
 
   it("fails when a source file present in the baseline disappears from the report", () => {
@@ -830,6 +950,131 @@ describe.concurrent("coverage ratchet CLI end-to-end", SPAWNED_PROCESS_TIMEOUT, 
       expect(inProcess.ok).toBe(false);
       expect(errors.length).toBeGreaterThan(0);
       expect(logs.join("\n")).toContain("[coverage-ratchet:unit] FAIL");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("prints the area figures under each scope's verdict, in the CLI and in process, on a pass and on a fail", async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-area-print-"));
+    try {
+      const passing = path.join(tmp, "pass");
+      const dropped = path.join(tmp, "drop");
+      const baselinePath = path.join(tmp, "baseline.json");
+      const droppedSummary = makeRepoReport({ "middleware/operatorAuth.ts": makeFileEntry(90) });
+      const reports: [string, Record<string, unknown>][] = [
+        [passing, makeRepoReport()],
+        [dropped, droppedSummary],
+      ];
+      for (const [dir, summary] of reports) {
+        mkdirSync(path.join(dir, "unit"), { recursive: true });
+        writeFileSync(path.join(dir, "unit", "coverage-summary.json"), JSON.stringify(summary));
+      }
+      const upd = await runRatchetCli([
+        "--tier",
+        "unit",
+        "--coverage-dir",
+        passing,
+        "--baseline",
+        baselinePath,
+        "--update-baseline",
+      ]);
+      expect(upd.exitCode, upd.stderr).toBe(0);
+
+      const measured = normalizeCoverageData(droppedSummary, REPO_ROOT);
+      const held = buildTierBaseline(normalizeCoverageData(makeRepoReport(), REPO_ROOT));
+      const middlewarePairs = METRICS.map((metric) =>
+        areaPair(measured.areas.middleware!.metrics[metric], held.areas.middleware![metric])
+      );
+      const names = ["all files", ...CRITICAL_AREAS.map((area) => area.name)];
+      const rowsByName = (lines: string[]) => new Map(readAreaBlock(lines).rows.map((row) => [row.name, row]));
+
+      // In process, with both streams in one order.
+      const logs: string[] = [];
+      const errors: string[] = [];
+      const order: string[] = [];
+      const inProcess = await runRatchet({
+        tier: "unit",
+        coverageDir: dropped,
+        baselinePath,
+        rootDir: REPO_ROOT,
+        log: (m: string) => {
+          logs.push(m);
+          order.push(m);
+        },
+        logError: (m: string) => {
+          errors.push(m);
+          order.push(m);
+        },
+      });
+      expect(inProcess.ok).toBe(false);
+      expect(errors.some((e) => e.includes('area "middleware"'))).toBe(true);
+      const verdict = logs.findIndex((line) => line.startsWith("[coverage-ratchet:unit] FAIL"));
+      expect(logs[verdict + 1]).toBe(AREA_TITLE);
+      expect([...rowsByName(logs).keys()]).toEqual(names);
+      expect(rowsByName(logs).get("middleware")?.pairs).toEqual(middlewarePairs);
+      expect(rowsByName(logs).get("all files")?.files).toBe(String(measured.fileList.length));
+      // A failing scope says why first: its FAIL lines stand between the verdict and the block.
+      const verdictAt = order.findIndex((line) => line.startsWith("[coverage-ratchet:unit] FAIL"));
+      const titleAt = order.indexOf(AREA_TITLE);
+      expect(titleAt).toBeGreaterThan(verdictAt + 1);
+      expect(order.slice(verdictAt + 1, titleAt).every((line) => line.startsWith("  FAIL: "))).toBe(true);
+
+      const [pass, fail] = await Promise.all([
+        runRatchetCli(["--tier", "unit", "--coverage-dir", passing, "--baseline", baselinePath]),
+        runRatchetCli(["--tier", "unit", "--coverage-dir", dropped, "--baseline", baselinePath]),
+      ]);
+      expect(pass.exitCode, pass.stderr).toBe(0);
+      const passLines = pass.stdout.split("\n");
+      expect(passLines[passLines.findIndex((line) => line.startsWith("[coverage-ratchet:unit] PASS")) + 1]).toBe(AREA_TITLE);
+      expect([...rowsByName(passLines).keys()]).toEqual(names);
+      expect(
+        [...rowsByName(passLines).values()].every((row) => row.pairs.every((pair) => pair.split(" / ")[0] === pair.split(" / ")[1]))
+      ).toBe(true);
+
+      expect(fail.exitCode).toBe(1);
+      const failLines = fail.stdout.split("\n");
+      expect(failLines[failLines.findIndex((line) => line.startsWith("[coverage-ratchet:unit] FAIL")) + 1]).toBe(AREA_TITLE);
+      expect(rowsByName(failLines).get("middleware")?.pairs).toEqual(middlewarePairs);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("prints each scope's own area figures under its own verdict when all four scopes are checked", async () => {
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-cov-area-scopes-"));
+    try {
+      const scopes = ["unit", "do", "integration", "merged"] as const;
+      // Each scope measures another file lower, so that no two show the same figures.
+      const summaries = {
+        unit: makeRepoReport(),
+        do: makeRepoReport({ "middleware/operatorAuth.ts": makeFileEntry(90) }),
+        integration: makeRepoReport({ "getUidConfig.ts": makeFileEntry(80) }),
+        merged: makeRepoReport({ "keygenerator.ts": makeFileEntry(70) }),
+      };
+      const reports = path.join(tmp, "reports");
+      for (const scope of scopes) {
+        mkdirSync(path.join(reports, scope), { recursive: true });
+        writeFileSync(path.join(reports, scope, "coverage-summary.json"), JSON.stringify(summaries[scope]));
+      }
+      const baselinePath = path.join(tmp, "baseline.json");
+      const upd = await runRatchetCli(["--tier", "all", "--coverage-dir", reports, "--baseline", baselinePath, "--update-baseline"]);
+      expect(upd.exitCode, upd.stderr).toBe(0);
+
+      const check = await runRatchetCli(["--tier", "all", "--coverage-dir", reports, "--baseline", baselinePath]);
+      expect(check.exitCode, check.stderr).toBe(0);
+      const lines = check.stdout.split("\n");
+      const allFiles = scopes.map((scope) => {
+        const verdict = lines.findIndex((line) => line.startsWith(`[coverage-ratchet:${scope}] PASS`));
+        expect(verdict, `${scope}: its verdict line`).toBeGreaterThan(-1);
+        expect(lines[verdict + 1], `${scope}: the block under its verdict`).toBe(AREA_TITLE);
+        const total = normalizeCoverageData(summaries[scope], REPO_ROOT).total;
+        return { scope, pairs: readAreaBlock(lines.slice(verdict)).rows[0]?.pairs, expected: METRICS.map((metric) => areaPair(total[metric], total[metric])) };
+      });
+      expect(new Set(allFiles.map((row) => row.pairs?.join("|"))).size, "no two scopes show the same figures").toBe(scopes.length);
+      for (const row of allFiles) {
+        expect(row.pairs, `${row.scope}: its own all-files figures`).toEqual(row.expected);
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

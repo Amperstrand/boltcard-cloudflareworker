@@ -675,6 +675,57 @@ export function formatZeroTestFiles(zeroTestFiles, label) {
   return [header, ...rows].join("\n");
 }
 
+/** The widest defined area name: no run pads the name column narrower than this. */
+const AREA_NAME_WIDTH = Math.max(...CRITICAL_AREAS.map((area) => area.name.length));
+const AREA_CELL_WIDTH = 15;
+
+/**
+ * The four figures of every critical area, as this run measures them and as the
+ * baseline holds them, one line per area in the order of `CRITICAL_AREAS` and in
+ * cells of one width, right-aligned with their labels: two runs' logs read line
+ * against line. An area with no file has no figure, on either side. An area the
+ * baseline still holds and the definitions no longer name is listed last, with no
+ * figure for this run; every row takes the widest name the block lists. The first
+ * row is every file the scope holds, the figures the verdict line is made of: the
+ * areas are parts of it, and a file can be in more than one.
+ * @param {NormalizedReport} report
+ * @param {TierBaseline | undefined} [baselineTier]
+ * @returns {string[]}
+ */
+export function formatAreaFigures(report, baselineTier = undefined) {
+  const heldAreas = baselineTier?.areas ?? {};
+  const retired = Object.keys(heldAreas).filter((name) => !report.areas[name]);
+  const names = [...CRITICAL_AREAS.map((area) => area.name), ...retired];
+  const nameWidth = Math.max(AREA_NAME_WIDTH, ...retired.map((name) => name.length));
+  const figure = (value) => (typeof value === "number" && Number.isFinite(value) ? value.toFixed(2) : "-");
+  const heldOf = (name) => {
+    const held = heldAreas[name];
+    return held && held.fileCount > 0 ? held : {};
+  };
+  const cell = (measured, held) => `${figure(measured)} / ${figure(held)}`.padStart(AREA_CELL_WIDTH);
+  const row = (name, files, pairs) =>
+    `  ${name.padEnd(nameWidth)}  ${files.padStart(5)}  ${pairs.join("  ")}`.trimEnd();
+  return [
+    "  Critical areas, % covered: this run / baseline",
+    row("area", "files", COVERAGE_METRICS.map((metric) => metric.padStart(AREA_CELL_WIDTH))),
+    row(
+      "all files",
+      String(report.fileList.length),
+      COVERAGE_METRICS.map((metric) => cell(report.total[metric], baselineTier?.total?.[metric]))
+    ),
+    ...names.map((name) => {
+      const measured = report.areas[name];
+      const held = heldOf(name);
+      const figures = measured && measured.fileCount > 0 ? measured.metrics : {};
+      return row(
+        name,
+        measured ? String(measured.fileCount) : "-",
+        COVERAGE_METRICS.map((metric) => cell(figures[metric], held[metric]))
+      );
+    }),
+  ];
+}
+
 /**
  * @param {string[]} argv
  * @returns {{ tier: string, baselinePath: string, coverageDir: string, reportPath: string | null, tolerance: number | null, updateBaseline: boolean }}
@@ -883,6 +934,7 @@ export async function runRatchet(options = {}) {
         logError(`  FAIL: ${failure}`);
       }
     }
+    for (const line of formatAreaFigures(reports[t], baseline.tiers[t])) log(line);
     if (res.newFiles.length > 0) {
       log(
         `  notice: ${res.newFiles.length} source file(s) not in the ${t} baseline (run --update-baseline to ratchet them in): ${res.newFiles.join(", ")}`
