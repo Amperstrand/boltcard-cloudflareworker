@@ -18,10 +18,11 @@ state; the full account of a change is in the pull request.
   eighteen single changes to the ratchet each fail a named test (issue #241, pull request #247).
 - A test for `scripts/live-flag-verify.mjs`, which could until now be run only against the deployment:
   twenty-one tests run it under a preload that answers its five requests from a list and refuses the entry
-  points to the network, `process.binding` included. The guard is one module now, shared with the harness
-  of the smoke script, whose nineteen tests pass unchanged. Twenty-seven single changes to the script and
-  five of six to the guard each fail a named test; refusing `tls.connect` changes nothing, because a TLS
-  socket connects through a socket call the guard refuses already (issue #241, pull request #247).
+  points to the network, `process.binding` and the call that listens included. The guard is one module
+  now, shared with the harness of the smoke script, whose nineteen tests pass. Twenty-nine single changes
+  to the script and seven of eight to the guard each fail a named test; refusing `tls.connect` changes
+  nothing, because a TLS socket connects through a socket call the guard refuses already (issue #241,
+  pull request #247).
 - A unit test for a refusal that no tier exercised: the ambiguous answer of the legacy-family scan of
   `POST /api/identify-card`, where two candidate keys verify one tap. Red with the refusal removed (the
   scan answers `match` instead of `ambiguous`) (#233).
@@ -150,8 +151,8 @@ state; the full account of a change is in the pull request.
   postures, where it said `see detail`. With `--expect default-off`, the daily watch's command, every row
   is an assertion as before; the flag may be written `--expect=<value>` and come before the base URL,
   where `--expect=default-off` was read as no `--expect`. An `--expect` without a value, given twice or one
-  it cannot assert, any other argument, or a second base URL is a usage error (exit 2) (issue #241,
-  pull request #247).
+  it cannot assert, any other argument (one that starts with a dash included), or a second or an empty
+  base URL is a usage error (exit 2) (issue #241, pull request #247).
 - The coverage ratchet passes again on `main`. The nightly of 19 December failed on the four `do` totals a
   day after they were re-measured: six merges had added 126 lines, 154 statements, 20 functions and 105
   branches in four files, 124 of those lines being ones the Durable Object tests do not cover, while that
