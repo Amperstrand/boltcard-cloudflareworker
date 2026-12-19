@@ -411,7 +411,8 @@ The LNURL-withdraw response sets `k1` to the card's CMAC value (`c` parameter), 
 ### Scheduled posture watch (K3, ops#70)
 - `.github/workflows/posture-watch.yml` — daily 05:37 UTC + `workflow_dispatch`: runs `scripts/live-flag-verify.mjs https://boltcardpoc.psbt.me --expect default-off` (fresh tap 200 with k1===c, replay 200, :8443 200, /status 200 — the ops#26 live-proven invariants)
 - **This is the ONE workflow allowed to go red by design**: divergence fails the run with the observed-vs-expected table; green runs are silent (the owner's fleet board reads the conclusion). Production only — staging posture is session-scoped (ops#26) and never asserted.
-- Manual: `node scripts/live-flag-verify.mjs <base>` records posture without asserting; `--expect default-off` hardens it.
+- Manual: `node scripts/live-flag-verify.mjs <base>` records posture without asserting — it exits 0 when its three assertions hold (`/status`, the fresh tap, `/status` on :8443) and 1 when one fails; `--expect default-off` hardens it. An `--expect` it cannot assert, or without a value, is a usage error (exit 2).
+- Its tests (`tests/ci/liveFlagVerify.test.ts`) run it under `tests/ci/liveFlagVerifyPreload.mjs`, which answers its requests from a list; the guard that refuses the network is `tests/ci/harnessNetworkGuard.mjs`, shared with the smoke script's harness.
 
 ### Tier 3: Smoke Tests
 - Run: `npm run live:smoke -- <BASE_URL>` (post-deploy; 6 checks against the deployment named, a failing one retried — the pipeline runs `node scripts/live-smoke-test.mjs https://boltcardpoc.psbt.me` as its last step, bounded at 10 minutes and given no credential)

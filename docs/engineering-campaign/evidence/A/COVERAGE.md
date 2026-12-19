@@ -40,6 +40,13 @@ repository (last table).
 - `coverage:check` stands on its own; it is not part of `npm test` or `test:all`.
 - Every ratchet line names its scope:
   `[coverage-ratchet:unit] PASS — lines 79.77%, stmts 79.12%, funcs 81.39%, branches 70.49% (141 files, tolerance 0.1)`.
+- Under each scope's verdict the ratchet prints one line per critical area, with the area's four figures
+  as this run measures them and as the baseline holds them (`this run / baseline`), in the order of
+  `CRITICAL_AREAS` and in cells of one width, so that two nights' logs read line against line. A failing
+  scope prints its verdict and its reasons first. The block opens
+  `Critical areas, % covered: this run / baseline (tolerance <the baseline's>)`, then the columns
+  (`area`, `files`, `lines`, `statements`, `functions`, `branches`), a `total` row and one row per area
+  (issue #241, pull request #247).
 - Run the ratchet in the checkout that produced the reports. Istanbul keys every file by
   the absolute path it was loaded from, so a report from another checkout is refused with
   one line (`Coverage report was produced in another checkout (...)`) instead of being

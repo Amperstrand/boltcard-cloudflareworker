@@ -11,6 +11,15 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- The coverage ratchet prints, under each scope's verdict, one line per critical area with the area's four
+  figures as this run measures them and as the baseline holds them, in the order of the definitions and in
+  cells of one width, so that two nights' logs read line against line. Before, a figure for one area
+  appeared only on the night that area failed. Two tests hold the block, red first; eleven single changes
+  to the ratchet each fail a named test (issue #241, pull request #247).
+- A test for `scripts/live-flag-verify.mjs`, which could until now be run only against the deployment:
+  sixteen tests run it under a preload that answers its five requests from a list and refuses the entry
+  points to the network. The guard is one module now, shared with the harness of the smoke script, whose
+  nineteen tests pass unchanged (issue #241, pull request #247).
 - A unit test for a refusal that no tier exercised: the ambiguous answer of the legacy-family scan of
   `POST /api/identify-card`, where two candidate keys verify one tap. Red with the refusal removed (the
   scan answers `match` instead of `ambiguous`) (#233).
@@ -131,6 +140,12 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The posture record of `scripts/live-flag-verify.mjs` (`node scripts/live-flag-verify.mjs <base>`) always
+  exited 1: the `k1 shape` row was read as an assertion, and one that no deployment could meet. The script
+  exits 0 when its three assertions hold and 1 when one fails, naming it; against an armed deployment it
+  records the posture it found and still exits 0. With `--expect default-off`, the daily watch's command,
+  every row is an assertion as before. An `--expect` without a value is a usage error (exit 2) where it
+  was read as no `--expect` (issue #241, pull request #247).
 - The coverage ratchet passes again on `main`. The nightly of 19 December failed on the four `do` totals a
   day after they were re-measured: six merges had added 126 lines, 154 statements, 20 functions and 105
   branches in four files, 124 of those lines being ones the Durable Object tests do not cover, while that
