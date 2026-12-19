@@ -469,6 +469,44 @@ against the scope's 0.5. Area figures do move: in six runs on `main` at `08634c5
 `financial-handlers` was under its baseline figure in five, at worst 0.44 points of the
 0.5 (`POOL-MIGRATION.md`, "How Step 1 ended (2026-12-18)").
 
+## Baseline moved after one red night (2026-12-19)
+
+The nightly of 19 December (run 50443113903, `main` at `4fee339`) failed on the four `do`
+totals: lines 17.42 % to 17.05 %, statements 16.53 % to 16.14 %, functions 11.59 % to
+11.29 %, branches 16.11 % to 15.72 %, against 0.1. The other three scopes passed. The
+baseline had been re-measured the morning before (`ac62790`); six merges later the
+inventory was larger. It is moved for that tree in #245.
+
+Measured beside `de5f4bf`, the commit of the last green nightly, with the three tiers of
+both trees run with coverage on one host: no covered count fell in any scope. The Durable
+Object tier covers 935 lines where it covered 933, 972 statements where 970, and the same
+88 functions and 672 branches. Its totals fell because the inventory grew by 126 lines,
+154 statements, 20 functions and 105 branches in four files it does not reach:
+`utils/kvNewest.ts` (94 to 204 lines; #244), `handlers/reportsHandler.ts` (145 to 147
+lines, 9 to 12 functions; #243 and #244), `handlers/loginActions.ts` (54 to 67 lines;
+#237 and #239) and `utils/constants.ts` (45 to 46 lines; #239). Of the functions covered
+then, none whose text is unchanged is uncovered now; eight were rewritten by those pull
+requests and their new text is covered.
+
+The baseline now holds the `do`, `unit` and `merged` totals as that tree measures them
+(`do`: 17.05 % of lines, 16.14 % of statements, 11.29 % of functions, 15.72 % of branches;
+`unit`: 84.54 %, 84.11 %, 88.83 %, 74.70 %; `merged`: 93.24 %, 92.32 %, 94.86 %, 88.18 %),
+and in every scope the counts of the new inventory (5481 lines, 6020 statements, 779
+functions, 4274 branches). Those three scopes measure the same on the nightly and on the
+development host: the covered counts of run 50443113903 and of the local run are equal.
+
+The `integration` percentages and every area figure are left as they were, and only that
+scope's counts were moved, by hand. That scope passed on the nightly at `4fee339` against
+them, and it moves between hosts as it does between runs: on the nightly it covered 2884
+lines, 3057 statements and 1942 branches, on the development host 2885, 3061 and 1946, and
+the area `financial-handlers` 56.16 % of branches there against 56.80 % here. Written from
+the local run, that area would have failed the next nightly by 0.64 points.
+
+A scope total is a share of the whole inventory, so for the `do` scope, which cannot reach
+code outside the Durable Objects, seven added functions or 35 added lines exhaust the
+tolerance. That the rule account for a grown inventory is proposed in #246; until then the
+bar moves by hand, as here.
+
 ## Verification log
 
 Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/A3/`, each starting with
