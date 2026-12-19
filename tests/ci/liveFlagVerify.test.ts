@@ -176,6 +176,48 @@ describe("the posture record, run by hand without --expect (issue #241)", () => 
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("fetch failed");
   });
+
+  it("exits 1 when a row it only records answers something that is no posture, and names that row", () => {
+    // A 500, a request that cannot connect, a tap that brings no k1 back: none is a posture a flag produces.
+    const cases: [string, unknown[]][] = [
+      ["step-1 replay", [DEFAULT_OFF[0], DEFAULT_OFF[1], { status: 500 }, DEFAULT_OFF[3], DEFAULT_OFF[4]]],
+      [
+        "url.host port-variant (:8443)",
+        [DEFAULT_OFF[0], DEFAULT_OFF[1], DEFAULT_OFF[2], { status: 500 }, DEFAULT_OFF[4]],
+      ],
+      [
+        "url.host port-variant (:8443)",
+        [DEFAULT_OFF[0], DEFAULT_OFF[1], DEFAULT_OFF[2], { fetchFailed: "ECONNREFUSED 127.0.0.1:1" }, DEFAULT_OFF[4]],
+      ],
+      ["k1 shape", [DEFAULT_OFF[0], { status: 200 }, DEFAULT_OFF[2], DEFAULT_OFF[3], DEFAULT_OFF[4]]],
+    ];
+    for (const [row, answers] of cases) {
+      const run = runFlag([BASE], answers);
+      expect(run.exitCode, `${row}: ${JSON.stringify(answers)}`).toBe(1);
+      expect(run.met, row).toBe("3/4 hard assertions met; 2 posture observations above.");
+      const table = run.stderr.split("\n").filter((line) => line.startsWith("  ") && line.includes("expected"));
+      expect(table, row).toHaveLength(1);
+      expect(table[0], row).toContain(`  ${row}: expected `);
+    }
+  });
+
+  it("exits 1 when /status on the other port fails", () => {
+    const run = runFlag([BASE], [...DEFAULT_OFF.slice(0, 4), { status: 500 }]);
+    expect(run.exitCode).toBe(1);
+    expect(run.met).toBe("2/3 hard assertions met; 3 posture observations above.");
+    expect(run.stderr).toContain("  /status :8443 (unpinned surface): expected 200, observed 500");
+  });
+
+  it("names the deployment it records, and what it expects when it expects something", () => {
+    const record = runFlag([BASE], DEFAULT_OFF);
+    expect(record.stdout.split("\n")[0]).toMatch(
+      /^\[[^\]]+\] flag-posture verification against https:\/\/flags\.example$/
+    );
+    const strict = runFlag([BASE, "--expect", "default-off"], DEFAULT_OFF);
+    expect(strict.stdout.split("\n")[0]).toMatch(
+      /^\[[^\]]+\] flag-posture verification against https:\/\/flags\.example \(expect: default-off\)$/
+    );
+  });
 });
 
 describe("the posture check with --expect default-off, which the daily watch runs", () => {
@@ -209,11 +251,37 @@ describe("the posture check with --expect default-off, which the daily watch run
     ]);
   });
 
-  it("refuses an --expect that names no posture it can assert, and an --expect without a value", () => {
-    for (const extra of [["--expect", "armed"], ["--expect", "default-on"], ["--expect"]]) {
+  it("reads --expect=default-off as --expect default-off, and the flag before the base URL", () => {
+    const off = runFlag([BASE, "--expect=default-off"], DEFAULT_OFF);
+    expect(off.exitCode, off.stdout + off.stderr).toBe(0);
+    expect(off.met).toBe("6/6 hard assertions met; 0 posture observations above.");
+    const armed = runFlag([BASE, "--expect=default-off"], ARMED);
+    expect(armed.exitCode, armed.stdout + armed.stderr).toBe(1);
+    expect(armed.stderr).toContain("POSTURE DIVERGENCE — 3 assertion(s) failed (observed vs expected):");
+    const first = runFlag(["--expect", "default-off", BASE], DEFAULT_OFF);
+    expect(first.exitCode, first.stdout + first.stderr).toBe(0);
+    expect(first.met).toBe("6/6 hard assertions met; 0 posture observations above.");
+    expect(first.calls[0]?.url).toBe(`${BASE}/status`);
+  });
+
+  it("refuses an --expect that names no posture it can assert, an --expect without a value, and any other argument it does not take", () => {
+    // A run that cannot assert must not be a record that looks like one, and the refusal says why.
+    const refused: [string[], string][] = [
+      [["--expect", "armed"], "--expect names a posture this script cannot assert: armed"],
+      [["--expect=default-on"], "--expect names a posture this script cannot assert: default-on"],
+      [["--expect", ""], "--expect without a value"],
+      [["--expect="], "--expect without a value"],
+      [["--expect"], "--expect without a value"],
+      [["--expect", "default-off", "--expect=default-off"], "--expect given twice"],
+      [["--verbose"], "unknown argument --verbose"],
+      [["--verbose", BASE], "unknown argument --verbose"],
+      [[BASE], `more than one base URL: ${BASE}`],
+    ];
+    for (const [extra, reason] of refused) {
       const run = runFlag([BASE, ...extra], DEFAULT_OFF);
       expect(run.exitCode, extra.join(" ")).toBe(2);
-      expect(run.stderr, extra.join(" ")).toMatch(/usage: node scripts\/live-flag-verify\.mjs <base-url> \[--expect default-off\]/);
+      expect(run.stderr, extra.join(" ")).toContain("usage: node scripts/live-flag-verify.mjs <base-url> [--expect default-off]");
+      expect(run.stderr.split("\n").at(-2), extra.join(" ")).toBe(`error: ${reason}`);
       expect(run.calls, extra.join(" ")).toEqual([]);
     }
   });
@@ -259,6 +327,7 @@ describe("the harness", () => {
       "require('node:dns').lookup('localhost')",
       "new (require('node:dns').Resolver)().resolveSoa('example.com')",
       "require('node:dns').promises.lookup('localhost').then(() => {}, (e) => { console.error(e.message); process.exit(1); })",
+      "process.binding('tcp_wrap')",
     ];
     for (const code of snippets) {
       const guarded = runSnippet(code);
@@ -292,5 +361,11 @@ describe("the harness", () => {
     const run = runFlag([BASE], []);
     expect(run.exitCode).toBe(1);
     expect(run.stderr).toContain("live-flag harness: no answer for GET https://flags.example/status; FLAG_HARNESS_ANSWERS holds 0");
+  });
+
+  it("answers every request from the last answer it was given, when it was given fewer than it asks", () => {
+    const run = runFlag([BASE], [{ status: 500 }]);
+    expect(run.calls).toHaveLength(5);
+    expect(run.rows.map((row) => row.observed)).toEqual([500, 500, "len=0 eqC=false", 500, 500, 500]);
   });
 });

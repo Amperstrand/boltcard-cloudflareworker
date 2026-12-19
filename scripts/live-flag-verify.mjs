@@ -7,11 +7,18 @@
 //        # K3 posture-watch mode: the default-off column becomes HARD
 //        # assertions (k1===c, replay 200, :8443 200, /status 200) —
 //        # exit 1 with the observed-vs-expected table on divergence.
+//   The flag may also be written --expect=default-off, and may come before the base URL.
 //
 // Without --expect the script asserts what holds under every posture (/status 200, the
-// fresh tap 200, /status on :8443 200) and only records the other three rows: it exits 0
-// when those assertions hold, whatever posture the records show. An --expect it cannot
-// assert, or without a value, is a usage error: nothing is then recorded as if checked.
+// fresh tap 200, /status on :8443 200) and holds three rows to the answers a flag can
+// produce, off or on. It exits 0 when those assertions hold and each of the three rows
+// shows an answer it names, and 1 otherwise: an answer that is no named posture is a
+// failure, not a posture. With --expect default-off every row is an assertion.
+//
+// Exit codes: 0 every assertion met; 1 one failed, or a request that could not be made;
+// 2 a usage error. An --expect it cannot assert, an --expect without a value, any other
+// argument the script does not take, or a second base URL is a usage error, asked
+// before anything is requested: nothing is recorded as if checked.
 //
 // Deterministic taps on the designed anonymous path (UID 04dead00c0ffee,
 // public dev-01 issuer key), node:crypto AES + the repo's own
@@ -22,15 +29,47 @@
 import { createCipheriv } from "node:crypto";
 import { deriveKeysFromHex } from "@ntag424/crypto";
 
-const ARGS = process.argv.slice(2);
-const BASE = ARGS.find((a) => !a.startsWith("--"));
-const EXPECT_AT = ARGS.indexOf("--expect");
-const EXPECT = EXPECT_AT === -1 ? null : ARGS[EXPECT_AT + 1] ?? null;
+/**
+ * The command line: one base URL, and at most one `--expect`, written `--expect <value>`
+ * or `--expect=<value>`. Anything else is a usage error, named.
+ * @param {string[]} argv
+ * @returns {{ base: string | null, expect: string | null, error: string | null }}
+ */
+function parseArgs(argv) {
+  const parsed = { base: null, expect: null, error: null };
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg === "--expect" || arg.startsWith("--expect=")) {
+      if (parsed.expect !== null) return { ...parsed, error: "--expect given twice" };
+      parsed.expect = arg === "--expect" ? (argv[i + 1] ?? "") : arg.slice("--expect=".length);
+      if (arg === "--expect") i++;
+    } else if (arg.startsWith("--")) {
+      return { ...parsed, error: `unknown argument ${arg}` };
+    } else if (parsed.base === null) {
+      parsed.base = arg;
+    } else {
+      return { ...parsed, error: `more than one base URL: ${arg}` };
+    }
+  }
+  return parsed;
+}
+
+const { base: BASE, expect: EXPECT, error: ARGUMENT_ERROR } = parseArgs(process.argv.slice(2));
 // Only the default-off column is assertable today (ops#26 live-proved it);
 // an armed-staging assert would fight ops#26's session-scoped arming.
 const STRICT = EXPECT === "default-off";
-if (!BASE || (EXPECT_AT !== -1 && !STRICT)) {
+
+/** Why the command line cannot run, or null when it can. */
+function usageError() {
+  if (ARGUMENT_ERROR) return ARGUMENT_ERROR;
+  if (BASE === null) return "no base URL";
+  if (EXPECT === null || STRICT) return null;
+  return EXPECT === "" ? "--expect without a value" : `--expect names a posture this script cannot assert: ${EXPECT}`;
+}
+const REASON = usageError();
+if (REASON !== null) {
   console.error("usage: node scripts/live-flag-verify.mjs <base-url> [--expect default-off]");
+  console.error(`error: ${REASON}`);
   process.exit(2);
 }
 const UID = "04dead00c0ffee";
@@ -134,12 +173,15 @@ async function jsonOf(resp) {
   }
 }
 
-// A posture row records what the deployment does where a flag may be off or on: an
-// observation, never an assertion. Every other row is a hard assertion.
-function record(name, expect, observed, detail, { posture = false } = {}) {
-  const pass = String(observed) === String(expect);
-  const label = posture ? "POSTURE" : pass ? "PASS" : "DIFF";
-  results.push({ t: ts(), name, expect, observed, pass: posture ? null : pass, detail });
+// A row holds what the deployment answered against what it must answer: a hard
+// assertion. A row given `postures` stands where a flag may be off or on: an answer
+// among them is an observation, never an assertion; any other answer is a failed
+// assertion, as in every other row, because it is no posture a flag produces.
+function record(name, expect, observed, detail, { postures = null } = {}) {
+  const isPosture = postures !== null && postures.some((value) => String(value) === String(observed));
+  const pass = isPosture || String(observed) === String(expect);
+  const label = isPosture ? "POSTURE" : pass ? "PASS" : "DIFF";
+  results.push({ t: ts(), name, expect, observed, pass: isPosture ? null : pass, detail });
   log(`${label} ${name}: expected ${expect}, observed ${observed}${detail ? " — " + detail : ""}`);
 }
 
@@ -166,20 +208,20 @@ async function main() {
       "default-off: len=16 eqC=true / K1_FRESH: len=32 eqC=false",
       `len=${k1.length} eqC=${k1 === s1.t.cHex}`,
       `k1=${k1} c=${s1.t.cHex}`,
-      { posture: true }
+      { postures: ["len=16 eqC=true", "len=32 eqC=false"] }
     );
   }
 
   // 2. same-tap replay (idempotent default vs 409 under REPLAY_ENFORCE)
   const s2 = await fetch(`${BASE}/?p=${s1.t.pHex}&c=${s1.t.cHex}`).then((r) => r.status);
-  record("step-1 replay", STRICT ? 200 : "default-off: 200 / armed: 409", s2, undefined, { posture: !STRICT });
+  if (STRICT) record("step-1 replay", 200, s2);
+  else record("step-1 replay", "default-off: 200 / armed: 409", s2, undefined, { postures: [200, 409] });
 
   // 3. host pinning: port variant reaches the worker with url.host host:port
   const t3 = tap();
   const r8443 = await fetch(`${BASE}:8443/?p=${t3.pHex}&c=${t3.cHex}`).then((r) => r.status).catch((e) => String(e));
-  record("url.host port-variant (:8443)", STRICT ? 200 : "default-off: 200 / armed: 400", r8443, undefined, {
-    posture: !STRICT,
-  });
+  if (STRICT) record("url.host port-variant (:8443)", 200, r8443);
+  else record("url.host port-variant (:8443)", "default-off: 200 / armed: 400", r8443, undefined, { postures: [200, 400] });
 
   // 4. host pinning scope: /status is not on the pinned surface
   const rStat = await fetch(`${BASE}:8443/status`).then((r) => r.status).catch((e) => String(e));

@@ -5,8 +5,9 @@
 //
 //   guardNetwork(label)   installs the guard. A refused call throws `<label>: a real network call was attempted (<entry point>)`.
 //
-// Limit: a preload intercepts only Node.js APIs. It cannot stop a non-Node binary or a native addon that makes a
-// socket call of its own; the scripts it guards start neither.
+// Limit: a preload intercepts only Node.js APIs, and `process.binding` with them, so no socket can be made below
+// the modules above. It cannot stop a non-Node binary or a native addon that makes a socket call of its own; the
+// scripts it guards start neither.
 
 import net from "node:net";
 import tls from "node:tls";
@@ -19,16 +20,13 @@ import workerThreads from "node:worker_threads";
 import dgram from "node:dgram";
 import { syncBuiltinESMExports } from "node:module";
 
-/** What a refused call throws, for a test that looks for it. */
-export const NETWORK_ATTEMPTED = "a real network call was attempted";
-
 /**
  * @param {string} label names the harness in the message, e.g. `live-smoke harness`
  */
 export function guardNetwork(label) {
   // A plain function, so that it refuses under `new` as well.
   const refuse = (what) => function refused() {
-    throw new Error(`${label}: ${NETWORK_ATTEMPTED} (${what})`);
+    throw new Error(`${label}: a real network call was attempted (${what})`);
   };
   // Sockets, in every module that opens one.
   net.Socket.prototype.connect = refuse("net.Socket.connect");
@@ -51,6 +49,8 @@ export function guardNetwork(label) {
   for (const name of ["spawn", "exec", "execFile", "fork", "spawnSync", "execSync", "execFileSync"]) {
     childProcess[name] = refuse(`child_process.${name}`);
   }
+  // What a socket is made from, for code that goes below the modules above.
+  process.binding = refuse("process.binding");
   // What a named import resolves to follows the modules above.
   syncBuiltinESMExports();
 }

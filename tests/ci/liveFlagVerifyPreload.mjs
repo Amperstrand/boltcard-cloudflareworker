@@ -6,11 +6,13 @@
 //
 //   FLAG_HARNESS_ANSWERS   JSON array of answers, consumed in order, the last one repeating when the
 //                          script asks for more. An answer is one of
-//                            { status?, k1? }               what the deployment answers: the status, and the `k1` of a
-//                                                           JSON body. "$c" is the request's own `c`, any other text is
-//                                                           given as it is, and no k1 makes an empty string
+//                            { status?, k1? }               what the deployment answers: the status (200 unless
+//                                                           given) and a JSON body, `{ tag: "withdrawRequest", k1,
+//                                                           callback }`. `k1` is "$c" for the request's own `c`, any
+//                                                           other text as it is, and an empty string when not given
 //                            { fetchFailed: "ECONNREFUSED …" }  what `fetch` reports when it cannot connect
-//   FLAG_HARNESS_CALLS     a file that receives one JSON line per call: url, method
+//   FLAG_HARNESS_CALLS     a file that receives one JSON line per call: url, method. Read when the preload
+//                          loads, so it must be set for the whole run; `method` is `init.method`, or GET
 //   FLAG_HARNESS_NO_GUARD  "1" leaves the entry points unguarded, for the test that proves the guard
 
 import { appendFileSync, writeFileSync } from "node:fs";

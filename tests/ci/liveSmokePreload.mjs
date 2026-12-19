@@ -18,7 +18,6 @@
 import { appendFileSync, writeFileSync } from "node:fs";
 import { guardNetwork } from "./harnessNetworkGuard.mjs";
 
-export const GUARD_MESSAGE = "live-smoke harness: a real network call was attempted";
 const HARNESS_ERROR = "live-smoke harness: ";
 
 const responses = JSON.parse(process.env.SMOKE_HARNESS_RESPONSES ?? "[]");
