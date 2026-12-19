@@ -40,6 +40,14 @@ repository (last table).
 - `coverage:check` stands on its own; it is not part of `npm test` or `test:all`.
 - Every ratchet line names its scope:
   `[coverage-ratchet:unit] PASS — lines 79.77%, stmts 79.12%, funcs 81.39%, branches 70.49% (141 files, tolerance 0.1)`.
+- Under each scope's verdict the ratchet prints one line per critical area, with the area's four figures
+  as this run measures them and as the baseline holds them (`this run / baseline`), in the order of
+  `CRITICAL_AREAS` and in cells of one width, right-aligned with their labels, so that two nights' logs
+  read line against line. A failing scope prints its verdict and its reasons first. The block opens
+  `Critical areas, % covered: this run / baseline`, then the columns (`area`, `files`, `lines`,
+  `statements`, `functions`, `branches`), an `all files` row (every file the scope holds, which is what
+  the verdict line's figures are made of) and one row per area; an area with no file prints `-`
+  (issue #241, pull request #247).
 - Run the ratchet in the checkout that produced the reports. Istanbul keys every file by
   the absolute path it was loaded from, so a report from another checkout is refused with
   one line (`Coverage report was produced in another checkout (...)`) instead of being
@@ -521,7 +529,8 @@ Raw logs in `/root/handoffs/boltcard-campaign-2026-12/evidence/A3/`, each starti
 catalogued in `POOL-MIGRATION.md`. The rows of 18 December are under
 `evidence/coverage-rebaseline-2026-12-18/`; its `INDEX.md` gives each log's tree, command
 and time, which most of those files do not carry themselves. The rows of 19 December are under
-`w3-interop/evidence/cov1/` in the same handoff directory, with an `INDEX.md` of the same kind.
+`w3-interop/evidence/cov1/` in the same handoff directory, with an `INDEX.md` of the same kind,
+and those of the area block and of the posture record (pull request #247) under `w3-interop/evidence/c241/`.
 
 | Log | Commit (logged SHA) | Shows |
 |---|---|---|
@@ -555,6 +564,22 @@ and time, which most of those files do not carry themselves. The rows of 19 Dece
 | `cov1/compare-de5f4bf-4fee339.log` | both trees | the counts of the section above: scope totals, the four grown files, the functions of the union of the tiers (`cov-compare.py`) |
 | `cov1/ci-vs-local-integration-areas.log`, `cov1/review/whatif-integration.log` | `4fee339` | the nightly's own artifact against a local run: `integration` area `financial-handlers` 260 and 263 of 463 branches; the figures a local `--update-baseline` writes fail the nightly and the review's run on that area by 0.65 |
 | `cov1/gate-e1fd253.log`, `cov1/review/coverage-check-e1fd253.log`, `cov1/review/REPORT.md` | `e1fd253` | 08:13Z to 08:20Z: the full gate, ALL_PASS; the independent reviewer's `npm run coverage:check`: PASS on four scopes; the review: APPROVE |
+| `c241/red-areas-on-old-code.log` | `512558d` + the two tests of the area block | 09:23Z: `npx vitest run tests/coverage/ratchet.test.ts -t area`: 2 failed, no `formatAreaFigures` and no block under the verdict |
+| `c241/green-areas-first-try.log`, `c241/green-areas-coverage-suite.log` | the tree later committed as `30cb1cf` | 09:23Z and 09:24Z: the two tests pass (5 passed, 29 skipped by the filter); `tests/coverage`, 2 files, 49 passed, the ratchet PASS on four scopes |
+| `c241/mutations-areas.log` | the tree later committed as `30cb1cf` | 09:26Z: 11 single changes to `scripts/coverage/ratchet.mjs` in a scratch copy, each caught by a named test |
+| `c241/ratchet-at-f3a7293.log` | `f3a7293` | 12:16Z: `node scripts/coverage/ratchet.mjs --tier all` on the reports of `4fee339`: PASS on four scopes, the area block under each verdict |
+| `c241/gate-f3a7293.log` | `f3a7293` | 12:06Z to 12:13Z: the full gate, ALL_PASS |
+| `c241/gate-dc1b634.log` | `dc1b634` | 12:17Z to 12:24Z: the full gate, ALL_PASS |
+| `c241/review-red-on-pre-fix-code.log`, `c241/review-green.log`, `c241/review-green-full.log` | `dc1b634` + the tests of the review's findings, then their fixes | 13:11Z, 13:28Z and 13:33Z: the ratchet's, the posture script's and the smoke script's tests, 8 failed and 67 passed before the fixes and 75 passed after them; `tests/ci` and `tests/coverage`, 8 files, 171 passed, `tsc --noEmit` and `npm run lint` clean |
+| `c241/review-mutations-areas.log`, `c241/review-mutations-flag.log`, `c241/review-mutations-guard.log` | the trees later committed as `7bb4070` and `6c7c8bb` | 13:29Z to 13:32Z: 18 single changes to the ratchet, 27 to the posture script and 6 to the guard in a scratch copy, each caught by a named test but one (`tls.connect`: a TLS socket connects through a socket the guard refuses already) |
+| `c241/live-flag-record-after-fixes.log` | `dc1b634` + the fixes later committed as `6c7c8bb` | 13:34Z: the record by hand against the deployment at `512558d`, `RECORD_EXIT=0`, "3/3 hard assertions met; 3 posture observations above." |
+| `c241/gate-43d261d.log` | `43d261d` | 13:35Z to 13:43Z: the full gate, ALL_PASS |
+| `c241/review/REPORT-1.md`, `c241/review/REPORT-2.md`, `c241/review/REPORT-3.md` | `dc1b634`, `43d261d`, then `8c43284` | the independent review, three passes, each APPROVE WITH NITS: fourteen findings the first time, two to change before the merge and six that can wait the second time, nothing to change the third time |
+| `c241/review2-red-on-pre-fix-code.log`, `c241/review2-green.log`, `c241/review2-green-full.log` | `43d261d` + the tests of the second review's findings, then their fixes | 14:09Z and 14:14Z: the two harnesses' tests, 5 failed and 35 passed before the fixes and 40 passed after them; `tests/ci` and `tests/coverage`, 171 passed, `tsc --noEmit` and `npm run lint` clean |
+| `c241/review2-mutations-areas.log`, `c241/review2-mutations-flag.log`, `c241/review2-mutations-guard.log` | the tree later committed as `e7600d3` | 14:10Z to 14:13Z: 18 single changes to the ratchet, 29 to the posture script and 8 to the guard in a scratch copy, each caught by a named test but `tls.connect` (a TLS socket connects through a socket the guard refuses already) |
+| `c241/gate-8c43284.log` | `8c43284` | 14:15Z to 14:23Z: the full gate, ALL_PASS |
+| `c241/review3-red-on-pre-fix-code.log`, `c241/review3-green.log`, `c241/review3-green-full.log` | `8c43284` + the tests of the third review's findings, then their fixes | 14:34Z and 14:35Z: the two harnesses' tests, 1 failed and 39 passed before the fix and 40 passed after it; `tests/ci` and `tests/coverage`, 171 passed, `tsc --noEmit` and `npm run lint` clean |
+| `c241/review3-mutations-flag.log`, `c241/review3-mutations-preload.log` | the tree later committed as `7fee3f` | 14:35Z to 14:37Z: 30 single changes to the posture script and 3 to the preload in a scratch copy, each caught by a named test |
 
 ## Notes and limits
 

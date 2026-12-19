@@ -309,6 +309,10 @@ describe("the harness", () => {
       "require('node:dns').lookup('localhost')",
       "new (require('node:dns').Resolver)().resolveSoa('example.com')",
       "require('node:dns').promises.lookup('localhost').then(() => {}, (e) => { console.error(e.message); process.exit(1); })",
+      "process.binding('tcp_wrap')",
+      "require('node:child_process').fork('node:os')",
+      "require('node:net').createServer().listen(0)",
+      "require('node:http').createServer().listen(0)",
     ];
     for (const code of snippets) {
       const guarded = runSnippet(code);
