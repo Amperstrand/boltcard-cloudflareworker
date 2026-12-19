@@ -63,7 +63,7 @@ const STRICT = EXPECT === "default-off";
 /** Why the command line cannot run, or null when it can. */
 function usageError() {
   if (ARGUMENT_ERROR) return ARGUMENT_ERROR;
-  if (!BASE) return "no base URL";
+  if (!BASE || BASE.trim() === "") return "no base URL";
   if (EXPECT === null || STRICT) return null;
   return EXPECT === "" ? "--expect without a value" : `--expect names a posture this script cannot assert: ${EXPECT}`;
 }

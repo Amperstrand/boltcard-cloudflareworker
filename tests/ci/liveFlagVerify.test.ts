@@ -307,8 +307,8 @@ describe("what it asks", () => {
     expect(first?.groups?.c).not.toBe(third?.groups?.c);
   });
 
-  it("refuses to run without a base URL, or with an empty one, before asking anything", () => {
-    for (const args of [[], [""], ["", "--expect", "default-off"]]) {
+  it("refuses to run without a base URL, or with an empty or blank one, before asking anything", () => {
+    for (const args of [[], [""], ["", "--expect", "default-off"], ["   "]]) {
       const run = runFlag(args, DEFAULT_OFF);
       expect(run.exitCode, JSON.stringify(args)).toBe(2);
       expect(run.stderr, JSON.stringify(args)).toContain(
@@ -377,7 +377,7 @@ describe("the harness", () => {
     expect(one.calls).toHaveLength(5);
     expect(one.rows.map((row) => row.observed)).toEqual([500, 500, "len=0 eqC=false", 500, 500, 500]);
     // Two answers for five requests: the second answers the last four. A stub that went round its answers would
-    // answer the fourth request 200.
+    // answer the third and the fifth request 200.
     const two = runFlag([BASE], [{ status: 200 }, { status: 409 }]);
     expect(two.rows.map((row) => row.observed)).toEqual([200, 409, "len=0 eqC=false", 409, 409, 409]);
   });
