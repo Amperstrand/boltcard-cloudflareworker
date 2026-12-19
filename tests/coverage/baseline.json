@@ -6,16 +6,16 @@
     "unit": {
       "tolerance": 0.1,
       "total": {
-        "lines": 83.99,
-        "statements": 83.48,
-        "functions": 88.4,
-        "branches": 73.83
+        "lines": 84.54,
+        "statements": 84.11,
+        "functions": 88.83,
+        "branches": 74.7
       },
       "counts": {
-        "lines": 5355,
-        "statements": 5866,
-        "functions": 759,
-        "branches": 4169
+        "lines": 5481,
+        "statements": 6020,
+        "functions": 779,
+        "branches": 4274
       },
       "areas": {
         "durableObjects/cardReplay": {
@@ -261,16 +261,16 @@
     "do": {
       "tolerance": 0.1,
       "total": {
-        "lines": 17.42,
-        "statements": 16.53,
-        "functions": 11.59,
-        "branches": 16.11
+        "lines": 17.05,
+        "statements": 16.14,
+        "functions": 11.29,
+        "branches": 15.72
       },
       "counts": {
-        "lines": 5355,
-        "statements": 5866,
-        "functions": 759,
-        "branches": 4169
+        "lines": 5481,
+        "statements": 6020,
+        "functions": 779,
+        "branches": 4274
       },
       "areas": {
         "durableObjects/cardReplay": {
@@ -522,10 +522,10 @@
         "branches": 43.75
       },
       "counts": {
-        "lines": 5355,
-        "statements": 5866,
-        "functions": 759,
-        "branches": 4169
+        "lines": 5481,
+        "statements": 6020,
+        "functions": 779,
+        "branches": 4274
       },
       "areas": {
         "durableObjects/cardReplay": {
@@ -771,16 +771,16 @@
     "merged": {
       "tolerance": 0.1,
       "total": {
-        "lines": 92.92,
-        "statements": 91.91,
-        "functions": 94.59,
-        "branches": 87.69
+        "lines": 93.24,
+        "statements": 92.32,
+        "functions": 94.86,
+        "branches": 88.18
       },
       "counts": {
-        "lines": 5355,
-        "statements": 5866,
-        "functions": 759,
-        "branches": 4169
+        "lines": 5481,
+        "statements": 6020,
+        "functions": 779,
+        "branches": 4274
       },
       "areas": {
         "durableObjects/cardReplay": {
