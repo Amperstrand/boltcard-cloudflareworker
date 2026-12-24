@@ -9,9 +9,9 @@
     "pnpm": ">=11"
   },
   "devDependencies": {
-    "@cloudflare/vitest-plugin": "1.11.3",
+    "@cloudflare/vitest-plugin": "1.13.0",
     "@noble/ciphers": "^2.5.0",
-    "@playwright/test": "^1.66.0",
+    "@playwright/test": "^1.66.1",
     "@tailwindcss/cli": "^4.3.3",
     "@vitest/coverage-istanbul": "4.1.12",
     "aes-js": "3.1.2",
@@ -19,10 +19,10 @@
     "dependency-cruiser": "^16.10.4",
     "fast-check": "^4.11.0",
     "husky": "^9.1.7",
-    "miniflare": "5.20261208.1",
-    "typescript": "^7.0.2",
+    "miniflare": "5.20261216.0",
+    "typescript": "^7.1.2",
     "vitest": "^4.1.12",
-    "wrangler": "^4.173.1"
+    "wrangler": "^4.176.0"
   },
   "dependencies": {
     "@noble/hashes": "2.5.0",
