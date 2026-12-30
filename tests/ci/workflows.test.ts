@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createServer } from "node:net";
 import path from "node:path";
 import { listenOnTcpLoopback } from "../vpcsc/guardedShell.mjs";
 
@@ -528,6 +529,86 @@ describe("GitHub Actions workflow hygiene, tiers, and deployment safety", () => 
         tmp
       );
       expect(h2WithYes.exitCode).toBe(0);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the HIL jobs on the HP job VM manual-only, lease-labelled, read-only, and honest about a VM that lacks what they need", async () => {
+    const raw = readFileSync(path.join(WORKFLOWS_DIR, "ci-hil.yml"), "utf8");
+    const hil = parseWorkflowYaml("ci-hil.yml");
+    expect(Object.keys(hil.on)).toEqual(["workflow_dispatch"]);
+    expect(hil.concurrency?.["cancel-in-progress"]).toBe(false);
+    expect(raw).not.toMatch(/\bschedule\b/);
+    expect(raw).not.toMatch(/wrangler\s+deploy/);
+
+    const virtualCard = hil.jobs["virtual-card"]!;
+    expect(virtualCard["runs-on"]).toEqual(["self-hosted", "ci-jobvm", "node-nfc"]);
+    expect(virtualCard.environment).toBeUndefined();
+    expect(virtualCard["timeout-minutes"]).toBeGreaterThan(0);
+
+    const phone = hil.jobs["phone-as-reader"]!;
+    expect(phone["runs-on"]).toEqual([
+      "self-hosted",
+      "ci-jobvm",
+      "node-nfc",
+      "hw-${{ inputs.phone_place }}",
+    ]);
+    expect(phone.environment).toBe("hardware-lab");
+    expect(phone["timeout-minutes"]).toBeGreaterThan(0);
+    for (const job of [virtualCard, phone]) {
+      expect(job.permissions).toEqual({ contents: "read" });
+    }
+
+    // A VM without what the job needs ends as skipped, and says what was missing.
+    const virtualSteps = virtualCard.steps ?? [];
+    const virtualRun = virtualSteps.find((s) => s.name === "Check the job VM's capabilities and run the virtual card round trip")?.run ?? "";
+    expect(virtualRun).toContain('"status":"skipped-missing-capability"');
+    expect(virtualRun).toContain("test-results/hil/capability.json");
+    expect(virtualRun).toContain("--config tests/vpcsc/vitest.vpcsc.config.js");
+
+    const phoneSteps = phone.steps ?? [];
+    const preflight = phoneSteps.find((s) => s.name === "Check what the VM was lent, then refuse what the harness cannot yet do")!;
+    expect(preflight.run).toContain('"status":"skipped-missing-capability"');
+    expect(preflight.run).toContain("Refusing to report green on an unimplemented tier.");
+    const fakeSuite = phoneSteps.find((s) => s.name === "The harness's own fake suite (no hardware, no network) on this VM")?.run ?? "";
+    expect(fakeSuite).toContain("python3 -m pytest tests/hil/");
+    expect(fakeSuite).not.toContain("--hil");
+
+    const tmp = mkdtempSync(path.join(tmpdir(), "bcw-hil-"));
+    try {
+      // No lease lent: skipped, with the place named in the record.
+      const unleased = runIsolatedBash(preflight.run!, { PHONE_PLACE: "phone-s20", PATH: process.env.PATH ?? "" }, tmp);
+      expect(unleased.exitCode).toBe(0);
+      const record = JSON.parse(readFileSync(path.join(tmp, "test-results/hil/capability.json"), "utf8")) as {
+        status: string;
+        missing: string;
+        place: string;
+      };
+      expect(record.status).toBe("skipped-missing-capability");
+      expect(record.missing).toContain("LABGRID_LEASE_SOCKETS unset");
+      expect(record.place).toBe("phone-s20");
+
+      // A lease lent (one real socket, an adb on the PATH): the job refuses to go green on the
+      // tier it cannot run yet, and says why.
+      const socketPath = path.join(tmp, "lease-serial.sock");
+      const listener = createServer();
+      listener.listen(socketPath);
+      await new Promise<void>((resolve) => listener.once("listening", resolve));
+      try {
+        mkdirSync(path.join(tmp, "bin"));
+        writeFileSync(path.join(tmp, "bin", "adb"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+        const lent = runIsolatedBash(
+          preflight.run!,
+          { PHONE_PLACE: "phone-s20", LABGRID_LEASE_SOCKETS: socketPath, PATH: `${tmp}/bin:${process.env.PATH ?? ""}` },
+          tmp
+        );
+        expect(lent.exitCode).toBe(1);
+        expect(lent.stdout).toContain("this tier is not implemented");
+        expect(lent.stderr).toContain("Refusing to report green on an unimplemented tier.");
+      } finally {
+        listener.close();
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

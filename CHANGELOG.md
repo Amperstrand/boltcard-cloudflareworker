@@ -11,6 +11,16 @@ state; the full account of a change is in the pull request.
 ## [Unreleased]
 
 ### Added
+- `.github/workflows/ci-hil.yml`, reached by hand only: the end-to-end hardware tests on the HP's
+  ephemeral job VM. `virtual-card` runs the virtual NTAG 424 round trip (`tools/vpcsc/`) on a
+  `node-nfc` kind; `phone-as-reader` runs the `tests/hil/` harness under a labgrid lease that a
+  broker holds for the VM's life (label `hw-<place>`, environment `hardware-lab`). A job whose VM
+  lacks a capability ends as skipped and names it; `phone-as-reader` refuses to go green until the
+  harness serves the Worker inside the job VM. No card is written, nothing is scheduled, nothing
+  posts a comment or a verdict. `docs/HIL-CI-ON-THE-HP.md` records what exists on the HP, what
+  each side owes and in which order (D-049). `tests/ci/workflows.test.ts` holds the workflow's
+  shape and runs its lease check both without a lease (skipped, the record names the place) and
+  with one (refused) (#253).
 - The coverage ratchet prints, under each scope's verdict, an `all files` row and one line per critical
   area with the area's four figures as this run measures them and as the baseline holds them, in the order
   of the definitions and in cells of one width, so that two nights' logs read line against line. Before, a

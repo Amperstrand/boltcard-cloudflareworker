@@ -1,0 +1,168 @@
+name: "CI Tier 4b: HIL e2e on the HP job VM (Manual Only)"
+
+# The repository side of running the end-to-end hardware tests on the HP's ephemeral job VM
+# (Amperstrand/amperstrand-ops docs/CI-RUNNER-POLICY.md, docs/HP-HARDWARE-CLOUD.md;
+# Amperstrand/kali-live-headless docs/ci-jobvm.md §7 and §10). What exists on the HP today
+# and what each side still owes is in docs/HIL-CI-ON-THE-HP.md.
+#
+# Two jobs, both reached by hand only, neither judging a pull request:
+#
+#   virtual-card    the virtual NTAG 424 behind a lane-private pcscd, read through the
+#                   unmodified bridge by a local Worker, all inside the job VM
+#                   (kind "node-nfc"; no hardware, no labgrid place, no card write)
+#   phone-as-reader the bench harness of tests/hil/ with a real phone and the Nucula board
+#                   as the card, every place lent by the labgrid broker of ci-jobvm.md §10
+#                   (label "hw-<place>"; environment "hardware-lab", so a reviewer admits it)
+#
+# A job that finds a capability its VM lacks says which and ends neutral (skipped), as the
+# hosted vpcsc-roundtrip does; a job that could not observe what it was asked to prove never
+# ends green (tests/hil/README.md, "What the fakes cannot prove"). Nothing here posts a
+# comment or a verdict anywhere: the evidence is an artifact, and the run's own status is
+# the whole report (amperstrand-ops, automated-verdict rule of 2026-12-27).
+
+on:
+  workflow_dispatch:
+    inputs:
+      tier:
+        description: "Which job to reach"
+        required: true
+        default: "virtual-card"
+        type: choice
+        options:
+          - virtual-card
+          - phone-as-reader
+          - both
+      phone_place:
+        description: "labgrid place of the bench phone (phone-as-reader only)"
+        required: false
+        default: "phone-s20"
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never cancel a run that holds a labgrid lease or a phone mid-session; one run per tier and place.
+  group: ci-hil-${{ inputs.tier }}-${{ inputs.phone_place }}
+  cancel-in-progress: false
+
+jobs:
+  virtual-card:
+    name: "Tier 4b: Virtual card → bridge → local Worker (HP job VM, kind node-nfc)"
+    if: inputs.tier == 'virtual-card' || inputs.tier == 'both'
+    # A ci-jobvm kind that does not exist yet: Node 22, pnpm, pcscd + libpcsclite + the vpcd
+    # driver + virtualsmartcard, python3-venv. Until it does, a dispatch of this job queues.
+    runs-on: [self-hosted, ci-jobvm, node-nfc]
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/build_keys.js
+      - name: Check the job VM's capabilities and run the virtual card round trip
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/hil
+          echo "runner=$(uname -srmo) node=$(node --version)"
+          PCSCD_BIN="${VPCSC_PCSCD_BIN:-/usr/sbin/pcscd}"
+          VPCD_DRIVER="${VPCSC_DRIVER:-/usr/lib/pcsc/drivers/serial/libifdvpcd.so}"
+          MISSING=()
+          [ -x "$PCSCD_BIN" ] || MISSING+=("$PCSCD_BIN")
+          [ -f "$VPCD_DRIVER" ] || MISSING+=("$VPCD_DRIVER")
+          python3 -c "import Cryptodome, virtualsmartcard" >/dev/null 2>&1 || MISSING+=("import:Cryptodome,virtualsmartcard")
+          command -v ss >/dev/null 2>&1 || MISSING+=("ss")
+          if [ "$(id -u)" -eq 0 ] || sudo -n true 2>/dev/null; then
+            echo "note: this VM can start pcscd through systemd (root or passwordless sudo)"
+          else
+            MISSING+=("root or passwordless sudo for tools/vpcsc/up.sh (a userspace pcscd start is owed)")
+          fi
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::warning::Tier 4b virtual-card SKIPPED (capability absent): missing ${MISSING[*]}"
+            printf '{"status":"skipped-missing-capability","missing":"%s"}\n' "${MISSING[*]}" > test-results/hil/capability.json
+            exit 0
+          fi
+          bash tools/vpcsc/setup-venv.sh
+          VPCSC_TRANSCRIPT=test-results/hil/transcript.json \
+            npx vitest run --config tests/vpcsc/vitest.vpcsc.config.js \
+            --reporter=default --reporter=json --outputFile=test-results/hil/vpcsc.json
+      - name: Check the virtual card results
+        run: |
+          set -euo pipefail
+          if [ -f test-results/hil/vpcsc.json ]; then
+            node scripts/ci/check-test-results.mjs \
+              --report vpcsc=test-results/hil/vpcsc.json \
+              --report vpcsc-transcript=test-results/hil/transcript.json
+          elif [ ! -f test-results/hil/capability.json ]; then
+            echo "Expected either test-results/hil/vpcsc.json or test-results/hil/capability.json" >&2
+            exit 1
+          fi
+      - name: Upload the virtual card evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hil-virtual-card-${{ github.run_id }}
+          path: test-results/hil/
+          retention-days: 14
+          if-no-files-found: warn
+
+  phone-as-reader:
+    name: "Tier 4b: Phone as reader (HP job VM + labgrid lease, place ${{ inputs.phone_place }})"
+    if: inputs.tier == 'phone-as-reader' || inputs.tier == 'both'
+    # The extra label asks the broker of ci-jobvm.md §10 for the lease; the lease lasts exactly
+    # the VM's life and the VM never learns the coordinator's address (D-78, D-79).
+    runs-on: [self-hosted, ci-jobvm, node-nfc, "hw-${{ inputs.phone_place }}"]
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    # Approval rules live in repository settings: a required reviewer admits every run.
+    environment: hardware-lab
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/build_keys.js
+      - name: The harness's own fake suite (no hardware, no network) on this VM
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m pytest tests/hil/ -q -p no:cacheprovider
+      - name: Check what the VM was lent, then refuse what the harness cannot yet do
+        env:
+          PHONE_PLACE: ${{ inputs.phone_place }}
+        run: |
+          set -euo pipefail
+          mkdir -p test-results/hil
+          MISSING=()
+          command -v adb >/dev/null 2>&1 || MISSING+=("adb")
+          # What the broker lent this VM (ci-jobvm.md §10): one socket per resource, named in
+          # LABGRID_LEASE_SOCKETS by the broker, present only for the life of the lease.
+          if [ -z "${LABGRID_LEASE_SOCKETS:-}" ]; then
+            MISSING+=("a labgrid lease for place $PHONE_PLACE (LABGRID_LEASE_SOCKETS unset)")
+          else
+            for socket in $LABGRID_LEASE_SOCKETS; do
+              [ -S "$socket" ] || MISSING+=("lease socket $socket for place $PHONE_PLACE")
+            done
+          fi
+          if [ "${#MISSING[@]}" -gt 0 ]; then
+            echo "::warning::Tier 4b phone-as-reader SKIPPED (capability absent): missing ${MISSING[*]}"
+            printf '{"status":"skipped-missing-capability","missing":"%s","place":"%s"}\n' "${MISSING[*]}" "$PHONE_PLACE" > test-results/hil/capability.json
+            exit 0
+          fi
+          echo "phone-as-reader: the bench harness runs its Worker on the bench host over ssh (tests/hil/README.md), and a job VM has no route to the LAN. Until the harness can serve the Worker inside this VM and reach adb through the lent lease, this tier is not implemented." | tee test-results/hil/phone-as-reader.log
+          echo "Refusing to report green on an unimplemented tier." >&2
+          exit 1
+      - name: Upload the phone-as-reader evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hil-phone-as-reader-${{ github.run_id }}
+          path: test-results/hil/
+          retention-days: 14
+          if-no-files-found: warn
