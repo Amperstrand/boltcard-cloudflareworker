@@ -63,3 +63,25 @@ git rev-parse '155bd6d^{tree}'          # f24c451…: the 2026-12-24 zip's check
 git rev-parse '4fee339^{tree}'          # ddab670…: the 2026-12-19 zip's checkout
 git diff --name-status df3b34c b33a7d7  # the campaign's 39 paths; b33a7d7 is in the 2026-12-16 zip
 ```
+
+## 5. The 2026-12-30 next-session handover, re-verified
+
+The `boltcard-next-session-handover-2026-12-30.zip` was re-verified against this tree on 2026-12-30
+by an independent session (amperstrand-ops #652). Every claim of its HANDOVER.md held: main at
+d975d8f, the CI runs green including both deploy jobs, the open PR list, the decision numbering at
+D-049, and both deployments answering `version=d975d8f`. The zip carries no code, so nothing was
+merged from it; the queue of its PROMPT.md stands as written (D-005 first). Its unit baseline's
+arithmetic is off by one — the tree answers 3867 passed + 1 skipped (3868 total), not 3866 + 1.
+
+Local gates on one host (node 22.24.0, pnpm 11.29.0, Linux, 8 cores), with CI's `--maxWorkers=2`
+and a raised per-test budget: typecheck OK; lint+arch OK (197 modules and 705 dependencies under dependency-cruiser 16, as `d975d8f` carried; 203 and 741 under the 18 that #249 brought); unit
+3867 passed + 1 skipped; DO 312; integration 231 + 1 skipped; fault 63; vectors 49; browser e2e
+238 passed + 1 flaky, 16 skipped. Two environment notes for the next session:
+
+- On a slower host, the unit tier's process-spawning tests exceed vitest's default 5 s budget, and
+  the integration tier's typed-RPC conformance file exceeds its 30 s budget while workerd instances
+  run concurrently; both pass deterministically at CI's `--maxWorkers=2` with a raised timeout, or
+  with `--no-file-parallelism`. CI's runner budget is unaffected.
+- Playwright pins browser revision 1259 (playwright 1.66.0). A host carrying a newer global
+  playwright's browsers (1260) must run `npx playwright install chromium` inside the checkout
+  before `test:e2e:local` can launch.
