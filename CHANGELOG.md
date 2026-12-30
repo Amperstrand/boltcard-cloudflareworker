@@ -394,6 +394,12 @@ state; the full account of a change is in the pull request.
 
 ### Documentation
 
+- `docs/engineering-campaign/evidence/modernization/HANDOVER-DISPOSITION-2026-12-30.md` added: what the
+  2026-12-16, 2026-12-19 and 2026-12-24 handover zips held (checked by tree hash: the campaign's commits
+  are on `main`, and the two later zips are clean clones of `main` plus a handover) and the disposition
+  of every remaining item the 2026-12-24 handover lists. `MODERNIZATION-ADRS.md` and the campaign heading
+  of `DECISIONS.md` named the campaign's unpushed branch as where its work landed; they name `main` and
+  the pull requests #223, #224 and #225 (#252).
 - README rewritten for a new reader: what the service is, a local quick start, the test tiers and what each
   proves, how a change lands (pull request from branch `w2/E4-docs-refresh`).
 - `docs/README.md` added: an index of every file under `docs/`, grouped by topic.
