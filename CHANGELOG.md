@@ -143,6 +143,13 @@ state; the full account of a change is in the pull request.
 
 ### Fixed
 
+- The `no-orphans` rule of `.dependency-cruiser.cjs` exempts declaration and type-only modules
+  (`.d.ts` and `types/`): dependency-cruiser 18 resolves ambient declarations and `import type`-only
+  files as orphanable where 16 folded them into their consumers, so `npm run lint` went red on
+  `main` after the bump of pull request #249 with four false orphans
+  (`utils/generatedKeyData.d.ts`, `types/node-globals.d.ts`, `types/brands.ts`, `types/aes-js.d.ts`).
+  The rule now states the class the way it already states the entry roots; the cruise reads
+  203 modules and 741 dependencies under 18 (#255).
 - The posture record of `scripts/live-flag-verify.mjs` (`node scripts/live-flag-verify.mjs <base>`) always
   exited 1: the `k1 shape` row was read as an assertion, and one that no deployment could meet. The script
   exits 0 when its three assertions hold and each of the three rows it only records shows a posture it
