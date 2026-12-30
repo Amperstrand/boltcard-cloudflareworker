@@ -394,6 +394,10 @@ state; the full account of a change is in the pull request.
 
 ### Documentation
 
+- `HANDOVER-DISPOSITION-2026-12-30.md` gains §5: the 2026-12-30 next-session handover zip
+  re-verified against `d975d8f` (a docs-only zip, nothing to merge; the PROMPT.md queue stands as
+  written), the local gate figures on one host, and two environment notes for slower hosts — the
+  vitest budgets on process-spawning tests, and the Playwright browser revision 1259 pin (#254).
 - `docs/engineering-campaign/evidence/modernization/HANDOVER-DISPOSITION-2026-12-30.md` added: what the
   2026-12-16, 2026-12-19 and 2026-12-24 handover zips held (checked by tree hash: the campaign's commits
   are on `main`, and the two later zips are clean clones of `main` plus a handover) and the disposition
