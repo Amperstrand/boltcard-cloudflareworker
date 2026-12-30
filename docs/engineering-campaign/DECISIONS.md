@@ -76,7 +76,7 @@ never taken by the campaign.
 Lane-level adopt/reject decisions (dependencies, libraries, patterns) are recorded in the pull
 request that makes the change and summarised here once integrated.
 
-## Modernization campaign (2026-12-15/16, branch campaign/modernization-2026-12)
+## Modernization campaign (2026-12-15/16; landed on `main` through #223, #224 and #225)
 
 Full twelve-point reasoning for each decision: [MODERNIZATION-ADRS.md](MODERNIZATION-ADRS.md).
 One line each:
