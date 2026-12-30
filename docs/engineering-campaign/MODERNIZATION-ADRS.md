@@ -5,10 +5,10 @@ against the twelve evaluation points the campaign brief requires. Status words:
 **adopt** (landed on `main`: the campaign's branch `campaign/modernization-2026-12` was never
 pushed; the coordinator reviewed, corrected and ported its work as pull requests #223, #224 and
 #225, with the follow-ups #226, #228 and #229), **defer** (with a named trigger), **reject**.
-Generated code is never counted as handwritten code. The disposition of the campaign's remaining
-items as of 2026-12-30 is in `evidence/modernization/HANDOVER-DISPOSITION-2026-12-30.md`.
+Generated code is never counted as handwritten code.
 The decision log with one-line entries is `DECISIONS.md` (M-001..M-011); this
-file is the full reasoning.
+file is the full reasoning. The disposition of the campaign's remaining items
+as of 2026-12-30 is in `evidence/modernization/HANDOVER-DISPOSITION-2026-12-30.md`.
 
 ---
 

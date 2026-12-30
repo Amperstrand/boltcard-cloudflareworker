@@ -37,8 +37,8 @@ added was searched for in `main`'s copy.
   and reworded lines in `AGENTS.md`, `docs/ARCHITECTURE.md`, `DECISIONS.md`, `TEST-MATRIX.md` and
   `package.json` (`lint:arch` extended to `static/js`).
 - Not adopted: the campaign's `eslint`, `typescript-eslint` and `knip` development dependencies
-  (`17ae960` used knip once to cross-check dead code; the tools were not kept). Recorded here so it
-  is not mistaken for an omission.
+  (its commit `17ae960` added them for the dead-code cross-check of M-005; the tools were not kept).
+  Recorded here so it is not mistaken for an omission.
 
 Nothing of the campaign is left to merge.
 
