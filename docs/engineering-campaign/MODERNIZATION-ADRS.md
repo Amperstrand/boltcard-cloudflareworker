@@ -2,10 +2,13 @@
 
 Every adoption, deferral and rejection from the modernization campaign, recorded
 against the twelve evaluation points the campaign brief requires. Status words:
-**adopt** (landed on `campaign/modernization-2026-12`), **defer** (with a named
-trigger), **reject**. Generated code is never counted as handwritten code.
+**adopt** (landed on `main`: the campaign's branch `campaign/modernization-2026-12` was never
+pushed; the coordinator reviewed, corrected and ported its work as pull requests #223, #224 and
+#225, with the follow-ups #226, #228 and #229), **defer** (with a named trigger), **reject**.
+Generated code is never counted as handwritten code.
 The decision log with one-line entries is `DECISIONS.md` (M-001..M-011); this
-file is the full reasoning.
+file is the full reasoning. The disposition of the campaign's remaining items
+as of 2026-12-30 is in `evidence/modernization/HANDOVER-DISPOSITION-2026-12-30.md`.
 
 ---
 
@@ -392,7 +395,8 @@ codegen comfortably serves.
 ## Reproduction
 
 ```bash
-git checkout campaign/modernization-2026-12
+# The campaign's branch was never pushed; its adopted work is on `main` (#223, #224, #225).
+git checkout main
 pnpm install --frozen-lockfile && node scripts/build_keys.js
 pnpm run typecheck && pnpm run lint   # lint includes lint:arch
 pnpm test && pnpm run test:do && pnpm run test:integration
