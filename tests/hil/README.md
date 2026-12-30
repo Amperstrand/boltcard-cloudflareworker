@@ -5,8 +5,11 @@ the bench phone holds the NFC reader, a card is presented, and the harness recor
 verdicts. Python 3.12 and pytest only. `labgrid-client`, `adb`, `ssh` and `node` are run as
 subprocesses; nothing here imports the labgrid Python API or talks to a Cloudflare deploy.
 
-Hardware tests are **skipped by default** and run **by hand only**. Nothing in `.github/`
-invokes them.
+Hardware tests are **skipped by default** and run **by hand**: from the coordinator host, or — once
+the HP's job VM carries the `node-nfc` kind and the labgrid broker of `kali-live-headless`
+`docs/ci-jobvm.md` §10 — through `.github/workflows/ci-hil.yml`, by hand, with the places lent for
+the VM's life (`docs/HIL-CI-ON-THE-HP.md`). No scheduled job runs them, and until the harness can
+serve the Worker inside the job VM that workflow's `phone-as-reader` job refuses to go green.
 
 ## The three verdicts
 
