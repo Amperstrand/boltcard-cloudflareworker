@@ -56,9 +56,9 @@ module.exports = {
     },
     {
       name: "no-orphans",
-      comment: "orphaned modules (nothing imports them; they are not entries)",
+      comment: "orphaned modules (nothing imports them; they are not entries). Declaration and type-only modules are exempt: dependency-cruiser 18 resolves ambient .d.ts and import-type-only files as orphanable, but the compiler consumes them, not a runtime import (the bump of #249). Same class as the entry roots above.",
       severity: "error",
-      from: { orphan: true, pathNot: ["^(index|tools|tests|scripts|static/js)"] },
+      from: { orphan: true, pathNot: ["^(index|tools|tests|scripts|static/js)", "\\.d\\.ts$", "^types/"] },
       to: {},
     },
   ],
